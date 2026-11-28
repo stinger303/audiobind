@@ -1,12 +1,19 @@
 import io
 import json
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
-from audiobind import auth, cli, drift
+from audiobind import auth, cli, drift, web
 from audiobind.config import CONFIG
 from audiobind.state import UnitState
 from tests.live import LiveServerCase
+from tests.test_fix_b9_delete_toast import function_source
 from tests.test_library_drift import DriftCase
 
 
@@ -97,6 +104,81 @@ class TestAuditCards(LiveServerCase):
                 card = body.split(b'id="ab-audit-' + name + b'"', 1)
                 self.assertEqual(len(card), 2, path)
                 self.assertIn(b'href="/api/library/' + url + b'"', card[1].split(b"</section>", 1)[0])
+
+
+FILL_HARNESS = """
+function el(extra) { return Object.assign({hidden: false, textContent: ''}, extra || {}); }
+function link(key) {
+  const b = el();
+  return el({dataset: {count: key}, b, querySelector: () => b});
+}
+const KEYS = %s;
+const links = KEYS.map(link);
+const status = el();
+const card = el({querySelectorAll: () => links, querySelector: () => status});
+%s
+abAuditFill(card, %s);
+console.log(JSON.stringify({
+  card: card.hidden, status: status.textContent,
+  links: Object.fromEntries(links.map(l => [l.dataset.count,
+                                            {hidden: l.hidden, n: String(l.b.textContent)}])),
+}));
+"""
+
+DRIFT_KEYS = ["missing_sources", "missing_outputs", "elsewhere_outputs", "orphans"]
+
+
+class TestStripShowsOnlyWhatNeedsAHuman(unittest.TestCase):
+    """SELF-CORRECT-5: the page's own fill function, run under node against a stand-in DOM."""
+
+    def fill(self, report: dict, keys=DRIFT_KEYS) -> dict:
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required to run the strip fill tests")
+        source = function_source(web.SCRIPT, "abAuditFill")
+        with tempfile.TemporaryDirectory() as tmp:
+            js = Path(tmp) / "fill.js"
+            js.write_text(FILL_HARNESS % (json.dumps(keys), source, json.dumps(report)), encoding="utf-8")
+            proc = subprocess.run([node, str(js)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)
+
+    def report(self, **counts) -> dict:
+        body = {key: [{"path": f"{key}{i}"} for i in range(counts.get(key, 0))] for key in DRIFT_KEYS}
+        body["truncated"] = counts.get("truncated", False)
+        return body
+
+    def test_zero_count_renders_no_pill_and_older_folder_pill_shows_when_non_zero(self):
+        shown = self.fill(self.report(elsewhere_outputs=60, orphans=26))
+        self.assertFalse(shown["card"])
+        self.assertEqual(shown["links"]["elsewhere_outputs"], {"hidden": False, "n": "60"})
+        self.assertEqual(shown["links"]["orphans"], {"hidden": False, "n": "26"})
+        self.assertTrue(shown["links"]["missing_sources"]["hidden"])
+        self.assertTrue(shown["links"]["missing_outputs"]["hidden"])
+
+    def test_older_folder_pill_hidden_at_zero(self):
+        shown = self.fill(self.report(orphans=1))
+        self.assertTrue(shown["links"]["elsewhere_outputs"]["hidden"])
+
+    def test_group_with_every_count_zero_is_suppressed(self):
+        self.assertTrue(self.fill(self.report())["card"])
+        covers = self.fill({"counts": {"ok": 0, "missing": 0}, "offenders": [], "duplicates": []},
+                           keys=["ok", "missing", "duplicates"])
+        self.assertTrue(covers["card"])
+
+    def test_an_incomplete_walk_keeps_the_card_and_says_so(self):
+        shown = self.fill(self.report(truncated=True))
+        self.assertFalse(shown["card"])
+        self.assertEqual(shown["status"], "Orphan walk incomplete")
+
+    def test_markup_names_the_older_folder_pill_plainly(self):
+        cards = web._audit_cards()
+        drift_card = cards.split('id="ab-audit-drift"', 1)[1].split("</section>", 1)[0]
+        pill = re.search(r'<a [^>]*data-count="elsewhere_outputs"[^>]*>', drift_card)
+        self.assertIsNotNone(pill)
+        self.assertIn('class="ab-audit-info"', pill.group(0))
+        self.assertIn("hidden", pill.group(0))
+        self.assertIn("no longer writes to", pill.group(0))
+        self.assertIn(">Older output folder <b>", drift_card)
 
 
 class TestOfflineAuditCLI(DriftCase):
