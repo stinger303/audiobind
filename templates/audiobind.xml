@@ -26,6 +26,9 @@
   <MinVer>6.12</MinVer>
   <License>MIT</License>
   <Changes>
+### 0.26.2
+* Looking for books published under an earlier output folder now searches only the folders you configure, instead of browsing whatever sits beside the output folder.
+* An unreadable folder is skipped with one clear line instead of stopping the check.
 ### 0.26.1
 * The library audit now describes what is on disk: a book published under an earlier output folder is no longer reported as missing, and a converted book whose source folder was removed is no longer counted as drift.
 * The app corrects its own records: on the next scan it finds books published under an earlier output folder, records where they are, and the count goes quiet. No file is moved.

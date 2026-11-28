@@ -7,6 +7,26 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.2] - 2026-11-28
+
+**The audit stops guessing where an old output folder is, and asks.**
+
+### Fixed
+
+- **ADOPT-ROOTS** Looking for a book published under an earlier output folder now searches only the folders
+  you name in `OUTPUT_FALLBACK_ROOTS` (comma-separated, empty by default, which disables it). The previous
+  behaviour searched whatever shared a parent with the output folder - inside the container that is the
+  container's root, so a scan could walk unrelated system folders, and one unreadable path aborted the whole
+  step with a warning.
+- **ADOPT-ROOTS** An unreadable folder is skipped instead of aborting the run, and at most one line per run
+  says how many were skipped and which one to look at.
+- **ADOPT-ROOTS** A book found under two named folders is left alone rather than given to the first one.
+
+### Added
+
+- `OUTPUT_FALLBACK_ROOTS` documented in the configuration guide: it is how a book published to a folder this
+  install no longer writes to gets its location recorded, instead of being reported as missing.
+
 ## [0.26.1] - 2026-11-28
 
 **The library audit now describes what is on disk, and corrects its own records instead of asking you to.**
