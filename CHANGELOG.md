@@ -7,6 +7,24 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.1] - 2026-11-28
+
+**The library audit now describes what is on disk, and corrects its own records instead of asking you to.**
+
+### Fixed
+
+- **SELF-CORRECT** Each published book records the output folder it was written to. Changing that folder no
+  longer makes every earlier book look missing: a stored path is resolved against the folder it was actually
+  published to, and books found in an older output folder are reported as information, with that folder,
+  rather than as a problem.
+- **SELF-CORRECT** A converted book whose source folder was removed is no longer counted as drift - that is
+  the normal end state after a successful conversion. A book whose source *and* output are gone still is.
+- **SELF-CORRECT** The Drift and Covers groups disappear when every count in them is zero, and a row whose
+  published file cannot be found anywhere says so in its own detail panel.
+- **ADOPT-LEGACY** On the next scan the app looks for books published under an earlier output folder, records
+  where each one actually is, and the count goes quiet. It moves no files, changes no status, and refuses to
+  guess when the same file appears in more than one folder. `audiobind library adopt` runs the same step by hand.
+
 ## [0.26.0] - 2026-11-28
 
 **Nothing destructive happens on trust.** Fourteen defects found by a two-pass audit and closed, two of

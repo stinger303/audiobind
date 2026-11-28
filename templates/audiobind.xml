@@ -26,6 +26,10 @@
   <MinVer>6.12</MinVer>
   <License>MIT</License>
   <Changes>
+### 0.26.1
+* The library audit now describes what is on disk: a book published under an earlier output folder is no longer reported as missing, and a converted book whose source folder was removed is no longer counted as drift.
+* The app corrects its own records: on the next scan it finds books published under an earlier output folder, records where they are, and the count goes quiet. No file is moved.
+* Drift and Covers disappear from the page when every count is zero.
 ### 0.26.0
 * New Library drift and cover audit: the app now reports source folders that are gone, published files that are missing, and cover art that is missing, too small or shared by two different books.
 * Delete is safer. It states what it will remove for that book, takes only files the app itself published, refuses a folder whose contents changed underneath it, and leaves anything it cannot prove it wrote.
