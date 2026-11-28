@@ -45,6 +45,7 @@ class TestDrift(DriftCase):
         self.assertEqual(drift.report(self.state), {
             "missing_sources": [{"path": "old name"}],
             "missing_outputs": [{"path": "./ingest:known", "output": str(self.out / "gone.m4b")}],
+            "elsewhere_outputs": [],
             "orphans": [{"path": "a orphan"}, {"path": "z orphan"}],
             "truncated": False,
         })
@@ -53,7 +54,8 @@ class TestDrift(DriftCase):
     def test_empty_consistent_library(self):
         before = self.snapshot()
         self.assertEqual(drift.report(self.state), {
-            "missing_sources": [], "missing_outputs": [], "orphans": [], "truncated": False,
+            "missing_sources": [], "missing_outputs": [], "elsewhere_outputs": [], "orphans": [],
+            "truncated": False,
         })
         self.assertEqual(self.snapshot(), before)
 
@@ -85,6 +87,25 @@ class TestSelfCorrect(DriftCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"m4b")
         return path
+
+    def test_file_in_its_own_older_root_is_elsewhere_not_missing(self):
+        old = self.root / "old-root"
+        self.publish(old)
+        (self.lib / "A").mkdir()
+        self.state.save(UnitState("A", "converted", output="/output/A/B.m4b", output_root=str(old)))
+        report = drift.report(self.state)
+        self.assertEqual(report["missing_outputs"], [])
+        self.assertEqual(report["elsewhere_outputs"],
+                         [{"path": "A", "output": "/output/A/B.m4b", "folder": str(old)}])
+
+    def test_file_absent_from_every_candidate_root_is_missing(self):
+        old = self.root / "old-root"
+        old.mkdir()
+        (self.lib / "A").mkdir()
+        self.state.save(UnitState("A", "converted", output="/output/A/B.m4b", output_root=str(old)))
+        report = drift.report(self.state)
+        self.assertEqual(report["missing_outputs"], [{"path": "A", "output": "/output/A/B.m4b"}])
+        self.assertEqual(report["elsewhere_outputs"], [])
 
     def test_resolve_output_candidates(self):
         old = self.root / "old-root"

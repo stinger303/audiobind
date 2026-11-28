@@ -33,6 +33,14 @@ class OutputEntry:
     output: str
 
 
+@dataclass(frozen=True, order=True)
+class ElsewhereEntry:
+    path: str
+    output: str
+    #: the folder the file was found in - an output folder this install no longer writes to
+    folder: str
+
+
 def published_units(state: State) -> list[UnitState]:
     """Publication is recorded by output, including ready and rechecked rows.
 
@@ -119,6 +127,26 @@ def missing_outputs(state: State) -> list[OutputEntry]:
     return [OutputEntry(row.path, row.output) for row in published_units(state) if not resolve_output(row)]
 
 
+def _under(path: Path, root: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError):
+        return path.is_relative_to(root)
+
+
+def elsewhere_outputs(state: State) -> list[ElsewhereEntry]:
+    """Recorded publications whose file exists, but not under today's output folder: published
+    while an older output folder was configured. Not drift - the book is there - so it is reported
+    apart from missing_outputs, with the folder it was found in."""
+    today = Path(CONFIG.output_root)
+    found = []
+    for row in published_units(state):
+        hits = _found(row)
+        if hits and not any(_under(path, today) for _, path in hits):
+            found.append(ElsewhereEntry(row.path, row.output, str(hits[0][0])))
+    return found
+
+
 @dataclass(frozen=True)
 class OrphanWalk:
     entries: list[PathEntry]
@@ -160,6 +188,7 @@ def report(state: State, limit: int = DEFAULT_LIMIT) -> dict:
     return {
         "missing_sources": [asdict(entry) for entry in missing_sources(state)],
         "missing_outputs": [asdict(entry) for entry in missing_outputs(state)],
+        "elsewhere_outputs": [asdict(entry) for entry in elsewhere_outputs(state)],
         "orphans": [asdict(entry) for entry in walk.entries],
         "truncated": walk.truncated,
     }
