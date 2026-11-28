@@ -230,7 +230,8 @@ def _adopt_legacy() -> list[tuple[str, str]]:
         return []
     state = State(CONFIG.state_dir)
     try:
-        return drift.adopt_legacy_outputs(state)
+        # the read-only look above already logged any unreadable path: one line per run
+        return drift.adopt_legacy_outputs(state, log_unreadable=False)
     finally:
         state.close()
 
