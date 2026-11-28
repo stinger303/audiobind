@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
+from .config import CONFIG
 from .util import loads_dict
 
 SCHEMA = """
@@ -36,7 +37,8 @@ CREATE TABLE IF NOT EXISTS units (
     overrides   TEXT DEFAULT '',
     alternates  TEXT DEFAULT '',
     source      TEXT DEFAULT 'library',
-    pin_failures INTEGER DEFAULT 0
+    pin_failures INTEGER DEFAULT 0,
+    output_root TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS publications (
     attempt INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -221,6 +223,11 @@ class UnitState:
     #: "library" or "ingest". Informational on the way in: save() always stores the source
     #: the key says (key_source), so a row can never claim a source its path does not have
     source: str = SOURCE_LIBRARY
+    #: SELF-CORRECT-1: the output folder (CONFIG.output_root) ``output`` was published under. ""
+    #: on a row that predates the column. save() owns it: a new output records today's folder, a
+    #: re-save of the same output keeps the folder it was written to; a non-empty value given
+    #: here (a fresh publish) wins
+    output_root: str = ""
 
 
 _UNIT_FIELDS = frozenset(UnitState.__annotations__)
@@ -357,6 +364,8 @@ class State:
             ("source", "TEXT DEFAULT 'library'"),
             # 0.21.0-dev11: checks in a row the hand-set ASIN had no catalog data (save() never writes it)
             ("pin_failures", "INTEGER DEFAULT 0"),
+            # SELF-CORRECT-1: which output folder a publish went to; rows from before it say ''
+            ("output_root", "TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in existing:
                 self.connection.execute(f"ALTER TABLE units ADD COLUMN {name} {ddl}")
@@ -559,11 +568,17 @@ class State:
         builds a fresh UnitState without the blob must not wipe the match evidence, cover URL and
         reopen flag. Clearing the blob on purpose is clear_detail()."""
         state = self._honour_locks_locked(state)
+        # SELF-CORRECT-1: the output folder goes with the output. An explicit root wins; otherwise a
+        # new output was written under today's folder, and an unchanged one keeps the folder it was
+        # recorded with (even '', a row from before the column: stamping today's folder on it
+        # would claim a publish this install never made)
+        explicit = bool(state.output and state.output_root)
+        root = (state.output_root or str(CONFIG.output_root)) if state.output else ""
         self.connection.execute(
             """INSERT INTO units (path, status, confidence, asin, title, author, hours, files,
                                   output, note, updated_at, src_mb, out_mb, chapters, detail,
-                                  alternates, source)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                                  alternates, source, output_root)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(path) DO UPDATE SET
                  status=excluded.status, confidence=excluded.confidence, asin=excluded.asin,
                  title=excluded.title, author=excluded.author, hours=excluded.hours,
@@ -572,7 +587,9 @@ class State:
                  chapters=excluded.chapters,
                  detail=CASE WHEN excluded.detail IS NULL OR excluded.detail = ''
                              THEN units.detail ELSE excluded.detail END,
-                 alternates=excluded.alternates, source=excluded.source""",
+                 alternates=excluded.alternates, source=excluded.source,
+                 output_root=CASE WHEN ? = 0 AND excluded.output IS units.output
+                                  THEN units.output_root ELSE excluded.output_root END""",
             (
                 state.path,
                 state.status,
@@ -591,6 +608,8 @@ class State:
                 state.detail,
                 state.alternates,
                 key_source(state.path),
+                root,
+                int(explicit),
             ),
         )
 
@@ -607,20 +626,25 @@ class State:
 
     def set_output(self, path: str, output: str, detail: str | None = None) -> bool:
         """Point a row at its moved output file (and optionally its rewritten detail JSON) without
-        touching anything else - not updated_at, not the locks. Returns True when a row changed."""
+        touching anything else - not updated_at, not the locks. Returns True when a row changed.
+        The move lands under today's output folder, so that is the root recorded with it."""
+        root = str(CONFIG.output_root) if output else ""
         with self._durable_publication():
             if detail is None:
-                cursor = self.connection.execute("UPDATE units SET output = ? WHERE path = ?", (output, path))
+                cursor = self.connection.execute(
+                    "UPDATE units SET output = ?, output_root = ? WHERE path = ?", (output, root, path)
+                )
             else:
                 cursor = self.connection.execute(
-                    "UPDATE units SET output = ?, detail = ? WHERE path = ?", (output, detail, path)
+                    "UPDATE units SET output = ?, output_root = ?, detail = ? WHERE path = ?",
+                    (output, root, detail, path),
                 )
             return cursor.rowcount > 0
 
     #: every UnitState column except the three text blobs (detail, alternates; overrides is not a field)
     _LIGHT_COLUMNS = (
         "path, status, confidence, asin, title, author, hours, files, output, note, "
-        "updated_at, src_mb, out_mb, chapters, source"
+        "updated_at, src_mb, out_mb, chapters, source, output_root"
     )
 
     def all(self, status: str | None = None, blobs: bool = True) -> list[UnitState]:
