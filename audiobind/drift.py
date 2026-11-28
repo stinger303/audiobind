@@ -71,12 +71,52 @@ def missing_sources(state: State) -> list[PathEntry]:
     return sorted(found)
 
 
+#: the container path outputs are published under; a stored output that starts with it is a path
+#: relative to whichever folder was mounted there when the book was published
+OUTPUT_MOUNT = "/output/"
+
+
+def _candidates(row: UnitState) -> list[tuple[Path, Path]]:
+    """(folder, file) pairs a stored output may be at, most specific first.
+
+    The folder is the output root the file was joined to, or the file's own directory for an
+    absolute path recorded outside the output mount.
+    """
+    output = row.output
+    if not output:
+        return []
+    today = Path(CONFIG.output_root)
+    roots = [Path(row.output_root), today] if row.output_root else [today]
+    if output.startswith(OUTPUT_MOUNT):
+        relative = output[len(OUTPUT_MOUNT):]
+        # last, the stored path as it is: what the check read before roots were recorded
+        pairs = [(root, root / relative) for root in roots] + [(Path(OUTPUT_MOUNT), Path(output))]
+    elif Path(output).is_absolute():
+        pairs = [(Path(output).parent, Path(output))]
+    else:
+        pairs = [(root, root / output) for root in roots]
+    seen, unique = set(), []
+    for folder, path in pairs:
+        if path not in seen:
+            seen.add(path)
+            unique.append((folder, path))
+    return unique
+
+
+def _found(row: UnitState) -> list[tuple[Path, Path]]:
+    return [(folder, path) for folder, path in _candidates(row) if path.is_file()]
+
+
+def resolve_output(row: UnitState) -> list[Path]:
+    """Where a row's stored output exists on disk, resolved against the folder it was published
+    to (``row.output_root``) before today's. A leading /output/ is stripped and joined to that
+    root; an absolute path outside /output/ is used as it is. Empty when the file is nowhere."""
+    return [path for _, path in _found(row)]
+
+
 def missing_outputs(state: State) -> list[OutputEntry]:
-    return [
-        OutputEntry(row.path, row.output)
-        for row in published_units(state)
-        if not row.output or not (Path(CONFIG.output_root) / row.output).is_file()
-    ]
+    """Recorded publications whose file exists under no candidate folder."""
+    return [OutputEntry(row.path, row.output) for row in published_units(state) if not resolve_output(row)]
 
 
 @dataclass(frozen=True)
