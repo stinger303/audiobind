@@ -66,7 +66,8 @@ move, rename, convert, publish, or fetch anything.
   recorded after a recheck. Each row is checked against the output folder it was published to
   first, then today's. A row is listed only when the file is in neither. Check that the output
   volume is mounted and whether the file was moved or a publish was interrupted. Use the normal
-  review controls if you decide to convert again.
+  review controls if you decide to convert again. The book's own panel says the same: "The
+  published file is no longer in the output folder". Its status and history are left as they are.
 - **Older output folder** (`elsewhere_outputs` in JSON) lists books that are still published, but in
   an output folder this install no longer writes to. It happens when the output folder was changed
   after they were converted. This is not a fault. Each entry names the folder the file was found in.
