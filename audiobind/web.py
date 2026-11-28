@@ -674,6 +674,9 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-audit{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:6px 10px;
   border:1px solid var(--ab-border);border-radius:8px;background:var(--ab-surface);font-size:12px}
 .ab-audit a{color:var(--ab-accent-bright)}
+.ab-audit a[hidden],.ab-audit[hidden]{display:none}
+.ab-audit a.ab-audit-info{color:var(--ab-text2);background:var(--ab-blue-soft);border-radius:999px;
+  padding:0 8px}
 .ab-audit-status{color:var(--ab-text3)}
 .ab-wizcard{flex:none;margin:12px 24px 0;background:var(--ab-surface);border:1px solid rgba(94,106,210,.45);
   border-radius:10px;padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
@@ -1502,6 +1505,21 @@ function abRowKey(ev, row) {
   ev.preventDefault();
   toggleRow(row, ev);
 }
+// SELF-CORRECT-5: the strip shows only what needs a human - a zero count has no pill, and a card
+// whose every count is zero (and whose walk finished) is not shown at all
+function abAuditFill(card, report) {
+  const status = card.querySelector('.ab-audit-status');
+  let shown = 0;
+  card.querySelectorAll('[data-count]').forEach(link => {
+    const key = link.dataset.count;
+    const count = Array.isArray(report[key]) ? report[key].length : (report.counts || {})[key];
+    link.querySelector('b').textContent = count;
+    link.hidden = !(count > 0);
+    if (count > 0) shown += 1;
+  });
+  status.textContent = report.truncated ? 'Orphan walk incomplete' : '';
+  card.hidden = !shown && !report.truncated;
+}
 document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.ab-audit').forEach(card => {
     const links = card.querySelectorAll('[data-count]');
@@ -1509,14 +1527,8 @@ document.addEventListener('DOMContentLoaded', () => {
     fetch(links[0].getAttribute('href')).then(response => {
       if (!response.ok) throw new Error('Report unavailable');
       return response.json();
-    }).then(report => {
-      links.forEach(link => {
-        const key = link.dataset.count;
-        const count = Array.isArray(report[key]) ? report[key].length : report.counts[key];
-        link.querySelector('b').textContent = count;
-      });
-      status.textContent = report.truncated ? 'Orphan walk incomplete' : '';
-    }).catch(() => { status.textContent = 'Report unavailable'; });
+    }).then(report => abAuditFill(card, report))
+      .catch(() => { status.textContent = 'Report unavailable'; });
   });
   // a manual Retry now / Choose the exact Audible edition that still needs a decision re-opens its panel
   document.querySelectorAll('tr.drow[data-reopen]').forEach(panel => {
@@ -6807,12 +6819,29 @@ POST_ONLY_ROUTES = {
 ATTENTION_ALIASES = ("attention", "needs-you")
 
 
+#: SELF-CORRECT-5: informational counts - not faults - with the hint their pill carries. They start
+#: hidden and abAuditFill shows them only above zero
+AUDIT_INFO_HINTS = {
+    "elsewhere_outputs": (
+        "These books are published in an output folder this install no longer writes to: the output "
+        "folder was changed after they were converted. Nothing is missing. Move them if you want them "
+        "in the new folder; otherwise there is nothing to do."
+    ),
+}
+
+
+def _audit_link(route: str, key: str, label: str) -> str:
+    hint = AUDIT_INFO_HINTS.get(key)
+    extra = f' class="ab-audit-info" title="{_attr(hint)}" hidden' if hint else ""
+    return f'<a href="{route}" data-count="{key}"{extra}>{label} <b>&hellip;</b></a>'
+
+
 def _audit_cards() -> str:
     cards = []
     for name, route, counts in (
         ("Drift", drift.ROUTE, (
             ("missing_sources", "Missing sources"), ("missing_outputs", "Missing outputs"),
-            ("orphans", "Orphans"),
+            ("elsewhere_outputs", "Older output folder"), ("orphans", "Orphans"),
         )),
         ("Covers", coveraudit.ROUTE, (
             ("ok", "OK"), ("missing", "Missing"), ("too_small", "Too small"), ("not_square", "Not square"),
@@ -6820,9 +6849,7 @@ def _audit_cards() -> str:
         )),
     ):
         card_id = f"ab-audit-{name.lower()}"
-        links = "".join(
-            f'<a href="{route}" data-count="{key}">{label} <b>&hellip;</b></a>' for key, label in counts
-        )
+        links = "".join(_audit_link(route, key, label) for key, label in counts)
         cards.append(
             f'<section class="ab-audit" id="{card_id}" aria-labelledby="{card_id}-head">'
             f'<strong id="{card_id}-head">{name}</strong>{links}'

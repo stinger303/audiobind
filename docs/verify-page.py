@@ -201,7 +201,8 @@ check("the version appears in navigation, outside the working header",
       and "Version v" not in html.split('<header class="ab-topbar">')[1].split("</header>")[0])
 all_html = get("/?status=all")
 converted_html = get("/?status=converted")
-for audit_name, count in (("drift", 3), ("covers", 6)):
+# drift: missing sources, missing outputs, older output folder (hidden until non-zero), orphans
+for audit_name, count in (("drift", 4), ("covers", 6)):
     card_marker = f'id="ab-audit-{audit_name}"'
     report_link = f'href="/api/library/{audit_name}" data-count='
     check(f"{audit_name} card links every count to its report in Library and Needs your review",
