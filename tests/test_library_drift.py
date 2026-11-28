@@ -75,3 +75,28 @@ class TestDrift(DriftCase):
         self.assertFalse(exact["truncated"])
         self.assertEqual(zero["orphans"], [])
         self.assertTrue(zero["truncated"])
+
+
+class TestSelfCorrect(DriftCase):
+    """SELF-CORRECT: a row's output is checked against the folder it was published to."""
+
+    def publish(self, root: Path, name: str = "A/B.m4b") -> Path:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"m4b")
+        return path
+
+    def test_resolve_output_candidates(self):
+        old = self.root / "old-root"
+        in_old = self.publish(old)
+        in_today = self.publish(self.out, "C/D.m4b")
+        absolute = self.publish(self.root / "elsewhere", "E.m4b")
+        row = UnitState("x", "converted", output="/output/A/B.m4b", output_root=str(old))
+        self.assertEqual(drift.resolve_output(row), [in_old])
+        # no recorded root: today's folder
+        today = UnitState("x", "converted", output="/output/C/D.m4b")
+        self.assertEqual(drift.resolve_output(today), [in_today])
+        # absolute and not under /output/: used as it is
+        self.assertEqual(drift.resolve_output(UnitState("x", "converted", output=str(absolute),
+                                                        output_root=str(old))), [absolute])
+        self.assertEqual(drift.resolve_output(UnitState("x", "converted", output="")), [])
