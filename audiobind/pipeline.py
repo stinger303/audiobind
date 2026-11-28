@@ -1246,6 +1246,9 @@ def _record_row(
         hours=audit.hours,
         files=audit.unit.n_files,
         output=output,
+        # SELF-CORRECT-1: a fresh publish (it has a result) was written under today's output folder,
+        # even when the file name matches what the row already recorded under an older one
+        output_root=str(CONFIG.output_root) if output and result else "",
         note=note or "; ".join(audit.notes),
         src_mb=audit.src_mb,
         out_mb=round(result.size / 1e6, 1) if result else (previous.out_mb if previous else 0.0),
