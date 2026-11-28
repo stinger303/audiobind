@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from audiobind import auth, cli, drift
 from audiobind.config import CONFIG
+from audiobind.state import UnitState
 from tests.live import LiveServerCase
 from tests.test_library_drift import DriftCase
 
@@ -23,13 +24,27 @@ class TestDriftCLI(DriftCase):
         self.assertEqual(json.loads(stream.getvalue()), drift.report(self.state, limit=0))
         self.assertEqual(self.snapshot(), before)
 
+    def test_cli_drift_text_prints_the_older_output_folder(self):
+        old = self.root / "old-root"
+        (old / "A").mkdir(parents=True)
+        (old / "A" / "B.m4b").write_bytes(b"m4b")
+        (self.lib / "A").mkdir()
+        self.state.save(UnitState("A", "converted", output="/output/A/B.m4b", output_root=str(old)))
+        stream = io.StringIO()
+        with patch.object(CONFIG, "state_dir", self.state.path.parent), redirect_stdout(stream):
+            self.assertEqual(cli.main(["library", "drift"]), 0)
+        text = stream.getvalue()
+        self.assertIn("Missing outputs (0)", text)
+        self.assertIn(f"Older output folder (1)\n  A -> /output/A/B.m4b (found in {old})\n", text)
+
 
 class TestDriftRoute(LiveServerCase):
     def test_get_drift_schema_and_post_refusal(self):
         (self.lib / "untracked").mkdir()
         status, body = self.request("/api/library/drift?limit=0")
         self.assertEqual(status, 200)
-        self.assertEqual(set(body), {"missing_sources", "missing_outputs", "orphans", "truncated"})
+        self.assertEqual(set(body), {"missing_sources", "missing_outputs", "elsewhere_outputs", "orphans",
+                                     "truncated"})
         self.assertEqual(body, drift.report(self.state, limit=0))
         self.assertEqual(self.request("/api/library/drift?limit=-1")[0], 400)
         self.assertEqual(self.post({}, "/api/library/drift")[0], 405)

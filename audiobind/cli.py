@@ -227,12 +227,14 @@ def cmd_library_drift(args) -> int:
     if args.json:
         print(json.dumps(report))
         return 0
-    for key in ("missing_sources", "missing_outputs", "orphans"):
+    for key in ("missing_sources", "missing_outputs", "elsewhere_outputs", "orphans"):
         entries = report[key]
-        print(f"{key.replace('_', ' ').capitalize()} ({len(entries)})")
+        heading = "Older output folder" if key == "elsewhere_outputs" else key.replace("_", " ").capitalize()
+        print(f"{heading} ({len(entries)})")
         for entry in entries:
             output = f" -> {entry['output'] or '(no recorded path)'}" if "output" in entry else ""
-            print(f"  {entry['path']}{output}")
+            folder = f" (found in {entry['folder']})" if "folder" in entry else ""
+            print(f"  {entry['path']}{output}{folder}")
     if report["truncated"]:
         print("Orphan walk incomplete (directory limit reached or directory unreadable).")
     return 0

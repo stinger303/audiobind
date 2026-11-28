@@ -60,8 +60,15 @@ move, rename, convert, publish, or fetch anything.
   even when a file is renamed, moved, or deleted outside Audiobind. Check the old path and its mount
   before acting on the row. If a book moved, **Scan for changes** can discover it at its new path.
 - **Missing outputs** lists recorded publications whose output file is gone, including outputs still
-  recorded after a recheck. Check that the output volume is mounted and whether the file was moved
-  or a publish was interrupted. Use the normal review controls if you decide to convert again.
+  recorded after a recheck. Each row is checked against the output folder it was published to
+  first, then today's. A row is listed only when the file is in neither. Check that the output
+  volume is mounted and whether the file was moved or a publish was interrupted. Use the normal
+  review controls if you decide to convert again.
+- **Older output folder** (`elsewhere_outputs` in JSON) lists books that are still published, but in
+  an output folder this install no longer writes to. It happens when the output folder was changed
+  after they were converted. This is not a fault. Each entry names the folder the file was found in.
+  Move the books if you want them in the new folder; otherwise there is nothing to do. The pill only
+  appears when the count is above zero.
 - **Orphans** lists source directories with no row keyed to that directory. This can include author
   folders and multipart subfolders. Check whether the directory holds a new book or is just part of
   the library's layout. Hidden directories, configured ignore names, and directory symlinks are
