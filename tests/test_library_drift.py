@@ -306,14 +306,18 @@ class TestAdoptLegacy(DriftCase):
         locked = self.root / "share" / "locked"
         self.publish(locked)
         self.publish(locked, "C/D.m4b")
-        locked.chmod(0)
-        self.addCleanup(locked.chmod, 0o755)
-        if os.access(locked, os.R_OK | os.X_OK):
-            self.skipTest("running with privileges that ignore directory permissions")
         self.fallbacks(locked)
         self.legacy("A")
         self.legacy("C", "/output/C/D.m4b")
-        with self.assertLogs("audiobind", level="INFO") as logs:
+        real = os.lstat
+
+        def lstat(path, *args, **kwargs):
+            if Path(path).is_relative_to(locked):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *args, **kwargs)
+
+        with patch("audiobind.drift.os.lstat", side_effect=lstat), \
+                self.assertLogs("audiobind", level="INFO") as logs:
             self.assertEqual(drift.adopt_legacy_outputs(self.state), [])
         self.assertEqual(len(logs.output), 1, logs.output)
         prefix = "WARNING:audiobind:drift: legacy output adoption skipped 2 unreadable path(s), e.g. "
@@ -451,11 +455,15 @@ class TestFallbackRootsConfig(unittest.TestCase):
     def test_unreadable_entry_is_dropped(self):
         locked = self.root / "locked"
         locked.mkdir()
-        locked.chmod(0)
-        self.addCleanup(locked.chmod, 0o755)
-        if os.access(locked, os.R_OK | os.X_OK):
-            self.skipTest("running with privileges that ignore directory permissions")
-        config = self.load(f"{locked},{self.one}")
+        real = os.access
+
+        def access(path, mode, *args, **kwargs):
+            if Path(path) == locked:
+                return False
+            return real(path, mode, *args, **kwargs)
+
+        with patch("audiobind.config.os.access", side_effect=access):
+            config = self.load(f"{locked},{self.one}")
         self.assertEqual(config.output_fallback_roots, (self.one,))
         self.assertEqual(self.lines(config),
                          [f"OUTPUT_FALLBACK_ROOTS entry {locked} is not used: this process cannot read it"])
