@@ -221,7 +221,31 @@ def cmd_version(args) -> int:
     return 0
 
 
+def _adopt_legacy() -> list[tuple[str, str]]:
+    """Run the ADOPT-LEGACY step. Looks read-only first and opens a writer only when a legacy row
+    has a root to record, so a report over a consistent manifest still writes nothing."""
+    with State.read_only(CONFIG.state_dir) as state:
+        pending = drift.legacy_roots(state)
+    if not pending:
+        return []
+    state = State(CONFIG.state_dir)
+    try:
+        return drift.adopt_legacy_outputs(state)
+    finally:
+        state.close()
+
+
+def cmd_library_adopt(args) -> int:
+    recorded = _adopt_legacy()
+    if not recorded:
+        print("No legacy outputs to adopt.")
+    for path, root in recorded:
+        print(f"  {path} -> {root}")
+    return 0
+
+
 def cmd_library_drift(args) -> int:
+    _adopt_legacy()
     with State.read_only(CONFIG.state_dir) as state:
         report = drift.report(state, args.limit)
     if args.json:
@@ -287,13 +311,16 @@ def main(argv: list[str] | None = None) -> int:
     reset.add_argument("--username", help="the account's username (skips the username prompt)")
     reset.set_defaults(func=cmd_reset_password)
 
-    library = sub.add_parser("library", help="read-only library reports")
+    library = sub.add_parser("library", help="library reports (read-only) and legacy-row adoption")
     library_sub = library.add_subparsers(dest="library_command", required=True)
     drift_parser = library_sub.add_parser("drift", help="report missing sources, missing outputs and orphans")
     drift_parser.add_argument("--json", action="store_true", help="emit JSON")
     drift_parser.add_argument("--limit", type=drift.parse_limit, default=drift.DEFAULT_LIMIT,
                               help="maximum directories to check (default: %(default)s)")
     drift_parser.set_defaults(func=cmd_library_drift)
+    library_sub.add_parser(
+        "adopt", help="record the older output folder each legacy row's file was found in"
+    ).set_defaults(func=cmd_library_adopt)
 
     covers = sub.add_parser("covers", help="read-only cover reports")
     covers_sub = covers.add_subparsers(dest="covers_command", required=True)

@@ -137,3 +137,113 @@ class TestSelfCorrect(DriftCase):
         self.assertEqual(drift.resolve_output(UnitState("x", "converted", output=str(absolute),
                                                         output_root=str(old))), [absolute])
         self.assertEqual(drift.resolve_output(UnitState("x", "converted", output="")), [])
+
+
+class TestAdoptLegacy(DriftCase):
+    """ADOPT-LEGACY: a row written before output_root existed gets the folder its file is in."""
+
+    OUTPUT = "/output/A/B.m4b"
+
+    def publish(self, root: Path, name: str = "A/B.m4b") -> Path:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"m4b")
+        return path
+
+    def legacy(self, path: str = "A", output: str = OUTPUT) -> UnitState:
+        (self.lib / path).mkdir(exist_ok=True)
+        self.state.save(UnitState(path, "converted", output=output, note="kept"))
+        # save() records today's root for a new row; empty it, as a row written before the column was
+        self.state.connection.execute("UPDATE units SET output_root = '' WHERE path = ?", (path,))
+        self.state.connection.commit()
+        row = self.state.get(path)
+        self.assertEqual(row.output_root, "")
+        return row
+
+    def files(self):
+        """The temp tree without the state directory."""
+        return {key: value for key, value in self.snapshot().items() if not key.startswith("state")}
+
+    def assertUntouched(self, before: UnitState, after: UnitState):
+        for field in ("status", "updated_at", "output", "note", "detail", "confidence", "asin"):
+            self.assertEqual(getattr(after, field), getattr(before, field), field)
+
+    def test_file_under_one_sibling_is_recorded_and_reads_elsewhere(self):
+        old = self.root / "old-output"
+        self.publish(old)
+        row = self.legacy()
+        self.assertEqual(drift.report(self.state)["missing_outputs"], [{"path": "A", "output": self.OUTPUT}])
+        before = self.files()
+        self.assertEqual(drift.adopt_legacy_outputs(self.state), [("A", str(old))])
+        after = self.state.get("A")
+        self.assertEqual(after.output_root, str(old))
+        self.assertUntouched(row, after)
+        report = drift.report(self.state)
+        self.assertEqual(report["missing_outputs"], [])
+        self.assertEqual(report["elsewhere_outputs"],
+                         [{"path": "A", "output": self.OUTPUT, "folder": str(old)}])
+        self.assertEqual(self.files(), before)
+
+    def test_file_under_todays_folder_records_todays_folder(self):
+        self.publish(self.out)
+        self.publish(self.root / "old-output")  # today's wins; siblings are not consulted
+        row = self.legacy()
+        before = self.files()
+        self.assertEqual(drift.adopt_legacy_outputs(self.state), [("A", str(self.out))])
+        self.assertEqual(self.state.get("A").output_root, str(self.out))
+        self.assertUntouched(row, self.state.get("A"))
+        self.assertEqual(self.files(), before)
+
+    def test_file_under_two_siblings_is_left_alone(self):
+        self.publish(self.root / "old-1")
+        self.publish(self.root / "old-2")
+        row = self.legacy()
+        before = self.files()
+        self.assertEqual(drift.adopt_legacy_outputs(self.state), [])
+        self.assertEqual(self.state.get("A").output_root, "")
+        self.assertUntouched(row, self.state.get("A"))
+        self.assertEqual(drift.report(self.state)["missing_outputs"], [{"path": "A", "output": self.OUTPUT}])
+        self.assertEqual(self.files(), before)
+
+    def test_file_nowhere_is_left_alone(self):
+        (self.root / "old-output").mkdir()
+        row = self.legacy()
+        self.assertEqual(drift.adopt_legacy_outputs(self.state), [])
+        self.assertEqual(self.state.get("A").output_root, "")
+        self.assertUntouched(row, self.state.get("A"))
+        self.assertEqual(drift.report(self.state)["missing_outputs"], [{"path": "A", "output": self.OUTPUT}])
+
+    def test_source_library_is_not_a_candidate_folder(self):
+        self.publish(self.lib)  # a source file at the same relative path is not a published output
+        self.legacy()
+        self.assertEqual(drift.adopt_legacy_outputs(self.state), [])
+        self.assertEqual(self.state.get("A").output_root, "")
+
+    def test_second_run_writes_nothing(self):
+        self.publish(self.root / "old-output")
+        self.legacy()
+        self.assertEqual(len(drift.adopt_legacy_outputs(self.state)), 1)
+        before = self.snapshot()
+        with self.assertNoLogs("audiobind", level="INFO"):
+            self.assertEqual(drift.adopt_legacy_outputs(self.state), [])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_logs_one_line_naming_count_and_folder(self):
+        old = self.root / "old-output"
+        self.publish(old)
+        self.publish(old, "C/D.m4b")
+        self.legacy("A")
+        self.legacy("C", "/output/C/D.m4b")
+        with self.assertLogs("audiobind", level="INFO") as logs:
+            drift.adopt_legacy_outputs(self.state)
+        self.assertEqual(logs.output, [f"INFO:audiobind:drift: adopted 2 row(s) published under {old}"])
+
+    def test_recorded_root_and_non_mount_outputs_are_not_legacy(self):
+        old = self.root / "old-output"
+        self.publish(old)
+        (self.lib / "A").mkdir()
+        self.state.save(UnitState("A", "converted", output=self.OUTPUT, output_root=str(self.out)))
+        self.legacy("X", str(old / "A" / "B.m4b"))
+        self.assertEqual(drift.adopt_legacy_outputs(self.state), [])
+        self.assertEqual(self.state.get("A").output_root, str(self.out))
+        self.assertEqual(self.state.get("X").output_root, "")

@@ -5,9 +5,10 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
+import sqlite3
 import time
 
-from . import abs_layout, ingest, web
+from . import abs_layout, drift, ingest, web
 from . import series as series_mod
 from . import watcher as watcher_mod
 from .config import CONFIG, deprecated_env_lines, effective_val, rejected_env_lines, set_effective
@@ -120,6 +121,11 @@ def scan_once(state: State, force: bool = False) -> dict:
     """One pass over the library (and the ingest folder, when INGEST_DIR is set).
 
     Already-decided units are skipped unless forced."""
+    try:
+        # ADOPT-LEGACY: records true before anything is counted or shown; never fails a scan
+        drift.adopt_legacy_outputs(state)
+    except (OSError, sqlite3.Error) as exc:
+        log.warning("drift: legacy output adoption skipped: %s", exc)
     try:
         abs_layout.recover(state)
     except WriterBusy as exc:
