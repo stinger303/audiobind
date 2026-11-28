@@ -107,6 +107,22 @@ class TestSelfCorrect(DriftCase):
         self.assertEqual(report["missing_outputs"], [{"path": "A", "output": "/output/A/B.m4b"}])
         self.assertEqual(report["elsewhere_outputs"], [])
 
+    def test_converted_row_with_removed_source_and_present_output_is_not_drift(self):
+        self.publish(self.out)
+        self.state.save(UnitState("Gone source", "converted", output="/output/A/B.m4b",
+                                  output_root=str(self.out)))
+        report = drift.report(self.state)
+        self.assertEqual(report["missing_sources"], [])
+        self.assertEqual(report["missing_outputs"], [])
+        self.assertEqual(report["elsewhere_outputs"], [])
+
+    def test_converted_row_with_removed_source_and_no_output_is_drift(self):
+        self.state.save(UnitState("Gone source", "converted", output="/output/A/B.m4b",
+                                  output_root=str(self.out)))
+        report = drift.report(self.state)
+        self.assertEqual(report["missing_sources"], [{"path": "Gone source"}])
+        self.assertEqual(report["missing_outputs"], [{"path": "Gone source", "output": "/output/A/B.m4b"}])
+
     def test_resolve_output_candidates(self):
         old = self.root / "old-root"
         in_old = self.publish(old)

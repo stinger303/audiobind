@@ -59,6 +59,9 @@ move, rename, convert, publish, or fetch anything.
 - **Missing sources** lists saved units whose source path is gone. The manifest keeps review history
   even when a file is renamed, moved, or deleted outside Audiobind. Check the old path and its mount
   before acting on the row. If a book moved, **Scan for changes** can discover it at its new path.
+  A converted book whose source folder you removed afterwards is not listed while its published
+  file is still there. That is the normal end state. It is listed again if the published file goes
+  too.
 - **Missing outputs** lists recorded publications whose output file is gone, including outputs still
   recorded after a recheck. Each row is checked against the output folder it was published to
   first, then today's. A row is listed only when the file is in neither. Check that the output
