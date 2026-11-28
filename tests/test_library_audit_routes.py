@@ -45,6 +45,54 @@ class TestDriftCLI(DriftCase):
         self.assertIn(f"Older output folder (1)\n  A -> /output/A/B.m4b (found in {old})\n", text)
 
 
+class TestAdoptLegacyEntryPoints(DriftCase):
+    """ADOPT-LEGACY runs in `library adopt`, in `library drift` and at the start of scan_once."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = self.root / "old-output"
+        (self.old / "A").mkdir(parents=True)
+        (self.old / "A" / "B.m4b").write_bytes(b"m4b")
+        (self.lib / "A").mkdir()
+        self.state.save(UnitState("A", "converted", output="/output/A/B.m4b"))
+        self.state.connection.execute("UPDATE units SET output_root = '' WHERE path = 'A'")
+        self.state.connection.commit()
+
+    def cli(self, *argv):
+        stream = io.StringIO()
+        with patch.object(CONFIG, "state_dir", self.state.path.parent), redirect_stdout(stream):
+            self.assertEqual(cli.main(list(argv)), 0)
+        return stream.getvalue()
+
+    def test_library_adopt_prints_pairs_then_one_line_when_empty(self):
+        self.assertEqual(self.cli("library", "adopt"), f"  A -> {self.old}\n")
+        self.assertEqual(self.state.get("A").output_root, str(self.old))
+        self.assertEqual(self.cli("library", "adopt"), "No legacy outputs to adopt.\n")
+
+    def test_library_drift_adopts_before_reporting(self):
+        report = json.loads(self.cli("library", "drift", "--json"))
+        self.assertEqual(report["missing_outputs"], [])
+        self.assertEqual(report["elsewhere_outputs"],
+                         [{"path": "A", "output": "/output/A/B.m4b", "folder": str(self.old)}])
+        self.assertEqual(self.state.get("A").output_root, str(self.old))
+
+    def test_scan_once_adopts_at_its_start(self):
+        from audiobind import daemon, ingest
+        from audiobind.control import CONTROL
+
+        CONTROL.resume()
+        CONTROL.clear_stop()
+        self.addCleanup(CONTROL.resume)
+        with (
+            patch.object(daemon, "discover_units", return_value=[]),
+            patch.object(ingest, "discover", return_value=[]),
+            self.assertLogs("audiobind", level="INFO") as logs,
+        ):
+            daemon.scan_once(self.state)
+        self.assertEqual(self.state.get("A").output_root, str(self.old))
+        self.assertIn(f"drift: adopted 1 row(s) published under {self.old}", logs.output[0])
+
+
 class TestDriftRoute(LiveServerCase):
     def test_get_drift_schema_and_post_refusal(self):
         (self.lib / "untracked").mkdir()

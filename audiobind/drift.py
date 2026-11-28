@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -13,6 +14,8 @@ from .units import _skip, audio_files, library_path_key
 
 DEFAULT_LIMIT = 5000
 ROUTE = "/api/library/drift"
+
+log = logging.getLogger("audiobind")
 
 
 def parse_limit(value: str) -> int:
@@ -152,6 +155,69 @@ def elsewhere_outputs(state: State) -> list[ElsewhereEntry]:
         if hits and not any(_under(path, today) for _, path in hits):
             found.append(ElsewhereEntry(row.path, row.output, str(hits[0][0])))
     return found
+
+
+#: at most this many sibling folders of today's output folder are looked in for a legacy output
+SIBLING_CAP = 12
+
+
+def _same(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except (OSError, RuntimeError):
+        return a == b
+
+
+def _siblings(today: Path) -> list[Path]:
+    """Directories beside today's output folder, sorted, capped, not recursed, symlinks not
+    followed. Today's folder and the source library / ingest folders are not candidates: a source
+    file at the same relative path is not a published output."""
+    excluded = [today, Path(CONFIG.library_root)]
+    if configured_dir():
+        excluded.append(Path(configured_dir()))
+    try:
+        with os.scandir(today.parent) as entries:
+            folders = sorted(
+                Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False)
+            )
+    except OSError:
+        return []
+    return [folder for folder in folders if not any(_same(folder, other) for other in excluded)][:SIBLING_CAP]
+
+
+def legacy_roots(state: State) -> list[tuple[str, str]]:
+    """(row path, folder) for each legacy row - output under /output/, no recorded root - whose file
+    is observed under today's output folder, or else under exactly one sibling of it. Read-only."""
+    today = Path(CONFIG.output_root)
+    siblings: list[Path] | None = None
+    found = []
+    for row in published_units(state):
+        if row.output_root or not row.output.startswith(OUTPUT_MOUNT):
+            continue
+        relative = row.output[len(OUTPUT_MOUNT):]
+        parts = Path(relative).parts
+        if not parts or ".." in parts or Path(relative).is_absolute():
+            continue
+        if (today / relative).is_file():
+            found.append((row.path, str(today)))
+            continue
+        if siblings is None:
+            siblings = _siblings(today)
+        hits = [folder for folder in siblings if (folder / relative).is_file()]
+        if len(hits) == 1:  # none: genuinely missing; several: never guess between them
+            found.append((row.path, str(hits[0])))
+    return found
+
+
+def adopt_legacy_outputs(state: State) -> list[tuple[str, str]]:
+    """ADOPT-LEGACY: record where each legacy row's output was found (see legacy_roots), so it is
+    resolved against that folder from now on. Writes only ``output_root``; moves no file. Returns
+    the pairs recorded; a second run finds nothing to do."""
+    recorded = [(path, root) for path, root in legacy_roots(state) if state.set_output_root(path, root)]
+    if recorded:
+        folders = sorted({root for _, root in recorded})
+        log.info("drift: adopted %d row(s) published under %s", len(recorded), ", ".join(folders))
+    return recorded
 
 
 @dataclass(frozen=True)

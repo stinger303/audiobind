@@ -88,8 +88,16 @@ deciding what to correct. A duplicate alone does not establish that the match is
 ```bash
 audiobind library drift
 audiobind library drift --json --limit 10000
+audiobind library adopt
 audiobind covers audit --json
 ```
+
+Books recorded before Audiobind stored each book's output folder are checked once against the
+folders on disk. A book whose file is under today's output folder, or under exactly one folder
+beside it, has that folder recorded. Its file is then found there, and an older folder is listed
+under **Older output folder** rather than as missing. This runs at the start of every scan and
+before `library drift` reports. `library adopt` runs it on demand and prints what it recorded.
+No file is moved. A file found in two sibling folders, or in none, is left as a missing output.
 
 The signed-in JSON endpoints are `GET /api/library/drift` and `GET /api/library/covers`.
 The drift endpoint also accepts a `limit` query parameter.

@@ -624,6 +624,17 @@ class State:
             self.connection.commit()
             return cursor.rowcount > 0
 
+    def set_output_root(self, path: str, root: str) -> bool:
+        """ADOPT-LEGACY: record the folder a legacy row's output was found in. Touches only
+        ``output_root`` and only while it is still empty - not updated_at, status, detail or the
+        claim locks. Returns True when a row changed."""
+        with self._lock:
+            cursor = self.connection.execute(
+                "UPDATE units SET output_root = ? WHERE path = ? AND output_root = ''", (root, path)
+            )
+            self.connection.commit()
+            return cursor.rowcount > 0
+
     def set_output(self, path: str, output: str, detail: str | None = None) -> bool:
         """Point a row at its moved output file (and optionally its rewritten detail JSON) without
         touching anything else - not updated_at, not the locks. Returns True when a row changed.
