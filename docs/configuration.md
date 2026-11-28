@@ -8,6 +8,7 @@
 |---|---|---|
 | `LIBRARY_ROOT` | `/library` | Source library (writable so Delete can fully remove a book) |
 | `OUTPUT_ROOT` | `/output` | Where finished books go |
+| `OUTPUT_FALLBACK_ROOTS` | *(empty)* | Comma-separated output folders this install **no longer writes to**, for books published there before. See [Older output folders](#older-output-folders) |
 | `STATE_DIR` | `/config` | SQLite manifest + `audit.csv` |
 | `LOG_FILE` | `<STATE_DIR>/audiobind.log` | Rotating log file (5 MB x 3 backups) written alongside stdout, so it survives a container recreate. Set to an empty string to turn the file log off. An unwritable path logs one warning and carries on with stdout only |
 | `AUTO_CONVERT` | `high` | `high`, `medium` or `off` |
@@ -111,6 +112,29 @@ file). A book is published only after every file has been verified; if the secon
 
 Player note: MP3 chapter marks are ID3 CHAP frames. ffprobe-based players (Audiobookshelf,
 Plex) read them; Apple's Music/iTunes does not, so use the m4b there.
+
+### Older output folders
+
+`OUTPUT_FALLBACK_ROOTS` names the folders books were published to before `OUTPUT_ROOT` pointed where
+it does now, for example after moving the library to another share. Books recorded before Audiobind
+stored each book's output folder are looked for there (see
+[Drift and cover audits](using.md#drift-and-cover-audits)), so a book that is still in its old folder is listed
+under **Older output folder** instead of as missing.
+
+- Format: comma-separated absolute paths, tried in the order given; blank entries are ignored, e.g.
+  `OUTPUT_FALLBACK_ROOTS=/old-output,/archive/audiobooks`.
+- Each entry must be a path **the container can see**: mount the old share into the container
+  (read-only is enough) and list the container path, not the host path. A folder on the host that is
+  not mounted cannot be found.
+- An entry that does not exist, is not a directory, is not absolute or cannot be read is not used, and
+  the startup log has one line naming it and why. Audiobind still starts.
+- Only the book's own stored path is checked under each folder: nothing is listed, searched or walked,
+  and no folder that is not configured is ever looked in or recorded. A file found under two of these
+  folders, or under a folder that cannot be read, leaves the book as a missing output. A path that
+  could not be read is counted in one log line per scan.
+- Empty (the default) turns adoption from older folders off. A book whose file is under today's
+  `OUTPUT_ROOT` still has that folder recorded.
+- No file is moved, renamed or deleted; only the folder a book was found in is recorded.
 
 ## Folder layout
 

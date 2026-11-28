@@ -285,7 +285,8 @@ def run() -> None:
     )
     for line in deprecated_env_lines():  # one line per renamed variable still in use; never a value
         log.warning(line)
-    for line in rejected_env_lines():  # SEC-05: a client URL variable that was not used; never its value
+    # SEC-05: a client URL variable that was not used (never its value); ADOPT-ROOTS: a dropped fallback root
+    for line in rejected_env_lines():
         log.warning(line)
     set_effective(state)
     # a set-but-missing INGEST_DIR is a warning, not a crash: the library keeps converting

@@ -53,6 +53,10 @@ class TestAdoptLegacyEntryPoints(DriftCase):
         self.old = self.root / "old-output"
         (self.old / "A").mkdir(parents=True)
         (self.old / "A" / "B.m4b").write_bytes(b"m4b")
+        # ADOPT-ROOTS: the old folder is found only because it is configured, never as a sibling
+        roots = patch.object(CONFIG, "output_fallback_roots", (self.old,))
+        roots.start()
+        self.addCleanup(roots.stop)
         (self.lib / "A").mkdir()
         self.state.save(UnitState("A", "converted", output="/output/A/B.m4b"))
         self.state.connection.execute("UPDATE units SET output_root = '' WHERE path = 'A'")

@@ -314,10 +314,38 @@ def _env_url(name: str, check, rejected: list) -> str:
         return ""
 
 
+def _fallback_roots(raw: str, rejected: list) -> tuple[Path, ...]:
+    """ADOPT-ROOTS: OUTPUT_FALLBACK_ROOTS, comma-separated folders books were published to before
+    (blank entries ignored, "" = none = adoption off). An entry that is not an existing directory
+    this process can read is dropped with one line in ``rejected`` naming it and why - never a
+    crash, and never a guess at another folder."""
+    roots: list[Path] = []
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        path = Path(item)
+        if not path.is_absolute():
+            reason = "it is not an absolute path"
+        elif not path.is_dir():
+            reason = "it is not an existing directory"
+        elif not os.access(path, os.R_OK | os.X_OK):
+            reason = "this process cannot read it"
+        else:
+            if path not in roots:
+                roots.append(path)
+            continue
+        rejected.append(f"OUTPUT_FALLBACK_ROOTS entry {item} is not used: {reason}")
+    return tuple(roots)
+
+
 @dataclass
 class Config:
     library_root: Path = Path("/library")
     output_root: Path = Path("/output")
+    #: ADOPT-ROOTS: output folders this install no longer writes to, in the order they are tried when
+    #: a legacy row's file is looked for (OUTPUT_FALLBACK_ROOTS). Empty = legacy adoption is off
+    output_fallback_roots: tuple[Path, ...] = ()
     state_dir: Path = Path("/config")
     #: rotating log file; "" = no file log (LOG_FILE unset = <state_dir>/audiobind.log)
     log_file: str = "/config/audiobind.log"
@@ -467,6 +495,7 @@ class Config:
         return cls(
             library_root=Path(_env("LIBRARY_ROOT", "/library")),
             output_root=Path(_env("OUTPUT_ROOT", "/output")),
+            output_fallback_roots=_fallback_roots(_env("OUTPUT_FALLBACK_ROOTS", ""), rejected),
             state_dir=Path(_env("STATE_DIR", "/config")),
             # unset = the default file under STATE_DIR; set but empty = file log off
             log_file=_env("LOG_FILE", str(Path(_env("STATE_DIR", "/config")) / "audiobind.log")),
@@ -1026,7 +1055,8 @@ def deprecated_env_lines(config: Config | None = None) -> list[str]:
 
 
 def rejected_env_lines(config: Config | None = None) -> list[str]:
-    """SEC-05: one startup log line per client URL variable that was not used (login redacted)."""
+    """SEC-05: one startup log line per client URL variable that was not used (login redacted), and
+    per OUTPUT_FALLBACK_ROOTS entry that was dropped (ADOPT-ROOTS)."""
     return list((config or CONFIG).env_rejected)
 
 

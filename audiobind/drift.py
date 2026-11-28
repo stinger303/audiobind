@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -157,40 +158,56 @@ def elsewhere_outputs(state: State) -> list[ElsewhereEntry]:
     return found
 
 
-#: at most this many sibling folders of today's output folder are looked in for a legacy output
-SIBLING_CAP = 12
-
-
 def _same(a: Path, b: Path) -> bool:
+    """The same directory: one stat of each (not resolve(), which lstats every parent on the way)."""
     try:
-        return a.resolve() == b.resolve()
-    except (OSError, RuntimeError):
+        return os.path.samefile(a, b)
+    except OSError:
         return a == b
 
 
-def _siblings(today: Path) -> list[Path]:
-    """Directories beside today's output folder, sorted, capped, not recursed, symlinks not
-    followed. Today's folder and the source library / ingest folders are not candidates: a source
-    file at the same relative path is not a published output."""
+def _fallback_roots(today: Path) -> list[Path]:
+    """ADOPT-ROOTS: the configured OUTPUT_FALLBACK_ROOTS, in order - the only folders besides today's
+    a legacy output is looked for in. Nothing is browsed or guessed. Today's folder and the source
+    library / ingest folders are never fallbacks: a source file at the same relative path is not a
+    published output."""
     excluded = [today, Path(CONFIG.library_root)]
     if configured_dir():
         excluded.append(Path(configured_dir()))
+    return [root for root in CONFIG.output_fallback_roots
+            if not any(_same(root, other) for other in excluded)]
+
+
+def _published_file(path: Path) -> bool:
+    """One lstat: a regular file, the final name not a symlink. An unreadable path raises OSError
+    for the caller to count; a path that is simply absent is False."""
     try:
-        with os.scandir(today.parent) as entries:
-            folders = sorted(
-                Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False)
-            )
-    except OSError:
-        return []
-    return [folder for folder in folders if not any(_same(folder, other) for other in excluded)][:SIBLING_CAP]
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
-def legacy_roots(state: State) -> list[tuple[str, str]]:
-    """(row path, folder) for each legacy row - output under /output/, no recorded root - whose file
-    is observed under today's output folder, or else under exactly one sibling of it. Read-only."""
+@dataclass
+class LegacyScan:
+    #: (row path, folder) to record
+    found: list[tuple[str, str]]
+    #: candidate paths that could not be read (permission or other OSError) and were skipped
+    unreadable: list[Path]
+
+
+def _scan_legacy(state: State) -> LegacyScan:
     today = Path(CONFIG.output_root)
-    siblings: list[Path] | None = None
-    found = []
+    fallbacks: list[Path] | None = None
+    scan = LegacyScan([], [])
+
+    def present(path: Path) -> bool | None:
+        """True / False, or None when the path could not be read (counted)."""
+        try:
+            return _published_file(path)
+        except OSError:
+            scan.unreadable.append(path)
+            return None
+
     for row in published_units(state):
         if row.output_root or not row.output.startswith(OUTPUT_MOUNT):
             continue
@@ -198,22 +215,44 @@ def legacy_roots(state: State) -> list[tuple[str, str]]:
         parts = Path(relative).parts
         if not parts or ".." in parts or Path(relative).is_absolute():
             continue
-        if (today / relative).is_file():
-            found.append((row.path, str(today)))
+        live = present(today / relative)
+        if live:  # a live publish wins over any legacy folder
+            scan.found.append((row.path, str(today)))
             continue
-        if siblings is None:
-            siblings = _siblings(today)
-        hits = [folder for folder in siblings if (folder / relative).is_file()]
+        if fallbacks is None:
+            fallbacks = _fallback_roots(today)
+        seen = [(root, present(root / relative)) for root in fallbacks]
+        if live is None or any(hit is None for _, hit in seen):
+            continue  # a folder that could not be read may hold it too: the row is left alone
+        hits = [root for root, hit in seen if hit]
         if len(hits) == 1:  # none: genuinely missing; several: never guess between them
-            found.append((row.path, str(hits[0])))
-    return found
+            scan.found.append((row.path, str(hits[0])))
+    return scan
 
 
-def adopt_legacy_outputs(state: State) -> list[tuple[str, str]]:
+def _log_unreadable(scan: LegacyScan) -> None:
+    if scan.unreadable:
+        log.warning("drift: legacy output adoption skipped %d unreadable path(s), e.g. %s",
+                    len(scan.unreadable), scan.unreadable[0])
+
+
+def legacy_roots(state: State, log_unreadable: bool = True) -> list[tuple[str, str]]:
+    """(row path, folder) for each legacy row - output under /output/, no recorded root - whose file
+    is observed at its stored relative path under today's output folder, or else under exactly one
+    configured OUTPUT_FALLBACK_ROOTS entry. One lstat per folder per row, no directory is listed
+    and no parent is walked. An unreadable candidate is skipped (one warning line). Read-only."""
+    scan = _scan_legacy(state)
+    if log_unreadable:
+        _log_unreadable(scan)
+    return scan.found
+
+
+def adopt_legacy_outputs(state: State, log_unreadable: bool = True) -> list[tuple[str, str]]:
     """ADOPT-LEGACY: record where each legacy row's output was found (see legacy_roots), so it is
     resolved against that folder from now on. Writes only ``output_root``; moves no file. Returns
     the pairs recorded; a second run finds nothing to do."""
-    recorded = [(path, root) for path, root in legacy_roots(state) if state.set_output_root(path, root)]
+    found = legacy_roots(state, log_unreadable)
+    recorded = [(path, root) for path, root in found if state.set_output_root(path, root)]
     if recorded:
         folders = sorted({root for _, root in recorded})
         log.info("drift: adopted %d row(s) published under %s", len(recorded), ", ".join(folders))
