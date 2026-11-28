@@ -65,8 +65,15 @@ def _source_exists(root: Path, key: str) -> bool:
 
 
 def missing_sources(state: State) -> list[PathEntry]:
+    """Rows whose source folder is gone. A converted row whose published file still exists is not
+    one: the source was removed after a successful conversion, which is the normal end state."""
+    finished = {
+        row.path for row in published_units(state) if row.status == "converted" and resolve_output(row)
+    }
     found = []
     for key, _ in state.path_statuses():
+        if key in finished:
+            continue
         if key.startswith(INGEST_KEY_PREFIX):
             ingest_root = configured_dir()
             if not ingest_root:
