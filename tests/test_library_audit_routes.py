@@ -181,6 +181,26 @@ class TestStripShowsOnlyWhatNeedsAHuman(unittest.TestCase):
         self.assertIn(">Older output folder <b>", drift_card)
 
 
+class TestRowSaysItsFileIsGone(DriftCase):
+    """SELF-CORRECT-6: the detail panel of a row whose output resolves nowhere says so."""
+
+    GONE = "The published file is no longer in the output folder"
+
+    def test_panel_sentence_only_when_the_output_resolves_nowhere(self):
+        present = self.out / "A" / "A.m4b"
+        present.parent.mkdir()
+        present.write_bytes(b"m4b")
+        self.state.save(UnitState("A", "converted", title="Present", output="/output/A/A.m4b",
+                                  output_root=str(self.out)))
+        self.state.save(UnitState("B", "converted", title="Gone", output="/output/B/B.m4b",
+                                  output_root=str(self.out)))
+        page = web.render(self.state, status="all")
+        self.assertEqual(page.count(self.GONE), 1)
+        gone_panel = page.split(self.GONE, 1)[0].rsplit('<tr class="drow"', 1)[1]
+        self.assertIn('data-path="B"', gone_panel)
+        self.assertEqual(self.state.get("B").status, "converted")
+
+
 class TestOfflineAuditCLI(DriftCase):
     def test_closed_database_does_not_acquire_sqlite_sidecars(self):
         directory = self.state.path.parent

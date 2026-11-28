@@ -678,6 +678,7 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-audit a.ab-audit-info{color:var(--ab-text2);background:var(--ab-blue-soft);border-radius:999px;
   padding:0 8px}
 .ab-audit-status{color:var(--ab-text3)}
+.ab-out-gone{color:var(--ab-amber)}
 .ab-wizcard{flex:none;margin:12px 24px 0;background:var(--ab-surface);border:1px solid rgba(94,106,210,.45);
   border-radius:10px;padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
   gap:10px 16px;font-size:12.5px;color:var(--ab-text3);line-height:1.5}
@@ -7027,6 +7028,11 @@ def render(state, status: str = "", query: str = "") -> str:
                 ),
                 '<span class="dim">{op}</span>'.format(op=_html(str(out.get("path") or ""))),
             ]
+            if unit.output and not drift.resolve_output(unit):
+                # SELF-CORRECT-6: the row stays as it is (status, history); it just says so
+                after.insert(0, '<span class="ab-out-gone">The published file is no longer in the output '
+                                "folder, so it was moved or deleted outside Audiobind; check the output "
+                                "folder before you convert this book again.</span>")
         else:
             after = [
                 "Nothing converted yet &mdash; still in your source folder.",
