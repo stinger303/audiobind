@@ -101,7 +101,9 @@ class TestDeadPinGivesUp(unittest.TestCase):
         for before in range(matching.PIN_GIVE_UP_AFTER - 1):
             m = matching.match_unit(dune_unit(), DEAD, pin_failures=before)
             self.assertEqual((m.asin_pin_failed, m.product, m.pin_abandoned), (DEAD, None, ""))
-        m = matching.match_unit(dune_unit(), DEAD, pin_failures=matching.PIN_GIVE_UP_AFTER - 1)
+        # MATCH-HOLES: the files' runtime equals the pick's, so the normal grade is HIGH
+        m = matching.match_unit(dune_unit(), DEAD, local_hours=DUNE.hours,
+                                pin_failures=matching.PIN_GIVE_UP_AFTER - 1)
         self.assertEqual((m.asin, m.asin_pin_failed, m.pin_abandoned, m.asin_override), (DUNE.asin, "", DEAD, False))
         self.assertEqual(m.confidence, "HIGH")  # graded normally
 

@@ -12,11 +12,11 @@ def prod(asin, title, author="James Patterson", hours=10.0):
     return Product(asin=asin, title=title, authors=[author], hours=hours, language="english")
 
 
-def run(title, found, author="James Patterson"):
+def run(title, found, author="James Patterson", local_hours=0.0):
     unit = BookUnit(path="X", name="X", parent="", parts=[], title_guess=title, author_guess=author)
     with mock.patch.object(catalog, "search", lambda **kw: [found]), \
             mock.patch.object(catalog, "book", lambda asin: {}):
-        return matching.match_unit(unit)
+        return matching.match_unit(unit, local_hours=local_hours)
 
 
 class TestFloor(unittest.TestCase):
@@ -115,7 +115,7 @@ class TestScoreUsesTheFloorMeasure(unittest.TestCase):
 
     def test_folder_baggage_no_longer_drags_a_right_title_to_review(self):
         # the live row: title_sim 0.85, score 0.91 -> MEDIUM -> Review under the old whole-string sim
-        m = run(self.DCC_FOLDER_TITLE, self.dcc(), "Matt Dinniman")
+        m = run(self.DCC_FOLDER_TITLE, self.dcc(), "Matt Dinniman", self.dcc().hours)
         self.assertEqual(m.asin, "B08V8B2CGV")
         self.assertEqual(m.title_sim, 1.0)
         self.assertEqual(m.score, 1.0)
@@ -128,7 +128,7 @@ class TestScoreUsesTheFloorMeasure(unittest.TestCase):
                         author_guess="Matt Dinniman")
         with mock.patch.object(catalog, "search", lambda **kw: [self.dcc(), sequel]), \
                 mock.patch.object(catalog, "book", lambda asin: {}):
-            m = matching.match_unit(unit)
+            m = matching.match_unit(unit, local_hours=self.dcc().hours)  # MATCH-HOLES: the runtime agrees
         self.assertEqual(m.asin, "B08V8B2CGV")
         self.assertEqual(m.confidence, "HIGH")
         self.assertGreaterEqual(m.margin, 0.05)
@@ -149,7 +149,8 @@ class TestScoreUsesTheFloorMeasure(unittest.TestCase):
             self.assertIn("needs 0.60)", m.rejected)
 
     def test_a_plain_exact_match_is_unchanged(self):
-        m = run("Project Hail Mary", prod("B08G9PRS1K", "Project Hail Mary", "Andy Weir"), "Andy Weir")
+        phm = prod("B08G9PRS1K", "Project Hail Mary", "Andy Weir")
+        m = run("Project Hail Mary", phm, "Andy Weir", phm.hours)  # MATCH-HOLES: the runtime agrees
         self.assertEqual((m.title_sim, m.score, m.confidence), (1.0, 1.0, "HIGH"))
 
     def test_the_must_still_match_cases_still_match(self):

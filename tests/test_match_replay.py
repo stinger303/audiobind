@@ -27,6 +27,7 @@ sys.modules["match_replay"] = replay_mod  # dataclasses resolve their module by 
 _spec.loader.exec_module(replay_mod)
 
 HARD_WAY = "Jack Reacher Series/10 The Hard Way"
+BADASS = "Jen Sincero - You are a Badass (Unabridged)"
 
 
 class TestReplayAgrees(unittest.TestCase):
@@ -49,7 +50,8 @@ class TestReplayAgrees(unittest.TestCase):
         self.assertTrue(all(r.tier and r.decision for r in self.result.rows))
 
     def test_a_changed_baseline_value_is_reported_in_each_compared_column(self):
-        for col, value in (("asin", "B0NOTTHIS1"), ("tier", "LOW"), ("decision", "review")):
+        # MATCH-HOLES: the Hard Way is now LOW -> review itself, so the planted values are HIGH / hold
+        for col, value in (("asin", "B0NOTTHIS1"), ("tier", "HIGH"), ("decision", "hold")):
             baseline = dict(self.baseline)
             baseline[HARD_WAY] = dict(baseline[HARD_WAY], **{col: value})
             differences = replay_mod.compare(self.result, baseline)
@@ -70,14 +72,18 @@ class TestReplaySeesTheApp(unittest.TestCase):
     """The replay runs the app, not a recording: moving the app moves the replay."""
 
     def test_a_wider_runtime_tolerance_changes_decisions_and_the_replay_says_so(self):
-        # the settings page stores a percent (20 = 20 %); the Hard Way's wrong HIGH pick is held at
-        # 15 % by a -18 % runtime gap and converts at 20 %
-        with mock.patch.dict(config._EFFECTIVE, {"runtime_delta": 20}):
+        # the settings page stores a percent (30 = 30 %). MATCH-HOLES: the runtime gates the grade, so
+        # You Are a Badass (-28 %, author named in the folder) is LOW -> review at 15 % and HIGH ->
+        # convert at 30 %. (The Hard Way, this test's old row, no longer moves: its author is inferred
+        # from the series name, which holds it at LOW whatever the tolerance)
+        with mock.patch.dict(config._EFFECTIVE, {"runtime_delta": 30}):
             result = replay_mod.replay()
-        self.assertAlmostEqual(result.tolerance, 0.20)  # the replay reports the tolerance it decided with
+        self.assertAlmostEqual(result.tolerance, 0.30)  # the replay reports the tolerance it decided with
         differences = replay_mod.compare(result, replay_mod.load_baseline())
-        self.assertIn(f"{HARD_WAY}: DECISION replay convert != baseline hold", differences)
-        self.assertTrue(all(": DECISION replay " in d for d in differences), differences)
+        self.assertIn(f"{BADASS}: TIER replay HIGH != baseline LOW", differences)
+        self.assertIn(f"{BADASS}: DECISION replay convert != baseline review", differences)
+        self.assertTrue(all(": DECISION replay " in d or ": TIER replay " in d for d in differences),
+                        differences)
 
     def test_a_stricter_title_floor_changes_tiers_and_the_replay_says_so(self):
         with mock.patch.object(matching, "TITLE_FLOOR", 0.999):

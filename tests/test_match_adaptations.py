@@ -18,7 +18,7 @@ from audiobind.matching import Match, grade
 from audiobind.probe import Probe
 from audiobind.state import State
 from audiobind.units import BookUnit, Part
-from tests.test_match_fixtures import FIXTURES, RANK, case_problems, library_unit, run_case
+from tests.test_match_fixtures import FIXTURES, RANK, case_hours, case_problems, library_unit, run_case
 
 REPO = Path(__file__).resolve().parent.parent
 CACHE = REPO / "docs" / "match-catalog-cache.json"
@@ -129,19 +129,30 @@ TIEBREAK_UNCHANGED = [
 KNOWN_GAPS: dict[str, str] = {}
 
 
-def run_products(rel: str, keys: list[str]) -> matching.Match:
+def run_products(rel: str, keys: list[str], local_hours: float = 0.0) -> matching.Match:
     """run_case over FIXTURES plus this file's EXTRA entries, in the given catalog order."""
     products = [Product.from_audible(FIXTURES_PLUS[k]) for k in keys]
     with mock.patch.object(catalog, "search", lambda *a, **k: list(products)), \
             mock.patch.object(catalog, "book", lambda asin: {}):
-        return matching.match_unit(library_unit(rel))
+        return matching.match_unit(library_unit(rel), local_hours=local_hours)
 
 
-def frozen_match(rel: str) -> matching.Match:
-    """match_unit for library folder ``rel`` against the committed catalog cache, offline."""
+def _cache_hours(data: dict, asin: str) -> float:
+    """The frozen catalogue's runtime for ``asin`` (MATCH-HOLES: the files' runtime in a frozen case)."""
+    for payload in data.values():
+        for product in (payload or {}).get("products") or []:
+            if product.get("asin") == asin and product.get("runtime_length_min"):
+                return round(float(product["runtime_length_min"]) / 60, 2)
+    raise AssertionError(f"{asin} has no runtime in the frozen catalog cache")
+
+
+def frozen_match(rel: str, expected_asin: str) -> matching.Match:
+    """match_unit for library folder ``rel`` against the committed catalog cache, offline. The files
+    are given the expected pick's catalogue runtime (MATCH-HOLES)."""
     data = json.loads(CACHE.read_text(encoding="utf-8"))
+    hours = _cache_hours(data, expected_asin)
     with mock.patch.object(catalog, "_get_json", lambda url, *a, **k: data.get(url)):
-        return matching.match_unit(library_unit(rel))
+        return matching.match_unit(library_unit(rel), local_hours=hours)
 
 
 class TestAdaptationFixtures(unittest.TestCase):
@@ -154,35 +165,36 @@ class TestAdaptationFixtures(unittest.TestCase):
     def test_cases(self):
         for name, rel, keys, want in CASES:
             with self.subTest(name):
-                match = run_case(rel, keys)
+                match = run_case(rel, keys, case_hours(keys, want))
                 got = f"{match.confidence} {match.asin or '-'} t={match.title_sim} margin={match.margin}"
                 self.check(name, case_problems(match, want), got)
 
     def test_plain_candidate_present_unchanged(self):
         for name, rel, keys, want in UNCHANGED:
             with self.subTest(name):
-                m = run_case(rel, keys)
+                m = run_case(rel, keys, case_hours(keys, {"asin": want[1]}))
                 self.assertEqual((m.confidence, m.asin, m.score, m.title_sim, m.author_sim, m.margin), want)
 
     def test_tiebreak_cases(self):
         for name, rel, keys, want in TIEBREAK_CASES:
             with self.subTest(name):
-                match = run_products(rel, keys)
+                match = run_products(rel, keys, case_hours(keys, want, FIXTURES_PLUS))
                 got = f"{match.confidence} {match.asin or '-'} score={match.score} margin={match.margin}"
                 self.check(name, case_problems(match, want), got)
 
     def test_tiebreak_plain_better_unchanged(self):
         for name, rel, keys, want in TIEBREAK_UNCHANGED:
             with self.subTest(name):
-                m = run_products(rel, keys)
+                m = run_products(rel, keys, case_hours(keys, {"asin": want[1]}, FIXTURES_PLUS))
                 self.assertEqual((m.confidence, m.asin, m.score, m.title_sim, m.author_sim, m.margin), want)
 
     def test_live_rise_of_empire_from_frozen_cache(self):
         # the real catalog responses. The author search finds nothing ("Micheal"), so the
         # dramatization was the only candidate: HIGH, then (0.21.0-dev12) MEDIUM. The bare-title
         # reading now also finds the plain edition, which ties it and wins the tie (0.21.0-dev13)
-        match = frozen_match(S + "Micheal J. Sullivan - Rise of Empire - Riyria Revelations, Book 2")
         want = {"tier": "HIGH", "asin": "B0081IIZ6Y"}
+        match = frozen_match(S + "Micheal J. Sullivan - Rise of Empire - Riyria Revelations, Book 2",
+                             want["asin"])
         self.check("live_rise_of_empire", case_problems(match, want), f"{match.confidence} {match.asin}")
 
     def test_live_riyria_from_frozen_cache(self):
@@ -192,7 +204,7 @@ class TestAdaptationFixtures(unittest.TestCase):
             (S + "Michael J. Sullivan - Heir of Novron - Riyira Revelations Book 03", "B008UCYCSQ"),
         ]:
             with self.subTest(rel):
-                match = frozen_match(rel)
+                match = frozen_match(rel, asin)
                 self.assertEqual((match.confidence, match.asin), ("HIGH", asin))
 
 
@@ -255,8 +267,11 @@ class TestGradeCap(unittest.TestCase):
         self.assertEqual(self.grade(**weak), self.grade(**weak, unasked_adaptation="an audio drama"))
         low = dict(title_sim=0.5, author_sim=1.0, margin=0.5, author_known=True)
         self.assertEqual(self.grade(**low, unasked_adaptation="an audio drama"), "LOW")
+        # MATCH-HOLES: a title-only match is LOW (was MEDIUM); the cap leaves it there
         title_only = dict(title_sim=1.0, margin=0.5, author_known=False)
-        self.assertEqual(self.grade(**title_only, unasked_adaptation="an audio drama"), "MEDIUM")
+        self.assertEqual(self.grade(**title_only, unasked_adaptation="an audio drama"), "LOW")
+        self.assertEqual(self.grade(**title_only),
+                         self.grade(**title_only, unasked_adaptation="an audio drama"))
 
 
 RISE_BOOK = {"asin": "B09P49F6J7", "title": "Rise of Empire [Dramatized Adaptation]",
@@ -274,11 +289,12 @@ class TestWantedSide(unittest.TestCase):
         # the ingest retry puts the tag title in title_guess while name stays the folder's
         unit = library_unit(S + "Michael J. Sullivan - Rise of Empire")
         products = [Product.from_audible(FIXTURES["rise_dramatized"])]
+        hours = case_hours(["rise_dramatized"], {})  # MATCH-HOLES: the files' runtime agrees
         with mock.patch.object(catalog, "search", lambda *a, **k: list(products)), \
                 mock.patch.object(catalog, "book", lambda asin: {}):
-            plain = matching.match_unit(unit)
+            plain = matching.match_unit(unit, local_hours=hours)
             unit.title_guess = "Rise of Empire [Dramatized Adaptation]"
-            tagged = matching.match_unit(unit)
+            tagged = matching.match_unit(unit, local_hours=hours)
         self.assertEqual((plain.confidence, plain.unasked_adaptation), ("MEDIUM", "a Dramatized Adaptation"))
         self.assertEqual((tagged.confidence, tagged.unasked_adaptation), ("HIGH", ""))
 

@@ -117,10 +117,14 @@ class TestMatcherRecordsEvidence(unittest.TestCase):
         spanish = alts["B0ES"]
         expected = round((0.60 * spanish["title_sim"] + 0.40 * spanish["author_sim"]) * 0.85, 3)
         self.assertAlmostEqual(spanish["score"], expected, places=2)
-        # the local runtime never moves a score or the grade
+        # the local runtime never moves a score. MATCH-HOLES: it does gate the grade - a runtime
+        # outside max_runtime_delta holds the match at LOW, with a note naming both figures
         a, b = self._match(local_hours=10.5), self._match(local_hours=99.0)
-        self.assertEqual((a.score, a.margin, a.confidence), (b.score, b.margin, b.confidence))
+        self.assertEqual((a.score, a.margin), (b.score, b.margin))
         self.assertEqual([x["score"] for x in a.alternates], [x["score"] for x in b.alternates])
+        self.assertEqual((a.confidence, a.runtime_note), ("HIGH", ""))
+        self.assertEqual(b.confidence, "LOW")
+        self.assertIn("99.0h", b.runtime_note)
 
     def test_pin_records_runtime_but_no_penalty(self):
         with patch("audiobind.matching.catalog.book") as book:

@@ -333,11 +333,12 @@ def prod(asin, title, author, hours=10.0):
     return Product(asin=asin, title=title, authors=[author] if author else [], hours=hours, language="english")
 
 
-def run(title, found, author):
+def run(title, found, author, local_hours=0.0):
+    # MATCH-HOLES: a case that expects a grade passes the expected pick's runtime as the files'
     unit = BookUnit(path="X", name="X", parent="", parts=[], title_guess=title, author_guess=author)
     with mock.patch.object(catalog, "search", lambda **kw: list(found)), \
             mock.patch.object(catalog, "book", lambda asin: {}):
-        return matching.match_unit(unit)
+        return matching.match_unit(unit, local_hours=local_hours)
 
 
 HERBERT, KING = "Frank Herbert", "Stephen King"
@@ -356,18 +357,18 @@ class TitleScoreTests(unittest.TestCase):
 
     def test_dune_messiah_beats_dune_when_both_are_returned(self):
         for found in ([DUNE, MESSIAH], [MESSIAH, DUNE]):
-            m = run("Dune Messiah", found, HERBERT)
+            m = run("Dune Messiah", found, HERBERT, MESSIAH.hours)
             self.assertEqual(m.asin, MESSIAH.asin)
             self.assertEqual(m.confidence, "HIGH")
 
     def test_children_of_dune(self):
         self.assertNotEqual(run("Children of Dune", [DUNE], HERBERT).confidence, "HIGH")
-        m = run("Children of Dune", [DUNE, CHILDREN], HERBERT)
+        m = run("Children of Dune", [DUNE, CHILDREN], HERBERT, CHILDREN.hours)
         self.assertEqual((m.asin, m.confidence), (CHILDREN.asin, "HIGH"))
 
     def test_if_it_bleeds_is_not_it(self):
         self.assertNotEqual(run("If It Bleeds", [IT], KING).confidence, "HIGH")
-        m = run("If It Bleeds", [IT, BLEEDS], KING)
+        m = run("If It Bleeds", [IT, BLEEDS], KING, BLEEDS.hours)
         self.assertEqual((m.asin, m.confidence), (BLEEDS.asin, "HIGH"))
 
     def test_no_author_window_match_stays_low(self):
@@ -378,7 +379,7 @@ class TitleScoreTests(unittest.TestCase):
 
     def test_dcc_folder_still_reaches_high(self):
         dcc = prod("B08V8B2CGV", "Dungeon Crawler Carl", "Matt Dinniman", 13.7)
-        m = run("Dungeon Crawler Carl 01 - Dungeon Crawler Carl", [dcc], "Matt Dinniman")
+        m = run("Dungeon Crawler Carl 01 - Dungeon Crawler Carl", [dcc], "Matt Dinniman", dcc.hours)
         self.assertEqual((m.asin, m.title_sim, m.confidence), (dcc.asin, 1.0, "HIGH"))
 
     def test_private_cases_still_rejected(self):
