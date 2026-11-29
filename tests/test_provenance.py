@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from audiobind import catalog, daemon, encode, pipeline, watcher
+from audiobind import catalog, daemon, encode, pipeline, prefetch, watcher
 from audiobind.catalog import Product
 from audiobind.clients.base import ClientError
 from audiobind.clients.qbittorrent import QbitClient
@@ -98,6 +98,7 @@ class ProvenanceCase(PipelineCase):
             mock.patch.object(watcher, "make_client", return_value=client),
             mock.patch.object(catalog, "search", side_effect=search),
             mock.patch.object(catalog, "book", side_effect=book_for),
+            mock.patch.object(catalog, "book_strict", side_effect=book_for),
             mock.patch.object(catalog, "chapters", return_value=[]),
             mock.patch.object(pipeline, "probe", return_value=probe),
             mock.patch.object(encode, "probe_chapters", return_value=[]),
@@ -229,11 +230,118 @@ class TestTheFilesContradictThePin(ProvenanceCase):
         self.scan_with(FakeClient({H1: place()}), book=lambda a: {})
         unit = next(u for u in daemon.ingest.discover() if u.state_key == KEY)
         with mock.patch.object(catalog, "book", return_value={}), mock.patch.object(
+                catalog, "book_strict", return_value={}), mock.patch.object(
                 catalog, "search", side_effect=AssertionError("must not search")):
             for _ in range(5):
                 pipeline.process_unit(self.state, unit, log=lambda *_: None, manual=True)
         self.assertEqual(self.state.get_asin_override(KEY), ASIN)
         self.assertIn("is gone", self.row().note)
+
+
+class TestCatalogueOutageIsNotADelisting(ProvenanceCase):
+    """The catalogue client answers {} for both an outage and a delisting; the pin must tell them apart."""
+
+    def scan_over_the_wire(self, wire):
+        """A scan whose catalogue lookups go through the real client, with ``wire`` as the network."""
+        probe = Probe(duration=3.2 * 3600, codec="mp3", channels="2")
+        with (
+            mock.patch.object(watcher, "make_client", return_value=FakeClient({H1: place()})),
+            mock.patch.object(catalog._json_opener, "open", side_effect=wire),
+            mock.patch.object(catalog.time, "sleep"),
+            mock.patch.object(catalog, "search", return_value=[]),
+            mock.patch.object(catalog, "chapters", return_value=[]),
+            mock.patch.object(pipeline, "probe", return_value=probe),
+            mock.patch.object(encode, "probe_chapters", return_value=[]),
+            mock.patch.object(encode, "encode", side_effect=self.fake_encode),
+        ):
+            return daemon.scan_once(self.state)
+
+    def test_a_transport_failure_is_retryable_and_never_says_gone(self):
+        import urllib.error
+
+        self.add_torrent(FOLDER)
+        self.want()
+        self.scan_over_the_wire(urllib.error.URLError("connection refused"))
+        row = self.row()
+        self.assertNotIn("is gone", row.note)
+        self.assertIn("could not be reached", row.note)
+        self.assertIn("retried", row.note)
+        self.assertNotEqual(row.status, "held")
+        self.assertFalse(prefetch.already_decided(row))
+        self.assertEqual(self.state.get_asin_override(KEY), ASIN)
+        self.assertEqual(self.state.get_pin_source(KEY), "download")
+
+    def test_the_next_scan_after_the_outage_converts_the_book(self):
+        import urllib.error
+
+        self.add_torrent(FOLDER)
+        self.want()
+        self.scan_over_the_wire(urllib.error.URLError("connection refused"))
+        self.assertNotEqual(self.row().status, "held")
+
+        class Reply:
+            def __init__(self, body):
+                self.body = body
+                self.headers = {}
+
+            def read(self, n=-1):
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        self.scan_over_the_wire(lambda *a, **k: Reply(json.dumps(audnex()).encode()))
+        self.assertIn(self.row().status, ("converted", "ready"))
+
+    def test_a_well_formed_missing_asin_still_holds_as_gone(self):
+        import urllib.error
+
+        self.add_torrent(FOLDER)
+        self.want()
+        missing = urllib.error.HTTPError("http://audnex/books/x", 404, "Not Found", {}, None)
+        self.addCleanup(missing.close)
+        self.scan_over_the_wire(missing)
+        row = self.row()
+        self.assertEqual(row.status, "held")
+        self.assertIn(f"the catalogue entry we downloaded ({ASIN}) is gone", row.note)
+        self.assertEqual(self.state.get_asin_override(KEY), ASIN)
+
+
+class TestMatchCopySaysWhoPinned(unittest.TestCase):
+    def cell(self, pin_source):
+        from audiobind import web
+        from audiobind.state import UnitState
+
+        unit = UnitState(path="ingest:x", status="converted", confidence="HIGH")
+        return web.match_cell(unit, {}, {}, ASIN, pin_source=pin_source)
+
+    def test_a_download_pin_is_worded_as_the_apps_own_choice(self):
+        html, title = self.cell("download")
+        self.assertIn("Downloaded by Audiobind", html)
+        self.assertEqual(title, "Downloaded by Audiobind \u00b7 High Confidence")
+        self.assertNotIn("(you set it)", html + title)
+
+    def test_an_operator_pin_still_says_you_set_it(self):
+        html, title = self.cell("")
+        self.assertIn("Current ASIN", html)
+        self.assertEqual(title, f"Current ASIN {ASIN} (you set it) \u00b7 High Confidence")
+
+    def test_the_detail_panel_says_audiobind_fetched_it_for_the_wishlist(self):
+        from audiobind import web
+        from audiobind.state import UnitState
+
+        unit = UnitState(path="ingest:x", status="converted", confidence="HIGH", asin=ASIN,
+                         title="Private Vegas")
+        match = {"asin": ASIN, "title": "Private Vegas", "pinned": True, "score": 1.0, "title_sim": 1.0,
+                 "author_sim": 1.0, "hours": 6.4}
+        mine = web.evidence_html(unit, {"match": dict(match, pin_source="download")}, [])
+        theirs = web.evidence_html(unit, {"match": match}, [])
+        self.assertIn("fetched for your wishlist", mine)
+        self.assertNotIn("You set this ASIN yourself", mine)
+        self.assertIn("You set this ASIN yourself", theirs)
 
 
 class TestTwoRowsOnePath(ProvenanceCase):

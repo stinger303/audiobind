@@ -26,6 +26,9 @@ class Match:
     language: str = "english"
     #: set when a user-pinned ASIN had no catalog data; nothing is matched then (no search)
     asin_pin_failed: str = ""
+    #: set when the catalogue could not be reached while resolving the pinned ASIN: not a delisting,
+    #: nothing is matched, and the unit is looked at again on the next scan (download pins only)
+    asin_pin_unreachable: str = ""
     #: set when a user-pinned ASIN had no catalog data for PIN_GIVE_UP_AFTER checks in a row: the
     #: pin stopped blocking and this match is a normal search (the pipeline never auto-converts it)
     pin_abandoned: str = ""
@@ -537,9 +540,10 @@ def _product_from_book(book: dict, default_language: str = "english") -> Product
     )
 
 
-def match_from_asin(asin: str, local_hours: float = 0.0) -> Match:
-    """Build a confident match from an ASIN the user supplied."""
-    book = catalog.book(asin)
+def match_from_asin(asin: str, local_hours: float = 0.0, strict: bool = False) -> Match:
+    """Build a confident match from an ASIN the user supplied. ``strict``: an unreachable catalogue
+    raises catalog.CatalogUnavailable instead of reading as an empty (delisted) answer."""
+    book = catalog.book_strict(asin) if strict else catalog.book(asin)
     if not book.get("asin"):
         return Match()
     product = _product_from_book(book)
@@ -569,7 +573,8 @@ PIN_GIVE_UP_AFTER = 3
 
 
 def match_unit(
-    unit: BookUnit, asin_override: str = "", local_hours: float = 0.0, pin_failures: int = 0
+    unit: BookUnit, asin_override: str = "", local_hours: float = 0.0, pin_failures: int = 0,
+    strict_pin: bool = False,
 ) -> Match:
     """``local_hours`` (the probed length of the files) never changes a score; it gates the grade:
     a searched match whose runtime is outside ``max_runtime_delta`` of the catalog's, or unknown on
@@ -579,7 +584,10 @@ def match_unit(
     ``asin_override``. The pin is always tried first; a live pin always wins.
     """
     if asin_override:
-        forced = match_from_asin(asin_override, local_hours)
+        try:
+            forced = match_from_asin(asin_override, local_hours, strict=strict_pin)
+        except catalog.CatalogUnavailable:
+            return Match(asin_pin_unreachable=asin_override)
         if forced.product:
             return forced
         if pin_failures + 1 < PIN_GIVE_UP_AFTER:

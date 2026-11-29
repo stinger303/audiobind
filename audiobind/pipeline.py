@@ -185,6 +185,8 @@ class Audit:
     audnex: dict | None = None
     #: PROVENANCE: "download" when the pin is the ASIN the app itself fetched for the wishlist; "" otherwise
     pin_source: str = ""
+    #: set (to the note) when the catalogue could not be reached for a download pin: retried, never held
+    catalogue_unreachable: str = ""
     #: PROVENANCE: the note that stops a downloaded-and-pinned unit (the files contradict the pin, or the
     #: catalogue entry is gone); "" when nothing does. Only ever set with pin_source
     provenance_stop: str = ""
@@ -242,7 +244,10 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
             continue  # removed since the folder was listed: left out, never a failed scan
     audit.src_mb = round(src_bytes / 1e6, 1)
 
-    audit.match = matching.match_unit(unit, asin_override, local_hours=audit.hours, pin_failures=pin_failures)
+    audit.match = matching.match_unit(
+        unit, asin_override, local_hours=audit.hours, pin_failures=pin_failures,
+        **({"strict_pin": True} if audit.pin_source else {}),
+    )
     abandoned = audit.match.pin_abandoned
     if abandoned:
         audit.notes.append(
@@ -341,6 +346,11 @@ def _provenance_notes(audit: Audit, asin: str) -> None:
     files or the catalogue - never as doubt about the book the app chose. The two generic notes that
     would say the same thing less well are replaced by it."""
     product = audit.match.product
+    if audit.match.asin_pin_unreachable:
+        # an outage, not a delisting: nothing is held, the caller leaves the unit to be retried
+        audit.notes = [provenance.unreachable_catalogue_note(asin)] + audit.notes
+        audit.catalogue_unreachable = provenance.unreachable_catalogue_note(asin)
+        return
     if audit.match.asin_pin_failed:
         stop = provenance.gone_note(asin)
     elif product and (audit.unreadable or not audit.hours):
@@ -1508,7 +1518,13 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         f"{audit.match.product.title if audit.match.product else '-'}"
     )
 
-    if audit.provenance_stop and not force:
+    if audit.catalogue_unreachable:
+        log(f"  retry later: {audit.catalogue_unreachable}")
+        prev = state.get(unit.state_key)
+        if not (prev and prev.status == "converted"):
+            # "interrupted" is not a decided status: the next scan checks this unit again
+            rec("interrupted", note=audit.catalogue_unreachable)
+    elif audit.provenance_stop and not force:
         log(f"  held: {audit.provenance_stop}")
         rec("held", note=audit.provenance_stop)
     elif not force and audit.unreadable and audit.action in ("merge+convert", "convert", "remux"):
