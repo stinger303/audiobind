@@ -4874,18 +4874,12 @@ def _preset_box() -> str:
     )
 
 
-def _watch_connection_fields() -> str:
-    """Settings > Watcher > Where it looks: the tracker and qBittorrent connection."""
+def _watch_tracker_fields() -> str:
+    """Settings > Watcher > 1 Tracker: the preset box, then where and how the tracker is searched and where
+    it hands out .torrent files."""
     return (
-        '<div class="ab-acct-title">Where it looks</div>'
-        '<div class="ab-acct-who">The tracker and the qBittorrent it hands torrents to. A value saved here wins over '
-        "the container's; Reset to container value goes back to it. Two settings stay container-only: "
-        "<code>TRACKER_PROXY</code> and <code>TRACKER_HOME_IP</code>. "
-        f"{_html(UNRAID_CONTAINER_ONLY_PATH)} {_html(VPN_SCOPE_NOTE)}</div>"
-        + _preset_box()
+        _preset_box()
         + _watch_text("tracker_url", "Tracker URL", "https://tracker.example")
-        + _watch_secret("tracker_session", "Session cookie value")
-        + _watch_text("tracker_cookie_name", "Session cookie name", "session_id")
         + _watch_text("tracker_search_path", "Search path", "/search.json")
         + _watch_text("tracker_search_body", "Search request body", '{"q": "{{title}} {{author}}"}', area=True)
         + _watch_select("tracker_search_method", "Search method", WATCH_FIELD_HINTS["tracker_search_method"])
@@ -4895,8 +4889,38 @@ def _watch_connection_fields() -> str:
         + _watch_text("tracker_download_param", "Download parameter", "tid")
         + _watch_text("tracker_freeleech_param", "Freeleech parameter")
         + _watch_text("tracker_user_agent", "User-Agent", "audiobind/<version>")
-        + _watch_select("vip", "VIP / Premium member", VIP_HINT, titlecase=True)
-        + _download_client_fields()
+    )
+
+
+#: Settings > Watcher > 2 Session: why the cookie should be a session made for Audiobind
+OWN_SESSION_STEPS = (
+    "On the tracker's website, give Audiobind its own session, created for the address the tracker sees "
+    "from Audiobind (Check IP, under Optional, shows it) "
+    '<span class="ab-ov-why">&mdash; a tracker session is often tied to the address it was created for, and '
+    "Audiobind may reach the tracker from another address than your browser (a VPN or a proxy).</span>",
+    "Paste the cookie's name and value below, then press Test "
+    '<span class="ab-ov-why">&mdash; one search, nothing is saved, so you learn now whether the tracker '
+    "accepts it.</span>",
+)
+
+
+def _watch_session_fields() -> str:
+    """Settings > Watcher > 2 Session: the steps, the cookie name, the cookie value (with its Test)."""
+    return (
+        _tile_steps(*OWN_SESSION_STEPS)
+        + _watch_text("tracker_cookie_name", "Session cookie name", "session_id")
+        + _watch_secret("tracker_session", "Session cookie value")
+    )
+
+
+def _container_only_note() -> str:
+    """Settings > Watcher > Optional: the two tracker settings that cannot be saved here."""
+    return (
+        '<div class="ab-acct-title">Set in the container only</div>'
+        '<div class="ab-acct-who" id="ab-watch-container-only">A value saved on this tab wins over the '
+        "container's; Reset to container value goes back to it. Two settings stay container-only: "
+        "<code>TRACKER_PROXY</code> and <code>TRACKER_HOME_IP</code>. "
+        f"{_html(UNRAID_CONTAINER_ONLY_PATH)} {_html(VPN_SCOPE_NOTE)}</div>"
     )
 
 
@@ -4939,7 +4963,8 @@ def _download_client_fields() -> str:
                "The label new torrents get (rTorrent: custom1, which ruTorrent shows as the label). Have the "
                "client move or save that label's downloads into Audiobind's ingest folder. Set in the container "
                "as QBIT_CATEGORY, whichever client is chosen.")))
-        + '<p class="ab-setting-hint">Your changes are saved even if the test fails.</p>'
+        + '<p class="ab-setting-hint">Your changes are saved even if the test fails. The download client '
+        "test only reads connection details and adds nothing.</p>"
         + '<div class="ab-acct-row">'
         '<button class="btn" type="button" id="ab-dc-test" onclick="abWatchTest(\'qbit\', \'ab-dc-test-fb\')">'
         "Save and test</button>"
@@ -4968,20 +4993,18 @@ def _watch_schedule_fields() -> str:
 
 
 def _watch_test_and_save() -> str:
-    """Settings > Watcher > Test the connection (the page's one Save settings sits under the form)."""
+    """Settings > Watcher > 1 Tracker: test the tracker with one search. (The download client's test is the
+    Download client tile's own Save and test, ab-dc-test.)"""
     return (
-        '<div class="ab-acct-title">Test the connection</div>'
+        '<div class="ab-acct-title">Test the tracker</div>'
         '<div class="ab-acct-who">Your changes are saved even if the test fails. The tracker test searches '
-        "once for the title below. The download client test only reads connection details "
-        "and adds nothing.</div>"
+        "once for the title below.</div>"
         + _watch_wrap_plain(
             "Search the tracker for",
             f'<input type="text" class="ab-in" id="ab-watch-test-query" maxlength="{watcher_mod.MAX_TEST_QUERY}" '
             f'value="{_attr(watcher_mod.DEFAULT_TEST_QUERY)}" autocomplete="off" spellcheck="false" '
             'aria-label="Title to search the tracker for">')
         + '<div class="ab-acct-row">'
-        '<button class="btn" type="button" id="ab-watch-test-qbit" onclick="abWatchTest(\'qbit\')">'
-        f"Save and test {_html(watcher_mod.client_label())}</button>"
         '<button class="btn" type="button" id="ab-watch-test-tracker" '
         'onclick="abWatchTest(\'tracker\')">Save and test tracker</button>'
         '<span class="ab-fb" id="ab-watch-test-fb" role="status"></span></div>'
@@ -5020,7 +5043,9 @@ def _check_ip_block() -> str:
 
 
 def render_watcher_section(state) -> str:
-    """Settings > Watcher: status, the connection settings, pacing, connection tests, Run / Pause."""
+    """Settings > Watcher: a short status header (status, Run / Pause / Preview, the setup guide), then the
+    tiles - 1 Tracker, 2 Session, 3 Download client, 4 Watching - and one Optional group (_watcher_tiles).
+    The status rows that used to sit in one grid are shown in the tile each one is about."""
     s = watcher_mod.WATCHER.status(state)
     guide_link = (
         '<div class="ab-acct-who ab-setup-guide">'
@@ -5032,13 +5057,12 @@ def render_watcher_section(state) -> str:
         'Add the <a href="#ab-qbit-address">qBittorrent address</a> and save it. '
         if missing_qbit_address else ""
     )
-    setup_open = " open" if missing_qbit_address else ""
     if not s["configured"]:
         missing_fields = ", ".join(
             "Session cookie value" if key == "tracker_session" else preset_mod.label_of(key)
             for name, key in WATCHER_REQUIRED if name in s["missing"]
         )
-        return (
+        header = (
             '<section class="ab-acct ab-watch" id="watcher" aria-labelledby="ab-watch-head">'
             '<h2 class="ab-acct-head" id="ab-watch-head">Acquisition source (optional)</h2>'
             f'<div class="ab-acct-who">{address_help}'
@@ -5049,15 +5073,9 @@ def render_watcher_section(state) -> str:
             "A Wishlist tab appears once setup is complete.</div>"
             + _wizard_open_button()
             + guide_link
-            + f'<details class="ab-watch-setup"{setup_open}>'
-            '<summary>Tracker and download client setup</summary>'
-            + _watch_connection_fields()
-            + _watch_test_and_save()
-            + '</details>'
-            + _egress_pin_field()
-            + _ip_updater_section(s)
             + "</section>"
         )
+        return header + _watcher_tiles(s, {}, open_client=missing_qbit_address)
     if not s["enabled"]:
         state_html = '<span class="warn">Disabled</span>'
         warn = (
@@ -5159,8 +5177,18 @@ def render_watcher_section(state) -> str:
     ]
     if s["backoff_seconds"]:
         rows.append(("Tracker backoff", f'<span class="warn">no tracker request for {int(s["backoff_seconds"])}s</span>'))
-    grid = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows)
-    connection_grid = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in connection_rows)
+    # each status row is shown in the tile it is about: the cadence rows in Watching, the guard in Optional
+    by_label = dict(rows + connection_rows)
+    client_row = connection_rows[1][0]
+    grids = {
+        "tracker": ["Tracker"],
+        "session": ["Connection"],
+        "client": [client_row],
+        "watching": ["Schedule", "Download limit", "Last cycle", "Next cycle", "Last error"]
+                    + (["Tracker backoff"] if s["backoff_seconds"] else []),
+        "optional": ["Guard", "Address seen"],
+    }
+    grids = {tile: [(label, by_label[label]) for label in labels] for tile, labels in grids.items()}
     ready = ""
     if s["enabled"] and not s["paused"]:
         nxt = (f" Next check {_html(time.strftime('%H:%M', time.localtime(float(s['next_cycle_at']))))}."
@@ -5198,17 +5226,59 @@ def render_watcher_section(state) -> str:
         + f'<div class="ab-acct-row ab-watch-actions">{run_btn}{toggle}{dry_toggle}'
         + '<span class="ab-fb" id="ab-watch-fb" role="status"></span></div>'
         + dry_line
-        + f'{ready}<dl class="ab-watch-grid">{grid}</dl>{guide_link}'
+        + f"{ready}{guide_link}"
+        + "</section>"
+        + _watcher_tiles(s, grids, open_client=missing_qbit_address)
+    )
+
+
+def _watch_grid(rows: list[tuple[str, str]]) -> str:
+    """A tile's status rows (already HTML), or nothing while the watcher is not set up."""
+    if not rows:
+        return ""
+    return '<dl class="ab-watch-grid">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl>"
+
+
+def _watcher_tiles(s: dict, grids: dict[str, list[tuple[str, str]]], open_client: bool = False) -> str:
+    """Settings > Watcher below the status header: 1 Tracker, 2 Session, 3 Download client, 4 Watching, then
+    the one unnumbered Optional group. Every watcher setting is in exactly one of them; each tile has its own
+    Save (abSaveTile, that tile's settings only) beside its own test. ``grids`` holds each tile's status rows
+    (empty while the watcher is not set up). ``open_client`` opens the Download client tile, so the
+    "Add the qBittorrent address" link lands on a visible field."""
+    bodies = {
+        "tracker": (_watch_grid(grids.get("tracker", [])) + _watch_tracker_fields()
+                    + _tile_save("ab-tile-tracker-body") + _watch_test_and_save()),
+        "session": (_watch_grid(grids.get("session", [])) + _watch_session_fields()
+                    + _tile_save("ab-tile-session-body")),
+        "client": (_watch_grid(grids.get("client", [])) + _download_client_fields()
+                   + _tile_save("ab-tile-client-body")),
+        # the cadence and the limits only once the watcher is set up (as before the tiles)
+        "watching": (_watch_grid(grids.get("watching", []))
+                     + _watch_select("vip", "VIP / Premium member", VIP_HINT, titlecase=True)
+                     + (_watch_schedule_fields() if s.get("configured") else WATCH_LATER_HTML)
+                     + _tile_save("ab-tile-watching-body")),
+    }
+    tiles = [{**tile, "body": bodies[tile["key"]], "open": open_client and tile["key"] == "client"}
+             for tile in overview_mod.watcher_tab_tiles(s)]
+    optional = (
+        _container_only_note()
+        + _watch_grid(grids.get("optional", []))
         + _egress_pin_field()
-        + f'<details class="ab-watch-setup"{setup_open}><summary>Tracker and download client setup</summary>'
-        + f'<dl class="ab-watch-grid">{connection_grid}</dl>'
-        + _watch_connection_fields()
-        + _watch_test_and_save()
-        + '</details>'
-        + _watch_schedule_fields()
         + _ip_updater_section(s)
+        + _tile_save("ab-opt-watcher-body")
+    )
+    return (
+        '<section class="ab-ov ab-ov-settings" aria-label="Watcher settings">'
+        + render_tiles("watcher", tiles)
+        + render_optional("watcher", "set in the container, allowed IP, Check IP, allowed-IP updater",
+                          optional)
         + "</section>"
     )
+
+
+#: Settings > Watcher > 4 Watching, before the watcher is set up (the cadence fields appear after)
+WATCH_LATER_HTML = ('<p class="ab-setting-hint" id="ab-watch-later">How often it looks, and how much it may '
+                    "take, can be set here once the tracker and session are set.</p>")
 
 
 #: Settings > Watcher > Allowed-IP updater: one plain sentence per mode, shown under the select
@@ -5835,7 +5905,8 @@ def _tile_steps(*items: str) -> str:
 
 def render_tiles(group: str, tiles: list[dict]) -> str:
     """One tab's numbered tiles. Each tile dict carries ``key``, ``number``, ``name``, ``status``,
-    ``subtitle`` and ``body`` (its fields, opened in place behind the disclosure). The numbers come from the
+    ``subtitle`` and ``body`` (its fields, opened in place behind the disclosure), and may carry ``open``
+    (drawn unfolded, e.g. when a link on the page points at a field inside it). The numbers come from the
     tile dicts (``overview.numbered``), which restart at 1 for every tab. Built with f-strings, never inside a
     ``.format()`` template. A green tile stays on the page, dimmed."""
     items = []
@@ -5845,7 +5916,7 @@ def render_tiles(group: str, tiles: list[dict]) -> str:
         items.append(
             f'<li class="ab-ov-tile ab-ov-{status}{done}" id="ab-tile-{key}" data-tile="{key}" '
             f'data-status="{status}">'
-            "<details><summary>"
+            f'<details{" open" if tile.get("open") else ""}><summary>'
             f'<span class="ab-ov-n" aria-hidden="true">{tile["number"]}</span>'
             '<span class="ab-ov-name"><span class="ab-ov-dot" aria-hidden="true"></span>'
             f'{_html(tile["name"])}'
@@ -5954,8 +6025,8 @@ def _account_tab(state) -> str:
 
 
 def _watcher_tab(state) -> str:
-    """Settings > Watcher. In this review build the acquisition source is not rendered: one plain line.
-    render_watcher_section (and WATCHER_SCRIPT) are untouched; ACQUISITION_HIDDEN = False restores them."""
+    """Settings > Watcher: the status header and the tiles (render_watcher_section). With ACQUISITION_HIDDEN
+    the acquisition source is not rendered at all: one plain line instead."""
     if ACQUISITION_HIDDEN:
         return f'<p class="ab-ov-hidden" id="ab-acq-hidden">{_html(ACQUISITION_HIDDEN_LINE)}</p>'
     return render_watcher_section(state)
@@ -6874,8 +6945,8 @@ SETTINGS_TABS = (("library", "Library"), ("watcher", "Watcher"), ("account", "Ac
 
 #: Review build: the acquisition source (the tracker, its download client, guard and IP updater, and the
 #: container-only tracker values on Advanced) is not rendered on the Settings page; the Watcher tab shows
-#: ACQUISITION_HIDDEN_LINE instead. render_watcher_section, _container_only_section and WATCHER_SCRIPT are
-#: untouched. To restore them, change this one line to: ACQUISITION_HIDDEN = False
+#: ACQUISITION_HIDDEN_LINE instead. With False (the default) the Watcher tab renders its tiles
+#: (render_watcher_section) and Advanced lists the container-only values.
 ACQUISITION_HIDDEN = False
 ACQUISITION_HIDDEN_LINE = "Acquisition source \u2014 hidden in this review build."
 
