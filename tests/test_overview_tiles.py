@@ -1,4 +1,4 @@
-"""The Library page's numbered setup tiles: status per tile, consequence subtitles, the checks, the markup."""
+"""The numbered setup tiles (Settings > Library since pass 2): status, subtitles, checks, markup."""
 
 import errno
 import os
@@ -253,18 +253,26 @@ class TestIncomingCheck(FoldersCase):
 
 
 class TestMarkup(FoldersCase):
+    """Pass 2 moved the tiles from the Library page to Settings > Library (1 Output folder,
+    2 Publishing rules, 3 Scanning). These are pass 1's markup checks, pointed at where the tiles now live."""
+
     def render(self, **kwargs):
         with closing(State(self.root / "state")) as state:
             return web.render(state, **kwargs)
 
+    def settings(self, tab="library"):
+        with closing(State(self.root / "state")) as state:
+            return web.render_settings(state, tab)
+
     @staticmethod
     def overview_html(page):
-        return page.split('<section class="ab-ov"', 1)[1].split("</section>", 1)[0]
+        start = page.index('<section class="ab-ov ab-ov-settings" aria-label="Library settings">')
+        return page[start:page.index("</section>", page.index('<details class="ab-ov-opt"', start))]
 
     def test_a_configured_tile_still_renders_dimmed(self):
-        page = self.render()
-        block = self.overview_html(page)
-        pattern = r'<li class="ab-ov-tile ab-ov-green ab-ov-done" data-tile="library"[^>]*>(.*?)</li>'
+        block = self.overview_html(self.settings())
+        pattern = (r'<li class="ab-ov-tile ab-ov-green ab-ov-done" id="ab-tile-output" data-tile="output"'
+                   r"[^>]*>(.*?)</li>")
         tile = re.search(pattern, block, re.S)
         self.assertIsNotNone(tile, block[:600])
         self.assertIn(f"Output folder · {self.out} · 0 books", tile.group(1))
@@ -273,31 +281,29 @@ class TestMarkup(FoldersCase):
 
     def test_unset_tiles_show_the_consequence(self):
         CONFIG.output_root = pathlib.Path("")
-        block = self.overview_html(self.render())
+        block = self.overview_html(self.settings())
         self.assertIn("not set, so finished books have nowhere to go", block)
-        self.assertIn("not set, so nothing appears to audit", block)
-        self.assertEqual(block.count(">Not set</span>"), 2)
+        self.assertEqual(block.count(">Not set</span>"), 1)  # Incoming is not a Settings > Library tile
 
     def test_every_tile_folds_open_in_place_with_steps(self):
-        block = self.overview_html(self.render())
+        block = self.overview_html(self.settings())
         self.assertEqual(block.count('<li class="ab-ov-tile'), 3)
         self.assertEqual(block.count('<details><summary>'), 3)
-        self.assertEqual(block.count('<ol class="ab-ov-steps">'), 3)
+        self.assertEqual(block.count('<ol class="ab-ov-steps">'), 1)  # the container-set Output folder
         self.assertIn("abOvCheck(this, 'library')", block)
-        self.assertIn("abOvCheck(this, 'incoming')", block)
-        self.assertIn('data-ov-key="output_format"', block)
-        self.assertIn('data-ov-key="audio_bitrate"', block)
+        self.assertIn('data-setting="output_format"', block)
+        self.assertIn('data-setting="audio_bitrate"', block)
 
     def test_no_tracker_tile(self):
-        block = self.overview_html(self.render())
+        block = self.overview_html(self.settings())
         self.assertNotIn("tracker", block.lower())
         self.assertNotIn("MyAnonamouse", block)
 
     def test_one_optional_group_with_the_remaining_settings(self):
-        page = self.render()
-        self.assertEqual(page.count('<details class="ab-ov-opt">'), 1)
-        for key in ("auto_convert", "runtime_delta", "scan_interval", "nice", "region"):
-            self.assertIn(f'data-ov-key="{key}"', page)
+        block = self.overview_html(self.settings())
+        self.assertEqual(block.count('<details class="ab-ov-opt"'), 1)
+        for key in ("auto_convert", "runtime_delta"):
+            self.assertIn(f'data-setting="{key}"', block)
 
     def test_dry_run_has_a_compact_switch_in_the_header(self):
         header = self.render().split('<header class="ab-topbar">', 1)[1].split("</header>", 1)[0]
@@ -312,15 +318,16 @@ class TestMarkup(FoldersCase):
         self.assertIn("min-height:44px", summary)
 
     def test_only_on_the_plain_library_view_and_the_wizard_card_is_kept(self):
-        self.assertIn('id="ab-ov"', self.render(status="all"))
-        self.assertNotIn('id="ab-ov"', self.render(status="review"))
-        self.assertNotIn('id="ab-ov"', self.render(query="dune"))
+        # pass 2: the tiles are on Settings, never on the Library page; the wizard card stays
+        for page in (self.render(status="all"), self.render(status="review"), self.render(query="dune")):
+            self.assertNotIn('<li class="ab-ov-tile', page)
+            self.assertNotIn('id="ab-ov"', page)
         self.assertIn('id="ab-wizcard"', self.render())
 
     def test_no_unexpanded_placeholders(self):
-        page = self.render()
-        body = page.split("</style>", 1)[1].split("<script>", 1)[0]
-        self.assertEqual(re.findall(r"\{[a-z_]+\}", body), [])
+        for page in (self.render(), self.settings()):
+            body = page.split("</style>", 1)[1].split("<script>", 1)[0]
+            self.assertEqual(re.findall(r"\{[a-z_]+\}", body), [])
 
 
 class TestCheckRoute(LiveServerCase):

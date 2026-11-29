@@ -495,3 +495,22 @@ class TestPageShape(WatcherSettingsCase):
         self.assertIn("no restart needed", page)
         self.assertNotIn('id="ab-watch-run"', page)
         self.assertNotIn('data-setting="watch_interval"', page)
+
+# Pass 2 review build: the Settings page hides the acquisition source (web.ACQUISITION_HIDDEN). These tests
+# cover that code, which is kept intact, so they render it the way the one-line restore would.
+# tests/test_settings_tiles.py covers the hidden build.
+_ACQUISITION_SHOWN = None
+
+
+def setUpModule():
+    global _ACQUISITION_SHOWN
+    from unittest import mock as _mock
+
+    from audiobind import web as _web
+
+    _ACQUISITION_SHOWN = _mock.patch.object(_web, "ACQUISITION_HIDDEN", False)
+    _ACQUISITION_SHOWN.start()
+
+
+def tearDownModule():
+    _ACQUISITION_SHOWN.stop()
