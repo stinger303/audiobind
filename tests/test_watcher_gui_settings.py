@@ -469,21 +469,24 @@ class TestLiveEffect(WatcherSettingsCase):
 class TestPageShape(WatcherSettingsCase):
     def test_groups_hint_and_one_primary(self):
         page = self.page()
+        # pass 3: the status header, then the tiles; each group sits in the tile it belongs to
         block = page[page.index('<section class="ab-acct ab-watch" id="watcher"'):]
-        block = block[:block.index("</section>")]
-        for title in ("Where it looks", "How often it looks", "Test the connection"):
-            self.assertIn(f'<div class="ab-acct-title">{title}</div>', block)
-        setup = block.split("<summary>Tracker and download client setup</summary>", 1)[1]
-        setup, schedule = setup.split("</details>", 1)
-        self.assertLess(setup.index("Where it looks"), setup.index("Test the connection"))
-        self.assertIn("How often it looks", schedule)
-        self.assertIn("<code>TRACKER_PROXY</code> and <code>TRACKER_HOME_IP</code>", block)
+        block = block[:block.index('<div class="ab-tabpanel" id="ab-tab-advanced"')]
+        tile = {key: block.split(f'id="ab-tile-{key}"', 1)[1].split("</details></li>", 1)[0]
+                for key in ("tracker", "session", "client", "watching")}
+        self.assertIn('<div class="ab-acct-title">Test the tracker</div>', tile["tracker"])
+        self.assertIn('<div class="ab-acct-title">Download client</div>', tile["client"])
+        self.assertIn('<div class="ab-acct-title">How often it looks</div>', tile["watching"])
+        optional = block.split('id="ab-opt-watcher"', 1)[1].split("</details>", 1)[0]
+        self.assertIn("<code>TRACKER_PROXY</code> and <code>TRACKER_HOME_IP</code>", optional)
         # the page's one Save settings ends the form, after the panels; the Watcher panel has no filled button
-        self.assertEqual(block.count('class="ab-save"'), 0)
+        watcher_panel = page.split('id="ab-tab-watcher"')[1].split('id="ab-tab-advanced"')[0]
+        self.assertEqual(watcher_panel.count('class="ab-save"'), 0)
         form = page.split('<form id="ab-settings-form"')[1].split("</form>")[0]
         self.assertEqual(form.count('<button class="ab-save" type="submit">Save settings</button>'), 1)
-        self.assertIn(">Save and test qBittorrent</button>", block)
-        self.assertIn(">Save and test tracker</button>", block)
+        dc_test = "id=\"ab-dc-test\" onclick=\"abWatchTest('qbit', 'ab-dc-test-fb')\">Save and test</button>"
+        self.assertIn(dc_test, tile["client"])
+        self.assertIn(">Save and test tracker</button>", tile["tracker"])
 
     def test_unconfigured_still_offers_the_connection_fields(self):
         with mock.patch.object(CONFIG, "tracker_session", ""):

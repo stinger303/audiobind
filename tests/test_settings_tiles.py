@@ -86,10 +86,10 @@ class TestNumbering(SettingsCase):
         self.assertEqual(by_tab["library"], [1, 2, 3])
         for tab, numbers in by_tab.items():
             self.assertEqual(numbers, list(range(1, len(numbers) + 1)), tab)
-        # Account and Advanced are not a sequence; the Watcher has no tiles in this build
+        # Account and Advanced are not a sequence; the Watcher has its own four (pass 3)
         self.assertEqual(by_tab["account"], [])
         self.assertEqual(by_tab["advanced"], [])
-        self.assertEqual(by_tab["watcher"], [])
+        self.assertEqual(by_tab["watcher"], [1, 2, 3, 4])
 
     def test_every_tile_set_numbers_from_one(self):
         first = overview.numbered([("a", "A", {}), ("b", "B", {})])

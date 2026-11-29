@@ -397,7 +397,9 @@ class TestVpnCopy(WebCase):
 
     def test_the_watcher_tab_says_what_the_vpn_settings_cover_and_where_the_two_live(self):
         panel = html_mod.unescape(self.watcher())
-        intro = panel.split('<div class="ab-acct-title">Where it looks</div>')[1].split("</div>")[0]
+        # pass 3: the note moved from the old "Where it looks" intro to the Watcher tab's Optional group
+        optional = panel.split('id="ab-opt-watcher"')[1]
+        intro = optional.split('id="ab-watch-container-only">')[1].split("</div>")[0]
         self.assertIn(WEB_SCOPE, intro)
         self.assertIn(UNRAID_PATH, intro)
         self.assertLess(intro.index("Two settings stay container-only"), intro.index(UNRAID_PATH))
