@@ -7,6 +7,32 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.4] - 2026-11-28
+
+**Matching stops publishing a wrong recording, and stops losing books it could have matched.**
+
+Found by measuring the matcher against the live library (28 books, read-only): four books crashed on a
+malformed catalogue product, six matched a recording whose runtime was outside tolerance, and 12 matched on
+title alone yet were graded publishable.
+
+### Fixed
+
+- **MATCH-HOLES** A catalogue product that fails validation is dropped with one line naming the ASIN and the
+  field; the rest of the search continues. Previously one bad product aborted the search and the book could
+  never match.
+- **MATCH-HOLES** Runtime now gates the grade. A candidate whose runtime is outside `max_runtime_delta`, or
+  whose runtime cannot be compared, is capped at LOW with a note giving both figures - it never publishes and
+  never auto-converts. Measured before this change: *13 Hours* graded HIGH at an 82% difference,
+  *World War Z* MEDIUM at 104%.
+- **MATCH-HOLES** A match with no author evidence - title only, or an author inferred from the matched series -
+  is capped at LOW and sent to review. The grade no longer depends on an author the matcher supplied itself.
+
+### Changed
+
+- The bench fixtures and records now carry the expected pick's runtime, so they test the grading rules instead
+  of a missing field; 91 previously "accepted" decision changes were rejected on review and only explained
+  ones were kept (`GATE: PASS`, 0 decision changes).
+
 ## [0.26.3] - 2026-11-28
 
 **The library audit panel is gone. The app keeps the library correct on its own.**
