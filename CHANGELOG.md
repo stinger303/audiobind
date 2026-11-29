@@ -7,6 +7,30 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [Unreleased]
+
+**A folder called "Book 3" now reads as the third book of its series, not a book named Book 3.**
+
+Measured against the public matching benchmark (4,044 books, 3,612 with a confirmed listing): of 300 sampled
+books the matcher found nothing for 29%, and tracing its own searches showed why - for `Extra26/Magus Reborn/Book 3`
+it searched for a title of *Book 3* by an author of *Magus Reborn*, the series used as the author. 20% of that
+corpus (820 of 4,039 folders) is named that way.
+
+### Fixed
+
+- **FOLDER-READER** A folder named only by its volume (`Book 3`, `Vol. 12`, `Part 1`) is read from its surroundings:
+  the parent folder is the title and the series, the grandparent is the author, and the volume number stays
+  available to the matcher as the series position. Semicolon layouts (`Author; Series; Book 06; Title`) are split
+  into their fields, and a leading volume marker (`Vol. 1 - Dungeon Diving`) no longer turns the title into the
+  author. Every other folder shape reads exactly as it did.
+- **No search can be sent for a bare volume label.** If a folder and its files name nothing but a marker, the
+  reader falls back to the parent folder rather than searching for "Book 3".
+
+### Tests
+
+- 2,881 tests, all passing. New `tests/test_units_naming.py` covers 13 marker shapes (each failing before the
+  change) plus four unchanged controls, including the ambiguous "Past Tense - Lee Child" orientation swap.
+
 ## [0.26.5] - 2026-11-28
 
 **A folder that holds several books is never published as one of them.**
