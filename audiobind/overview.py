@@ -1,11 +1,15 @@
-"""The Library page's setup tiles: what each one says and which colour its dot is. No HTML here.
+"""The Settings page's numbered tiles: what each one says and which colour its dot is. No HTML here.
 
 Every tile reads settings that already exist; this module owns no configuration of its own:
 
-* Library          - OUTPUT_ROOT (``CONFIG.output_root``; HOST_OUTPUT only changes the path shown)
-* Incoming         - INGEST_DIR (``ingest.configured_dir()`` / ``ingest.status()``)
+* Library / Output folder - OUTPUT_ROOT (``CONFIG.output_root``; HOST_OUTPUT only changes the path shown)
+* Incoming         - INGEST_DIR (``ingest.configured_dir()`` / ``ingest.status()``); kept with its Check,
+                     but no Settings tab renders it (the Library tab's set is Output, Publishing, Scanning)
 * Publishing rules - ``output_format`` and ``audio_bitrate`` (the Settings page's own keys); the folder
                      naming is the fixed Audiobookshelf layout (``library.m4b_path``), not a setting
+* Scanning         - ``scan_interval``, ``nice`` and the library dry run (a state, ``CONTROL.dry_run``)
+
+``library_tab_tiles`` is Settings > Library; ``tiles`` is the pass-1 set, kept for its callers and tests.
 
 A tile's ``status`` is ``green`` (set and its check passed), ``amber`` (set, but a check failed) or ``red``
 (not set). Its ``subtitle`` says what that means for the person, never the variable's name.
@@ -118,16 +122,48 @@ def publishing_tile() -> dict:
     return {"status": GREEN, "subtitle": f"Naming · {NAMING} · {kbps}k floor · {fmt}"}
 
 
+def scanning_tile(dry_run: bool) -> dict:
+    """Settings > Library tile 3: scan interval, CPU priority and the library dry run (a state, not a
+    setting). Amber while the dry run is on, because then nothing is written."""
+    minutes = setting_effective("scan_interval")
+    lead = f"Every {minutes} min · CPU priority {setting_effective('nice')}"
+    if dry_run:
+        return {"status": AMBER,
+                "subtitle": f"{lead} · dry run on, so books are planned but nothing is written"}
+    return {"status": GREEN, "subtitle": f"{lead} · new books are picked up within {minutes} min"}
+
+
+def numbered(rows: list[tuple[str, str, dict]]) -> list[dict]:
+    """``(key, name, tile)`` rows to tile dicts numbered from 1. Each call starts again at 1, so every
+    Settings tab numbers its own tiles."""
+    return [{"key": key, "number": n, "name": name, **tile} for n, (key, name, tile) in enumerate(rows, 1)]
+
+
 def tiles(books: int) -> list[dict]:
     """The tiles in order, each ``{"key", "number", "name", "status", "subtitle"}``.
 
     Two tiles of the brief are not here because their settings do not exist: Safety limits (no delete guard,
     batch cap or missing guard setting) and Alerts (NOTIFY_URL is read into CONFIG but nothing sends to it, so
     a tile would promise alerts that never arrive). Tracker settings are deliberately not a tile."""
-    rows = [("library", "Library", library_tile(books)),
-            ("incoming", "Incoming", incoming_tile()),
-            ("publishing", "Publishing rules", publishing_tile())]
-    return [{"key": key, "number": n, "name": name, **tile} for n, (key, name, tile) in enumerate(rows, 1)]
+    return numbered([("library", "Library", library_tile(books)),
+                     ("incoming", "Incoming", incoming_tile()),
+                     ("publishing", "Publishing rules", publishing_tile())])
+
+
+def library_tab_tiles(books: int, dry_run: bool) -> list[dict]:
+    """Settings > Library: 1 Output folder, 2 Publishing rules, 3 Scanning."""
+    return numbered([("output", "Output folder", library_tile(books)),
+                     ("publishing", "Publishing rules", publishing_tile()),
+                     ("scanning", "Scanning", scanning_tile(dry_run))])
+
+
+def setup_gap(books: int) -> dict | None:
+    """The first Settings > Library tile that is not green, leaving out Scanning (a dry run is a choice, not
+    a gap); ``None`` when there is nothing to fix. The Library page shows this as its one Settings line."""
+    for tile in library_tab_tiles(books, dry_run=False)[:2]:
+        if tile["status"] != GREEN:
+            return tile
+    return None
 
 
 # ---------------------------------------------------------------------------- the Check buttons
