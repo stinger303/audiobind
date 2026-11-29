@@ -118,8 +118,9 @@ Plex) read them; Apple's Music/iTunes does not, so use the m4b there.
 `OUTPUT_FALLBACK_ROOTS` names the folders books were published to before `OUTPUT_ROOT` pointed where
 it does now, for example after moving the library to another share. Books recorded before Audiobind
 stored each book's output folder are looked for there (see
-[Drift and cover audits](using.md#drift-and-cover-audits)), so a book that is still in its old folder is listed
-under **Older output folder** instead of as missing.
+[Library and cover reports](using.md#library-and-cover-reports-command-line)), so a book that is still in its
+old folder is found there and listed under **Older output folder** in `audiobind library drift` instead of as
+missing.
 
 - Format: comma-separated absolute paths, tried in the order given; blank entries are ignored, e.g.
   `OUTPUT_FALLBACK_ROOTS=/old-output,/archive/audiobooks`.

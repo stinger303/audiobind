@@ -50,11 +50,11 @@ Review and leaves the existing files in place. This can happen with older record
 identities, when an existing format came from another edition, or when a companion file that
 would be replaced has changed. Inspect the named file and resolve the collision before retrying.
 
-### Drift and cover audits
+### Library and cover reports (command line)
 
-The **Drift** and **Covers** cards on Library and Needs your review show counts. Select any count
-to open its full JSON report. Both reports only read files and the manifest. They never delete,
-move, rename, convert, publish, or fetch anything.
+The web app keeps the library correct on its own and shows no audit panel. Two command-line reports
+are available for a closer look: `audiobind library drift` and `audiobind covers audit`. Both only
+read files and the manifest. They never delete, move, rename, convert, publish, or fetch anything.
 
 - **Missing sources** lists saved units whose source path is gone. The manifest keeps review history
   even when a file is renamed, moved, or deleted outside Audiobind. Check the old path and its mount
@@ -71,13 +71,12 @@ move, rename, convert, publish, or fetch anything.
 - **Older output folder** (`elsewhere_outputs` in JSON) lists books that are still published, but in
   an output folder this install no longer writes to. It happens when the output folder was changed
   after they were converted. This is not a fault. Each entry names the folder the file was found in.
-  Move the books if you want them in the new folder; otherwise there is nothing to do. The pill only
-  appears when the count is above zero.
+  Move the books if you want them in the new folder; otherwise there is nothing to do.
 - **Orphans** lists source directories with no row keyed to that directory. This can include author
   folders and multipart subfolders. Check whether the directory holds a new book or is just part of
   the library's layout. Hidden directories, configured ignore names, and directory symlinks are
-  skipped. The default walk checks up to 5,000 directories. An incomplete count is marked on the
-  card and sets `truncated` in JSON.
+  skipped. The default walk checks up to 5,000 directories. An incomplete walk sets `truncated` in
+  JSON.
 
 The **Covers** report checks the published `cover.jpg` sidecar for each recorded publication.
 It counts missing art, unreadable JPEG or PNG headers, art under 500 pixels on either side,
@@ -101,9 +100,6 @@ a book published to a folder this install no longer writes stays a missing outpu
 start of every scan and before `library drift` reports. `library adopt` runs it on demand and prints
 what it recorded. No file is moved. A file found in two of those folders, or in none, is left as a
 missing output.
-
-The signed-in JSON endpoints are `GET /api/library/drift` and `GET /api/library/covers`.
-The drift endpoint also accepts a `limit` query parameter.
 
 ### Series
 
