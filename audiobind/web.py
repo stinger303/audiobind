@@ -75,7 +75,15 @@ from .covers import resolve as resolve_cover
 from .covers import valid_asin
 from . import pipeline as pipeline_mod
 from .pipeline import process_unit
-from .state import LOCKABLE_FIELDS, SOURCE_INGEST, WISHLIST_REQUEUEABLE, WriterBusy, file_claim, key_source
+from .state import (
+    LOCKABLE_FIELDS,
+    PIN_SOURCE_DOWNLOAD,
+    SOURCE_INGEST,
+    WISHLIST_REQUEUEABLE,
+    WriterBusy,
+    file_claim,
+    key_source,
+)
 from .util import loads_dict, redact_url
 
 _log = logging.getLogger("audiobind").info
@@ -2840,7 +2848,8 @@ def series_source_note(detail: dict, overrides: dict) -> str:
     return f"The series ({name}) comes from the Audible search; Audnex hasn't been checked for this book yet."
 
 
-def match_cell(unit, detail: dict, overrides: dict, asin_override: str = "") -> tuple[str, str]:
+def match_cell(unit, detail: dict, overrides: dict, asin_override: str = "",
+               pin_source: str = "") -> tuple[str, str]:
     """(HTML, plain-text title) for the Match column.
 
     A hand-set ASIN reads "Current ASIN · <word>"; an automatic match reads
@@ -2860,7 +2869,11 @@ def match_cell(unit, detail: dict, overrides: dict, asin_override: str = "") -> 
         conf_text = "Not in Audible's catalog"
         conf_html = '<span class="ab-match-word ab-conf-low">Not on Audible</span>'
 
-    if asin_override:
+    if asin_override and pin_source == PIN_SOURCE_DOWNLOAD:
+        # the app's own pin: say so, never "you set it"
+        lead_html = '<span class="ab-match-lead ab-match-cur">Downloaded by Audiobind</span>'
+        lead_text = "Downloaded by Audiobind"
+    elif asin_override:
         lead_html = '<span class="ab-match-lead ab-match-cur">Current ASIN</span>'
         lead_text = f"Current ASIN {asin_override} (you set it)"
     else:
@@ -3185,6 +3198,7 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
     local_hours = _num((data.get("source") or {}).get("hours")) or _num(data.get("hours"))
     cat_hours = _num(match.get("hours"))
     pinned = bool(match.get("pinned"))
+    downloaded = pinned and match.get("pin_source") == PIN_SOURCE_DOWNLOAD
     author_known = bool(match.get("author_known", True))
     score = _num(match.get("score"))
     title_sim, author_sim = _num(match.get("title_sim")), _num(match.get("author_sim"))
@@ -3207,7 +3221,8 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
     if winner_corroborated:
         facts.append("Audnex agrees")
     if pinned:
-        score_html = '<div class="ab-evv">&mdash;</div><div class="ab-evl">you picked this edition</div>'
+        picked = "downloaded by Audiobind" if downloaded else "you picked this edition"
+        score_html = f'<div class="ab-evv">&mdash;</div><div class="ab-evl">{picked}</div>'
     else:
         mid = "" if score >= 0.85 else " ab-mid"
         label = "match score" if author_known else "title-only score"
@@ -3231,9 +3246,14 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
 
     bars = []
     if pinned:
-        pin_note = "You set this ASIN yourself, so titles and authors weren't scored"
-        bars.append(_ev_bar("Title match", "you picked this edition", 100, "ab-acc", pin_note))
-        bars.append(_ev_bar("Author match", "you picked this edition", 100, "ab-acc", pin_note))
+        pin_note = (
+            "This edition is the one Audiobind fetched for your wishlist, "
+            "so titles and authors weren't scored"
+            if downloaded
+            else "You set this ASIN yourself, so titles and authors weren't scored"
+        )
+        bars.append(_ev_bar("Title match", picked, 100, "ab-acc", pin_note))
+        bars.append(_ev_bar("Author match", picked, 100, "ab-acc", pin_note))
     else:
         q_title = str(match.get("query_title") or "")
         cat_title = str(match.get("title") or "")
@@ -6906,6 +6926,7 @@ def render(state, status: str = "", query: str = "") -> str:
     # one query each for the whole table, not one per row
     locks = state.all_locks()
     asin_pins = state.all_asin_overrides()
+    pin_sources = state.all_pin_sources()
     overrides_by_path = state.all_overrides()
     parsed_details: dict[str, dict] = {}
 
@@ -7243,7 +7264,8 @@ def render(state, status: str = "", query: str = "") -> str:
             )
 
         match_html, match_title = match_cell(
-            unit, detail_data, overrides_by_path.get(unit.path, {}), asin_pins.get(unit.path, "")
+            unit, detail_data, overrides_by_path.get(unit.path, {}), asin_pins.get(unit.path, ""),
+            pin_source=pin_sources.get(unit.path, ""),
         )
         match_attr = f' title="{_attr(match_title)}"' if match_title else ""
         row_src_badge = INGEST_BADGE if is_ingest_row(unit) else ""

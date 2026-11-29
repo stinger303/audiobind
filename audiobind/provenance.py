@@ -185,6 +185,18 @@ def gone_note(asin: str) -> str:
     return f"the catalogue entry we downloaded ({asin}) is gone"
 
 
+_UNREACHABLE_MARK = "could not be reached to look up the edition we downloaded"
+
+
+def unreachable_catalogue_note(asin: str) -> str:
+    return (f"the catalogue {_UNREACHABLE_MARK} ({asin}) - it will be retried on the next scan")
+
+
+def is_unreachable_note(note: str) -> bool:
+    """True for the note above; the advice text reads it the way it reads B2's refusal note."""
+    return _UNREACHABLE_MARK in (note or "")
+
+
 def contradiction_note(title: str, asin: str, local_hours: float, edition_hours: float) -> str:
     """The files' length disagrees with the edition we downloaded."""
     if edition_hours <= 0:

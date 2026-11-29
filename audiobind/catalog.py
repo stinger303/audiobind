@@ -35,6 +35,11 @@ CACHE_TTL_SECONDS = 900
 CACHE_MAX_ENTRIES = 256
 
 
+class CatalogUnavailable(RuntimeError):
+    """The catalogue could not be reached or gave no usable answer (transport failure, 5xx, a body that is
+    not a JSON object). Distinct from a well-formed "no such ASIN", which is an empty answer."""
+
+
 class InvalidProduct(RuntimeError):
     """A catalogue response contains malformed product data."""
 
@@ -259,12 +264,15 @@ def _content_length(response) -> int | None:
         return None
 
 
-def _get_json(url: str, tries: int = 3, timeout: int = 25) -> dict | None:
+def _get_json(url: str, tries: int = 3, timeout: int = 25, strict: bool = False) -> dict | None:
     """GET with a global ~0.6 s politeness gap and exponential backoff.
 
     A successful response is memoised, so a prefetched lookup costs the main loop nothing.
     Only a JSON object counts as an answer: a list, string or ``null`` body is a failed lookup
     (None, not cached, not retried), so no caller ever calls ``.get`` on something else.
+
+    ``strict``: a failure that is not the catalogue saying "no such thing" (anything but a 400/404)
+    raises CatalogUnavailable instead of returning None, so a caller can tell an outage from an absence.
     """
     global _last_call
     cached = cache_get(url)
@@ -284,6 +292,8 @@ def _get_json(url: str, tries: int = 3, timeout: int = 25) -> dict | None:
                 raw = response.read(MAX_BODY + 1)
                 expected = _content_length(response)
             if len(raw) > MAX_BODY:
+                if strict:
+                    raise CatalogUnavailable("catalogue answer too large")
                 return None  # oversized: refuse, do not retry
             if expected is not None and len(raw) < expected:
                 # a bounded read() returns short instead of raising when a Content-Length body
@@ -291,11 +301,15 @@ def _get_json(url: str, tries: int = 3, timeout: int = 25) -> dict | None:
                 raise http.client.IncompleteRead(raw, expected - len(raw))
             payload = json.loads(raw.decode("utf-8", "replace"))
             if not isinstance(payload, dict):
+                if strict:
+                    raise CatalogUnavailable("catalogue answer is not a JSON object")
                 return None  # well-formed but not an object: a failed lookup, do not retry
             cache_put(url, payload)
             return payload
         except CrossOriginRedirect as exc:
             exc.close()
+            if strict:
+                raise CatalogUnavailable("catalogue redirected off its own host") from exc
             return None
         except urllib.error.HTTPError as exc:
             if exc.code in (400, 404):
@@ -306,6 +320,8 @@ def _get_json(url: str, tries: int = 3, timeout: int = 25) -> dict | None:
         except (urllib.error.URLError, TimeoutError, ValueError, OSError, http.client.IncompleteRead):
             if attempt < tries - 1:
                 time.sleep(1.2 * (attempt + 1))
+    if strict:
+        raise CatalogUnavailable("catalogue could not be reached")
     return None
 
 
@@ -414,6 +430,12 @@ def _book_url(asin: str) -> str:
 
 def book(asin: str) -> dict:
     return _get_json(_book_url(asin)) or {}
+
+
+def book_strict(asin: str) -> dict:
+    """``book`` for a caller that must not mistake an outage for a delisting: {} only when the catalogue
+    answered "no such ASIN" (404/400 or an empty record); CatalogUnavailable when it could not answer."""
+    return _get_json(_book_url(asin), strict=True) or {}
 
 
 def cached_book(asin: str) -> dict | None:

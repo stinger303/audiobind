@@ -877,6 +877,15 @@ class State:
                 (path, "review", asin, time.time(), key_source(path), source),
             )
 
+    def all_pin_sources(self) -> dict[str, str]:
+        """{path: pin_source} for every pinned book whose pin was set by the app (one query)."""
+        with self._lock:
+            rows = self.connection.execute(
+                "SELECT path, pin_source FROM units "
+                "WHERE asin_override IS NOT NULL AND asin_override != '' AND pin_source != ''"
+            ).fetchall()
+        return {r["path"]: r["pin_source"] for r in rows}
+
     def get_pin_source(self, path: str) -> str:
         """"" for an operator's pin (or none), PIN_SOURCE_DOWNLOAD for one the app set from a download."""
         with self._lock:

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from . import provenance
+
 
 def _n(value, default=0.0) -> float:
     try:
@@ -158,6 +160,8 @@ def short_reason(status, confidence="", note="", detail=None) -> tuple[str, str]
         if _signal_name(note):
             return "encoder_killed", "Encoder was stopped"
         return "encoder_error", "Conversion failed"
+    if status == "interrupted" and provenance.is_unreachable_note(note):
+        return "catalogue_unreachable", "Catalogue unreachable"
     if status == "interrupted":
         return "stopped", "Stopped part way"
     if status == "review":
@@ -251,6 +255,12 @@ def _explain_base(
             "Turn off Preview library conversions in Library, then press Scan now or choose Convert anyway.",
         )
 
+    if status == "interrupted" and provenance.is_unreachable_note(note):
+        return (
+            "The catalogue could not be reached, so this book's edition could not be looked up. "
+            "Nothing was changed and the edition we downloaded is still pinned.",
+            "Nothing to do - it is checked again on the next scan.",
+        )
     if status == "interrupted":
         return (
             "The encoding was stopped partway through. The half-written file was thrown "
