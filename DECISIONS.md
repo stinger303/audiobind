@@ -8,6 +8,13 @@ Append-only log of choices that had an alternative and a reason. Newest first.
 
 ---
 
+## 2026-11-28 · The app corrects its own records; it does not report an audit
+
+- **Decision:** the Library page carries no library audit. The `Drift` and `Covers` cards and the two JSON reports behind them are removed; the behaviour they described stays, silently. A row whose output moved is still resolved, a folder the app can see is still recorded, and both reports remain available as owner tooling on the command line.
+- **Why:** the owner asked for the panel to go, twice, in these words: an audit count he cannot act on teaches him to ignore the page, and "the app should always be correct" rather than tell him it is not. The panel was first answered with better counts, which was the wrong reading of the request — an audit surface is a promise that the operator will act, and this app's promise is that it acts instead. `19f48c8` `5d5d49a` `1874072`
+- **Replaced:** the 0.26.0–0.26.2 line of work that kept the cards, made their counts honest, and adopted legacy output folders visibly.
+- **Evidence of the removal:** both routes answer `404` under test, so the panel cannot return unnoticed.
+
 ## 2026-11-26 · Health is not one number: prove the sign-in, not the exit IP
 
 - **Decision:** the Watcher's **Connection** row reports the stored outcome of *real* tracker requests — `signed in`, `session rejected`, or `not checked yet` — and never the egress address, which moved to its own **Address seen** row. Getting this without a new request was deliberate: the alternative (fetch the tracker's front page and look for a login form) was rejected on two grounds — the hard stop against tracker calls beyond the authorized endpoints, and the standing promise that the app never parses the tracker's HTML.
