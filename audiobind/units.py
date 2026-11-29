@@ -487,6 +487,10 @@ _NARRATOR_RE = re.compile(r"\((?:read|narrated)\s+by\s+([^)]+)\)", re.I)
 _SERIES_DASH_SEQ_RE = re.compile(r"^(?P<series>.+?)\s+-\s+\d{1,3}(?:\.\d)?\s*-\s*(?P<title>.+)$")
 #: an author_like gap below this between the two sides of "A - B" leaves the orientation open
 ORIENTATION_AMBIGUITY = 0.15
+#: a volume label without a title, in a folder name or at the start of a file stem
+_VOLUME_WORD = r"(?:book|vol(?:ume|\.)?|part|pt\.?|disc|cd)"
+_VOLUME_MARKER_RE = re.compile(rf"{_VOLUME_WORD}(?:\s*\d+)?", re.I)
+_VOLUME_PREFIX_RE = re.compile(rf"^{_VOLUME_WORD}(?:\s*\d+\b|(?=\s*[-–—:_]))\s*[-–—:._,]*\s*", re.I)
 #: a bracketed ASIN (B0 + 8) or ISBN-10 in a raw ingest name
 _ASIN_HINT_RE = re.compile(r"[\[{(](B0[0-9A-Z]{8}|\d{9}[\dX])[\]})]")
 
@@ -533,6 +537,15 @@ def split_author_title(name: str) -> tuple[str | None, str | None]:
     """Best (author, title) guess from one path segment, correcting 'Title - Author'."""
     split = _split(name)
     return split.author, split.title
+
+
+def _volume_author(grandparent: str) -> str:
+    # Score compact initials and handles such as "A.S. Tamaki" and "Extra26" as names
+    # in this author position, while keeping the original spelling in the guess.
+    name = clean(grandparent)
+    scored = re.sub(r"^(?:[A-Za-z]\.){2,}\s+", "", name)
+    scored = re.sub(r"^([^\W\d_]+)\d+$", r"\1", scored)
+    return name if author_like(scored) >= 0.3 else ""
 
 
 def _guess(unit: BookUnit, guess_path: str = "", ingest: bool = False) -> None:
@@ -600,16 +613,49 @@ def _guess(unit: BookUnit, guess_path: str = "", ingest: bool = False) -> None:
         if candidate and SERIES_DIR_RE.search(candidate) and author_like(candidate) < 0.5:
             series = clean(candidate)
 
+    # Give explicit volume layouts precedence over the generic author/title split.
+    left, dash, right = stem.partition(" - ")
+    fields = [field.strip() for field in stem.split(";")]
+    folder = not is_single_file(unit)
+    marker_layout = False
+    if (folder and len(fields) in (3, 4) and all(fields) and _VOLUME_MARKER_RE.fullmatch(fields[-2])
+            and not _VOLUME_MARKER_RE.fullmatch(fields[-1])):
+        marker_layout = True
+        series, _, title = fields[-3:]
+        author = fields[0] if len(fields) == 4 else ""
+    elif folder and _VOLUME_MARKER_RE.fullmatch(left.strip()):
+        marker_layout = True
+        series = clean(parent)
+        parent_author = author if norm(series) == norm(author) else ""
+        author = _volume_author(grandparent) or parent_author
+        if norm(series) == norm(author):
+            series = ""
+        title = _NARRATOR_RE.sub("", right) if dash else series
+
+    title = clean(title)
+    if folder and ((marker_layout and not title) or _VOLUME_MARKER_RE.fullmatch(title)):
+        marker_layout = True
+        for file in unit.files:
+            title = clean(_VOLUME_PREFIX_RE.sub("", Path(file).stem.strip()))
+            if title and not _VOLUME_MARKER_RE.fullmatch(title):
+                break
+        else:
+            title = clean(parent)
+            if norm(title) == norm(author) or _VOLUME_MARKER_RE.fullmatch(title):
+                title = ""
+
     unit.author_guess = clean(author)
-    unit.title_guess = clean(title)
+    unit.title_guess = title
     unit.series_guess = series
     unit.narrator_guess = clean(stem_split.narrator)
 
     # "Past Tense - Lee Child": both sides look about as much like a name, so the left-is-author
     # default is a coin toss; keep the swapped reading for the matcher to put to the catalog
-    if stem_split.sides and author == author_stem and title_stem and unit.title_guess == clean(title_stem):
+    if (not marker_layout and stem_split.sides and author == author_stem and title_stem
+            and unit.title_guess == clean(title_stem)):
         left, right = stem_split.sides
-        if abs(author_like(left) - author_like(right)) < ORIENTATION_AMBIGUITY:
+        if (abs(author_like(left) - author_like(right)) < ORIENTATION_AMBIGUITY
+                and not (folder and _VOLUME_MARKER_RE.fullmatch(clean(author_stem)))):
             unit.alt_author_guess = clean(title_stem)
             unit.alt_title_guess = clean(author_stem)
 

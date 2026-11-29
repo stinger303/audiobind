@@ -13,6 +13,14 @@ docker build -t audiobind:dev .
 Any change that can move a match must pass the match-test programme: see
 [match-testing.md](match-testing.md).
 
+## Folder naming
+
+A bare volume folder such as `Author/Series/Book 3` uses the parent as title and series,
+with the author inferred from the grandparent. A marker followed by ` - ` leaves the
+title on the right, and semicolon folders can supply the author, series, marker and
+title explicitly. If the folder only supplies a marker, the reader can use an audio
+file stem, with its leading volume marker removed.
+
 ## Notes on correctness
 
 * **`+use_metadata_tags` must never be added to the ffmpeg command.** It makes the MP4 muxer drop
