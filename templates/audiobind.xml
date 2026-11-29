@@ -26,6 +26,8 @@
   <MinVer>6.12</MinVer>
   <License>MIT</License>
   <Changes>
+### 0.26.5
+* A folder that holds several books is never matched to a single one of them: it is held as a collection and the note names the book it would have picked.
 ### 0.26.4
 * Matching no longer publishes a wrong recording: a runtime outside tolerance, or one that cannot be compared, is held for review instead of graded. A malformed catalogue product no longer prevents a book from matching at all.
 ### 0.26.3

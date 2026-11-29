@@ -7,6 +7,28 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.5] - 2026-11-28
+
+**A folder that holds several books is never published as one of them.**
+
+Measured on the live library: `/library/The Lincoln Lawyer Collection` graded **HIGH** on *The Brass Verdict* -
+one book out of a collection folder, offered as if the folder were that book.
+
+### Fixed
+
+- **MATCH-COLLECTION** A folder whose name states it holds several books (collection, box set, omnibus, series,
+  or an explicit count such as "14 books" / "books 1-18") can no longer be graded HIGH on a single member. It is
+  held for review, labelled as a collection, and the note names the book it would have picked.
+- **MATCH-COLLECTION** A catalogue product that really is the collection may still match normally; the knockoff
+  and adaptation rules are unchanged.
+- **MATCH-COLLECTION** A collection folder with no candidate keeps its honest "no catalog match" refusal rather
+  than becoming a low-confidence pick.
+
+### Known limitation
+
+- A folder that carries a series word but names a single book ("Series Name - Book Title") is held at LOW for a
+  person to confirm. It is one extra review item, not a wrong publish.
+
 ## [0.26.4] - 2026-11-28
 
 **Matching stops publishing a wrong recording, and stops losing books it could have matched.**
