@@ -9,7 +9,7 @@ from . import catalog, markers
 from .catalog import Product
 from .config import effective_val
 from .units import BookUnit
-from .util import norm, sim, title_sim
+from .util import collection_name, norm, sim, title_sim
 
 
 @dataclass
@@ -81,6 +81,10 @@ class Match:
     #: was inferred from the series name (author_from_series), which is circular evidence. grade()
     #: holds the match at LOW so a person confirms it
     author_note: str = ""
+    #: MATCH-COLLECTION: set when the folder's own name says it holds several books (see
+    #: util.collection_name) and the chosen product is one book, not that collection: the note names
+    #: the book picked. grade() holds it at LOW - one member is never published as the folder
+    collection_note: str = ""
 
     @property
     def asin(self) -> str:
@@ -621,6 +625,8 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
     asks_adaptation = bool(adaptation_label(*wanted))
     # read before any bracket removal: "(Abridged)", "[Synopsis]", "(Box Set)" never reach a score
     wanted_markers = markers.edition_markers(*wanted)
+    # MATCH-COLLECTION: the folder's own name, not the scanner's readings of it, says "several books"
+    collection_folder = collection_name(unit.name) or markers.SCOPE in markers.edition_markers(unit.name)
     for entry in scored.values():
         entry["knockoff"] = is_knockoff(entry["product"], products)
         entry["corroborated"] = None  # None = never asked Audnex
@@ -642,6 +648,13 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         # another volume than the one the folder names explicitly: ranked below every candidate
         # that is not vetoed, never corroborated into first place, and graded LOW if it still wins
         entry["veto"] = position_conflict(wanted, entry["product"])
+        # one book for a folder that holds several: ranked below a candidate that is itself the
+        # collection, and graded LOW if it still wins. The box-set marker already says so when the
+        # folder carries it (edition_conflict); this covers "Collection", "Series", "1-5"
+        entry["collection_conflict"] = collection_folder and not (
+            markers.SCOPE in found
+            or collection_name(entry["product"].title) or collection_name(entry["product"].subtitle)
+        )
     _rank_productions(scored.values())
     ranked = sorted(scored.values(), key=_rank_key, reverse=True)
     best, margin = _pick_and_margin(ranked)
@@ -682,6 +695,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         hint_conflict=_hint_conflict(unit.asin_hint, scored, best["product"]),
         runtime_note=runtime_gate(local_hours, best["product"].hours, effective_val("max_runtime_delta")),
         author_note=author_gate(author, author_from_series),
+        collection_note=_collection_note(best),
     )
     match.confidence = grade(match)
     # keep the runners-up (other editions of the same work, near misses) so the
@@ -706,6 +720,15 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         for s in [s for s in ranked if s is not best][:4]
     ]
     return match
+
+
+def _collection_note(entry: dict) -> str:
+    """The note that holds one member of a collection folder at LOW, or "". Not repeated when the
+    folder's box-set marker already holds it (edition_conflict says so)."""
+    if not entry.get("collection_conflict") or entry.get("edition_conflict"):
+        return ""
+    return (f"your folder holds several books and the catalog hit '{entry['product'].title}' is one of "
+            "them - graded LOW, not converted automatically")
 
 
 #: the most catalog searches one reading of a unit may make, the keyword fallback included
@@ -871,13 +894,19 @@ def _rank_productions(entries) -> None:
             entry["rank_score"] = min(entry["score"], max(peers))
 
 
+def _conflicted(entry: dict) -> bool:
+    """Another edition, another series volume, or one book of a collection folder."""
+    return bool(entry.get("edition_conflict") or entry.get("veto") or entry.get("collection_conflict"))
+
+
 def _rank_key(entry: dict) -> tuple:
-    """A candidate of another edition (``edition_conflict``) or another series volume (``veto``)
-    below every other; then rank score (see _rank_productions); equal scores go to the production
-    the folder asked for, then the closer raw title, then the closer runtime."""
+    """A candidate of another edition (``edition_conflict``), another series volume (``veto``) or
+    one book of a collection folder (``collection_conflict``) below every other; then rank score
+    (see _rank_productions); equal scores go to the production the folder asked for, then the
+    closer raw title, then the closer runtime."""
     delta = entry.get("runtime_delta_pct")
     return (
-        not (entry.get("edition_conflict") or entry.get("veto")),
+        not _conflicted(entry),
         entry.get("rank_score", entry["score"]),
         not entry.get("unwanted_production", False),
         entry.get("whole_sim", 0.0),
@@ -923,7 +952,7 @@ def _pick_and_margin(ranked: list[dict]) -> tuple[dict, float]:
                 # Audnex contradicts the leader; a corroborated contender takes its place. An
                 # unknown leader stays: proving a rival exists says nothing about the query
                 backed = [r for r in close
-                          if r["corroborated"] and not (r.get("edition_conflict") or r.get("veto"))]
+                          if r["corroborated"] and not _conflicted(r)]
                 if backed:
                     best = backed[0]  # highest-scoring corroborated contender
                     rivals = rivals_of(best)
@@ -977,10 +1006,12 @@ def grade(match: Match) -> str:
     """HIGH needs title *and* author corroborated plus a clear win over other works."""
     if not match.product:
         return "NONE"
-    if match.knockoff or match.edition_conflict or match.veto or match.hint_conflict:
+    if (match.knockoff or match.edition_conflict or match.veto or match.hint_conflict
+            or match.collection_note):
         # the best hit is a summary / review / zero-runtime stub, another edition than the folder's
-        # (box set, abridgment), or it contradicts what the folder states (another volume, or the
-        # ASIN in its name names another book): a person decides. LOW, not MEDIUM, so no
+        # (box set, abridgment), or it contradicts what the folder states (another volume, the
+        # ASIN in its name names another book, or one book of a folder that holds several): a
+        # person decides. LOW, not MEDIUM, so no
         # auto-convert tier (not even "medium") converts it unseen
         return "LOW"
     if match.runtime_note:

@@ -114,11 +114,36 @@ STOPWORDS = {
 }
 
 SERIES_DIR_RE = re.compile(r"\b(series|saga|chronicle|novels|collection|omnibus)\b", re.I)
+#: a name that says it holds several books - the one vocabulary for it (collection_name reads it).
+#: "series" and "complete" are soft: a name that also states one volume ("Series, Book 2") is not
+#: a collection by them. A bare range ("Mistborn 1-3") counts only when it climbs
 COLLECTION_RE = re.compile(
-    r"\b(\d{1,2}\s*books?|complete\s+collection|box\s*set|collection|trilogy|"
-    r"novels\s+\d+|all\s+\d+\s+books|omnibus)\b",
+    r"\b(?:\d{1,2}\s*books?|complete\s+collection|box(?:ed)?\s*set|collection|trilogy|"
+    r"novels\s+\d+|all\s+\d+\s+books|omnibus"
+    r"|books?\s*\d{1,3}\s*(?:-|–|—|to|through|thru)\s*\d{1,3}"
+    r"|(?P<soft>series(?!\s+of\b)|complete(?![\W_]+(?:and|&)[\W_]+unabridged)))\b"
+    r"|(?<![\w.\-–—/])(?P<first>\d{1,2})\s*[-–—]\s*(?P<last>\d{1,2})(?![\w.\-–—/])",
     re.I,
 )
+#: one stated volume ("Book 2", "Vol. 3", "Series 01", "Series #4"); a range is never one
+_ONE_VOLUME_RE = re.compile(
+    r"(?<![a-z0-9])(?:book|bk|vol(?:ume)?|tome|series)[\W_]*\d{1,3}(?:\.\d+)?"
+    r"(?![\d.]|\s*(?:-|–|—|to|through|thru|&|and)\s*\d)",
+    re.I,
+)
+
+
+def collection_name(text: str) -> bool:
+    """True when ``text`` (a folder name, a catalogue title) says it holds several books."""
+    text = text or ""
+    one_volume = bool(_ONE_VOLUME_RE.search(text))
+    for found in COLLECTION_RE.finditer(text):
+        if found.group("first"):
+            if int(found.group("first")) < int(found.group("last")):
+                return True
+        elif not (found.group("soft") and one_volume):
+            return True
+    return False
 
 
 _NORM_APOSTROPHES_RE = re.compile(r"[\u2019'`]")
