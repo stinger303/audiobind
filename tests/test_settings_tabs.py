@@ -214,7 +214,10 @@ class TestAdvanced(TabsCase):
         _, panel = active_panel(web.render_settings(self.state, "watcher"))
         self.assertIn('data-setting="expected_egress"', panel)
         self.assertLess(panel.index("<dt>Guard</dt>"), panel.index('data-setting="expected_egress"'))
-        self.assertLess(panel.index('data-setting="expected_egress"'), panel.index('data-setting="tracker_url"'))
+        # pass 3: the guard row and the pin sit together in the Watcher tab's Optional group
+        optional = panel.split('id="ab-opt-watcher"', 1)[1]
+        self.assertIn("<dt>Guard</dt>", optional)
+        self.assertIn('data-setting="expected_egress"', optional)
         self.assertIn("set the allowed IP, or TRACKER_HOME_IP, to arm it", panel)
         self.assertNotIn("Advanced tab", panel)
 

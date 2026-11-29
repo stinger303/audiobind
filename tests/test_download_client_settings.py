@@ -62,7 +62,8 @@ class TestDefaultIsUnchanged(WatcherSettingsCase):
             self.assertIn(f'<div class="ab-dc" data-client="{kind}" hidden>', page)
         self.assertIn('<div class="ab-dc" data-client="qbittorrent">', page)
         self.assertIn(">Save and test</button>", page)
-        self.assertIn(">Save and test qBittorrent</button>", page)
+        # pass 3: the second, client-named test button (ab-watch-test-qbit) merged into this tile's own
+        self.assertNotIn('id="ab-watch-test-qbit"', page)
 
 
 class TestChoosingAnotherClient(WatcherSettingsCase):
@@ -85,7 +86,8 @@ class TestChoosingAnotherClient(WatcherSettingsCase):
                 self.assertIn(f'<option value="{kind}" selected>', page)
                 self.assertIn(f'<div class="ab-dc" data-client="{kind}">', page)
                 self.assertIn('<div class="ab-dc" data-client="qbittorrent" hidden>', page)
-                self.assertIn(f">Save and test {config.DOWNLOAD_CLIENTS[kind]}</button>", page)
+                # pass 3: the client's one test is the Download client tile's own Save and test
+                self.assertIn('id="ab-dc-test"', page.split('id="ab-tile-client"', 1)[1])
 
     def test_secrets_never_reach_the_page(self):
         self.save({"settings": {"download_client": "deluge", "deluge_pass": "UNIQUE-DELUGE-PW",

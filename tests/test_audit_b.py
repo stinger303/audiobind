@@ -73,8 +73,8 @@ class AuditUsabilityTests(unittest.TestCase):
     def test_connection_tests_name_the_save_and_explain_failed_tests(self):
         for markup, button_ids in (
             (web._hardcover_section(), ("ab-hc-test",)),
-            (web._watch_connection_fields(), ("ab-dc-test",)),
-            (web._watch_test_and_save(), ("ab-watch-test-qbit", "ab-watch-test-tracker")),
+            (web._download_client_fields(), ("ab-dc-test",)),
+            (web._watch_test_and_save(), ("ab-watch-test-tracker",)),
             (web._wizard_step2(None, "localhost"), ("ab-wiz-test",)),
             (web._wizard_step4(None), ("ab-wiz-test",)),
         ):
@@ -100,9 +100,10 @@ class AuditUsabilityTests(unittest.TestCase):
         actions_at = watcher.index('class="ab-acct-row ab-watch-actions"')
         diagnostics_at = watcher.index("<details")
         self.assertLess(actions_at, diagnostics_at)
-        setup = watcher[diagnostics_at:]
-        self.assertIn("<summary>Tracker and download client setup</summary>", setup)
-        self.assertLess(setup.index("Search request body"), setup.index("</details>"))
+        # pass 3: the connection fields sit in the numbered tiles below the actions, each folded in its tile
+        tracker = watcher.split('id="ab-tile-tracker"', 1)[1].split('id="ab-tile-session"', 1)[0]
+        self.assertLess(actions_at, watcher.index('id="ab-tile-tracker"'))
+        self.assertLess(tracker.index("Search request body"), tracker.index("</details>"))
 
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
     def test_first_poll_reloads_if_series_refresh_already_finished(self):
