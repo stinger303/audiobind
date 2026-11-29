@@ -7,7 +7,7 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
-## [Unreleased]
+## [0.26.6] - 2026-11-29
 
 **A book Audiobind downloaded is a book Audiobind does not doubt.**
 
@@ -48,7 +48,7 @@ corpus (820 of 4,039 folders) is named that way.
 
 ### Tests
 
-- 2,881 tests, all passing. New `tests/test_units_naming.py` covers 13 marker shapes (each failing before the
+- 2,908 tests, all passing. New `tests/test_units_naming.py` covers 13 marker shapes (each failing before the
   change) plus four unchanged controls, including the ambiguous "Past Tense - Lee Child" orientation swap.
 
 ## [0.26.5] - 2026-11-28
