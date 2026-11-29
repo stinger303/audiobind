@@ -12,6 +12,7 @@ import socket
 import sys
 import threading
 import time
+import zlib
 from collections import Counter
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -79,6 +80,7 @@ from .state import (
     LOCKABLE_FIELDS,
     PIN_SOURCE_DOWNLOAD,
     SOURCE_INGEST,
+    SOURCE_LIBRARY,
     WISHLIST_REQUEUEABLE,
     WriterBusy,
     file_claim,
@@ -116,6 +118,50 @@ STYLES = """
   --ab-red-soft:rgba(248,81,73,.12);
   --ab-blue:#4f9cf7;
   --ab-blue-soft:rgba(79,156,247,.12);
+  --ab-accent-a08:rgba(94,106,210,.08);
+  --ab-accent-a45:rgba(94,106,210,.45);
+  --ab-amber-a25:rgba(227,179,65,.25);
+  --ab-amber-a28:rgba(227,179,65,.28);
+  --ab-amber-a30:rgba(227,179,65,.3);
+  --ab-amber-a35:rgba(227,179,65,.35);
+  --ab-amber-a40:rgba(227,179,65,.4);
+  --ab-amber-a50:rgba(227,179,65,.5);
+  --ab-amber-a55:rgba(227,179,65,.55);
+  --ab-amber-a70:rgba(227,179,65,.7);
+  --ab-blue-a35:rgba(79,156,247,.35);
+  --ab-green-a22:rgba(63,185,80,.22);
+  --ab-green-a25:rgba(63,185,80,.25);
+  --ab-green-a28:rgba(63,185,80,.28);
+  --ab-green-a35:rgba(63,185,80,.35);
+  --ab-green-a70:rgba(63,185,80,.7);
+  --ab-on-accent:#fff;
+  --ab-on-amber:#1a1200;
+  --ab-red-a28:rgba(248,81,73,.28);
+  --ab-red-a30:rgba(248,81,73,.3);
+  --ab-shade-50:rgba(0,0,0,.5);
+  --ab-shade-55:rgba(0,0,0,.55);
+  --ab-shade-60:rgba(0,0,0,.6);
+  --ab-veil-02:rgba(255,255,255,.02);
+  --ab-veil-025:rgba(255,255,255,.025);
+  --ab-veil-04:rgba(255,255,255,.04);
+  --ab-veil-05:rgba(255,255,255,.05);
+  --ab-veil-06:rgba(255,255,255,.06);
+  --ab-veil-07:rgba(255,255,255,.07);
+  --ab-veil-08:rgba(255,255,255,.08);
+  --ab-veil-10:rgba(255,255,255,.1);
+  --ab-veil-12:rgba(255,255,255,.12);
+  --ab-veil-14:rgba(255,255,255,.14);
+  --ab-veil-16:rgba(255,255,255,.16);
+  --ab-veil-20:rgba(255,255,255,.2);
+  --ab-veil-25:rgba(255,255,255,.25);
+  /* LIBRARY-REDESIGN: the cover tiles of books without a cover - the accent and the neutral ramp
+     only, so a tile never reads as a status colour */
+  --ab-tile-0:linear-gradient(135deg,var(--ab-accent) 0%,var(--ab-surface2) 100%);
+  --ab-tile-1:linear-gradient(160deg,var(--ab-accent-bright) 0%,var(--ab-bg) 100%);
+  --ab-tile-2:linear-gradient(200deg,var(--ab-accent) 0%,var(--ab-bg) 100%);
+  --ab-tile-3:linear-gradient(135deg,var(--ab-border-strong) 0%,var(--ab-accent) 100%);
+  --ab-tile-4:linear-gradient(45deg,var(--ab-surface2) 0%,var(--ab-accent-bright) 100%);
+  --ab-tile-5:linear-gradient(90deg,var(--ab-bg) 0%,var(--ab-border-strong) 100%);
   --ab-sans:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
   --ab-mono:ui-monospace,'Cascadia Code','Source Code Pro',Menlo,Consolas,'DejaVu Sans Mono',monospace;
   color-scheme:dark;
@@ -129,7 +175,7 @@ body{
   display:flex;overflow:hidden;
   -webkit-font-smoothing:antialiased;
 }
-::selection{background:rgba(94,106,210,.45)}
+::selection{background:var(--ab-accent-a45)}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:var(--ab-border-strong);border-radius:6px;border:2px solid var(--ab-bg)}
 ::-webkit-scrollbar-track{background:transparent}
@@ -148,16 +194,16 @@ body{
   padding:0 10px;height:34px;color:var(--ab-text3);text-decoration:none;
   border-radius:6px;font-size:13px;font-weight:500;border:1px solid transparent;
   transition:background .12s,color .12s;}
-.ab-rail-item:hover{background:rgba(255,255,255,.04);color:var(--ab-text2)}
+.ab-rail-item:hover{background:var(--ab-veil-04);color:var(--ab-text2)}
 .ab-rail-item:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:-2px;border-color:var(--ab-accent-bright)}
-.ab-rail-item.ab-active{background:rgba(94,106,210,.14);color:var(--ab-text)}
+.ab-rail-item.ab-active{background:var(--ab-accent-soft);color:var(--ab-text)}
 .ab-rail-item .ab-glyph{width:16px;text-align:center;color:var(--ab-text4);font-size:12px}
 .ab-rail-item.ab-active .ab-glyph{color:var(--ab-accent-bright)}
 .ab-rail-item .ab-count{margin-left:auto;font-family:var(--ab-mono);font-size:11px;
-  color:var(--ab-text4);background:rgba(255,255,255,.04);
+  color:var(--ab-text4);background:var(--ab-veil-04);
   border:1px solid var(--ab-border-subtle);border-radius:4px;
   padding:0 5px;min-width:20px;text-align:center;}
-.ab-rail-item.ab-alert .ab-count{color:var(--ab-amber);border-color:rgba(227,179,65,.25)}
+.ab-rail-item.ab-alert .ab-count{color:var(--ab-amber);border-color:var(--ab-amber-a25)}
 .ab-rail-spacer{flex:1}
 .ab-rail-foot{padding:10px;font-family:var(--ab-mono);font-size:10.5px;
   color:var(--ab-text4);line-height:1.7;overflow-wrap:anywhere;}
@@ -171,11 +217,11 @@ body{
 .ab-status{display:inline-flex;align-items:center;gap:6px;
   font-size:12px;font-weight:500;color:var(--ab-text2);
   padding:3px 9px 3px 7px;border-radius:999px;
-  background:var(--ab-green-soft);border:1px solid rgba(63,185,80,.28);}
-.ab-status.ab-stale{background:var(--ab-amber-soft);border-color:rgba(227,179,65,.28);color:var(--ab-amber)}
-.ab-status.ab-stale .ab-dot{background:var(--ab-amber);box-shadow:0 0 6px rgba(227,179,65,.7)}
+  background:var(--ab-green-soft);border:1px solid var(--ab-green-a28);}
+.ab-status.ab-stale{background:var(--ab-amber-soft);border-color:var(--ab-amber-a28);color:var(--ab-amber)}
+.ab-status.ab-stale .ab-dot{background:var(--ab-amber);box-shadow:0 0 6px var(--ab-amber-a70)}
 .ab-status .ab-dot{width:6px;height:6px;border-radius:50%;
-  background:var(--ab-green);box-shadow:0 0 6px rgba(63,185,80,.7)}
+  background:var(--ab-green);box-shadow:0 0 6px var(--ab-green-a70)}
 .ab-status small,.ab-scan-age{font-size:12px;font-weight:400;color:var(--ab-text3)}
 .ab-topbar .ab-right{margin-left:auto;display:flex;align-items:center;gap:12px}
 
@@ -187,7 +233,7 @@ body{
 .ab-controls .ab-spacer{flex:1}
 .ab-preview-control{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .ab-controls .ab-note{font-size:11.5px;color:var(--ab-text4)}
-.ab-spin{width:12px;height:12px;flex:none;border:2px solid rgba(255,255,255,.25);
+.ab-spin{width:12px;height:12px;flex:none;border:2px solid var(--ab-veil-25);
   border-top-color:var(--ab-amber);border-radius:50%;display:inline-block;
   animation:ab-rot .8s linear infinite;}
 @keyframes ab-rot{to{transform:rotate(360deg)}}
@@ -195,25 +241,25 @@ body{
 #ab-scanlive[hidden]{display:none;}
 
 button, .btn{display:inline-flex;align-items:center;gap:6px;position:relative;
-  height:30px;padding:0 12px;background:rgba(255,255,255,.02);
-  color:var(--ab-text2);border:1px solid rgba(255,255,255,.08);
+  height:30px;padding:0 12px;background:var(--ab-veil-02);
+  color:var(--ab-text2);border:1px solid var(--ab-veil-08);
   border-radius:6px;font:inherit;font-size:12.5px;font-weight:500;
   cursor:pointer;white-space:nowrap;
   transition:background .12s,border-color .12s,color .12s;}
-button:hover, .btn:hover{background:rgba(255,255,255,.05);color:var(--ab-text)}
+button:hover, .btn:hover{background:var(--ab-veil-05);color:var(--ab-text)}
 button:focus-visible, .btn:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:1px}
-button.primary, .btn.primary{background:var(--ab-accent);border-color:transparent;color:#fff}
+button.primary, .btn.primary{background:var(--ab-accent);border-color:transparent;color:var(--ab-on-accent)}
 button.primary:hover, .btn.primary:hover{background:var(--ab-accent-bright)}
 button.danger, .btn.danger{color:var(--ab-red)}
-button.danger:hover, .btn.danger:hover{background:var(--ab-red-soft);border-color:rgba(248,81,73,.3)}
+button.danger:hover, .btn.danger:hover{background:var(--ab-red-soft);border-color:var(--ab-red-a30)}
 button:disabled, .btn:disabled{opacity:.38;cursor:not-allowed}
-button:disabled:hover, .btn:disabled:hover{background:rgba(255,255,255,.02);color:var(--ab-text2)}
+button:disabled:hover, .btn:disabled:hover{background:var(--ab-veil-02);color:var(--ab-text2)}
 button.primary:disabled:hover, .btn.primary:disabled:hover{background:var(--ab-accent)}
 button.warn{color:var(--ab-amber)}
-button.warn:hover{background:var(--ab-amber-soft);border-color:rgba(227,179,65,.3)}
-button.dry.on{border-color:rgba(227,179,65,.55);color:var(--ab-amber);background:var(--ab-amber-soft)}
-button.dry .ab-switch{width:22px;height:12px;border-radius:6px;background:rgba(255,255,255,.14);position:relative;flex:none}
-button.dry.on .ab-switch{background:rgba(227,179,65,.4)}
+button.warn:hover{background:var(--ab-amber-soft);border-color:var(--ab-amber-a30)}
+button.dry.on{border-color:var(--ab-amber-a55);color:var(--ab-amber);background:var(--ab-amber-soft)}
+button.dry .ab-switch{width:22px;height:12px;border-radius:6px;background:var(--ab-veil-14);position:relative;flex:none}
+button.dry.on .ab-switch{background:var(--ab-amber-a40)}
 button.dry .ab-switch::after{content:"";position:absolute;top:2px;left:2px;width:8px;height:8px;border-radius:50%;background:var(--ab-text3);transition:left .15s}
 button.dry.on .ab-switch::after{background:var(--ab-amber)}
 button.dry.on .ab-switch::after{left:12px}
@@ -234,7 +280,7 @@ button.dry.on .ab-switch::after{left:12px}
 .ab-queue .ab-qmeta b{color:var(--ab-text2);font-weight:500}
 .ab-queue .ab-qact{display:flex;gap:8px}
 .ab-queue .ab-qbarwrap{grid-column:1/-1;display:flex;align-items:center;gap:14px}
-.ab-queue .ab-qbar{flex:1;height:6px;border-radius:4px;background:rgba(255,255,255,.06);overflow:hidden}
+.ab-queue .ab-qbar{flex:1;height:6px;border-radius:4px;background:var(--ab-veil-06);overflow:hidden}
 .ab-queue .ab-qbar i{display:block;height:100%;
   background:linear-gradient(90deg,var(--ab-accent),var(--ab-accent-bright));border-radius:4px}
 .ab-queue .ab-qpct{font-family:var(--ab-mono);font-size:11.5px;
@@ -247,31 +293,53 @@ button.dry.on .ab-switch::after{left:12px}
 .ab-libstats summary{cursor:pointer}
 .ab-libprog{display:flex;align-items:center;gap:10px}
 .ab-libprog .ab-libbar{width:120px;height:4px;border-radius:3px;
-  background:rgba(255,255,255,.06);overflow:hidden}
+  background:var(--ab-veil-06);overflow:hidden}
 .ab-libprog .ab-libbar i{display:block;height:100%;
   background:var(--ab-accent-bright);border-radius:3px}
 .ab-libprog .ab-libnum{font-family:var(--ab-mono);font-size:11px;color:var(--ab-text2)}
 
-.ab-toolbar{flex:none;display:flex;align-items:center;gap:14px;padding:14px 24px 10px;}
+/* LIBRARY-REDESIGN: one bordered filter row (search, status, source, series, sort, Clear) and the
+   view switcher beside it */
+.ab-toolbar{flex:none;display:flex;align-items:center;gap:12px;padding:14px 24px 10px;}
+.ab-filterbar{flex:1;min-width:0;display:grid;align-items:center;gap:6px;padding:6px;
+  grid-template-columns:minmax(180px,2fr) repeat(4,minmax(0,1fr)) auto;
+  background:var(--ab-panel);border:1px solid var(--ab-border);border-radius:8px}
+.ab-filterbar .ab-search{width:100%;min-width:0}
+.ab-fsel{font:inherit;font-size:12.5px;height:30px;width:100%;min-width:0;padding:0 6px;
+  background:var(--ab-veil-02);border:1px solid var(--ab-veil-08);border-radius:6px;color:var(--ab-text2)}
+.ab-fsel:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:0;
+  border-color:var(--ab-accent-bright)}
+.ab-fsel option{background:var(--ab-surface2);color:var(--ab-text)}
+.ab-viewswitch{flex:none;display:inline-flex;gap:2px;padding:2px;border:1px solid var(--ab-border);
+  border-radius:8px;background:var(--ab-panel)}
+.ab-viewswitch button{height:30px;padding:0 10px;border:none;border-radius:6px;background:none;
+  color:var(--ab-text3)}
+.ab-viewswitch button:hover{background:var(--ab-veil-05);color:var(--ab-text2)}
+/* the chosen view carries .ab-von, a class rather than an ARIA attribute selector: this stylesheet is
+   shared with the sign-in page, whose remember-me box must render with no pre-set state */
+.ab-viewswitch button.ab-von{background:var(--ab-accent-soft);color:var(--ab-text)}
+.ab-vicon{font-size:13px;line-height:1}
+.ab-feedline{flex:none;padding:10px 24px 0;font-size:12px;color:var(--ab-text3)}
+.ab-feedline a{color:var(--ab-accent-bright)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{display:inline-flex;align-items:center;gap:6px;position:relative;
   height:28px;padding:0 10px;background:transparent;color:var(--ab-text3);
-  border:1px solid rgba(255,255,255,.08);border-radius:999px;
+  border:1px solid var(--ab-veil-08);border-radius:999px;
   font:inherit;font-size:12px;font-weight:500;cursor:pointer;
   transition:background .12s,color .12s,border-color .12s;text-decoration:none;}
-.chip:hover{background:rgba(255,255,255,.04);color:var(--ab-text2)}
+.chip:hover{background:var(--ab-veil-04);color:var(--ab-text2)}
 .chip:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:1px}
 .chip .n{font-family:var(--ab-mono);font-size:11px;color:var(--ab-text4)}
-.chip.on, .chip.active{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.16);color:var(--ab-text)}
+.chip.on, .chip.active{background:var(--ab-veil-05);border-color:var(--ab-veil-16);color:var(--ab-text)}
 .chip.on .n, .chip.active .n{color:var(--ab-text2)}
 
 .ab-searchwrap{margin:0 0 0 auto;display:flex;align-items:center;gap:8px}
-.ab-search{font:inherit;font-size:12.5px;height:30px;width:240px;
-  padding:0 10px;background:rgba(255,255,255,.02);
-  border:1px solid rgba(255,255,255,.08);border-radius:6px;
+.ab-search{font:inherit;font-size:12.5px;height:30px;width:240px;min-width:0;
+  padding:0 10px;background:var(--ab-veil-02);
+  border:1px solid var(--ab-veil-08);border-radius:6px;
   color:var(--ab-text);transition:border-color .12s,background .12s;}
 .ab-search::placeholder{color:var(--ab-text4)}
-.ab-search:focus{outline:2px solid var(--ab-accent-bright);outline-offset:0;border-color:var(--ab-accent-bright);background:rgba(255,255,255,.04)}
+.ab-search:focus{outline:2px solid var(--ab-accent-bright);outline-offset:0;border-color:var(--ab-accent-bright);background:var(--ab-veil-04)}
 .ab-clear{font-size:12px;padding:0 10px;height:28px;}
 
 
@@ -289,17 +357,12 @@ button.dry.on .ab-switch::after{left:12px}
 .ab-sortbtn .ab-arrow{color:var(--ab-accent-bright)}
 .ab-tbl tbody td{padding:0 8px;overflow:hidden;border-bottom:1px solid var(--ab-border-subtle);vertical-align:middle;white-space:nowrap;}
 .ab-tbl tbody tr{height:auto;min-height:44px;transition:background .1s}
-.ab-tbl tbody tr:hover{background:rgba(255,255,255,.025)}
+.ab-tbl tbody tr:hover{background:var(--ab-veil-025)}
 .ab-tbl tbody tr.urow{cursor:pointer}
 .ab-tbl tbody tr.urow:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:-2px}
-.ab-covrow{display:flex;align-items:center}
-.ab-tbl .ab-rowcaret{display:inline-block;width:10px;margin-right:4px;color:var(--ab-text4);font-size:10px;
-  transition:transform .15s;flex:none;}
-.ab-tbl tr.urow[aria-expanded="true"] .ab-rowcaret{transform:rotate(90deg)}
-.ab-tbl tbody tr.ab-sel{background:rgba(94,106,210,.08)}
 .ab-covcell{padding:0 6px 0 10px!important}
 .ab-covwrap{position:relative;width:30px;height:30px;border-radius:6px;
-  background:var(--ab-surface);border:1px solid rgba(255,255,255,.12);overflow:hidden;}
+  background:var(--ab-surface);border:1px solid var(--ab-veil-12);overflow:hidden;}
 .ab-covwrap::after{content:"\\266B";position:absolute;inset:0;display:flex;
   align-items:center;justify-content:center;color:var(--ab-text4);font-size:12px;}
 .ab-thumb{position:relative;z-index:1;display:block;width:100%;height:100%;
@@ -313,15 +376,15 @@ td.ab-bookcell{display:flex;flex-direction:column;gap:1px;min-width:0;max-width:
   height:22px;padding:0 9px;border-radius:999px;
   font-size:11px;font-weight:500;border:1px solid transparent;}
 .pill .pdot{width:5px;height:5px;border-radius:50%;flex:none}
-.pill.converted, .pill.ok{color:var(--ab-green-text);background:var(--ab-green-soft);border-color:rgba(63,185,80,.25)}
+.pill.converted, .pill.ok{color:var(--ab-green-text);background:var(--ab-green-soft);border-color:var(--ab-green-a25)}
 .pill.converted .pdot, .pill.ok .pdot{background:var(--ab-green)}
-.pill.encoding{color:var(--ab-accent-bright);background:rgba(94,106,210,.14);border-color:rgba(94,106,210,.35)}
+.pill.encoding{color:var(--ab-accent-bright);background:var(--ab-accent-soft);border-color:var(--ab-accent-line)}
 .pill.encoding .pdot{background:var(--ab-accent-bright)}
-.pill.held{color:var(--ab-amber);background:var(--ab-amber-soft);border-color:rgba(227,179,65,.28)}
+.pill.held{color:var(--ab-amber);background:var(--ab-amber-soft);border-color:var(--ab-amber-a28)}
 .pill.held .pdot{background:var(--ab-amber)}
-.pill.review, .pill.ready, .pill.interrupted{color:var(--ab-text2);background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.12)}
+.pill.review, .pill.ready, .pill.interrupted{color:var(--ab-text2);background:var(--ab-veil-05);border-color:var(--ab-veil-12)}
 .pill.review .pdot, .pill.ready .pdot, .pill.interrupted .pdot{background:var(--ab-text4)}
-.pill.failed{color:var(--ab-red);background:var(--ab-red-soft);border-color:rgba(248,81,73,.28)}
+.pill.failed{color:var(--ab-red);background:var(--ab-red-soft);border-color:var(--ab-red-a28)}
 .pill.failed .pdot{background:var(--ab-red)}
 
 .ok{color:var(--ab-green-text)}.warn{color:var(--ab-amber)}.err{color:var(--ab-red)}.dim{color:var(--ab-text3)}
@@ -346,7 +409,6 @@ td.ab-bookcell{display:flex;flex-direction:column;gap:1px;min-width:0;max-width:
 @keyframes ab-st-pulse{0%,100%{opacity:1}50%{opacity:.45}}
 .ab-st-age{flex:none;color:var(--ab-text4);font-size:10.5px;font-variant-numeric:tabular-nums}
 .ab-match{min-width:0;font-size:12px;color:var(--ab-text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ab-row-detail{align-self:flex-start;white-space:normal;text-align:left;margin-top:4px}
 .ab-match-cur{color:var(--ab-blue)}
 .ab-conf-high{color:var(--ab-green)}
 .ab-conf-medium{color:var(--ab-text2)}
@@ -358,7 +420,7 @@ td.ab-bookcell{display:flex;flex-direction:column;gap:1px;min-width:0;max-width:
    row's series prefix may ellipsize */
 .ab-match-in{display:flex;align-items:center;min-width:0;max-width:100%;overflow:hidden}
 .ab-mmeter{display:inline-flex;flex:0 1 auto;overflow:hidden;min-width:0;gap:2px;margin-right:7px}
-.ab-mmeter b{flex:none;width:9px;height:4px;border-radius:2px;background:rgba(255,255,255,.1)}
+.ab-mmeter b{flex:none;width:9px;height:4px;border-radius:2px;background:var(--ab-veil-10)}
 .ab-match-lead{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ab-match-sep{flex:none;margin:0 5px}
 .ab-match-word{flex:none;white-space:nowrap}
@@ -374,7 +436,7 @@ td.ab-bookcell{display:flex;flex-direction:column;gap:1px;min-width:0;max-width:
 .ab-group-h{display:flex;align-items:center;gap:8px}
 .ab-group-t{font-size:13.5px;font-weight:600;color:var(--ab-text)}
 .ab-group-n{font-family:var(--ab-mono);font-size:11px;color:var(--ab-amber);
-  background:var(--ab-amber-soft);border:1px solid rgba(227,179,65,.28);border-radius:4px;padding:0 5px}
+  background:var(--ab-amber-soft);border:1px solid var(--ab-amber-a28);border-radius:4px;padding:0 5px}
 .ab-group-p{margin-top:4px;font-size:12px;color:var(--ab-text3);line-height:1.5;max-width:900px}
 .ab-tbl tbody tr.ab-more-row td{padding:6px 8px 6px 58px}
 button.ab-more{height:auto;padding:4px 0;border:none;background:none;color:var(--ab-accent-bright);font-size:12.5px}
@@ -388,22 +450,136 @@ button.ab-kebab{width:28px;height:28px;padding:0;justify-content:center;border-r
   border:1px solid var(--ab-border);background:var(--ab-surface);color:var(--ab-text3);
   font-size:14px;line-height:1}
 button.ab-kebab:hover, button.ab-kebab[aria-expanded="true"]{color:var(--ab-text);
-  border-color:rgba(255,255,255,.2);background:var(--ab-surface)}
+  border-color:var(--ab-veil-20);background:var(--ab-surface)}
 .ab-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:30;width:200px;padding:6px;
   background:var(--ab-surface2);border:1px solid var(--ab-border);border-radius:8px;
-  box-shadow:0 8px 24px rgba(0,0,0,.5);text-align:left;display:flex;flex-direction:column;gap:1px}
+  box-shadow:0 8px 24px var(--ab-shade-50);text-align:left;display:flex;flex-direction:column;gap:1px}
 .ab-menu[hidden]{display:none}
 .ab-menu button{display:flex;width:100%;height:auto;padding:6px 8px;border:none;border-radius:5px;
   background:none;color:var(--ab-text2);font-size:12.5px;font-weight:400;text-align:left}
-.ab-menu button:hover, .ab-menu button:focus-visible{background:rgba(255,255,255,.05);color:var(--ab-text);
+.ab-menu button:hover, .ab-menu button:focus-visible{background:var(--ab-veil-05);color:var(--ab-text);
   outline:none}
 .ab-menu button.ab-menu-danger{color:var(--ab-red)}
 .ab-menu button.ab-menu-danger:hover, .ab-menu button.ab-menu-danger:focus-visible{background:var(--ab-red-soft)}
 
-tr.drow,tr.urow{scroll-margin-top:40px}
-tr.drow td{background:var(--ab-input);padding:0;border-bottom:1px solid var(--ab-border);white-space:normal}
-tr.drow[hidden] td{padding:0}
-.dd{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:22px;padding:16px 22px 18px;}
+/* LIBRARY-REDESIGN covers: the fetched cover sits on a gradient tile with the initials; a cover that
+   fails to load is hidden (abCoverFail) and the tile shows. Fixed 1:1 ratio, so nothing shifts. */
+.ab-cov{position:relative;flex:none;width:34px;aspect-ratio:1/1;border-radius:6px;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;border:1px solid var(--ab-veil-12);
+  background:var(--ab-tile-0);color:var(--ab-text);font-weight:600;letter-spacing:.02em;font-size:11px}
+.ab-cov.ab-tile-1{background:var(--ab-tile-1)}
+.ab-cov.ab-tile-2{background:var(--ab-tile-2)}
+.ab-cov.ab-tile-3{background:var(--ab-tile-3)}
+.ab-cov.ab-tile-4{background:var(--ab-tile-4)}
+.ab-cov.ab-tile-5{background:var(--ab-tile-5)}
+.ab-cov-ini{user-select:none;pointer-events:none}
+.ab-cov-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.ab-cov-img.ab-gone{display:none}
+.ab-cov.ab-cov-big{width:132px;border-radius:8px;font-size:34px}
+.ab-books[data-view="table"] .ab-covcell .ab-cov{width:34px;height:34px}
+.ab-seriescell{font-size:12px;color:var(--ab-text3)}
+.ab-statuscell .pill{white-space:nowrap}
+/* row actions stay out of the reading path: the kebab shows on hover or keyboard focus only */
+.ab-books .urow .ab-kebabwrap{opacity:0;transition:opacity .12s}
+.ab-books .urow:hover .ab-kebabwrap,.ab-books .urow:focus-within .ab-kebabwrap{opacity:1}
+@media (hover:none){.ab-books .urow .ab-kebabwrap{opacity:1}}
+.ab-books .ab-tbl tbody tr[hidden]{display:none!important}
+/* the table renderer has no series column (the list renderer shows it) */
+.ab-books[data-view="table"] .ab-tbl tbody tr.urow>td.ab-seriescell{display:none}
+/* grid renderer: cover, title, author, status */
+.ab-books[data-view="grid"] .ab-tbl,.ab-books[data-view="list"] .ab-tbl{display:block;table-layout:auto}
+.ab-books[data-view="grid"] .ab-tbl colgroup,.ab-books[data-view="grid"] .ab-tbl thead,
+.ab-books[data-view="list"] .ab-tbl colgroup,.ab-books[data-view="list"] .ab-tbl thead{display:none}
+.ab-books[data-view="grid"] .ab-tbl tbody{display:grid;gap:16px;padding-top:6px;
+  grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow{display:flex;flex-direction:column;position:relative;
+  min-height:0;padding:8px;border-radius:10px;border:1px solid transparent}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow:hover{border-color:var(--ab-border);
+  background:var(--ab-veil-025)}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow>td{display:block;padding:0;border:none;white-space:normal;
+  min-width:0;max-width:none}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow>td.ab-covcell{padding:0!important}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow>td.ab-covcell .ab-cov{width:100%;font-size:30px;
+  border-radius:8px}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow>td.ab-bookcell{display:flex;margin-top:8px}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow>td.ab-statuscell{margin-top:6px}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow>td.ab-seriescell,
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow>td.ab-whycell,
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow>td.ab-match{display:none}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.urow>td.ab-actcol{position:absolute;top:14px;right:14px;
+  width:auto;padding:0!important}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.ab-group,
+.ab-books[data-view="grid"] .ab-tbl tbody tr.ab-more-row,
+.ab-books[data-view="grid"] .ab-tbl tbody tr.ab-empty{display:block;grid-column:1/-1}
+.ab-books[data-view="grid"] .ab-tbl tbody tr.ab-group>td,
+.ab-books[data-view="grid"] .ab-tbl tbody tr.ab-more-row>td,
+.ab-books[data-view="grid"] .ab-tbl tbody tr.ab-empty>td{display:block;padding-left:0}
+/* list renderer: one dense line - cover, title, author, series, status, match */
+.ab-books[data-view="list"] .ab-tbl tbody{display:block}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow{display:grid;align-items:center;gap:0 12px;min-height:40px;
+  grid-template-columns:30px minmax(0,3fr) minmax(0,2fr) 104px minmax(0,150px) 32px;
+  padding:4px 0 4px 8px;border-bottom:1px solid var(--ab-border-subtle)}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow>td{display:block;padding:0;border:none;min-width:0;
+  max-width:none}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-covcell{padding:0!important}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-covcell .ab-cov{width:30px;font-size:10px}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-bookcell{display:flex;flex-direction:row;
+  align-items:baseline;gap:8px;overflow:hidden}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-bookcell .ab-btitle{flex:0 1 auto}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-bookcell .ab-bauthor{flex:1 1 0}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-seriescell{overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-whycell{display:none}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-match::before{content:none}
+.ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-actcol{width:auto;padding:0!important}
+.ab-books[data-view="list"] .ab-tbl tbody tr.ab-group,
+.ab-books[data-view="list"] .ab-tbl tbody tr.ab-more-row,
+.ab-books[data-view="list"] .ab-tbl tbody tr.ab-empty{display:block}
+.ab-books[data-view="list"] .ab-tbl tbody tr.ab-group>td,
+.ab-books[data-view="list"] .ab-tbl tbody tr.ab-more-row>td,
+.ab-books[data-view="list"] .ab-tbl tbody tr.ab-empty>td{display:block}
+tr.urow{scroll-margin-top:40px}
+/* LIBRARY-REDESIGN: the book window - one dialog over a scrim; the list behind never reflows */
+.ab-bookwin{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;
+  padding:24px}
+.ab-bookwin[hidden]{display:none}
+.ab-bookwin-scrim{position:absolute;inset:0;background:var(--ab-shade-60)}
+.ab-bookwin-dialog{position:relative;display:flex;flex-direction:column;width:min(1080px,100%);
+  max-height:calc(100vh - 48px);background:var(--ab-panel);border:1px solid var(--ab-border);
+  border-radius:12px;box-shadow:0 24px 64px var(--ab-shade-60);overflow:hidden}
+button.ab-bookwin-close{position:absolute;top:12px;right:12px;z-index:3;width:32px;height:32px;padding:0;
+  justify-content:center;font-size:18px;line-height:1}
+#ab-bookwin-body{flex:1;min-height:0;overflow:auto}
+body.ab-book-on{overflow:hidden}
+.dd{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:0 24px;padding:22px 24px 24px;
+  grid-template-areas:"head head" "tabs rail" "panel rail"}
+.ab-bw-head{grid-area:head;display:flex;gap:20px;align-items:flex-start;padding-right:40px;margin-bottom:16px}
+.ab-bw-headmain{flex:1;min-width:0}
+.ab-bw-title{font-size:18px;font-weight:600;letter-spacing:-.2px;color:var(--ab-text);overflow-wrap:anywhere}
+.ab-bw-author{margin:2px 0 0;font-size:13px;color:var(--ab-text3)}
+.ab-bw-pills{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 0 0}
+.ab-bw-match{display:inline-flex;min-width:0;max-width:100%;font-size:12px;color:var(--ab-text2)}
+.ab-bw-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.ab-bw-actions .warn{background:var(--ab-amber);border-color:transparent;color:var(--ab-on-amber);
+  font-weight:600}
+.ab-bw-actions .warn:hover{background:var(--ab-amber);color:var(--ab-on-amber)}
+.ab-bw-actions .ab-bw-delete{margin-left:auto}
+.ab-bw-tabs{grid-area:tabs;display:flex;gap:2px;border-bottom:1px solid var(--ab-border)}
+.ab-bw-tabs [role="tab"]{height:34px;border:none;border-bottom:2px solid transparent;border-radius:0;
+  background:none;color:var(--ab-text3)}
+.ab-bw-tabs [role="tab"]:hover{background:none;color:var(--ab-text2)}
+.ab-bw-tabs [role="tab"][aria-selected="true"]{color:var(--ab-text);
+  border-bottom-color:var(--ab-accent-bright)}
+.ab-bw-panel{grid-area:panel;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:22px;
+  align-content:start;padding-top:16px;min-width:0}
+.ab-bw-panel[hidden]{display:none}
+.ab-bw-panel:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:2px}
+.ab-bw-rail{grid-area:rail;min-width:0;border-left:1px solid var(--ab-border);padding-left:20px;
+  font-size:12.5px}
+.ab-bw-rail dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 12px}
+.ab-bw-rail dt{color:var(--ab-text4)}
+.ab-bw-rail dd{margin:0;color:var(--ab-text2);overflow-wrap:anywhere}
+.ab-bw-reason{display:block;color:var(--ab-amber);font-size:12px}
 .ab-toprow{grid-column:1/-1;display:flex;gap:26px;align-items:flex-start;}
 .ab-topcov{flex:none;}
 .ab-topmain{flex:1;min-width:0;}
@@ -416,8 +592,8 @@ tr.drow[hidden] td{padding:0}
 .ab-actrow{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 14px;}
 .ab-actrow button{height:36px;padding:0 18px;font-size:13px;border-radius:8px;}
 .ab-actrow .warn{background:var(--ab-amber);border-color:transparent;
-  color:#1a1200;font-weight:600;}
-.ab-actrow .warn:hover{background:var(--ab-amber);color:#1a1200;}
+  color:var(--ab-on-amber);font-weight:600;}
+.ab-actrow .warn:hover{background:var(--ab-amber);color:var(--ab-on-amber);}
 .ab-pinrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
 .ab-pinrow input{font:inherit;font-size:13px;padding:8px 12px;border-radius:8px;
   border:1px solid var(--ab-border-strong);background:var(--ab-input);color:var(--ab-text);width:240px;}
@@ -426,9 +602,9 @@ tr.drow[hidden] td{padding:0}
 .ab-meter{display:flex;gap:6px;margin:8px 0 2px;}
 .ab-meter span{flex:0 0 92px;text-align:center;font-size:11px;font-weight:700;letter-spacing:.06em;border-radius:6px;padding:4px 0;}
 .ab-meter .ab-off{background:var(--ab-surface2);color:var(--ab-text3);}
-.ab-meter .ab-on{background:var(--ab-amber);color:#1a1200;}
+.ab-meter .ab-on{background:var(--ab-amber);color:var(--ab-on-amber);}
 .ab-meterhint{font-size:12px;color:var(--ab-text3);}
-.ab-rebanner{grid-column:1/-1;background:rgba(227,179,65,.12);border:1px solid rgba(227,179,65,.5);
+.ab-rebanner{grid-column:1/-1;background:var(--ab-amber-soft);border:1px solid var(--ab-amber-a50);
   border-radius:10px;padding:12px 16px;font-size:14px;color:var(--ab-amber);margin-bottom:4px;}
 .ab-rebanner b{color:var(--ab-amber);}
 .ab-alink{color:var(--ab-blue);border-bottom:1px dotted var(--ab-border);text-decoration:none;}
@@ -463,7 +639,7 @@ tr.drow[hidden] td{padding:0}
 .ab-detail-match{grid-column:1/-1;min-width:0;}
 .ab-ev h4.ab-evh2{margin-top:18px;}
 .ab-evwin{display:flex;gap:14px;align-items:center;background:var(--ab-surface);
-  border:1px solid rgba(94,106,210,.45);border-radius:8px;padding:12px 14px;}
+  border:1px solid var(--ab-accent-a45);border-radius:8px;padding:12px 14px;}
 .ab-evwin .ab-covwrap{width:56px;height:56px;flex:none;}
 .ab-evmeta{flex:1;min-width:0;}
 .ab-evt{font-size:13.5px;font-weight:600;color:var(--ab-text);}
@@ -477,7 +653,7 @@ tr.drow[hidden] td{padding:0}
 .ab-evbar{min-width:0;}
 .ab-evlbl{display:flex;justify-content:space-between;font-size:12px;color:var(--ab-text2);margin-bottom:4px;}
 .ab-evlbl em{font-style:normal;font-family:var(--ab-mono);color:var(--ab-text3);font-size:11.5px;}
-.ab-evtrack{height:5px;border-radius:3px;background:rgba(255,255,255,.06);overflow:hidden;}
+.ab-evtrack{height:5px;border-radius:3px;background:var(--ab-veil-06);overflow:hidden;}
 .ab-evtrack i{display:block;height:100%;border-radius:3px;background:var(--ab-green);}
 .ab-evtrack i.ab-mid{background:var(--ab-amber);}
 .ab-evtrack i.ab-bad{background:var(--ab-red);}
@@ -509,7 +685,7 @@ tr.drow[hidden] td{padding:0}
 .ab-editbar{display:flex;align-items:center;gap:10px;margin-top:12px;}
 /* Settings tabs: the library's chip pills; the tab that is on is the indigo pill (the rail's active tint) */
 .ab-tabs{margin:14px 0 4px}
-.ab-tabs .chip.on{background:rgba(94,106,210,.14);border-color:rgba(94,106,210,.45);color:var(--ab-text)}
+.ab-tabs .chip.on{background:var(--ab-accent-soft);border-color:var(--ab-accent-a45);color:var(--ab-text)}
 .ab-tabpanel[hidden], .ab-editbar[hidden]{display:none}
 .ab-save{font-size:12.5px;padding:6px 12px;background:var(--ab-accent);border-color:var(--ab-accent);}
 .ab-fb{font-size:12.5px;color:var(--ab-text3);}
@@ -534,23 +710,23 @@ button.ab-src-reset:hover{background:none;color:var(--ab-text)}
   padding:1px 7px;margin-left:8px;vertical-align:1px;}
 .ab-custom[hidden]{display:none;}
 .ab-ingest-badge{font-size:10px;font-weight:700;letter-spacing:.4px;white-space:nowrap;
-  color:var(--ab-blue);background:var(--ab-blue-soft);border:1px solid rgba(79,156,247,.35);border-radius:999px;
+  color:var(--ab-blue);background:var(--ab-blue-soft);border:1px solid var(--ab-blue-a35);border-radius:999px;
   padding:1px 7px;margin-left:8px;vertical-align:1px;}
 button.ab-lock{margin-left:auto;height:auto;flex:none;display:inline-flex;align-items:center;gap:6px;
   font:600 10.5px var(--ab-sans);letter-spacing:.4px;text-transform:none;
   padding:3px 9px;border-radius:10px;border:none;cursor:pointer;}
 button.ab-lock.ab-lock-on{color:var(--ab-green);background:var(--ab-green-soft)}
-button.ab-lock.ab-lock-on:hover{color:var(--ab-green);background:rgba(63,185,80,.22)}
-button.ab-lock.ab-lock-off{color:var(--ab-text4);background:rgba(255,255,255,.04)}
-button.ab-lock.ab-lock-off:hover{color:var(--ab-text3);background:rgba(255,255,255,.07)}
+button.ab-lock.ab-lock-on:hover{color:var(--ab-green);background:var(--ab-green-a22)}
+button.ab-lock.ab-lock-off{color:var(--ab-text4);background:var(--ab-veil-04)}
+button.ab-lock.ab-lock-off:hover{color:var(--ab-text3);background:var(--ab-veil-07)}
 .ab-pinrow button.ab-lock{margin-left:0}
-.ab-field.ab-locked .ab-in{border-color:rgba(63,185,80,.35)}
+.ab-field.ab-locked .ab-in{border-color:var(--ab-green-a35)}
 .ab-hint{color:var(--ab-text3);font-size:11.5px;margin:2px 0 10px;}
 .ab-modal:not([hidden]){display:flex;position:fixed;inset:0;z-index:100;
   align-items:center;justify-content:center;}
-.ab-modal-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.6);}
+.ab-modal-backdrop{position:absolute;inset:0;background:var(--ab-shade-60);}
 .ab-modal-dialog{position:relative;background:var(--ab-surface);border:1px solid var(--ab-border);
-  border-radius:10px;padding:24px;max-width:420px;width:90%;box-shadow:0 12px 40px rgba(0,0,0,.5);}
+  border-radius:10px;padding:24px;max-width:420px;width:90%;box-shadow:0 12px 40px var(--ab-shade-50);}
 .ab-modal-dialog h3{font-size:16px;font-weight:600;color:var(--ab-text);margin:0 0 12px;}
 .ab-modal-dialog p{font-size:13px;color:var(--ab-text2);margin:0 0 20px;line-height:1.5;}
 .ab-modal-actions{display:flex;gap:8px;justify-content:flex-end;}
@@ -571,7 +747,7 @@ button.ab-lock.ab-lock-off:hover{color:var(--ab-text3);background:rgba(255,255,2
 .ab-range-wrap{display:flex;align-items:center;gap:10px}
 .ab-range-val{font-family:var(--ab-mono);font-size:12px;color:var(--ab-text2);min-width:24px;text-align:right}
 input[type=range]{-webkit-appearance:none;appearance:none;height:6px;
-  background:rgba(255,255,255,.08);border-radius:3px;outline:none;flex:1;max-width:300px}
+  background:var(--ab-veil-08);border-radius:3px;outline:none;flex:1;max-width:300px}
 input[type=range]:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:4px}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;
   border-radius:50%;background:var(--ab-accent-bright);cursor:pointer;border:none}
@@ -598,8 +774,8 @@ input[type=number].ab-in{max-width:100px}
 .ab-abs-why{display:block;color:var(--ab-text4);font-size:11.5px}
 .ab-abs-bad .ab-abs-why{color:var(--ab-red)}
 .ab-overflow{font-family:var(--ab-mono);font-size:11.5px;color:var(--ab-text4);padding:8px 24px;flex:none;}
-#ab-toast{position:fixed;right:18px;bottom:18px;z-index:50;max-width:420px;
-  background:var(--ab-surface2);border:1px solid rgba(227,179,65,.4);border-radius:8px;
+#ab-toast{position:fixed;right:18px;bottom:18px;z-index:110;max-width:420px;
+  background:var(--ab-surface2);border:1px solid var(--ab-amber-a40);border-radius:8px;
   padding:10px 14px;font-size:12.5px;color:var(--ab-amber);
   opacity:0;transform:translateY(6px);pointer-events:none;
   transition:opacity .15s,transform .15s;}
@@ -610,7 +786,7 @@ input[type=number].ab-in{max-width:100px}
 .ab-series-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px;max-width:1180px}
 .ab-series-card{background:var(--ab-panel);border:1px solid var(--ab-border);border-radius:10px;
   padding:14px 16px;transition:border-color .3s,box-shadow .3s;scroll-margin:24px}
-.ab-series-card.ab-series-flash{border-color:var(--ab-accent-bright);box-shadow:0 0 0 3px rgba(94,106,210,.35)}
+.ab-series-card.ab-series-flash{border-color:var(--ab-accent-bright);box-shadow:0 0 0 3px var(--ab-accent-line)}
 .ab-series-name{font-size:14px;font-weight:600;letter-spacing:-.1px;color:var(--ab-text)}
 a.ab-series-name{display:block;text-decoration:none;cursor:pointer;border-radius:3px}
 a.ab-series-name:hover{color:var(--ab-accent-bright);text-decoration:underline}
@@ -629,8 +805,8 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-series-tile img{width:100%;height:100%;object-fit:cover;display:block}
 .ab-series-tile img.ab-gone, .ab-series-row img.ab-gone{visibility:hidden}
 .ab-series-n{position:absolute;left:0;right:0;bottom:0;font-family:var(--ab-mono);font-size:8.5px;
-  color:var(--ab-text);background:rgba(0,0,0,.55);text-align:center;padding:1px 0}
-.ab-series-tile.ab-series-gap{border:1px dashed rgba(227,179,65,.5);background:var(--ab-amber-soft);
+  color:var(--ab-text);background:var(--ab-shade-55);text-align:center;padding:1px 0}
+.ab-series-tile.ab-series-gap{border:1px dashed var(--ab-amber-a50);background:var(--ab-amber-soft);
   display:flex;align-items:center;justify-content:center}
 .ab-series-qn{font-family:var(--ab-mono);font-size:9.5px;color:var(--ab-amber)}
 .ab-series-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px}
@@ -651,7 +827,7 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-series-pill{font-size:10px;font-weight:600;letter-spacing:.5px;color:var(--ab-amber);
   background:var(--ab-amber-soft);padding:2px 8px;border-radius:4px;flex:none}
 .ab-series-pill.ab-series-have{color:var(--ab-green);background:var(--ab-green-soft)}
-.ab-series-pill.ab-series-wanted{color:var(--ab-accent-bright);background:rgba(94,106,210,.14)}
+.ab-series-pill.ab-series-wanted{color:var(--ab-accent-bright);background:var(--ab-accent-soft)}
 .ab-series-src{color:var(--ab-text4);font-size:11px;margin:-6px 0 10px}
 .ab-series-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--ab-text4);
   margin:0 0 8px}
@@ -671,7 +847,7 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-series-marks button{height:22px;padding:0 8px;font-size:11px}
 .ab-series-empty{background:var(--ab-surface);border:1px solid var(--ab-border);border-radius:10px;
   padding:16px 18px;font-size:12.5px;color:var(--ab-text3);max-width:1180px}
-.ab-series-hook{grid-column:1/-1;background:var(--ab-surface);border:1px solid rgba(94,106,210,.45);
+.ab-series-hook{grid-column:1/-1;background:var(--ab-surface);border:1px solid var(--ab-accent-a45);
   border-radius:8px;padding:12px 14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .ab-series-hooktxt{flex:1;min-width:200px}
 .ab-series-hookname{font-size:13px;font-weight:600;color:var(--ab-text)}
@@ -684,7 +860,8 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 
 .ab-disc-wrap{padding:14px 24px 24px;display:flex;flex-direction:column;gap:14px;max-width:1180px}
 .ab-out-gone{color:var(--ab-amber)}
-.ab-wizcard{flex:none;margin:12px 24px 0;background:var(--ab-surface);border:1px solid rgba(94,106,210,.45);
+.ab-wiz-open[hidden]{display:none}
+.ab-wizcard{flex:none;margin:10px 0;background:var(--ab-surface);border:1px solid var(--ab-accent-a45);
   border-radius:10px;padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
   gap:10px 16px;font-size:12.5px;color:var(--ab-text3);line-height:1.5}
 .ab-wizcard-text{flex:1 1 280px;min-width:0}
@@ -699,7 +876,7 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-wiz-choices legend{padding:0;margin-bottom:6px}
 .ab-wiz-choice{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1px solid var(--ab-border);
   border-radius:8px;background:var(--ab-surface);cursor:pointer;font-size:13px;color:var(--ab-text);min-width:0}
-.ab-wiz-choice:hover{border-color:rgba(94,106,210,.45)}
+.ab-wiz-choice:hover{border-color:var(--ab-accent-a45)}
 .ab-wiz-choice:focus-within{outline:2px solid var(--ab-accent-bright);outline-offset:1px}
 .ab-wiz-choice input{margin:3px 0 0;flex:none;width:16px;height:16px;accent-color:var(--ab-accent-bright)}
 .ab-wiz-choice b{font-weight:500;display:block;overflow-wrap:anywhere}
@@ -728,7 +905,8 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-wiz-steps{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0;font-size:12.5px}
 .ab-wiz-steps li{display:flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--ab-border);
   border-radius:99px;color:var(--ab-text3);min-width:0}
-.ab-wiz-steps li.ab-on{border-color:rgba(94,106,210,.45);background:rgba(94,106,210,.14);color:var(--ab-text)}
+.ab-wiz-steps li.ab-on{border-color:var(--ab-accent-a45);background:var(--ab-accent-soft);
+  color:var(--ab-text)}
 .ab-wiz-steps li.ab-later{color:var(--ab-text4)}
 .ab-wiz-steps a{color:var(--ab-text2);text-decoration:none;display:flex;align-items:center;gap:6px;border-radius:4px}
 .ab-wiz-steps a:hover{color:var(--ab-accent-bright);text-decoration:underline}
@@ -768,9 +946,9 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-m{color:var(--ab-text4);font-size:11px;font-family:var(--ab-mono);margin-top:1px}
 .ab-disc-seq{font-family:var(--ab-mono);font-size:12px;color:var(--ab-text3);width:34px;flex:none;text-align:right}
 .ab-disc-pill{font-size:10px;font-weight:600;letter-spacing:.5px;padding:2px 8px;border-radius:4px;flex:none;
-  color:var(--ab-text3);background:rgba(255,255,255,.05)}
+  color:var(--ab-text3);background:var(--ab-veil-05)}
 .ab-disc-pill.ab-disc-have{color:var(--ab-green);background:var(--ab-green-soft)}
-.ab-disc-pill.ab-disc-want{color:var(--ab-accent-bright);background:rgba(94,106,210,.14)}
+.ab-disc-pill.ab-disc-want{color:var(--ab-accent-bright);background:var(--ab-accent-soft)}
 .ab-disc-row button{height:28px;padding:0 11px;font-size:11.5px;font-weight:600;flex:none}
 .ab-disc-empty{font-size:12.5px;color:var(--ab-text3);padding:6px 0}
 .ab-disc-empty.ab-disc-err{color:var(--ab-amber)}
@@ -778,8 +956,8 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-bar b{color:var(--ab-text2);font-weight:500}
 .ab-disc-bar .ab-spacer{flex:1}
 .ab-disc-bar a{color:var(--ab-accent-bright);text-decoration:none}
-.ab-disc-pill.ab-wl-downloading{color:var(--ab-accent-bright);background:rgba(94,106,210,.14)}
-.ab-disc-pill.ab-wl-downloaded{color:var(--ab-accent-bright);background:rgba(94,106,210,.14)}
+.ab-disc-pill.ab-wl-downloading{color:var(--ab-accent-bright);background:var(--ab-accent-soft)}
+.ab-disc-pill.ab-wl-downloaded{color:var(--ab-accent-bright);background:var(--ab-accent-soft)}
 .ab-disc-pill.ab-wl-in_library{color:var(--ab-green);background:var(--ab-green-soft)}
 .ab-disc-pill.ab-wl-not_found{color:var(--ab-amber);background:var(--ab-amber-soft)}
 .ab-disc-pill.ab-wl-error{color:var(--ab-red);background:var(--ab-red-soft)}
@@ -792,7 +970,7 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-watch-grid{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:12px 0;font-size:12.5px}
 .ab-watch-grid dt{color:var(--ab-text3)}
 .ab-watch-grid dd{margin:0;color:var(--ab-text2);overflow-wrap:anywhere}
-.ab-watch-warn{border-color:rgba(227,179,65,.35);background:var(--ab-amber-soft);color:var(--ab-amber);margin:10px 0}
+.ab-watch-warn{border-color:var(--ab-amber-a35);background:var(--ab-amber-soft);color:var(--ab-amber);margin:10px 0}
 .ab-watch-warn b{color:var(--ab-amber)}
 .ab-watch-actions{flex-wrap:wrap}
 .ab-watch-setup{margin:12px 0;border:1px solid var(--ab-border-subtle);border-radius:6px;padding:10px}
@@ -801,7 +979,7 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 /* the hamburger and the drawer scrim exist on every page but only show at <=1080 px; on desktop
    the button is display:none and the scrim carries [hidden], so neither takes any room */
 .ab-navbtn{display:none}
-.ab-scrim{position:fixed;inset:0;z-index:65;background:rgba(0,0,0,.55)}
+.ab-scrim{position:fixed;inset:0;z-index:65;background:var(--ab-shade-55)}
 .ab-scrim[hidden]{display:none}
 
 /* <=1080 px: the rail leaves the layout and becomes an off-canvas drawer opened by the hamburger */
@@ -815,7 +993,7 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .ab-rail{position:fixed;top:0;bottom:0;left:0;z-index:70;width:min(280px,85vw);overflow-y:auto;
     transform:translateX(-100%);visibility:hidden;box-shadow:none;
     transition:transform .2s ease,visibility 0s linear .2s}
-  body.ab-nav-open .ab-rail{transform:none;visibility:visible;box-shadow:8px 0 32px rgba(0,0,0,.5);
+  body.ab-nav-open .ab-rail{transform:none;visibility:visible;box-shadow:8px 0 32px var(--ab-shade-50);
     transition:transform .2s ease}
 }
 @media(max-width:820px){
@@ -824,6 +1002,15 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .ab-statsline{flex-wrap:wrap;row-gap:8px}
   .ab-toolbar{flex-wrap:wrap}
   .chip{white-space:nowrap;flex:none}
+  .ab-filterbar{flex-basis:100%;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .ab-filterbar .ab-search{grid-column:1/-1}
+  /* the book window: one column, the details rail under the tabs */
+  .dd{grid-template-columns:minmax(0,1fr);grid-template-areas:"head" "tabs" "panel" "rail"}
+  .ab-bw-rail{border-left:none;padding-left:0;border-top:1px solid var(--ab-border);padding-top:14px;
+    margin-top:18px}
+  .ab-books[data-view="list"] .ab-tbl tbody tr.urow{grid-template-columns:30px minmax(0,1fr) 96px 32px}
+  .ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-seriescell,
+  .ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-match{display:none}
 }
 /* <=640 px: the phone layout */
 @media(max-width:640px){
@@ -845,7 +1032,7 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .ab-libprog{min-width:0}
   .ab-libprog .ab-libbar{flex:1;width:auto;min-width:0}
   .ab-libprog .ab-libnum{flex:none;white-space:nowrap}
-  /* filters: one horizontally scrolling chip row, then the search box + Clear */
+  /* filters: the filter bar, then the view switcher under it */
   .ab-toolbar{flex-direction:column;align-items:stretch;gap:10px;padding:12px 12px 8px}
   .ab-toolbar{min-width:0;max-width:100%;box-sizing:border-box}
   /* the row scrolls inside its own box: without min-width:0 the flex item grows to its content
@@ -853,16 +1040,32 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .chips{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;
     padding:3px;flex:none;width:100%;min-width:0;max-width:100%;box-sizing:border-box}
   .chips::-webkit-scrollbar{display:none}
-  .ab-library-chips{flex-wrap:wrap;overflow:visible;padding:0;gap:4px}
-  .ab-library-chips .chip{padding:4px 7px}
-  .ab-main:has(.ab-library-chips) .ab-topbar{display:flex;flex-wrap:wrap;gap:4px 8px;padding:8px 12px}
-  .ab-main:has(.ab-library-chips) .ab-topbar h1{flex:1 1 calc(100% - 40px)}
-  .ab-main:has(.ab-library-chips) .ab-toolbar{gap:6px;padding-top:6px}
+  .ab-main:has(.ab-filterbar) .ab-topbar{display:flex;flex-wrap:wrap;gap:4px 8px;padding:8px 12px}
+  .ab-main:has(.ab-filterbar) .ab-topbar h1{flex:1 1 calc(100% - 40px)}
+  .ab-viewswitch{align-self:flex-end}
   .ab-searchwrap{margin:0;width:100%}
   .ab-search{flex:1;min-width:0;width:auto}
   .ab-clear{flex:none}
-  .ab-allclear{padding:0 12px 8px}
+  .ab-allclear,.ab-feedline{padding:0 12px 8px}
   .ab-overflow{padding:8px 12px}
+  .ab-bookwin{padding:12px}
+  .ab-bookwin-dialog{max-height:calc(100vh - 24px)}
+  .ab-bw-head{flex-wrap:wrap;gap:14px}
+  .ab-bw-head .ab-cov.ab-cov-big{width:88px;font-size:24px}
+  .ab-bw-actions .ab-bw-delete{margin-left:0}
+}
+/* <=480 px (a 400 px phone): the filter bar is two columns, the view switcher an icon strip, the book
+   window the whole screen */
+@media(max-width:480px){
+  .ab-filterbar{grid-template-columns:1fr 1fr}
+  .ab-filterbar .ab-search{grid-column:1/-1}
+  .ab-viewswitch .ab-vlab{display:none}
+  .ab-viewswitch button{padding:0 12px}
+  .ab-bookwin{padding:0}
+  .ab-bookwin-dialog{inset:0;width:100%;height:100%;max-width:none;max-height:none;border-radius:0;
+    position:fixed;border:none}
+  .dd{padding:16px 14px 20px}
+  .ab-books[data-view="grid"] .ab-tbl tbody{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 }
 /* Library rows through 820 px */
 @media(max-width:820px){
@@ -889,7 +1092,11 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
      labelled line under the WHY cell, spanning book + actions */
   .ab-tbl tbody tr.urow>td.ab-match{grid-column:2/-1;grid-row:3;display:flex;align-items:baseline;
     gap:6px;padding:0 10px 8px 8px;margin-top:-4px;overflow:hidden}
-  .ab-tbl tbody tr.urow>td.ab-bookcell + td.ab-match{grid-row:2;margin-top:0}
+  .ab-tbl tbody tr.urow>td.ab-statuscell + td.ab-match{grid-row:2;margin-top:0}
+  /* the status pill: its own line under the match (LIBRARY-REDESIGN: status is a column) */
+  .ab-tbl tbody tr.urow>td.ab-statuscell{grid-column:2/-1;grid-row:4;padding:0 10px 8px 8px}
+  /* the list renderer places its cells itself */
+  .ab-books[data-view="list"] .ab-tbl tbody tr.urow>td{grid-column:auto;grid-row:auto;padding-top:0}
   .ab-tbl tbody tr.urow>td.ab-match::before{content:"Match";flex:none;font-size:11px;
     text-transform:uppercase;letter-spacing:.04em;color:var(--ab-text3)}
   .ab-tbl tbody tr.urow>td.ab-match:empty{display:none}
@@ -899,19 +1106,21 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
     -webkit-box-orient:vertical;-webkit-line-clamp:2}
   .ab-tbl .ab-why{flex-wrap:wrap;white-space:normal;column-gap:8px}
   .ab-tbl .ab-why .ab-why-sub{margin-left:0;white-space:normal;overflow-wrap:anywhere}
-  .ab-tbl tbody tr.ab-group,.ab-tbl tbody tr.ab-more-row,.ab-tbl tbody tr.drow,
+  .ab-tbl tbody tr.ab-group,.ab-tbl tbody tr.ab-more-row,
   .ab-tbl tbody tr.ab-empty{display:block}
-  .ab-tbl tbody tr.ab-group>td,.ab-tbl tbody tr.ab-more-row>td,.ab-tbl tbody tr.drow>td,
+  .ab-tbl tbody tr.ab-group>td,.ab-tbl tbody tr.ab-more-row>td,
   .ab-tbl tbody tr.ab-empty>td{display:block;width:100%}
   .ab-tbl tbody tr.ab-more-row td{padding-left:66px}
 }
-/* Expanded detail on phones */
+/* The book window on phones */
 @media(max-width:640px){
   .ab-series-row{flex-wrap:wrap}
   .ab-series-meta{flex:1 1 calc(100% - 104px);overflow-wrap:anywhere}
-  /* expanded detail: a small cover with the reason beside it, actions full width below */
+  /* one column: header, tabs, the open tab, the details rail */
   .dd{display:block;padding:14px 12px 16px;overflow-wrap:anywhere}
-  .dd>*+*{margin-top:18px}
+  .dd>*+*{margin-top:14px}
+  .ab-bw-panel{display:block}
+  .ab-bw-panel>*+*{margin-top:18px}
   .ab-toprow{display:block}
   .ab-toprow::after{content:"";display:table;clear:both}
   .ab-topcov{float:left;margin:0 10px 6px 0}
@@ -1005,22 +1214,6 @@ function abNav(open) {
 """
 
 SCRIPT = """
-// The Set up downloading card: "No, just my library" is stored on the server, so the card never returns.
-function abWizardDismiss() {
-  const fb = document.getElementById('ab-wizcard-fb');
-  if (fb) { fb.className = 'ab-fb'; fb.textContent = 'saving...'; }
-  fetch('/api/setup/downloading', {method:'POST', headers:{'Content-Type':'application/json'},
-                                   body: JSON.stringify({action: 'dismiss'})})
-    .then(r => r.json().then(body => ({ok: r.ok && body.ok, body: body})))
-    .then(res => {
-      if (!res.ok) { if (fb) { fb.className = 'ab-fb ab-bad'; fb.textContent = res.body.error || 'that did not work'; } return; }
-      const card = document.getElementById('ab-wizcard');
-      if (card) card.remove();
-      const next = document.getElementById('ab-search');
-      if (next) next.focus();
-    })
-    .catch(() => { if (fb) { fb.className = 'ab-fb ab-bad'; fb.textContent = 'could not reach Audiobind'; } });
-}
 // The button a top-bar click came from. The inline onclick handlers call these synchronously, so
 // the event in flight is still the click (Safari does not focus a clicked button, so
 // document.activeElement is not enough).
@@ -1252,13 +1445,112 @@ function abUseEdition(btn) {
       btn.textContent = label;
     });
 }
+// ---- the book window (LIBRARY-REDESIGN): one dialog. Each book's details wait in #ab-bookstore and are
+// moved into the dialog when its row is opened, so the list behind never reflows.
+let abBookReturn = null;
+function abBookWin() { return document.getElementById('ab-bookwin'); }
+function abBookOpen() { const w = abBookWin(); return !!(w && !w.hidden); }
+function abBookSection(path) {
+  return [...document.querySelectorAll('section.dd')].find(s => s.dataset.path === path) || null;
+}
+function abOpenBook(row, ev, tab) {
+  // a click on the kebab, a button or a link does its own job and must not also open the book
+  const hit = ev && ev.target && ev.target.closest
+    ? ev.target.closest('a,button,input,select,textarea') : null;
+  if (hit && row.contains(hit)) return null;
+  const section = abBookSection(row.dataset.path);
+  const win = abBookWin();
+  const body = document.getElementById('ab-bookwin-body');
+  if (!section || !win || !body) return null;
+  if (abBookOpen()) abCloseBook(true);
+  body.appendChild(section);
+  const title = section.querySelector('.ab-bw-title');
+  if (title) title.id = 'ab-book-title';
+  abBookReturn = row;
+  win.hidden = false;
+  document.body.classList.add('ab-book-on');
+  abBookTab(section, tab || 'overview', false);
+  body.scrollTop = 0;
+  const close = win.querySelector('.ab-bookwin-close');
+  if (close) close.focus();
+  return section;
+}
+function abCloseBook(keepFocus) {
+  const win = abBookWin();
+  if (!win || win.hidden) return;
+  const store = document.getElementById('ab-bookstore');
+  const body = document.getElementById('ab-bookwin-body');
+  [...body.children].forEach(section => {
+    const title = section.querySelector('.ab-bw-title');
+    if (title) title.removeAttribute('id');
+    store.appendChild(section);
+  });
+  win.hidden = true;
+  document.body.classList.remove('ab-book-on');
+  const back = abBookReturn;
+  abBookReturn = null;
+  // focus goes back to the row the window was opened from
+  if (!keepFocus && back && document.body.contains(back)) back.focus();
+}
+function abBookTab(section, name, focus) {
+  if (!section) return;
+  section.querySelectorAll('[role="tab"]').forEach(tab => {
+    const on = tab.dataset.tab === name;
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    tab.tabIndex = on ? 0 : -1;
+    const panel = document.getElementById(tab.getAttribute('aria-controls'));
+    if (panel) panel.hidden = !on;
+    if (on && focus) tab.focus();
+  });
+}
+function abTabClick(tab) { abBookTab(tab.closest('section.dd'), tab.dataset.tab, true); }
+// tabs are one stop: the arrows, Home and End move between them (the WAI-ARIA tabs pattern)
+function abTabKey(ev, tab) {
+  const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]')];
+  const at = tabs.indexOf(tab);
+  let next = -1;
+  if (ev.key === 'ArrowRight') next = (at + 1) % tabs.length;
+  else if (ev.key === 'ArrowLeft') next = (at - 1 + tabs.length) % tabs.length;
+  else if (ev.key === 'Home') next = 0;
+  else if (ev.key === 'End') next = tabs.length - 1;
+  if (next < 0) return;
+  ev.preventDefault();
+  abBookTab(tab.closest('section.dd'), tabs[next].dataset.tab, true);
+}
+// Tab and Shift+Tab stay inside the open book window (the delete confirm above it keeps its own trap)
+function abBookTrap(e) {
+  if (e.key !== 'Tab' || !abBookOpen()) return;
+  const modal = document.getElementById('ab-modal');
+  if (modal && !modal.hidden) return;
+  const dialog = document.querySelector('.ab-bookwin-dialog');
+  const stops = [...dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), ' +
+                                            'select:not([disabled]), textarea, [tabindex="0"]')]
+    .filter(el => !el.closest('[hidden]') && el.getClientRects().length);
+  if (!stops.length) { e.preventDefault(); return; }
+  const first = stops[0], last = stops[stops.length - 1];
+  if (!dialog.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+document.addEventListener('keydown', abBookTrap);
+document.addEventListener('keydown', function (e) {
+  // the delete confirm, when it is open on top, takes Escape for itself
+  const above = document.getElementById('ab-modal');
+  const free = !e.defaultPrevented && abBookOpen() && !(above && !above.hidden);
+  if (e.key === 'Escape' && free) { e.preventDefault(); abCloseBook(); }
+});
+// the window's Use this ASIN: the Overview tab, its ASIN box focused
+function abUseAsin(btn) {
+  const section = btn.closest('section.dd');
+  if (!section) return;
+  abBookTab(section, 'overview', false);
+  const input = section.querySelector('input[data-asin]');
+  if (input) { input.scrollIntoView({block: 'center', behavior: 'smooth'}); input.focus(); }
+}
 function abFocusAsin(row) {
-  const panel = row.nextElementSibling;
-  if (!panel || !panel.classList.contains('drow')) return false;
-  panel.hidden = false;
-  row.classList.add('ab-sel');
-  abRowSync(row);
-  const input = panel.querySelector('input[data-asin]');
+  const section = abOpenBook(row, null, 'overview');
+  if (!section) return false;
+  const input = section.querySelector('input[data-asin]');
   if (input) {
     input.scrollIntoView({block: 'center', behavior: 'smooth'});
     input.focus();
@@ -1279,8 +1571,7 @@ function abEditAsin(btn) {
       const head = document.querySelector('tr.ab-group[data-group="' + row.dataset.group + '"]');
       if (head) head.dataset.open = '1';
     }
-    const box = abSearchBox();
-    if (box) box.value = '';
+    abResetFilters();
     try { sessionStorage.setItem(SEARCH_KEY, ''); } catch (e) {}
     abApplyView();
   }
@@ -1422,21 +1713,14 @@ function abMenuPick(item) {
   const act = item.dataset.act;
   abMenuClose(false);
   if (!row || !kebab) return;
-  if (act === 'open') {
-    const panel = row.nextElementSibling;
-    if (!panel || !panel.classList.contains('drow')) return;
-    panel.hidden = false;
-    row.classList.add('ab-sel');
-    abRowSync(row);
-    panel.scrollIntoView({block: 'nearest', behavior: 'smooth'});
-  } else if (act === 'asin') {
+  if (act === 'asin') {
     abEditAsin(row);
-  } else if (act === 'recheck') {
-    abUnitAction(item, 'recheck');
+  } else if (act === 'recheck' || act === 'force') {
+    abUnitAction(item, act);
   } else if (act === 'delete') {
     // the kebab is the trigger: Cancel returns focus to something that is still visible
-    const panel = row.nextElementSibling;
-    const button = panel && panel.querySelector('[data-delete-summary]');
+    const section = abBookSection(row.dataset.path);
+    const button = section && section.querySelector('[data-delete-summary]');
     abOpenDeleteModal(kebab, button && button.dataset.deleteSummary);
   }
 }
@@ -1473,62 +1757,82 @@ document.addEventListener('keydown', function(e) {
     abMenuClose(false);
   }
 });
-// Panels start closed on every page load - an open panel only exists because
-// the operator opened it this visit, or a re-check asked for it to re-open.
-function openSet() {
-  const s = new Set();
-  document.querySelectorAll('tr.drow:not([hidden])').forEach(p => {
-    if (p.dataset.path) s.add(p.dataset.path);
-  });
-  return s;
-}
-function saveOpen() {}
-function abRowSync(row) {
-  const panel = row.nextElementSibling;
-  if (!panel || !panel.classList.contains('drow')) return;
-  row.setAttribute('aria-expanded', panel.hidden ? 'false' : 'true');
-}
-function toggleRow(row, ev) {
-  const panel = row.nextElementSibling;
-  if (!panel || !panel.classList.contains('drow')) return;
-  // a click on the kebab, a button or a link does its own job and must not also toggle the row
-  const hit = ev && ev.target && ev.target.closest ? ev.target.closest('a,button,input,select,textarea') : null;
-  if (hit && row.contains(hit)) return;
-  panel.hidden = !panel.hidden;
-  row.classList.toggle('ab-sel', !panel.hidden);
-  abRowSync(row);
-}
-function abOpenRowDetail(button, section) {
-  const row = button.closest('tr.urow');
-  const panel = row.nextElementSibling;
-  panel.hidden = false;
-  row.classList.add('ab-sel');
-  abRowSync(row);
-  panel.querySelector('.ab-detail-' + section).focus();
-}
+// Enter (or Space) on a focused row opens its book window
 function abRowKey(ev, row) {
   if (ev.target !== row || (ev.key !== 'Enter' && ev.key !== ' ')) return;
   ev.preventDefault();
-  toggleRow(row, ev);
+  abOpenBook(row, null);
 }
-document.addEventListener('DOMContentLoaded', () => {
-  // a manual Retry now / Choose the exact Audible edition that still needs a decision re-opens its panel
-  document.querySelectorAll('tr.drow[data-reopen]').forEach(panel => {
-    panel.hidden = false;
-    if (panel.previousElementSibling) {
-      panel.previousElementSibling.classList.add('ab-sel');
-      abRowSync(panel.previousElementSibling);
-    }
+// ---- three views of one list (LIBRARY-REDESIGN): grid / list / table are CSS on #ab-books, the rows are
+// the same rows. The chosen view is remembered in localStorage; ?view= in the address wins over it.
+const AB_VIEW_KEY = 'audiobind_view';
+const AB_VIEWS = ['grid', 'list', 'table'];
+function abSetView(mode, remember) {
+  if (AB_VIEWS.indexOf(mode) === -1) mode = AB_VIEWS[0];
+  const books = document.getElementById('ab-books');
+  if (books) books.dataset.view = mode;
+  document.querySelectorAll('.ab-viewswitch [role="radio"]').forEach(b => {
+    const on = b.dataset.view === mode;
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+    b.classList.toggle('ab-von', on);
+    b.tabIndex = on ? 0 : -1;
   });
-});
+  if (!remember) return;
+  try { localStorage.setItem(AB_VIEW_KEY, mode); } catch (e) {}
+  try {
+    const url = new URL(location.href);
+    if (url.searchParams.has('view')) {
+      url.searchParams.set('view', mode);
+      history.replaceState(null, '', url);
+    }
+  } catch (e) {}
+}
+// the switcher is a radio group: the arrows move the choice
+function abViewKey(ev, btn) {
+  const at = AB_VIEWS.indexOf(btn.dataset.view);
+  let next = -1;
+  const n = AB_VIEWS.length;
+  if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') next = (at + 1) % n;
+  else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') next = (at - 1 + n) % n;
+  if (next < 0) return;
+  ev.preventDefault();
+  abSetView(AB_VIEWS[next], true);
+  const to = document.querySelector('.ab-viewswitch [data-view="' + AB_VIEWS[next] + '"]');
+  if (to) to.focus();
+}
+(function () {
+  let want = '';
+  try {
+    if (!new URLSearchParams(location.search).get('view')) want = localStorage.getItem(AB_VIEW_KEY) || '';
+  } catch (e) {}
+  if (want) abSetView(want, false);
+})();
 const SEARCH_KEY = 'audiobind_query';
-const AB_NUMERIC = {why: true, tier: true, runtime: true, scan: true, title: false};
+const AB_NUMERIC = {why: true, tier: true, status: true, runtime: true, scan: true, title: false};
 let abSort = {column: window.AB_SORT_COLUMN || 'scan', dir: window.AB_SORT_DIR || 'desc'};
 function abSearchBox() { return document.getElementById('ab-search'); }
-function abRowMatches(row, terms) {
-  if (!terms.length) return true;
+// the filter bar as the rows read it: search words, source and series (status is the server's)
+function abFilters() {
+  const box = abSearchBox();
+  const source = document.getElementById('ab-f-source');
+  const series = document.getElementById('ab-f-series');
+  return {terms: ((box && box.value) || '').trim().toLowerCase().split(/\\s+/).filter(Boolean),
+          source: source ? source.value : '', series: series ? series.value : ''};
+}
+function abResetFilters() {
+  const box = abSearchBox();
+  if (box) box.value = '';
+  ['ab-f-source', 'ab-f-series'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+}
+function abRowMatches(row, f) {
+  if (f.source && row.dataset.source !== f.source) return false;
+  if (f.series && row.dataset.series !== f.series) return false;
+  if (!f.terms.length) return true;
   const hay = (row.dataset.search || '').toLowerCase();
-  return terms.every(t => hay.indexOf(t) !== -1);
+  return f.terms.every(t => hay.indexOf(t) !== -1);
 }
 function abCompare(a, b, column, dir) {
   const key = 'sort' + column.charAt(0).toUpperCase() + column.slice(1);
@@ -1548,21 +1852,16 @@ function abCompare(a, b, column, dir) {
 function abApplyView() {
   const body = document.getElementById('ab-body');
   if (!body) return;
-  const box = abSearchBox();
-  const terms = ((box && box.value) || '').trim().toLowerCase().split(/\\s+/).filter(Boolean);
+  const f = abFilters();
+  const filtering = f.terms.length || f.source || f.series;
   const rows = [...body.querySelectorAll('tr.urow')];
-  const pairs = rows.map(row => {
-    const panel = row.nextElementSibling;
-    return [row, (panel && panel.classList.contains('drow')) ? panel : null];
-  });
   let shown = 0;
-  pairs.forEach(([row, panel]) => {
-    const hit = abRowMatches(row, terms);
+  rows.forEach(row => {
+    const hit = abRowMatches(row, f);
     row.hidden = !hit;
-    if (panel) panel.hidden = !hit ? true : panel.hidden;
     if (hit) shown += 1;
   });
-  pairs.sort((p, q) => abCompare(p[0], q[0], abSort.column, abSort.dir));
+  rows.sort((p, q) => abCompare(p, q, abSort.column, abSort.dir));
   const heads = [...body.querySelectorAll('tr.ab-group')];
   if (heads.length) {
     // "Needs you": sort inside each group, keep the groups in their order, page each one
@@ -1571,17 +1870,16 @@ function abApplyView() {
       const more = body.querySelector('tr.ab-more-row[data-group="' + group + '"]');
       body.appendChild(head);
       let hits = 0, paged = 0;
-      pairs.forEach(([row, panel]) => {
+      rows.forEach(row => {
         if (row.dataset.group !== group) return;
         if (!row.hidden) {
           hits += 1;
-          if (!terms.length && !head.dataset.open && hits > AB_GROUP_PAGE) {
+          if (!filtering && !head.dataset.open && hits > AB_GROUP_PAGE) {
             row.hidden = true;
             paged += 1;
           }
         }
         body.appendChild(row);
-        if (panel) body.appendChild(panel);
       });
       if (more) {
         body.appendChild(more);
@@ -1592,21 +1890,23 @@ function abApplyView() {
       head.hidden = hits === 0;
     });
   } else {
-    pairs.forEach(([row, panel]) => {
-      body.appendChild(row);
-      if (panel) body.appendChild(panel);
-    });
+    rows.forEach(row => body.appendChild(row));
   }
-  const open = openSet();
-  pairs.forEach(([row, panel]) => {
-    if (!panel) return;
-    const wanted = open.has(panel.dataset.path) && !row.hidden;
-    panel.hidden = !wanted;
-    row.classList.toggle('ab-sel', wanted);
-    abRowSync(row);
-  });
   const empty = document.getElementById('ab-empty');
-  if (empty) empty.hidden = shown !== 0 || pairs.length === 0;
+  if (empty) { body.appendChild(empty); empty.hidden = shown !== 0 || rows.length === 0; }
+  // the Sort control shows the order the rows are in, whichever control set it
+  const pick = document.getElementById('ab-f-sort');
+  if (pick) {
+    const key = abSort.column + ':' + abSort.dir;
+    if (![...pick.options].some(o => o.value === key)) {
+      const opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = (AB_SORT_WORDS[abSort.column] || abSort.column) + ', ' +
+        (abSort.dir === 'desc' ? 'descending' : 'ascending');
+      pick.insertBefore(opt, pick.firstChild);
+    }
+    pick.value = key;
+  }
   document.querySelectorAll('th.ab-sort').forEach(th => {
     const on = th.dataset.column === abSort.column;
     th.classList.toggle('ab-on', on);
@@ -1623,6 +1923,14 @@ function abShowMore(btn) {
   if (head) head.dataset.open = '1';
   abApplyView();
 }
+const AB_SORT_WORDS = {title: 'Title', why: 'Why', status: 'Status', tier: 'Match', runtime: 'Length',
+                       scan: 'Recently changed'};
+function abSortSave() {
+  abApplyView();
+  fetch('/api/control', {method:'POST', headers:{'Content-Type':'application/json'},
+                        body: JSON.stringify({action:'sort', column: abSort.column,
+                                              direction: abSort.dir})}).catch(() => {});
+}
 function abSortBy(column) {
   if (abSort.column === column) {
     abSort.dir = abSort.dir === 'asc' ? 'desc' : 'asc';
@@ -1630,25 +1938,35 @@ function abSortBy(column) {
     abSort.column = column;
     abSort.dir = (column === 'scan' || column === 'runtime') ? 'desc' : 'asc';
   }
-  abApplyView();
-  fetch('/api/control', {method:'POST', headers:{'Content-Type':'application/json'},
-                        body: JSON.stringify({action:'sort', column: abSort.column,
-                                              direction: abSort.dir})}).catch(() => {});
+  abSortSave();
+}
+// the filter bar's Sort: the same order the table headers set
+function abSortPick(sel) {
+  const parts = String(sel.value || '').split(':');
+  if (parts.length !== 2) return;
+  abSort = {column: parts[0], dir: parts[1] === 'desc' ? 'desc' : 'asc'};
+  abSortSave();
+}
+// the status filter is the server's view: picking one loads it (with the search words, if any)
+function abStatusPick(sel) {
+  try { sessionStorage.removeItem(SEARCH_KEY); } catch (e) {}
+  if (sel.form) sel.form.submit();
 }
 function abSearchChanged() {
   const box = abSearchBox();
   try { sessionStorage.setItem(SEARCH_KEY, (box && box.value) || ''); } catch (e) {}
   abApplyView();
 }
+// the one Clear: every filter back to its default (a server-side search or status view is left)
 function abClearSearch() {
-  if (window.AB_QUERY) {
-    // the page itself is a server-side search: leave it, keeping the status view if one was asked for
-    try { sessionStorage.removeItem(SEARCH_KEY); } catch (e) {}
-    window.location.href = window.AB_STATUS ? '/?status=' + encodeURIComponent(window.AB_STATUS) : '/';
+  try { sessionStorage.removeItem(SEARCH_KEY); } catch (e) {}
+  if (window.AB_QUERY || window.AB_STATUS) {
+    window.location.href = '/';
     return;
   }
+  abResetFilters();
   const box = abSearchBox();
-  if (box) { box.value = ''; box.focus(); }
+  if (box) box.focus();
   abSearchChanged();
 }
 document.addEventListener('DOMContentLoaded', () => {
@@ -1668,7 +1986,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function abBusy() {
   const box = abSearchBox();
   if (box && (document.activeElement === box || box.value.trim() !== '')) return true;
-  if (document.querySelector('tr.drow:not([hidden])')) return true;
+  if (abBookOpen()) return true;
   if (abMenuOpen()) return true;
   const el = document.activeElement;
   if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return true;
@@ -1762,11 +2080,15 @@ function tick() {
   }).catch(() => {});
 }
 document.addEventListener('DOMContentLoaded', () => {
+  // ?open=<path> (Use this ASIN for a book another view held) opens its window at the ASIN box;
+  // otherwise a manual re-check that still needs a decision re-opens its book's window
   let want = '';
   try { want = new URLSearchParams(location.search).get('open') || ''; } catch (e) {}
-  if (!want) return;
-  const row = abFindRow(want);
-  if (row) abFocusAsin(row);
+  const row = want ? abFindRow(want) : null;
+  if (row) { abFocusAsin(row); return; }
+  const again = document.querySelector('#ab-bookstore section.dd[data-reopen]');
+  const back = again ? abFindRow(again.dataset.path) : null;
+  if (back) abOpenBook(back, null);
 });
 setInterval(tick, 2000);
 let lastCounts = null;
@@ -1808,8 +2130,7 @@ PAGE = """<!doctype html>
   </nav>
   <div class="ab-rail-spacer"></div>
   <div class="ab-rail-foot">
-    <b>library</b> <span title="{library_attr}">{library}</span><br>
-    <b>output</b> &rarr; <span title="{output_attr}">{output}</span>{ingest_line}{signout}
+    {signout}
     <div>Version v{version}</div>
   </div>
 </aside>
@@ -1819,7 +2140,7 @@ PAGE = """<!doctype html>
   <header class="ab-topbar">
     <button class="ab-navbtn btn" type="button" aria-label="Open navigation" aria-controls="ab-rail"
             aria-expanded="false" onclick="abNav(true)"><span class="ab-navbars" aria-hidden="true"></span></button>
-    <h1><a href="/?status=all" title="Back to the library" style="color:inherit;text-decoration:none">{view_heading}</a></h1>
+    <h1>{view_heading}</h1>
     <span class="ab-status{health_stale}">
       <span class="ab-dot"></span>{health_text}<small>&middot; {service_check_in}</small>
     </span>
@@ -1828,7 +2149,7 @@ PAGE = """<!doctype html>
 
 {ingest_warning}
 {queue_strip}
-{wizard_card}
+{feed_line}
 
   <section class="ab-controls" aria-label="Controls">
     {scan_button}
@@ -1853,28 +2174,47 @@ PAGE = """<!doctype html>
     </details>
   </section>
 
-  <section class="ab-toolbar" aria-label="Filters">
-    <div class="chips ab-library-chips">{chips}</div>
-    <form id="ab-searchform" class="ab-searchwrap" method="get" action="/" role="search">
+  <section class="ab-toolbar" aria-label="Filters and view">
+    <form id="ab-searchform" class="ab-filterbar" method="get" action="/" role="search">
       <input id="ab-search" class="ab-search" name="q" type="search" autocomplete="off" spellcheck="false"
-             aria-label="Filter books" placeholder="Filter books&hellip;" value="{query}">
-      {status_field}<button class="ab-clear btn" type="button" onclick="abClearSearch()">Clear</button>
+             aria-label="Search books" placeholder="Search title, author or folder&hellip;" value="{query}">
+      <select id="ab-f-status" class="ab-fsel" name="status" aria-label="Status"
+              onchange="abStatusPick(this)">{status_options}</select>
+      <select id="ab-f-source" class="ab-fsel" aria-label="Source" onchange="abSearchChanged()">
+        <option value="">All sources</option><option value="library">Library</option>
+        <option value="ingest">Ingest folder</option></select>
+      <select id="ab-f-series" class="ab-fsel" aria-label="Series" onchange="abSearchChanged()">
+        <option value="">All series</option>{series_options}</select>
+      <select id="ab-f-sort" class="ab-fsel" aria-label="Sort"
+              onchange="abSortPick(this)">{sort_options}</select>
+      <button class="ab-clear btn" type="button" onclick="abClearSearch()">Clear</button>
     </form>
+    <div class="ab-viewswitch" role="radiogroup" aria-label="View">{view_switch}</div>
   </section>
 
 {allclear}
-  <div class="ab-tablewrap">
+  <div class="ab-tablewrap ab-books" id="ab-books" data-view="{view_mode}">
     <table class="ab-tbl">
     <colgroup>{colgroup}<col class="ab-actcol" style="width:48px"></colgroup>
     <thead><tr>{headers}<th class="ab-actcol"></th></tr></thead>
     <tbody id="ab-body">{rows}
     <tr id="ab-empty" class="ab-empty" hidden>
-      <td colspan="{columns}">no books match this search{empty_more}</td></tr>
+      <td colspan="{columns}">no books match these filters{empty_more}</td></tr>
     </tbody></table>
   </div>
 {overflow}
 </main>
 <div id="ab-toast" role="status" aria-live="polite"></div>
+
+<div id="ab-bookwin" class="ab-bookwin" hidden>
+  <div class="ab-bookwin-scrim" onclick="abCloseBook()"></div>
+  <div class="ab-bookwin-dialog" role="dialog" aria-modal="true" aria-labelledby="ab-book-title">
+    <button type="button" class="ab-bookwin-close" aria-label="Close book details" title="Close (Esc)"
+            onclick="abCloseBook()">&times;</button>
+    <div id="ab-bookwin-body"></div>
+  </div>
+</div>
+<div id="ab-bookstore" hidden>{sections}</div>
 
 <div id="ab-modal" class="ab-modal" hidden>
   <div class="ab-modal-backdrop" onclick="abModalCancel()"></div>
@@ -2950,7 +3290,10 @@ INGEST_BADGE = (
 
 
 def kebab_menu(unit) -> str:
-    """The visible row menu that replaced the hover-only buttons."""
+    """The row's one action menu (LIBRARY-REDESIGN: hidden until the row is hovered or focused).
+
+    Exactly the actions that already exist: check match, convert, use this ASIN, delete. Opening
+    the book is the row itself, so it is not repeated here."""
     path = _attr(unit.path)
     title = _attr(unit.title or unit.path)
     # the delete item reads this: an ingest row's Delete opens the remove-from-Audiobind wording
@@ -2961,14 +3304,14 @@ def kebab_menu(unit) -> str:
         f'aria-label="Actions for {title}" title="Actions" data-path="{path}" data-title="{title}"{source_attr} '
         'onclick="abMenuToggle(this)">&#8942;</button>'
         '<div class="ab-menu" role="menu" hidden>'
-        '<button type="button" role="menuitem" data-act="open" onclick="abMenuPick(this)">Open details</button>'
-        '<button type="button" role="menuitem" data-act="asin" onclick="abMenuPick(this)" '
-        'title="Open the book details to choose the exact Audible edition.">'
-        'Choose the exact Audible edition</button>'
         '<button type="button" role="menuitem" data-act="recheck" onclick="abMenuPick(this)" '
         'title="Ask Audible about this one book again: refreshes the match, the other editions and '
         "the confidence. An ASIN you set is kept. It still follows your auto-convert rules.\">"
-        "Re-check against Audible</button>"
+        "Check match</button>"
+        '<button type="button" role="menuitem" data-act="force" onclick="abMenuPick(this)" '
+        'title="Convert this book even though the automatic checks flagged it.">Convert</button>'
+        '<button type="button" role="menuitem" data-act="asin" onclick="abMenuPick(this)" '
+        'title="Open the book to paste the exact Audible edition (its ASIN).">Use this ASIN</button>'
         '<button type="button" role="menuitem" class="ab-menu-danger" data-act="delete" '
         'onclick="abMenuPick(this)">Delete&hellip;</button>'
         "</div></div>"
@@ -2992,15 +3335,35 @@ COLUMNS = (
     ("tier", "Match", "150px", ""),
 )
 COVER_WIDTH = "50px"
-#: the cover column and the row's action column flank COLUMNS; every colspan uses this
-TOTAL_COLUMNS = len(COLUMNS) + 1 + 1
+#: the table renderer's Status column (after Book); the grid and list renderers show the same cell
+STATUS_COLUMN = ("status", "Status", "120px", "")
+#: the cover column and the row's action column flank COLUMNS, and the Status column follows Book;
+#: every colspan uses this
+TOTAL_COLUMNS = len(COLUMNS) + 1 + 1 + 1
 #: the sortable header columns
 SORT_COLUMNS = tuple(key for key, *_ in COLUMNS)
 #: every key a row carries sort data for and a stored sort may name: the header columns plus
 #: length and last activity, which no longer have a header ("scan" - newest first - stays the
 #: default order)
-SORT_KEYS = SORT_COLUMNS + ("runtime", "scan")
-NUMERIC_COLUMNS = {"why", "tier", "runtime", "scan"}
+SORT_KEYS = SORT_COLUMNS + ("status", "runtime", "scan")
+NUMERIC_COLUMNS = {"why", "tier", "status", "runtime", "scan"}
+#: LIBRARY-REDESIGN: one book list, three renderers; the first is the default
+VIEW_MODES = ("grid", "list", "table")
+#: the view switcher's buttons: (mode, label, icon); at 480 px only the icons show
+VIEW_SWITCH = (("grid", "Grid", "&#9638;"), ("list", "List", "&#9776;"), ("table", "Table", "&#9783;"))
+#: the filter bar's Sort control: (column:direction, label). Table headers sort the same state.
+SORT_CHOICES = (
+    ("scan:desc", "Recently changed"),
+    ("title:asc", "Title A&ndash;Z"),
+    ("title:desc", "Title Z&ndash;A"),
+    ("status:asc", "Status"),
+    ("tier:asc", "Match, best first"),
+    ("tier:desc", "Match, weakest first"),
+    ("runtime:desc", "Longest first"),
+)
+#: a sort column in words, for a stored sort SORT_CHOICES has no entry for
+SORT_WORDS = {"title": "Title", "why": "Why", "status": "Status", "tier": "Match", "runtime": "Length",
+              "scan": "Recently changed"}
 TIER_ORDER = ("HIGH", "MEDIUM", "LOW", "COLLECTION", "NONE")
 
 
@@ -3052,6 +3415,49 @@ def cover_src(unit) -> str:
     if unit.asin:
         return "/cover?asin=" + quote(unit.asin, safe="")
     return ""
+
+
+#: gradient tiles for a book without a cover: --ab-tile-0 .. --ab-tile-N in :root
+COVER_TILES = 6
+_INITIALS_SKIP = {"the", "a", "an"}
+
+
+def cover_initials(title: str) -> str:
+    """"BR" for "The Burning Room", "6H" for "61 Hours", "?" for nothing: what a cover tile shows."""
+    words = re.findall(r"\w+", title or "")
+    if len(words) > 1 and words[0].lower() in _INITIALS_SKIP:
+        words = words[1:]
+    return "".join(w[0] for w in words[:2]).upper() or "?"
+
+
+def _tile_title(unit) -> str:
+    return unit.title or (unit.path or "").rstrip("/").rsplit("/", 1)[-1]
+
+
+def cover_tile(unit, big: bool = False) -> str:
+    """LIBRARY-REDESIGN: the cover, or a gradient tile with the book's initials - never a broken image.
+
+    The tile is chosen from the title alone (crc32), so the same book always gets the same tile. A
+    fetched cover sits on top of the tile, lazy and with fixed dimensions; if it fails to load,
+    abCoverFail hides it and the initials show through."""
+    title = _tile_title(unit)
+    tile = zlib.crc32(title.strip().lower().encode()) % COVER_TILES
+    initials = _html(cover_initials(title))
+    cls = f"ab-cov ab-tile-{tile}" + (" ab-cov-big" if big else "")
+    src = cover_src(unit)
+    img = ""
+    if src:
+        alt = _attr(f"cover of {unit.title or unit.path}")
+        img = (f'<img class="ab-cov-img" src="{src}" alt="{alt}" loading="lazy" decoding="async" '
+               'width="300" height="300" onerror="abCoverFail(this)">')
+    return f'<div class="{cls}"><span class="ab-cov-ini" aria-hidden="true">{initials}</span>{img}</div>'
+
+
+def status_pill(status: str) -> str:
+    """The one status pill a book carries (row, card and book window)."""
+    name = (status or "").lower()
+    word = STATUS_DOTS.get(name, (name.capitalize() or "Unknown",))[0]
+    return f'<span class="pill {_attr(name or "unknown")}"><span class="pdot"></span>{_html(word)}</span>'
 
 
 def cover_html(unit, big: bool = False) -> str:
@@ -4860,6 +5266,8 @@ def render_watcher_section(state) -> str:
     )
     setup_open = " open" if missing_qbit_address else ""
     if not s["configured"]:
+        # LIBRARY-REDESIGN: the one-time "Fetch books too?" question lives here, not on the Library page
+        card = _wizard_card(state)
         missing_fields = ", ".join(
             "Session cookie value" if key == "tracker_session" else preset_mod.label_of(key)
             for name, key in WATCHER_REQUIRED if name in s["missing"]
@@ -4873,7 +5281,8 @@ def render_watcher_section(state) -> str:
             "Save your settings here to apply them, no restart needed. "
             "You can still convert books from the ingest folder. "
             "A Wishlist tab appears once setup is complete.</div>"
-            + _wizard_open_button()
+            + card
+            + _wizard_open_button(hidden=bool(card))
             + guide_link
             + f'<details class="ab-watch-setup"{setup_open}>'
             '<summary>Tracker and download client setup</summary>'
@@ -5352,6 +5761,26 @@ window.addEventListener('keydown', function(e) {
 
 
 WATCHER_SCRIPT = """
+// ---- Settings > Watcher: the one-time "Fetch books too?" card (LIBRARY-REDESIGN moved it here from the
+// Library page). "No, just my library" is stored on the server, so the card never returns; the plain
+// Set up downloading button it stood in for takes its place.
+function abWizardDismiss() {
+  const fb = document.getElementById('ab-wizcard-fb');
+  if (fb) { fb.className = 'ab-fb'; fb.textContent = 'saving...'; }
+  fetch('/api/setup/downloading', {method:'POST', headers:{'Content-Type':'application/json'},
+                                   body: JSON.stringify({action: 'dismiss'})})
+    .then(r => r.json().then(body => ({ok: r.ok && body.ok, body: body})))
+    .then(res => {
+      if (!res.ok) { if (fb) { fb.className = 'ab-fb ab-bad'; fb.textContent = res.body.error || 'that did not work'; } return; }
+      const card = document.getElementById('ab-wizcard');
+      if (card) card.remove();
+      const open = document.querySelector('.ab-wiz-open');
+      if (open) open.hidden = false;
+      const next = document.getElementById('ab-wiz-open');
+      if (next) next.focus();
+    })
+    .catch(() => { if (fb) { fb.className = 'ab-fb ab-bad'; fb.textContent = 'could not reach Audiobind'; } });
+}
 // ---- Settings > Watcher: Run a cycle now (a worker thread on the server), Pause / Resume
 function abWatcher(action) {
   const fb = document.getElementById('ab-watch-fb');
@@ -5604,10 +6033,11 @@ def _discover_shell(state, page_title: str, body: str, script: str, active: str 
 
 
 # ---------------------------------------------------------------------------- Set up downloading
-def _wizard_open_button() -> str:
-    """Settings > Watcher, while the watcher is not set up: the way into the guided setup, above the fields."""
+def _wizard_open_button(hidden: bool = False) -> str:
+    """Settings > Watcher, while the watcher is not set up: the way into the guided setup, above the fields.
+    Hidden while the one-time card (which carries the same link) is showing; dismissing the card shows it."""
     return (
-        '<div class="ab-acct-row ab-wiz-open">'
+        f'<div class="ab-acct-row ab-wiz-open"{" hidden" if hidden else ""}>'
         f'<a class="btn ab-save" id="ab-wiz-open" href="{wizard_mod.PATH}">Set up downloading</a>'
         '<span class="ab-acct-who">A short guide, one question at a time. It fills in the same fields as below.</span>'
         "</div>"
@@ -5615,8 +6045,9 @@ def _wizard_open_button() -> str:
 
 
 def _wizard_card(state) -> str:
-    """The Library page's one-time, dismissible card. Not shown once it was answered, nor while a tracker is
-    already set up. "No, just my library" stores the answer: the card never returns."""
+    """The one-time, dismissible "Fetch books too?" card, on Settings > Watcher (LIBRARY-REDESIGN moved it off
+    the Library page, which keeps one line pointing here). Not shown once it was answered, nor while a tracker
+    is already set up. "No, just my library" stores the answer: the card never returns."""
     if not wizard_mod.card_visible(state, watcher_mod.configured()):
         return ""
     lead = "Your library is being scanned." if CONTROL.scanning else "Your library is set up."
@@ -6784,6 +7215,101 @@ def _detail_dict(unit) -> dict:
     return loads_dict(unit.detail)
 
 
+#: the plain word for a confidence tier, as the details rail prints it ("Low · 42%")
+MATCH_WORDS = {"HIGH": "High", "MEDIUM": "Medium", "LOW": "Low", "COLLECTION": "Collection",
+               "NONE": "No match"}
+
+
+def match_summary(unit, data: dict) -> tuple[str, str]:
+    """("Low &middot; 42%", "Low match") - our confidence and its plain-language reason, as HTML.
+
+    The reason is the row's Why label; a converted book has none, so it says what was merged."""
+    conf = (unit.confidence or "").upper()
+    match = data.get("match") or {}
+    word = MATCH_WORDS.get(conf, "")
+    score = match.get("score")
+    head = word
+    if word and score not in (None, ""):
+        head = f"{word} &middot; {_pct(score)}%"
+    _key, reason = short_reason(unit.status, unit.confidence or "", unit.note, data)
+    numbers = reason_numbers(unit.status, unit.confidence or "", unit.note, data)
+    if not reason:
+        parts = _num((data.get("source") or {}).get("parts"), 1)
+        reason = f"{int(parts)} split parts merged" if parts > 1 else ""
+    reason = " &middot; ".join(_html(p) for p in (reason, numbers) if p)
+    return head or DASH, reason
+
+
+def _avg_kbps(mb, hours) -> int:
+    """The average bitrate a size and a length imply (MB and hours -> kb/s); 0 when either is unknown."""
+    mb, hours = _num(mb), _num(hours)
+    return int(round(mb * 8000 / (hours * 3600))) if mb > 0 and hours > 0 else 0
+
+
+def _rail_date(timestamp) -> str:
+    ts = _num(timestamp)
+    if ts <= 0:
+        return DASH
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def book_rail(unit, data: dict, overrides: dict, src: dict, out: dict, now: float) -> str:
+    """The book window's details rail: ASIN, match and reason, duration, narrator, series, bitrate,
+    added, source. Display only; every value is already in the row's state."""
+    head, reason = match_summary(unit, data)
+    match = data.get("match") or {}
+    narrators = "; ".join(match.get("narrators") or [])
+    series = series_label(data, overrides)
+    if out and out.get("mb"):
+        kbps, kbps_of = _avg_kbps(out.get("mb"), out.get("hours") or unit.hours), "converted file"
+    else:
+        kbps = _avg_kbps(src.get("mb") or unit.src_mb, src.get("hours") or unit.hours)
+        kbps_of = "source files"
+    bitrate = f'&asymp; {kbps} kb/s <span class="dim">average, {kbps_of}</span>' if kbps else DASH
+    asin = (
+        f'<a class="ab-alink" href="{AUDIBLE_PD}{_attr(unit.asin)}" target="_blank" rel="noopener">'
+        f"{_html(unit.asin)}</a>" if unit.asin else DASH
+    )
+    source = ingest_mod.source_dir(unit.path) if is_ingest_row(unit) else unit.path
+    rows = (
+        ("ASIN", asin),
+        ("Match", head + (f'<span class="ab-bw-reason">{reason}</span>' if reason else "")),
+        ("Duration", fmt_hours(src.get("hours") or unit.hours)),
+        ("Narrator", _html(narrators) or DASH),
+        ("Series", _html(series) or DASH),
+        ("Bitrate", bitrate),
+        # the state keeps no first-seen time; the last change is the honest date it has
+        ("Added", f'<span class="dim" title="Audiobind does not record when a book first appeared">'
+                  f"not recorded</span> &middot; changed {_rail_date(unit.updated_at)}"),
+        ("Source", f"<code>{_breakable_path(source)}</code>"),
+    )
+    items = "".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in rows)
+    return f'<aside class="ab-bw-rail" aria-label="Details"><dl>{items}</dl></aside>'
+
+
+def book_history(unit, data: dict, locked: set, pin_source: str, now: float) -> list[str]:
+    """The book window's History tab: what the state keeps about this book, newest first. Audiobind
+    stores each book's latest state, not a timeline, and the tab says so."""
+    items = [f"{_html(status_age(unit.status, unit.updated_at, now))} &middot; since "
+             f"{_rail_date(unit.updated_at)}"]
+    if unit.note:
+        items.append(f"Last message: {_html(unit.note)}")
+    if data.get("reopen"):
+        items.append("Re-checked by hand and still waiting for your decision.")
+    if pin_source == PIN_SOURCE_DOWNLOAD:
+        items.append("The ASIN was pinned by Audiobind when the wishlist downloaded this book.")
+    elif "asin" in locked:
+        items.append("You pinned the ASIN.")
+    other = sorted(f for f in locked if f != "asin")
+    if other:
+        items.append("Locked by you: " + _html(", ".join(other)) + ".")
+    if unit.output:
+        items.append(f'Converted to <code>{_html(Path(unit.output).name)}</code>.')
+    items.append('<span class="dim">Audiobind keeps the latest state of each book, '
+                 "not a full timeline.</span>")
+    return items
+
+
 #: chip text per status: the same words the group headers use
 STATUS_CHIP_LABELS = {
     "converted": "Converted",
@@ -6825,7 +7351,11 @@ POST_ONLY_ROUTES = {
 ATTENTION_ALIASES = ("attention", "needs-you")
 
 
-def render(state, status: str = "", query: str = "") -> str:
+def render(state, status: str = "", query: str = "", view_mode: str = "") -> str:
+    """The library page. ``view_mode`` is ?view= (grid / list / table); anything else is grid, and the
+    page script then applies the mode remembered in localStorage unless the address names one."""
+    mode = (view_mode or "").strip().lower()
+    mode = mode if mode in VIEW_MODES else VIEW_MODES[0]
     counts = state.counts()
     stats = library_stats(state)
     status = (status or "").strip().lower()
@@ -6857,9 +7387,10 @@ def render(state, status: str = "", query: str = "") -> str:
         units = [u for u in units if u.path not in queued]
 
     attention = view == "attention"
-    # the heading names the view, so clicking Needs you visibly lands somewhere
+    # the heading names the view, so clicking Needs you visibly lands somewhere; the count lives in
+    # the status filter only (LIBRARY-REDESIGN)
     if attention:
-        view_heading = f"Needs your review &middot; {attention_count}"
+        view_heading = "Needs your review"
     elif view == "all":
         view_heading = "Library"
     else:
@@ -6870,23 +7401,25 @@ def render(state, status: str = "", query: str = "") -> str:
     if query:
         units = [u for u in units if search_matches(u, query)]
 
-    # chips: Needs you first, the problem statuses, the rest, All last
-    def chip(href: str, label: str, n: int, on: bool, alert: bool = False) -> str:
-        cls = "chip" + (" on" if on else "") + (" ab-alert" if alert else "")
-        return f'<a class="{cls}" href="{href}">{label} <span class="n">{n}</span></a>'
+    # LIBRARY-REDESIGN: the status filter is the one place the counts live - Needs your review
+    # first, the problem statuses, the rest, All last (the order the chips had)
+    def status_option(value: str, label: str, n: int) -> str:
+        on = " selected" if view == value else ""
+        return f'<option value="{value}"{on}>{label} ({n})</option>'
 
-    chips = []
+    options = []
     if attention_count:
-        chips.append(chip("/?status=attention", "Needs your review", attention_count, view == "attention", alert=True))
+        options.append(status_option("attention", "Needs your review", attention_count))
     ordered = [n for n in STATUS_ORDER if n in ATTENTION_STATUSES] + [
         n for n in STATUS_ORDER if n not in ATTENTION_STATUSES
     ]
     for name in ordered:
         visible = visible_counts.get(name, 0)
-        if visible > 0:
-            chips.append(chip(f"/?status={name}", STATUS_CHIP_LABELS.get(name, name.capitalize()), visible, view == name))
-    chips.append(chip("/?status=all", "All", visible_total, view == "all"))
-    chips_html = "".join(chips)
+        if visible > 0 or view == name:
+            label = STATUS_CHIP_LABELS.get(name, name.capitalize())
+            options.append(status_option(name, label, max(0, visible)))
+    options.append(status_option("all", "All", visible_total))
+    status_options = "".join(options)
     rc = rail_counts(state, counts, queued_by_status)
     # stored series listings only; stale ones are refreshed in the background
     series_shelf = _series_shelf(state)
@@ -6905,7 +7438,9 @@ def render(state, status: str = "", query: str = "") -> str:
     columns = COLUMNS
     if view == "converted":
         columns = (COLUMNS[0], ("tier", "Match", "min(450px,36vw)", ""))
-    total_columns = len(columns) + 2
+    # the table renderer's columns: cover, Book, Status, the rest, actions (LIBRARY-REDESIGN:
+    # status is a column; the series cell exists for the list renderer and has no table column)
+    total_columns = len(columns) + 3
     shown = len(units)
     units = units[:MAX_ROWS]
     state.hydrate_unit_blobs(units)
@@ -6916,7 +7451,7 @@ def render(state, status: str = "", query: str = "") -> str:
         tail = (
             "matching this search, add a word to narrow it"
             if query
-            else f"type in Filter books and press Enter to search all {shown}, or pick a status above"
+            else f"type in the search box and press Enter to search all {shown}, or pick a status"
         )
         overflow = f'<div class="ab-overflow">showing the first {MAX_ROWS} of {shown} - {tail}</div>'
     empty_more = (
@@ -6925,7 +7460,6 @@ def render(state, status: str = "", query: str = "") -> str:
         if capped
         else ""
     )
-    status_field = f'<input type="hidden" name="status" value="{_attr(status)}">' if status else ""
 
     now = time.time()
     # one query each for the whole table, not one per row
@@ -6951,6 +7485,9 @@ def render(state, status: str = "", query: str = "") -> str:
         except (OSError, RuntimeError):
             continue
         output_counts.update((folder, *folder.parents))
+
+    #: path -> the number in its book window's tab ids (ab-bwt-<n>-overview ...), unique per page
+    section_ids: dict[str, int] = {}
 
     def detail_panel(unit) -> str:
         ingest_row = is_ingest_row(unit)
@@ -7175,8 +7712,6 @@ def render(state, status: str = "", query: str = "") -> str:
                 "Using one sets it as this book's ASIN and locks it.</p></div>"
             )
 
-        btn = '<button title="Re-check this book against the catalog and convert it if it passes the rules." onclick="abUnitAction(this,\'retry\')">Retry now</button>'
-        force = '<button class="warn" title="Convert this book even though the automatic checks flagged it." onclick="abUnitAction(this,\'force\')">Convert anyway</button>'
         asin_btn = (
             '<button data-enter title="Choose the exact Audible edition and check this book against it." '
             'onclick="abUnitAction(this,\'set_asin\')">Choose the exact Audible edition</button>'
@@ -7191,11 +7726,7 @@ def render(state, status: str = "", query: str = "") -> str:
             + "</div>"
         )
         actions = (
-            '<div class="ab-actrow">'
-            + force
-            + btn
-            + "</div>"
-            + '<div class="ab-pinrow">'
+            '<div class="ab-pinrow">'
             + '<span class="ab-pinlab">Paste the ASIN, the code for this edition on Audible.</span>'
             + '<input data-asin value="{av}" placeholder="ASIN, e.g. B005EHN61O" '
             'aria-label="ASIN, the code for this edition on Audible" '
@@ -7211,42 +7742,89 @@ def render(state, status: str = "", query: str = "") -> str:
         delete_title = _delete_confirmation(unit, ingest_row, output_counts)
         delete_source_attr = f' data-source="{SOURCE_INGEST}"' if ingest_row else ""
         delete_label = "Remove from library" if ingest_row else "Delete"
-        delete_act = (
-            '<div class="acts">'
-            '<button class="btn danger" title="Review what this delete will remove" '
-            f'data-delete-summary="{_attr(delete_title)}" onclick="unitDelete(this)" '
-            f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}"{delete_source_attr} '
-            f'style="margin-left:auto">{delete_label}</button></div>'
-        )
         reopen_attr = (
             ' data-reopen="1"' if data.get("reopen") and unit.status in ("review", "held", "failed") else ""
         )
         after_title = "What you got" if out else "What you'll get"
-        toprow = (
-            '<div class="ab-toprow">'
-            + f'<div class="ab-topcov">{cover_html(unit, big=True)}</div>'
-            + '<div class="ab-topmain">'
-            + explain_html
-            + actions
-            + "</div>"
+        toprow = '<div class="ab-toprow"><div class="ab-topmain">' + explain_html + actions + "</div></div>"
+
+        # LIBRARY-REDESIGN: the book window. Header (cover, title, author, status, match, the four
+        # existing actions), then Overview / Files / History tabs and the details rail. It waits in
+        # #ab-bookstore and the page script moves it into the one dialog when the row is opened.
+        n = len(section_ids)
+        section_ids[unit.path] = n
+        match_html, match_title = match_cell(
+            unit, data, overrides_by_path.get(unit.path, {}), asin_pins.get(unit.path, ""),
+            pin_source=pin_sources.get(unit.path, ""),
+        )
+        match_attr = f' title="{_attr(match_title)}"' if match_title else ""
+        actions_row = (
+            '<div class="ab-bw-actions">'
+            '<button type="button" title="Ask Audible about this book again and convert it if it passes your '
+            "rules. An ASIN you set is kept.\" onclick=\"abUnitAction(this,'recheck')\">Check match</button>"
+            '<button type="button" class="warn" title="Convert this book even though the automatic checks '
+            "flagged it.\" onclick=\"abUnitAction(this,'force')\">Convert</button>"
+            '<button type="button" title="Paste the exact Audible edition (its ASIN) for this book." '
+            'onclick="abUseAsin(this)">Use this ASIN</button>'
+            '<button type="button" class="btn danger ab-bw-delete" '
+            'title="Review what this delete will remove" '
+            f'data-delete-summary="{_attr(delete_title)}" onclick="unitDelete(this)" '
+            f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}"'
+            f"{delete_source_attr}>{delete_label}</button></div>"
+        )
+        head = (
+            '<header class="ab-bw-head">'
+            + cover_tile(unit, big=True)
+            + '<div class="ab-bw-headmain">'
+            + f'<h2 class="ab-bw-title">{_html(unit.title or unit.path)}</h2>'
+            + f'<p class="ab-bw-author">{_html(unit.author or "") or DASH}</p>'
+            + f'<p class="ab-bw-pills">{status_pill(unit.status)}'
+            + f'<span class="ab-bw-match"{match_attr}>{match_html}</span></p>'
+            + actions_row
+            + "</div></header>"
+        )
+        tabs = (("overview", "Overview"), ("files", "Files"), ("history", "History"))
+        tablist = (
+            '<div class="ab-bw-tabs" role="tablist" aria-label="Book details">'
+            + "".join(
+                f'<button type="button" role="tab" id="ab-bwt-{n}-{key}" aria-controls="ab-bwp-{n}-{key}" '
+                f'data-tab="{key}" aria-selected="{"true" if i == 0 else "false"}" '
+                f'tabindex="{0 if i == 0 else -1}" onclick="abTabClick(this)" '
+                f'onkeydown="abTabKey(event,this)">{label}</button>'
+                for i, (key, label) in enumerate(tabs)
+            )
             + "</div>"
         )
-        return (
-            f'<tr class="drow" data-path="{_attr(unit.path)}"{reopen_attr} hidden>'
-            f'<td colspan="{total_columns}">'
-            f'<div class="dd" data-path="{_attr(unit.path)}">'
-            + banner
+
+        def tabpanel(key: str, body: str) -> str:
+            hidden = "" if key == "overview" else " hidden"
+            return (
+                f'<div class="ab-bw-panel" role="tabpanel" id="ab-bwp-{n}-{key}" '
+                f'aria-labelledby="ab-bwt-{n}-{key}" tabindex="0"{hidden}>{body}</div>'
+            )
+
+        overview = (
+            banner
             + toprow
-            + block("Your source files", before)
-            + block(after_title, after)
             + '<div class="ab-detail-match" tabindex="-1" aria-label="The Audible match">'
             + (evidence or block("The Audible match", decision))
             + "</div>"
             + editions_html
             + editor
             + series_hook_html(series_shelf["by_path"].get(unit.path))
-            + delete_act
-            + "</div></td></tr>"
+        )
+        files = block("Your source files", before) + block(after_title, after)
+        history = block("History", book_history(unit, data, locked, pin_sources.get(unit.path, ""), now))
+        rail = book_rail(unit, data, overrides_by_path.get(unit.path, {}), src, out, now)
+        return (
+            f'<section class="dd" data-path="{_attr(unit.path)}"{reopen_attr}>'
+            + head
+            + tablist
+            + tabpanel("overview", overview)
+            + tabpanel("files", files)
+            + tabpanel("history", history)
+            + rail
+            + "</section>"
         )
 
     def row(unit, group: str = "", paged: bool = False) -> str:
@@ -7273,39 +7851,74 @@ def render(state, status: str = "", query: str = "") -> str:
             pin_source=pin_sources.get(unit.path, ""),
         )
         match_attr = f' title="{_attr(match_title)}"' if match_title else ""
-        row_src_badge = INGEST_BADGE if is_ingest_row(unit) else ""
+        ingest = is_ingest_row(unit)
+        row_src_badge = INGEST_BADGE if ingest else ""
         group_attr = f' data-group="{_attr(group)}"' if group else ""
-        label, section = {
-            "failed": ("View conversion error", "reason"),
-            "held": ("Compare runtimes", "reason"),
-            "review": ("Check Audible match", "match"),
-        }.get(unit.status, ("", ""))
-        primary = (
-            f'<button type="button" class="btn ab-row-detail" '
-            f"""onclick="abOpenRowDetail(this,'{section}')">{label}</button>"""
-            if label else ""
-        )
+        unit_overrides = overrides_by_path.get(unit.path, {})
+        series = series_label(detail_data, unit_overrides)
+        series_name = overrides_mod.series_of(detail_data.get("match"), unit_overrides)[0]
         why_cell = f'<td class="ab-whycell">{why_html}</td>' if view != "converted" else ""
+        # LIBRARY-REDESIGN: one row, three renderers (grid / list / table are CSS on #ab-books). The
+        # row opens the book window; its kebab is the only control in the reading path.
         # f-strings only: titles and paths come from folder names and the catalog
         return (
-            f'<tr class="urow" onclick="toggleRow(this, event)" data-path="{_attr(unit.path)}" '
-            'tabindex="0" role="button" aria-expanded="false" onkeydown="abRowKey(event,this)" '
+            f'<tr class="urow" onclick="abOpenBook(this, event)" data-path="{_attr(unit.path)}" '
+            'tabindex="0" aria-haspopup="dialog" onkeydown="abRowKey(event,this)" '
             f'title="{_attr(status_age(unit.status, unit.updated_at, now))}" '
-            f'data-search="{_attr(haystack)}" {data}{group_attr}{" hidden" if paged else ""}>'
-            f'<td class="ab-covcell"><div class="ab-covrow"><span class="ab-rowcaret" aria-hidden="true">&#9656;</span>'
-            f'{cover_html(unit)}</div></td>'
+            f'data-search="{_attr(haystack)}" data-status="{_attr(unit.status)}" '
+            f'data-source="{SOURCE_INGEST if ingest else SOURCE_LIBRARY}" '
+            f'data-series="{_attr(series_name or "")}" '
+            f'{data}{group_attr}{" hidden" if paged else ""}>'
+            f'<td class="ab-covcell">{cover_tile(unit)}</td>'
             f'<td class="ab-bookcell"><span class="ab-btitle">{_html(unit.title or unit.path)}{badge}'
             f"{row_src_badge}</span>"
-            f'<span class="ab-bauthor">{_html(unit.author or "") or DASH}</span>{primary}</td>'
+            f'<span class="ab-bauthor">{_html(unit.author or "") or DASH}</span></td>'
+            f'<td class="ab-seriescell">{_html(series) or DASH}</td>'
+            f'<td class="ab-statuscell">{status_pill(unit.status)}</td>'
             f'{why_cell}'
             f'<td class="ab-match"{match_attr}>{match_html}</td>'
             f'<td class="ab-actcol">{kebab_menu(unit)}</td></tr>'
         )
 
+    # the book windows wait outside the list (#ab-bookstore): opening one adds no row
     if view == "attention":
-        rows = grouped_rows(units, row, detail_panel, detail_of=detail_of)
+        rows = grouped_rows(units, row, lambda _u: "", total_columns=total_columns, detail_of=detail_of)
     else:
-        rows = "".join(row(u) + detail_panel(u) for u in units)
+        rows = "".join(row(u) for u in units)
+    sections = "".join(detail_panel(u) for u in units)
+    # the Series filter offers the series the listed books are in
+    series_names = set()
+    for u in units:
+        name = overrides_mod.series_of(detail_of(u).get("match"), overrides_by_path.get(u.path, {}))[0]
+        if name:
+            series_names.add(name)
+    series_options = "".join(
+        f'<option value="{_attr(s)}">{_html(s)}</option>' for s in sorted(series_names, key=str.lower)
+    )
+    sort_key = f"{sort_column}:{sort_dir}"
+    sort_options = "".join(
+        f'<option value="{value}"{" selected" if value == sort_key else ""}>{label}</option>'
+        for value, label in SORT_CHOICES
+    )
+    if sort_key not in dict(SORT_CHOICES):
+        # a stored sort the bar has no wording for (a table header such as Why): name it plainly
+        word = SORT_WORDS.get(sort_column, sort_column.capitalize())
+        sort_options = (f'<option value="{_attr(sort_key)}" selected>{word}, '
+                        f'{"descending" if sort_dir == "desc" else "ascending"}</option>') + sort_options
+    view_switch = "".join(
+        f'<button type="button" role="radio" data-view="{key}" '
+        f'aria-checked="{"true" if key == mode else "false"}" class="{"ab-von" if key == mode else ""}" '
+        f'tabindex="{0 if key == mode else -1}" title="{label} view" onclick="abSetView(\'{key}\', true)" '
+        f'onkeydown="abViewKey(event,this)"><span class="ab-vicon" aria-hidden="true">{icon}</span>'
+        f'<span class="ab-vlab">{label}</span></button>'
+        for key, label, icon in VIEW_SWITCH
+    )
+    feed_line = ""
+    if status in ("", "all") and not query and wizard_mod.card_visible(state, watcher_mod.configured()):
+        feed_line = (
+            '<p class="ab-feedline">Audiobind can also fetch books for you: '
+            '<a href="/settings?tab=watcher">set up downloading in Settings &rsaquo; Watcher</a>.</p>'
+        )
 
     # a re-opened panel shows its banner once; the flag is consumed so the next
     # page load starts collapsed again
@@ -7330,14 +7943,17 @@ def render(state, status: str = "", query: str = "") -> str:
             f'<button type="button" class="ab-sortbtn">{label}<span class="ab-arrow">{arrow}</span></button></th>'
         )
 
+    # the table renderer: Status follows Book (LIBRARY-REDESIGN: status is a column)
+    table_columns = (columns[0], STATUS_COLUMN) + tuple(columns[1:])
     headers = '<th class="ab-covhead"></th>' + "".join(
-        header(key, label, klass) for key, label, _width, klass in columns
+        header(key, label, klass) for key, label, _width, klass in table_columns
     )
     colgroup = (f'<col style="width:{COVER_WIDTH}">') + "".join(
-        (f'<col class="ab-col-{key}" style="width:{width}">' if key in ("why", "tier") else f'<col style="width:{width}">')
+        (f'<col class="ab-col-{key}" style="width:{width}">' if key in ("why", "tier", "status")
+         else f'<col style="width:{width}">')
         if width
         else "<col>"
-        for key, _l, width, _c in columns
+        for key, _l, width, _c in table_columns
     )
 
     # controls
@@ -7453,11 +8069,6 @@ def render(state, status: str = "", query: str = "") -> str:
         nav_script=NAV_SCRIPT,
         script=SCRIPT,
         version=__version__,
-        library=_breakable_path(CONFIG.host_library or str(CONFIG.library_root)),
-        library_attr=_attr(CONFIG.host_library or str(CONFIG.library_root)),
-        output=_breakable_path(CONFIG.host_output or str(CONFIG.output_root)),
-        output_attr=_attr(CONFIG.host_output or str(CONFIG.output_root)),
-        ingest_line=_ingest_line(),
         ingest_warning=_ingest_warning(),
         health_stale=health_stale,
         health_text=health_text,
@@ -7475,14 +8086,19 @@ def render(state, status: str = "", query: str = "") -> str:
         dry_button=dry_button,
         dry_note=dry_note,
         queue_strip=queue_strip,
-        wizard_card=_wizard_card(state) if (status in ("", "all") and not query) else "",
+        feed_line=feed_line,
         allclear=allclear,
         stat_hours="{}".format(stats["hours"]),
         stat_gb="{}".format(stats["gb"]),
         stat_pct_width=max(0.0, min(100.0, stats["progress"])),
         stat_conv=stats["converted"],
         stat_total=stats["total"],
-        chips=chips_html,
+        status_options=status_options,
+        series_options=series_options,
+        sort_options=sort_options,
+        view_switch=view_switch,
+        view_mode=mode,
+        sections=sections,
         overflow=overflow,
         rows=rows,
         headers=headers,
@@ -7492,7 +8108,6 @@ def render(state, status: str = "", query: str = "") -> str:
         query=_attr(query),
         query_js=json.dumps(query).replace("<", "\\u003c"),
         status_js=json.dumps(status).replace("<", "\\u003c"),
-        status_field=status_field,
         empty_more=empty_more,
         sort_column_js=json.dumps(sort_column),
         sort_dir_js=json.dumps(sort_dir),
@@ -8809,7 +9424,7 @@ class Handler(BaseHTTPRequestHandler):
             # an API client asked for something that does not exist: JSON, never the page shell
             self._send(404, b'{"error":"not found"}', "application/json")
             return
-        body = render(self.state, status, params.get("q", ""))
+        body = render(self.state, status, params.get("q", ""), params.get("view", ""))
         self._send(200, body.encode(), "text/html; charset=utf-8")
 
     def _refuse_get_on_post_only(self, path: str) -> bool:

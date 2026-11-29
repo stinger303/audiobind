@@ -16,22 +16,22 @@ from audiobind.state import State, UnitState
 
 class AuditUsabilityTests(unittest.TestCase):
 
-    def test_exception_rows_have_one_labelled_detail_action(self):
+    def test_exception_rows_open_the_book_and_keep_only_the_kebab(self):
+        # LIBRARY-REDESIGN: the per-row detail buttons were the page's largest source of noise. The
+        # row itself opens the book window (whose Overview holds the reason and the match), and the
+        # kebab is the only control in the reading path.
         with tempfile.TemporaryDirectory() as temp, closing(State(Path(temp))) as state:
             for status in ("failed", "held", "review"):
                 state.save(UnitState(path="Books/" + status, status=status, confidence="MEDIUM"))
             page = web.render(state)
         rows = re.findall(r'<tr class="urow".*?</tr>', page, re.S)
-        for status, label, target in (
-            ("failed", "View conversion error", "reason"),
-            ("held", "Compare runtimes", "reason"),
-            ("review", "Check Audible match", "match"),
-        ):
+        for status in ("failed", "held", "review"):
             row = next(row for row in rows if f'data-group="{status}"' in row)
-            self.assertEqual(row.count('class="btn ab-row-detail"'), 1)
-            self.assertIn(f'''abOpenRowDetail(this,'{target}')">{label}</button>''', row)
+            self.assertNotIn("ab-row-detail", row)
+            self.assertIn('onclick="abOpenBook(this, event)"', row)
             self.assertIn('aria-haspopup="menu"', row)
         self.assertIn('class="ab-detail-match" tabindex="-1"', page)
+        self.assertIn('class="ab-detail-reason" tabindex="-1"', page)
 
     def test_match_cell_is_displayed_at_tablet_widths(self):
         tablet = web.STYLES.split("/* Library rows through 820 px */", 1)[-1]
@@ -44,8 +44,12 @@ class AuditUsabilityTests(unittest.TestCase):
     def test_library_filters_wrap_on_phones(self):
         with tempfile.TemporaryDirectory() as temp, closing(State(Path(temp))) as state:
             page = web.render(state)
-        self.assertIn('<div class="chips ab-library-chips">', page)
-        self.assertRegex(web.STYLES, r'\.ab-library-chips\{[^}]*flex-wrap:wrap;overflow:visible')
+        # LIBRARY-REDESIGN: the one filter bar wraps to three columns, then two on a phone
+        self.assertIn('<form id="ab-searchform" class="ab-filterbar"', page)
+        self.assertIn(".ab-filterbar{flex-basis:100%;grid-template-columns:repeat(3,minmax(0,1fr))}",
+                      web.STYLES)
+        phone = web.STYLES.split("@media(max-width:480px){")[1]
+        self.assertIn(".ab-filterbar{grid-template-columns:1fr 1fr}", phone)
 
     def test_missing_ingest_warning_has_main_pane_disclosure(self):
         with tempfile.TemporaryDirectory() as temp, closing(State(Path(temp))) as state:

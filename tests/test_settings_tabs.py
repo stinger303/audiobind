@@ -129,7 +129,9 @@ class TestTabs(TabsCase):
         self.assertIn(notice, library)
         self.assertNotIn(notice, account)
         self.assertLess(page.index('class="chips ab-tabs"'), page.index(notice))
-        self.assertIn(".ab-tabs .chip.on{background:rgba(94,106,210,.14)", web.STYLES)
+        # the accent tint, as a :root token (LIBRARY-REDESIGN: no colour literal outside :root)
+        self.assertIn(".ab-tabs .chip.on{background:var(--ab-accent-soft)", web.STYLES)
+        self.assertIn("--ab-accent-soft:rgba(94,106,210,.14)", web.STYLES)
 
     def test_inactive_panels_are_hidden_not_missing(self):
         page = web.render_settings(self.state, "advanced")

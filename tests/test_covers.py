@@ -234,14 +234,15 @@ class TestCoverEndpointAndMarkup(CoverBase):
         self.state.save(UnitState(path="A/B", status="ready", asin="B005EHN61O", title="B"))
         page = web.render(self.state)
         self.assertIn('class="ab-covcell"', page)
-        self.assertIn('class="ab-thumb"', page)
-        self.assertIn('class="ab-covbigwrap"', page)  # bigger one in the panel
+        self.assertIn('class="ab-cov-img"', page)
+        self.assertIn('ab-cov-big"', page)  # bigger one in the book window
         self.assertIn("/cover?asin=B005EHN61O", page)
 
-    def test_a_unit_with_nothing_to_show_gets_a_bare_placeholder(self):
+    def test_a_unit_with_nothing_to_show_gets_the_initials_tile(self):
         self.state.save(UnitState(path="A/Unmatched", status="review", title="Unmatched"))
         page = web.render(self.state)
-        self.assertIn('<div class="ab-covwrap"></div>', page)
+        self.assertRegex(page, r'<div class="ab-cov ab-tile-\d">'
+                               r'<span class="ab-cov-ini" aria-hidden="true">U</span></div>')
         self.assertNotIn("/cover?asin=", page)
 
     def test_converted_books_ask_for_the_published_cover(self):
@@ -260,11 +261,12 @@ class TestCoverEndpointAndMarkup(CoverBase):
     def test_colspan_counts_the_cover_column(self):
         self.state.save(UnitState(path="A/B", status="ready", title="B"))
         page = web.render(self.state)
-        self.assertEqual(web.TOTAL_COLUMNS, len(web.COLUMNS) + 2)
+        # cover + Book + Status + the other COLUMNS + actions
+        self.assertEqual(web.TOTAL_COLUMNS, len(web.COLUMNS) + 3)
         self.assertIn(f'colspan="{web.TOTAL_COLUMNS}"', page)
-        # every col but the actions col and the classed Why and Match cols opens with its style
+        # every col but the actions col and the classed Status, Why and Match cols opens with its style
         # (Book has no width: a bare <col>)
-        self.assertEqual(page.count("<col style="), page.count("<col ") - 3)
+        self.assertEqual(page.count("<col style="), page.count("<col ") - 4)
         self.assertEqual(page.count('<col class="ab-col-tier" style='), 1)
         self.assertEqual(page.count('<col class="ab-col-why" style='), 1)
 

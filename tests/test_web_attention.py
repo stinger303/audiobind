@@ -27,7 +27,8 @@ def body(page):
 
 
 def chips(page):
-    return page.split('<div class="chips ab-library-chips">')[1].split("</div>")[0]
+    """LIBRARY-REDESIGN: the status filter carries what the chips carried (each status and its count)."""
+    return page.split('<select id="ab-f-status"')[1].split("</select>")[0]
 
 
 HELD = UnitState(
@@ -46,8 +47,8 @@ DONE = UnitState(path="Child/61 Hours", status="converted", confidence="HIGH", t
 class TestNeedsYouView(unittest.TestCase):
     def test_default_view_is_needs_you_grouped_by_reason(self):
         page = render_with([HELD, REVIEW, DONE])
-        self.assertIn('<a class="chip on ab-alert" href="/?status=attention">Needs your review <span class="n">2</span></a>', page)
-        self.assertIn('<a class="chip" href="/?status=all">All <span class="n">3</span></a>', page)
+        self.assertIn('<option value="attention" selected>Needs your review (2)</option>', page)
+        self.assertIn('<option value="all">All (3)</option>', page)
         tbody = body(page)
         self.assertIn('<span class="ab-group-t">Held</span><span class="ab-group-n">1</span>', tbody)
         self.assertIn('<span class="ab-group-t">Review</span><span class="ab-group-n">1</span>', tbody)
@@ -74,19 +75,19 @@ class TestNeedsYouView(unittest.TestCase):
         self.assertNotIn("ab-group", tbody)
         for title in ("13 Hours", "Persuader", "61 Hours"):
             self.assertIn(title, tbody)
-        self.assertIn('<a class="chip on" href="/?status=all">All', page)
-        self.assertIn('<a class="chip ab-alert" href="/?status=attention">Needs your review', page)
+        self.assertIn('<option value="all" selected>All (3)</option>', page)
+        self.assertIn('<option value="attention">Needs your review (2)</option>', page)
 
     def test_a_single_status_filter_is_flat(self):
         page = render_with([HELD, REVIEW, DONE], "held")
         self.assertNotIn("ab-group", body(page))
-        self.assertIn('<a class="chip on" href="/?status=held">Held', page)
+        self.assertIn('<option value="held" selected>Held (1)</option>', page)
 
     def test_all_converted_library_shows_all_and_the_all_clear(self):
         page = render_with([DONE, UnitState(path="A/2", status="converted", title="Two", hours=1)])
         self.assertNotIn("ab-group", body(page))
         self.assertNotIn("Needs your review", chips(page))
-        self.assertIn('<a class="chip on" href="/?status=all">All <span class="n">2</span></a>', page)
+        self.assertIn('<option value="all" selected>All (2)</option>', page)
         self.assertIn('<p class="ab-allclear">Nothing needs your review.</p>', page)
         self.assertIn("No scan has finished", page)
         self.assertEqual(page.count('class="ab-allclear"'), 1)
@@ -106,7 +107,7 @@ class TestNeedsYouView(unittest.TestCase):
         self.assertIn("checked in 0s ago", header)
 
     def test_chip_order_needs_you_first_all_last(self):
-        names = re.findall(r'href="/\?status=(\w+)"', chips(render_with([HELD, REVIEW, DONE])))
+        names = re.findall(r'<option value="(\w+)"', chips(render_with([HELD, REVIEW, DONE])))
         self.assertEqual(names, ["attention", "review", "held", "converted", "all"])
 
     def test_a_long_group_pages_behind_one_show_more_button(self):
@@ -123,7 +124,7 @@ class TestNeedsYouView(unittest.TestCase):
         self.assertIn('<span class="ab-group-n">13</span>', tbody)
         self.assertIn("more than your 15 % tolerance", tbody)
         # the more row is the group's last row
-        self.assertGreater(tbody.index('class="ab-more-row"'), tbody.rindex('<tr class="drow"'))
+        self.assertGreater(tbody.index('class="ab-more-row"'), tbody.rindex('<tr class="urow"'))
 
     def test_the_runtime_group_sentence_names_the_configured_tolerance(self):
         # advice.GROUP_REASONS carries the default wording; web._group_sentence swaps in the real
@@ -145,7 +146,9 @@ class TestNeedsYouView(unittest.TestCase):
         self.assertEqual([c[1] for c in web.COLUMNS], ["Book", "Why", "Match"])
         row = page.split('data-path="Child/61 Hours"')[1].split("</tr>")[0]
         self.assertIn('<td class="ab-whycell"></td>', row)  # converted: the WHY cell stays empty
-        self.assertNotIn("ab-st", row)  # no Waiting cell (0.21.0-dev4)
+        self.assertNotIn("ab-st-", row)  # no Waiting cell (0.21.0-dev4)
+        # LIBRARY-REDESIGN: one status pill per row instead
+        self.assertIn('<td class="ab-statuscell"><span class="pill converted">', row)
         self.assertIn('title="Converted · &lt;1m"', row)  # the age is the row's tooltip
 
     def test_rail_needs_you_item_above_library(self):
@@ -202,7 +205,9 @@ class TestMockupFixPass(unittest.TestCase):
         self.assertAlmostEqual(self.book_budget(1280), 506, delta=1)
         page = render_with([HELD], "all")
         cols = page.split("<colgroup>")[1].split("</colgroup>")[0]
-        self.assertIn('<col style="width:50px"><col><col class="ab-col-why"', cols)
+        # LIBRARY-REDESIGN: Status (120 px) follows Book; Book still has no width
+        self.assertIn('<col style="width:50px"><col><col class="ab-col-status" style="width:120px">'
+                      '<col class="ab-col-why"', cols)
         self.assertIn('<col class="ab-col-tier" style="width:150px">', cols)
 
     def test_the_meter_shrinks_and_the_word_does_not(self):
@@ -258,7 +263,8 @@ class TestMockupFixPass(unittest.TestCase):
         self.assertIn('title="Jack Reacher #26 · High Confidence"', attrs)
 
     def test_chip_labels_are_capitalised_in_mockup_order(self):
-        labels = re.findall(r'<a class="chip[^"]*" href="[^"]+">([^<]+?) <span class="n">', chips(render_with([HELD, REVIEW, DONE])))
+        labels = re.findall(r'<option value="\w+"[^>]*>([^<]+?) \(\d+\)</option>',
+                            chips(render_with([HELD, REVIEW, DONE])))
         self.assertEqual(labels, ["Needs your review", "Check matches", "Held", "Converted", "All"])
         self.assertEqual(web.STATUS_CHIP_LABELS["interrupted"], "Stopped")
         self.assertEqual(web.STATUS_CHIP_LABELS["failed"], "Conversion failed")
@@ -290,7 +296,7 @@ class TestMockupFixPass(unittest.TestCase):
         self.assertIn('<span class="ab-match-word ab-conf-medium">Medium</span>', cell[1])
         self.assertNotIn("Medium Confidence", cell[1])
         self.assertIn("Medium Confidence", cell[0])  # the long form is the title
-        panel = page.split('<tr class="drow"')[1].split("</tr>")[0]
+        panel = page.split('<section class="dd"')[1].split("</section>")[0]
         self.assertIn("Medium confidence", panel)
 
     def test_match_short_words(self):
@@ -363,7 +369,10 @@ class TestStatusAgeAndRailPath(unittest.TestCase):
         saved = (CONFIG.host_library, CONFIG.host_output)
         CONFIG.host_library, CONFIG.host_output = "/mnt/user/data/media/audiobooks", "/mnt/user/out"
         try:
-            page = render_with([DONE])
+            # LIBRARY-REDESIGN: the paths left the Library page's rail; the Settings rail keeps them
+            with tempfile.TemporaryDirectory() as tmp, closing(State(pathlib.Path(tmp))) as state:
+                page = web.render_settings(state)
+                library = web.render(state)
         finally:
             CONFIG.host_library, CONFIG.host_output = saved
         foot = page.split('<div class="ab-rail-foot">')[1].split("</div>")[0]
@@ -371,10 +380,12 @@ class TestStatusAgeAndRailPath(unittest.TestCase):
         self.assertIn('title="/mnt/user/data/media/audiobooks"', foot)
         for title in re.findall(r'title="([^"]*)"', foot):
             self.assertNotIn("&#8203;", title)
+        self.assertNotIn("audiobooks", library.split('<div class="ab-rail-foot">')[1].split("</aside>")[0])
 
 
 def heading(page):
-    return re.search(r"<h1><a [^>]*>(.*?)</a></h1>", page).group(1)
+    # LIBRARY-REDESIGN: a plain heading (no link: the rail's Library item goes back to the library)
+    return re.search(r"<h1>(.*?)</h1>", page).group(1)
 
 
 def page_title(page):
@@ -396,8 +407,9 @@ class TestViewNamesItself(unittest.TestCase):
 
     def test_heading_and_title_name_the_view(self):
         cases = (
-            ("", "Needs your review &middot; 2"),
-            ("attention", "Needs your review &middot; 2"),
+            # LIBRARY-REDESIGN: the count lives in the status filter, not the heading
+            ("", "Needs your review"),
+            ("attention", "Needs your review"),
             ("all", "Library"),
             ("held", "Held"),
             ("review", "Check matches"),
@@ -433,8 +445,9 @@ class TestViewNamesItself(unittest.TestCase):
             with self.subTest(view=name):
                 heads = header_cells(page)
                 labels = [re.sub(r"<[^>]+>", "", h) for h in heads]
-                wanted = ["", "Book", "Match", ""] if name == "status='converted'" else [
-                    "", "Book", "Why", "Match", "",
+                # LIBRARY-REDESIGN: Status is a column, after Book
+                wanted = ["", "Book", "Status", "Match", ""] if name == "status='converted'" else [
+                    "", "Book", "Status", "Why", "Match", "",
                 ]
                 self.assertEqual(labels, wanted)
                 self.assertEqual(len(heads), col_count(page))
@@ -442,10 +455,15 @@ class TestViewNamesItself(unittest.TestCase):
                 self.assertNotIn("Length", table)
                 self.assertNotIn("Waiting", table)
                 for row in re.findall(r'<tr class="urow".*?</tr>', table, re.S):
-                    self.assertEqual(len(re.findall(r"<td[ >]", row)), len(heads))
+                    # every header has its cell; the series cell is the list renderer's and the table
+                    # renderer hides it (it has no column)
+                    cells = len(re.findall(r"<td[ >]", row))
+                    self.assertEqual(cells - row.count('<td class="ab-seriescell">'), len(heads))
+                self.assertIn('[data-view="table"] .ab-tbl tbody tr.urow>td.ab-seriescell{display:none}',
+                              page)
 
     def test_every_colspan_spans_the_table(self):
-        self.assertEqual(web.TOTAL_COLUMNS, len(web.COLUMNS) + 2)
+        self.assertEqual(web.TOTAL_COLUMNS, len(web.COLUMNS) + 3)
         long_group = [UnitState(path=f"H/{i:02d}", status="held", title=f"B{i:02d}") for i in range(13)]
         pages = [p for _n, p in self.every_view()] + [render_with(long_group), render_with([], "held"),
                                                           render_with([], "converted")]
@@ -462,7 +480,8 @@ class TestViewNamesItself(unittest.TestCase):
             if 'data-path="Zuckoff/13 Hours"' not in page:
                 continue
             with self.subTest(view=name):
-                row = page.split('<tr class="urow" onclick="toggleRow(this, event)" data-path="Zuckoff/13 Hours"')[1]
+                row = page.split('<tr class="urow" onclick="abOpenBook(this, event)" '
+                                 'data-path="Zuckoff/13 Hours"')[1]
                 tag, cells = row.split(">", 1)
                 cells = cells.split("</tr>")[0]
                 self.assertIn('title="Held · &lt;1m"', tag)
@@ -483,7 +502,7 @@ class TestViewNamesItself(unittest.TestCase):
 
     def test_the_detail_panel_states_the_age(self):
         page = render_with(self.UNITS)
-        panel = page.split('<tr class="drow" data-path="Zuckoff/13 Hours"')[1].split("</tr>")[0]
+        panel = page.split('<section class="dd" data-path="Zuckoff/13 Hours"')[1].split("</section>")[0]
         self.assertIn('<div class="ab-meterhint ab-panel-age">Held · &lt;1m</div>', panel)
 
 
@@ -494,10 +513,9 @@ class TestNeedsYourReviewLabel(unittest.TestCase):
         page = render_with([HELD, REVIEW, DONE])
         rail = page.split('<aside class="ab-rail">')[1].split("</aside>")[0]
         self.assertIn('href="/?status=attention" aria-current="page">\n      <span class="ab-glyph">&#9888;</span> Needs your review\n', rail)
-        self.assertIn('<a class="chip on ab-alert" href="/?status=attention">Needs your review <span class="n">2</span></a>',
-                      chips(page))
-        self.assertIn("Needs your review &middot; 2</a></h1>", page)
-        self.assertIn("<title>Audiobind &middot; Needs your review &middot; 2</title>", page)
+        self.assertIn('<option value="attention" selected>Needs your review (2)</option>', chips(page))
+        self.assertIn("<h1>Needs your review</h1>", page)
+        self.assertIn("<title>Audiobind &middot; Needs your review</title>", page)
         for template in (web.PAGE, web.SETTINGS_PAGE, web.SERIES_PAGE, web.DISCOVER_PAGE):
             self.assertIn("</span> Needs your review\n", template)
         # the old label never reaches the page, on any view or page

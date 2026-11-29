@@ -63,7 +63,8 @@ class TestBracesRender(unittest.TestCase):
         self.state.save(brace_unit())
         page = web.render(self.state)
         self.assertIn('data-path="Frank Herbert/Dune {Unabridged}"', page)
-        self.assertIn('class="drow"', page)
+        # LIBRARY-REDESIGN: the book window section, not an expanding row
+        self.assertIn('<section class="dd" data-path="Frank Herbert/Dune {Unabridged}"', page)
 
     def test_brace_in_titles_and_notes_renders_literally(self):
         self.state.save(brace_unit())

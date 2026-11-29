@@ -34,8 +34,9 @@ names what is still missing.
 
 Instead of filling the Watcher tab field by field, you can use the guide at `/setup/downloading`.
 When you're signed in, choose **View the setup guide** on Settings > Watcher to resume where you left off.
-You can also open the guide from the Library page's one-time card or the **Set up downloading** button
-that appears on the Watcher tab before the watcher is configured. It saves into the very same settings the
+You can also open the guide from the one-time "Fetch books too?" card at the top of the Watcher tab (the
+Library page carries one line pointing to it), or from the **Set up downloading** button that takes the
+card's place on the Watcher tab, before the watcher is configured, once you have answered it. It saves into the very same settings the
 Watcher tab saves, through the same checks, and remembers where you were across a container
 restart.
 
