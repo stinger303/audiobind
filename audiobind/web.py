@@ -1057,6 +1057,8 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 /* <=480 px (a 400 px phone): the filter bar is two columns, the view switcher an icon strip, the book
    window the whole screen */
 @media(max-width:480px){
+  .ab-toolbar{flex-wrap:nowrap}
+  .ab-viewswitch{flex:none;align-self:stretch;justify-content:center}
   .ab-filterbar{grid-template-columns:1fr 1fr}
   .ab-filterbar .ab-search{grid-column:1/-1}
   .ab-viewswitch .ab-vlab{display:none}
