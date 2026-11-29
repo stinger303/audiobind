@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS units (
     alternates  TEXT DEFAULT '',
     source      TEXT DEFAULT 'library',
     pin_failures INTEGER DEFAULT 0,
-    output_root TEXT NOT NULL DEFAULT ''
+    output_root TEXT NOT NULL DEFAULT '',
+    pin_source  TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS publications (
     attempt INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -192,6 +193,8 @@ LOCKABLE_FIELDS = ("title", "authors", "narrator", "series", "series_index", "as
 SOURCE_LIBRARY = "library"
 SOURCE_INGEST = "ingest"
 INGEST_KEY_PREFIX = "ingest:"
+#: units.pin_source for a pin the app set itself from a wishlist download (see provenance.py)
+PIN_SOURCE_DOWNLOAD = "download"
 
 
 def key_source(path: str) -> str:
@@ -366,6 +369,9 @@ class State:
             ("pin_failures", "INTEGER DEFAULT 0"),
             # SELF-CORRECT-1: which output folder a publish went to; rows from before it say ''
             ("output_root", "TEXT NOT NULL DEFAULT ''"),
+            # PROVENANCE: who set asin_override - '' the owner, "download" the app itself (it fetched
+            # this ASIN for the wishlist). A marker only: the pin is still asin_override
+            ("pin_source", "TEXT DEFAULT ''"),
         ):
             if name not in existing:
                 self.connection.execute(f"ALTER TABLE units ADD COLUMN {name} {ddl}")
@@ -855,17 +861,29 @@ class State:
                 logging.getLogger("audiobind").warning("state: setting %s is not valid JSON - ignored", key)
         return decoded
 
-    def set_asin_override(self, path: str, asin: str) -> None:
+    def set_asin_override(self, path: str, asin: str, source: str = "") -> None:
         """The operator's ASIN pin. Setting one (even the same one again) starts its dead-pin
-        count over: the operator has asked for it to be tried afresh."""
+        count over: the operator has asked for it to be tried afresh.
+
+        ``source`` says who is pinning: "" the operator, PIN_SOURCE_DOWNLOAD the app itself (the
+        book it fetched for the wishlist). An operator's pin always overwrites the marker."""
         with self._lock:
             self.connection.execute(
-                "INSERT INTO units (path, status, asin_override, updated_at, source, pin_failures) "
-                "VALUES (?,?,?,?,?,0) "
+                "INSERT INTO units "
+                "(path, status, asin_override, updated_at, source, pin_failures, pin_source) "
+                "VALUES (?,?,?,?,?,0,?) "
                 "ON CONFLICT(path) DO UPDATE SET asin_override = excluded.asin_override, pin_failures = 0, "
-                "updated_at = excluded.updated_at",
-                (path, "review", asin, time.time(), key_source(path)),
+                "pin_source = excluded.pin_source, updated_at = excluded.updated_at",
+                (path, "review", asin, time.time(), key_source(path), source),
             )
+
+    def get_pin_source(self, path: str) -> str:
+        """"" for an operator's pin (or none), PIN_SOURCE_DOWNLOAD for one the app set from a download."""
+        with self._lock:
+            row = self.connection.execute(
+                "SELECT pin_source, asin_override FROM units WHERE path = ?", (path,)
+            ).fetchone()
+        return (row["pin_source"] or "") if row and row["asin_override"] else ""
 
     def get_pin_failures(self, path: str) -> int:
         """Checks in a row on which this book's hand-set ASIN had no catalog data."""
@@ -1107,7 +1125,8 @@ class State:
             # Unlock action returns without a re-audit, so nothing else would move it
             if field == "asin":
                 self.connection.execute(
-                    "UPDATE units SET asin_override = '', pin_failures = 0, updated_at = ? WHERE path = ?",
+                    "UPDATE units SET asin_override = '', pin_failures = 0, pin_source = '', updated_at = ? "
+                    "WHERE path = ?",
                     (time.time(), path),
                 )
                 return True

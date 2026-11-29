@@ -16,12 +16,12 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import catalog, encode, hardcover, ingest, library, matching
+from . import catalog, encode, hardcover, ingest, library, matching, provenance
 from . import overrides as overrides_mod
 from .config import CONFIG, effective_auto_tiers, effective_val
 from .control import CONTROL, Stopped
 from .probe import ProbeTimeout, probe
-from .state import SOURCE_INGEST, WRITER_BUSY, State, UnitState, WriterBusy
+from .state import PIN_SOURCE_DOWNLOAD, SOURCE_INGEST, WRITER_BUSY, State, UnitState, WriterBusy
 from .units import AUDIO_EXT, BookUnit, find_unit, looks_like_collection, owned_paths, unsafe_path_reason
 from .util import loads_dict, norm
 
@@ -183,6 +183,11 @@ class Audit:
     #: Q-B12: the Audnex record convert_unit fetched for this match (before the overrides), so the
     #: recorded series is the one the tags were written from; None when it never asked
     audnex: dict | None = None
+    #: PROVENANCE: "download" when the pin is the ASIN the app itself fetched for the wishlist; "" otherwise
+    pin_source: str = ""
+    #: PROVENANCE: the note that stops a downloaded-and-pinned unit (the files contradict the pin, or the
+    #: catalogue entry is gone); "" when nothing does. Only ever set with pin_source
+    provenance_stop: str = ""
 
     @property
     def runtime_matches(self) -> bool:
@@ -191,12 +196,17 @@ class Audit:
         return matching.runtime_ok(self.hours, self.match.product.hours, effective_val("max_runtime_delta"))
 
 
-def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0) -> Audit:
+def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, pin_source: str = "") -> Audit:
     """Read-only assessment: durations, codecs, catalog match, what we would do.
 
     ``pin_failures``: how many checks in a row ``asin_override`` has had no catalog data (see
-    matching.PIN_GIVE_UP_AFTER)."""
+    matching.PIN_GIVE_UP_AFTER). ``pin_source``: PIN_SOURCE_DOWNLOAD when the pin is the ASIN the app
+    itself downloaded the book as - then only the files contradicting it (or the catalogue entry
+    vanishing) can stop the unit, the notes say so in those words, and the pin is never abandoned."""
     audit = Audit(unit=unit, source_ownership=source_ownership(unit))
+    if asin_override and pin_source == PIN_SOURCE_DOWNLOAD:
+        audit.pin_source = pin_source
+        pin_failures = 0  # a dead pin of the app's own never gives up into a search for another edition
     total = 0.0
     timed_out = 0
     for path in unit.files:
@@ -308,6 +318,8 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0) -
     elif unit.multi_part and audit.match.product:
         audit.notes.append("parts verified complete")
 
+    if audit.pin_source:
+        _provenance_notes(audit, asin_override)
     audit.action = choose_action(unit, audit.confidence, audit.runtime_matches, audit.codecs,
                                  channels=audit.channels, sample_rates=audit.sample_rates)
     if audit.action == "convert" and _single_aac_mp4(unit, audit.codecs):
@@ -322,6 +334,25 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0) -
     if audit.source_ownership and audit.source_ownership != source_ownership(unit):
         audit.source_ownership = {}
     return audit
+
+
+def _provenance_notes(audit: Audit, asin: str) -> None:
+    """A unit pinned to the ASIN the app downloaded: say what stops it, if anything, as a fact about the
+    files or the catalogue - never as doubt about the book the app chose. The two generic notes that
+    would say the same thing less well are replaced by it."""
+    product = audit.match.product
+    if audit.match.asin_pin_failed:
+        stop = provenance.gone_note(asin)
+    elif product and (audit.unreadable or not audit.hours):
+        stop = provenance.unreadable_note(product.title, asin, audit.unreadable)
+    elif product and not audit.runtime_matches:
+        stop = provenance.contradiction_note(product.title, asin, audit.hours, product.hours)
+    else:
+        return
+    generic = (f"runtime {audit.hours}h vs catalog {product.hours if product else 0}h",
+               f"{audit.unreadable} unreadable file(s)")
+    audit.notes = [stop] + [n for n in audit.notes if n not in generic]
+    audit.provenance_stop = stop
 
 
 _TIER_RANK = {"NONE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
@@ -1165,6 +1196,9 @@ def _record_row(
                 # MATCH-HOLES: the author above was inferred from the series name, not the folder
                 "author_from_series": audit.match.author_from_series,
                 "pinned": audit.match.asin_override,
+                # PROVENANCE: only on a pin the app set from its own download (absent otherwise, so
+                # the stored detail of every other unit is unchanged)
+                **({"pin_source": audit.pin_source} if audit.pin_source else {}),
                 "language": audit.match.product.language if audit.match.product else "",
                 "language_penalized": audit.match.language_penalized,
                 "runtime_delta_pct": audit.match.runtime_delta_pct,
@@ -1303,13 +1337,16 @@ def process_unit(
     force: bool = False,
     manual: bool = False,
     reencode: bool = False,
+    claims: provenance.Claims | None = None,
 ) -> Audit:
+    """``claims``: this scan's claim map (provenance.Claims); one is made on demand when a caller
+    (a manual re-check, the CLI) has none."""
     if not CONTROL.begin_audit(unit.state_key, manual=manual):
         log(f"  {WRITER_BUSY} - skipped")
         return Audit(unit=unit, action="busy")
     try:
         with state.unit_writer(unit.state_key):
-            return _process_unit(state, unit, log, force, manual, reencode)
+            return _process_unit(state, unit, log, force, manual, reencode, claims)
     except WriterBusy as exc:
         log(f"  {exc} - skipped")
         return Audit(unit=unit, action="busy")
@@ -1317,7 +1354,8 @@ def process_unit(
         CONTROL.end_audit(unit.state_key)
 
 
-def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, reencode: bool) -> Audit:
+def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, reencode: bool,
+                  claims: provenance.Claims | None = None) -> Audit:
     """Audit, then convert when the confidence tier and runtime check allow it.
 
     ``force`` is the operator saying "I looked at this, convert it anyway": the tier, the runtime
@@ -1422,9 +1460,29 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         state.heartbeat()
         return audit
     asin_override = state.get_asin_override(unit.state_key)
+    pin_source = state.get_pin_source(unit.state_key) if asin_override else ""
+    claimed = ""  # an ASIN the wishlist downloaded into this path, pinned once the audit has read the files
+    if unit.source == SOURCE_INGEST and not asin_override:
+        # PROVENANCE: no pin yet - did the app itself download this folder? (an operator's pin, or one
+        # already written from a download, is never looked behind)
+        claim = (claims if claims is not None else provenance.Claims(state)).for_unit(unit)
+        if claim and claim.conflict and not force:
+            audit = Audit(unit=unit, action="hold")
+            note = provenance.conflict_note(claim)
+            log(f"  held: {note}")
+            rec("held", note=note)
+            state.heartbeat()
+            return audit
+        if claim and claim.asin:
+            claimed = asin_override = claim.asin
+            pin_source = PIN_SOURCE_DOWNLOAD
+            log(f"  downloaded for the wishlist as {claimed} - pinned")
     try:
+        # the owner's and the no-claim calls keep their exact shape; only a download pin passes pin_source
         audit = audit_unit(
-            unit, asin_override, pin_failures=state.get_pin_failures(unit.state_key) if asin_override else 0
+            unit, asin_override,
+            pin_failures=state.get_pin_failures(unit.state_key) if asin_override and not pin_source else 0,
+            **({"pin_source": pin_source} if pin_source else {}),
         )
     except (SourceContainmentError, catalog.InvalidProduct) as exc:
         audit = Audit(unit=unit, notes=[str(exc)])
@@ -1432,7 +1490,11 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         rec("review", note=str(exc))
         state.heartbeat()
         return audit
-    if asin_override:
+    if claimed and not dismissed():
+        # written only now the files have been read: a pin on a row nothing else recorded would sit as
+        # a bare "review" the scan never looks at again
+        state.set_asin_override(unit.state_key, claimed, source=PIN_SOURCE_DOWNLOAD)
+    if asin_override and not pin_source:
         # counted before anything is recorded, so a crash later in this check still counts it
         if audit.match.asin_pin_failed or audit.match.pin_abandoned:
             state.record_pin_failure(unit.state_key)
@@ -1446,7 +1508,10 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         f"{audit.match.product.title if audit.match.product else '-'}"
     )
 
-    if not force and audit.unreadable and audit.action in ("merge+convert", "convert", "remux"):
+    if audit.provenance_stop and not force:
+        log(f"  held: {audit.provenance_stop}")
+        rec("held", note=audit.provenance_stop)
+    elif not force and audit.unreadable and audit.action in ("merge+convert", "convert", "remux"):
         log(f"  skipping: {audit.unreadable} unreadable source file(s) - fix the source first")
         rec("review", note=f"{audit.unreadable} unreadable source file(s); not converted")
     elif force and audit.match.product:
