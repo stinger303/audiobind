@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from . import catalog, markers
 from .catalog import Product
+from .config import effective_val
 from .units import BookUnit
 from .util import norm, sim, title_sim
 
@@ -72,6 +73,14 @@ class Match:
     #: product: two signals naming different books. Nothing tells which one lied (a stale hint, or
     #: a mistitled folder whose hint is right), so grade() holds it at LOW and a person decides
     hint_conflict: str = ""
+    #: MATCH-HOLES: set when the runtime does not corroborate the pick - your files and the catalog
+    #: differ by more than max_runtime_delta, or either runtime is unknown. The note names both
+    #: figures (and the gap); grade() holds the match at LOW. Never set on a pin (never graded)
+    runtime_note: str = ""
+    #: MATCH-HOLES: set when the folder named no author - the search was title-only, or its author
+    #: was inferred from the series name (author_from_series), which is circular evidence. grade()
+    #: holds the match at LOW so a person confirms it
+    author_note: str = ""
 
     @property
     def asin(self) -> str:
@@ -558,8 +567,9 @@ PIN_GIVE_UP_AFTER = 3
 def match_unit(
     unit: BookUnit, asin_override: str = "", local_hours: float = 0.0, pin_failures: int = 0
 ) -> Match:
-    """``local_hours`` (the probed length of the files) only feeds the evidence panel's
-    runtime deltas; it never changes a score or the confidence grade.
+    """``local_hours`` (the probed length of the files) never changes a score; it gates the grade:
+    a searched match whose runtime is outside ``max_runtime_delta`` of the catalog's, or unknown on
+    either side, is held at LOW (see runtime_gate). A pin is not graded.
 
     ``pin_failures`` is how many checks in a row before this one found no catalog data for
     ``asin_override``. The pin is always tried first; a live pin always wins.
@@ -670,6 +680,8 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         edition_conflict=best.get("edition_conflict", ""),
         veto=best.get("veto", ""),
         hint_conflict=_hint_conflict(unit.asin_hint, scored, best["product"]),
+        runtime_note=runtime_gate(local_hours, best["product"].hours, effective_val("max_runtime_delta")),
+        author_note=author_gate(author, author_from_series),
     )
     match.confidence = grade(match)
     # keep the runners-up (other editions of the same work, near misses) so the
@@ -925,6 +937,42 @@ def _pick_and_margin(ranked: list[dict]) -> tuple[dict, float]:
     return best, round(max(best["score"] - top_rival, 0.0), 3)
 
 
+def runtime_gate(local_hours: float, catalog_hours: float, tolerance: float) -> str:
+    """The note that holds a searched match at LOW on runtime, or "" when the runtime corroborates it.
+
+    The same test as runtime_ok. Unknown is not wrong, but it is not agreement either: a runtime
+    that could not be compared routes the book to a person and says so - it never rejects the match.
+    """
+    try:
+        local, cat = float(local_hours or 0), float(catalog_hours or 0)
+    except (TypeError, ValueError):
+        local = cat = 0.0
+    if local <= 0 or cat <= 0:
+        mine = f"{local}h" if local > 0 else "unknown"
+        theirs = f"{cat}h" if cat > 0 else "unknown"
+        return (f"runtime could not be compared (your files {mine}, catalog {theirs}) - "
+                "graded LOW, not converted automatically")
+    if runtime_ok(local, cat, tolerance):
+        return ""
+    gap = round(abs(local - cat) / cat * 100)
+    return (f"runtime {local}h vs catalog {cat}h ({gap}% apart, over the {round(tolerance * 100)}% "
+            "tolerance) - graded LOW, not converted automatically")
+
+
+def author_gate(author: str, author_from_series: bool) -> str:
+    """The note that holds a searched match at LOW for want of author evidence, or "".
+
+    An author the folder never named - none at all (the catalog's is shown), or one inferred from
+    the series name and then found on the series' own books - corroborates nothing.
+    """
+    if author and not author_from_series:
+        return ""
+    if author:
+        return (f"the folder named no author ('{author}' was inferred from the series name) - "
+                "graded LOW so a person confirms the match")
+    return "author taken from catalog: the folder named no author - graded LOW so a person confirms the match"
+
+
 def grade(match: Match) -> str:
     """HIGH needs title *and* author corroborated plus a clear win over other works."""
     if not match.product:
@@ -934,6 +982,13 @@ def grade(match: Match) -> str:
         # (box set, abridgment), or it contradicts what the folder states (another volume, or the
         # ASIN in its name names another book): a person decides. LOW, not MEDIUM, so no
         # auto-convert tier (not even "medium") converts it unseen
+        return "LOW"
+    if match.runtime_note:
+        # MATCH-HOLES: the runtime is outside the tolerance, or could not be compared: LOW
+        return "LOW"
+    if not match.author_known or match.author_from_series:
+        # MATCH-HOLES: the folder named no author. A title alone, or an author inferred from the
+        # series and then "confirmed" by that series' own books, is a suggestion for a person
         return "LOW"
     # a foreign-language hit must never auto-convert at HIGH confidence: it still has to clear
     # the normal title / author / margin gates, and is then capped at MEDIUM. The scorer's rule,
@@ -949,18 +1004,12 @@ def grade(match: Match) -> str:
     # direction costs the same: a folder that names an adaptation and a plain pick
     # (missing_adaptation) is the right book in the wrong production too - MEDIUM at most
     adaptation = bool(match.unasked_adaptation or match.missing_adaptation)
-    if match.author_known:
-        if (title >= 0.88 and author >= 0.85 and match.margin >= 0.05 and not window_only
-                and not foreign and not adaptation):
-            return "HIGH"
-        # MEDIUM is one config change from auto-converting: a catalog title that is only one
-        # window of the folder name is held at LOW here too. A foreign hit may still reach MEDIUM
-        if title >= 0.85 and author >= 0.60 and match.margin > 0 and not window_only:
-            return "MEDIUM"
-        return "LOW"
-    # title-only: an exact title with a decisive margin, author taken from the catalog (never a
-    # window-only one, for the same reason as above)
-    if title >= 0.96 and match.margin >= 0.10 and not window_only:
+    if (title >= 0.88 and author >= 0.85 and match.margin >= 0.05 and not window_only
+            and not foreign and not adaptation):
+        return "HIGH"
+    # MEDIUM is one config change from auto-converting: a catalog title that is only one
+    # window of the folder name is held at LOW here too. A foreign hit may still reach MEDIUM
+    if title >= 0.85 and author >= 0.60 and match.margin > 0 and not window_only:
         return "MEDIUM"
     return "LOW"
 
