@@ -325,9 +325,14 @@ class TestMarkup(FoldersCase):
         self.assertIn('id="ab-wizcard"', self.render())
 
     def test_no_unexpanded_placeholders(self):
+        # The naming-template tokens are user-facing examples (the tracker body and the layout
+        # preview show them on purpose); anything else in braces is an unexpanded placeholder.
+        template_tokens = {"{title}", "{author}", "{series}", "{part}", "{narrator}", "{year}", "{category}",
+                           "{publisher}"}
         for page in (self.render(), self.settings()):
             body = page.split("</style>", 1)[1].split("<script>", 1)[0]
-            self.assertEqual(re.findall(r"\{[a-z_]+\}", body), [])
+            leftovers = [t for t in re.findall(r"\{[a-z_]+\}", body) if t not in template_tokens]
+            self.assertEqual(leftovers, [])
 
 
 class TestCheckRoute(LiveServerCase):

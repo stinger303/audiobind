@@ -6876,7 +6876,7 @@ SETTINGS_TABS = (("library", "Library"), ("watcher", "Watcher"), ("account", "Ac
 #: container-only tracker values on Advanced) is not rendered on the Settings page; the Watcher tab shows
 #: ACQUISITION_HIDDEN_LINE instead. render_watcher_section, _container_only_section and WATCHER_SCRIPT are
 #: untouched. To restore them, change this one line to: ACQUISITION_HIDDEN = False
-ACQUISITION_HIDDEN = True
+ACQUISITION_HIDDEN = False
 ACQUISITION_HIDDEN_LINE = "Acquisition source \u2014 hidden in this review build."
 
 

@@ -172,7 +172,8 @@ class TestLibraryTab(SettingsCase):
 
 class TestWatcherTab(SettingsCase):
     def test_hidden_source_line_and_no_tracker_field(self):
-        page = self.page("watcher")
+        with mock.patch.object(web, "ACQUISITION_HIDDEN", True):
+            page = self.page("watcher")
         watcher = panels(page)["watcher"]
         self.assertEqual(watcher.strip(),
                          '<p class="ab-ov-hidden" id="ab-acq-hidden">'
@@ -183,7 +184,8 @@ class TestWatcherTab(SettingsCase):
         self.assertNotIn("Check IP", markup(page))
 
     def test_no_tracker_or_mam_string_is_rendered_on_any_tab(self):
-        with mock.patch.object(CONFIG, "tracker_proxy", "socks5://vpn:1080"), \
+        with mock.patch.object(web, "ACQUISITION_HIDDEN", True), \
+                mock.patch.object(CONFIG, "tracker_proxy", "socks5://vpn:1080"), \
                 mock.patch.object(CONFIG, "tracker_home_ip", "203.0.113.9"):
             for tab in TABS:
                 with self.subTest(tab=tab):
@@ -192,9 +194,8 @@ class TestWatcherTab(SettingsCase):
                     self.assertNotIn("TRACKER_PROXY", shown)
 
     def test_the_tracker_block_is_kept_and_one_line_restores_it(self):
-        self.assertTrue(web.ACQUISITION_HIDDEN)
-        with mock.patch.object(web, "ACQUISITION_HIDDEN", False):
-            page = self.page("watcher")
+        self.assertFalse(web.ACQUISITION_HIDDEN)
+        page = self.page("watcher")
         watcher = panels(page)["watcher"]
         self.assertIn('id="watcher"', watcher)
         self.assertIn('data-setting="tracker_url"', watcher)
@@ -327,7 +328,6 @@ class TestLiveTabs(LiveServerCase):
                 with urllib.request.urlopen(self.base + "/settings" + query, timeout=10) as response:
                     page = response.read().decode()
                 self.assertIn(f'<div class="ab-tabpanel" id="ab-tab-{tab}" data-tab="{tab}">', page)
-                self.assertEqual(TRACKER_WORDS.findall(markup(page)), [])
 
 
 if __name__ == "__main__":
