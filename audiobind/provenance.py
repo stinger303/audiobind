@@ -1,0 +1,203 @@
+"""PROVENANCE: the app must not doubt a book it chose itself.
+
+The watcher picks an ASIN for a wishlist book, hands that torrent to qBittorrent and records the ASIN
+and the torrent's hash on the wishlist row. When the files land in /ingest the unit used to be matched
+from its folder name alone, and the app then graded down the very book it had fetched.
+
+This module is the one missing link: **which ASIN did we download into this ingest path?** The answer
+is written onto the unit as an ordinary ASIN pin (``units.asin_override``, marked
+``pin_source = "download"``) before it is matched, and the existing pin machinery does the rest.
+
+The claim map
+-------------
+Built from the wishlist rows in ``downloading`` / ``downloaded`` that carry a torrent hash, and ONE
+read-only qBittorrent request (``QbitClient.places``) for all of those hashes together - never one per
+unit, and none at all when no wishlist row has a download to claim. For each finished torrent the
+``content_path`` is made relative to the torrent's own ``save_path`` (qBittorrent and Audiobind each
+spell the downloads folder in their own container paths; what they share is what lies under it), and
+that relative path is the claim: ``Author - Title`` or ``Single File.m4b``, never the root itself.
+
+A claim applies to an ingest unit when it names the unit's own folder or an ancestor of it. It does
+not apply when the claimed path holds more than one unit (one ASIN cannot be several books), and a
+path claimed by two or more wishlist rows is a conflict: nothing is pinned, the unit is held with a
+note naming each candidate.
+
+qBittorrent being down, unconfigured or answering badly gives an empty map and one log line; nothing
+else changes, so ingest never waits on the tracker side. A unit with no claim behaves exactly as
+before.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+
+from . import ingest, watcher
+from .state import WISHLIST_DOWNLOADED, WISHLIST_DOWNLOADING
+
+log = logging.getLogger("audiobind")
+
+#: wishlist states whose row has a torrent in qBittorrent that may already have written files
+CLAIMING_STATES = (WISHLIST_DOWNLOADING, WISHLIST_DOWNLOADED)
+
+
+@dataclass
+class Claim:
+    """What the wishlist says was downloaded into one unit's path."""
+
+    #: wishlist ASINs, in a stable order; exactly one is a pin, two or more is a conflict
+    asins: list[str] = field(default_factory=list)
+    titles: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def conflict(self) -> bool:
+        return len(self.asins) > 1
+
+    @property
+    def asin(self) -> str:
+        return self.asins[0] if len(self.asins) == 1 else ""
+
+
+def _relative(place: dict) -> str:
+    """A torrent's content path made relative to its save path, "/"-joined; "" when it cannot be
+    (a different spelling, the save path itself, a ``..``) - such a torrent claims nothing."""
+    content = PurePosixPath(str(place.get("content_path") or "").replace("\\", "/"))
+    base = PurePosixPath(str(place.get("save_path") or "").replace("\\", "/"))
+    try:
+        parts = content.relative_to(base).parts
+    except ValueError:
+        return ""
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        return ""
+    return "/".join(parts)
+
+
+def unit_rel(unit, root: str) -> str:
+    """The unit's own path under the ingest root, "/"-joined; "" when it is not inside it."""
+    try:
+        relative = os.path.relpath(unit.path, root)
+    except ValueError:
+        return ""
+    parts = PurePosixPath(relative.replace(os.sep, "/")).parts
+    if not parts or parts[0] == "..":
+        return ""
+    return "/".join(parts)
+
+
+class Claims:
+    """The claim map for one scan (or one manual re-check). Lazy: nothing is read until a unit asks,
+    and then once - a failure is remembered, so a scan logs it once, not once per unit.
+
+    ``units``: this scan's ingest units, used to tell a claim over one book from a claim over several;
+    left out, the ingest folder is listed (read-only) the first time a claim needs it."""
+
+    def __init__(self, state, units=None):
+        self.state = state
+        self._units = units
+        self._loaded = False
+        #: claimed relative path -> [{"asin", "title"}]
+        self.by_path: dict[str, list[dict]] = {}
+
+    # ------------------------------------------------------------------ building
+    def load(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        try:
+            self.by_path = self._read()
+        except Exception as exc:  # noqa: BLE001 - whatever it is, ingest goes on without claims
+            log.warning("provenance: could not read where wishlist downloads were saved (%s) - "
+                        "units are matched by name this scan", exc)
+            self.by_path = {}
+
+    def _read(self) -> dict[str, list[dict]]:
+        rows = [r for r in self.state.wishlist_all()
+                if r["status"] in CLAIMING_STATES and (r.get("torrent_hash") or "").strip()]
+        if not rows:
+            return {}  # nothing was downloaded for the wishlist: no reason to ask qBittorrent anything
+        if watcher.client_kind() != "qbittorrent" or not watcher.qbit_url().strip():
+            log.info("provenance: no qBittorrent address set - wishlist downloads are matched by name only")
+            return {}
+        client = watcher.make_client()
+        try:
+            places = client.places([r["torrent_hash"] for r in rows])
+        finally:
+            try:
+                client.logout()
+            except Exception:  # noqa: BLE001 - best effort, as everywhere else
+                pass
+        by_path: dict[str, list[dict]] = {}
+        for row in rows:
+            place = places.get(row["torrent_hash"].strip().lower())
+            if not place or float(place.get("progress") or 0) < watcher.DONE_PROGRESS:
+                continue  # gone from qBittorrent, or still arriving: nothing it wrote is a book yet
+            rel = _relative(place)
+            if rel:
+                by_path.setdefault(rel, []).append({"asin": row["asin"], "title": row["title"]})
+        return by_path
+
+    # ------------------------------------------------------------------ asking
+    def _ingest_units(self):
+        if self._units is None:
+            self._units = ingest.discover()
+        return self._units
+
+    def for_unit(self, unit) -> Claim | None:
+        """The claim on this unit's path, or None (unclaimed - nothing changes for it)."""
+        root = ingest.configured_dir()
+        rel = unit_rel(unit, root) if root else ""
+        if not rel:
+            return None
+        self.load()
+        found = [p for p in self.by_path if rel == p or rel.startswith(p + "/")]
+        claim = Claim()
+        for path in found:
+            others = [u for u in self._ingest_units() if (r := unit_rel(u, root))
+                      and (r == path or r.startswith(path + "/"))]
+            if len(others) > 1:
+                continue  # this download holds several books: it cannot name one of them
+            for entry in self.by_path[path]:
+                if entry["asin"] not in claim.asins:
+                    claim.asins.append(entry["asin"])
+                    claim.titles[entry["asin"]] = entry["title"]
+        return claim if claim.asins else None
+
+
+# ---------------------------------------------------------------------------- the notes
+def _hours(value: float) -> str:
+    return f"{float(value):.1f}h"
+
+
+def _label(title: str, asin: str) -> str:
+    return f'Downloaded as "{title}" ({asin})'
+
+
+def conflict_note(claim: Claim) -> str:
+    """Two or more wishlist rows claim this path: nothing is pinned, a person picks."""
+    named = ", ".join(f'"{claim.titles.get(a) or a}" ({a})' for a in claim.asins)
+    return (f"{len(claim.asins)} wishlist downloads landed in this folder: {named}. "
+            "Set the right ASIN on the book to continue.")
+
+
+def gone_note(asin: str) -> str:
+    return f"the catalogue entry we downloaded ({asin}) is gone"
+
+
+def contradiction_note(title: str, asin: str, local_hours: float, edition_hours: float) -> str:
+    """The files' length disagrees with the edition we downloaded."""
+    if edition_hours <= 0:
+        return (f"{_label(title, asin)} - this file is {_hours(local_hours)} and the catalogue lists no "
+                "runtime for that edition. Is this the right file?")
+    return (f"{_label(title, asin)} - this file is {_hours(local_hours)} and that edition is "
+            f"{_hours(edition_hours)}. Is this the right file?")
+
+
+def unreadable_note(title: str, asin: str, unreadable: int) -> str:
+    if unreadable:
+        what = f"{unreadable} of its files could not be read"
+    else:
+        what = "its length could not be measured"
+    return f"{_label(title, asin)} - {what}, so it cannot be checked against that edition."
+

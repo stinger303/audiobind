@@ -239,6 +239,28 @@ class QbitClient(DownloadClient):
                 out[digest] = value
         return out
 
+    def places(self, hashes) -> dict[str, dict]:
+        """Read-only: ``{info hash: {"save_path", "content_path", "progress"}}`` for the given hashes, in
+        ONE request - where each torrent wrote, for the provenance claim map. A torrent qBittorrent no
+        longer has is simply absent. Hashes are matched lower-case; empty ones are ignored."""
+        wanted = [str(h).lower() for h in hashes if h]
+        if not wanted:
+            return {}
+        out: dict[str, dict] = {}
+        for item in self._info({"hashes": "|".join(wanted)}):
+            if not isinstance(item, dict):
+                continue
+            digest = str(item.get("hash") or "").lower()
+            if digest not in wanted:
+                continue
+            try:
+                progress = float(item.get("progress"))
+            except (TypeError, ValueError):
+                progress = 0.0
+            out[digest] = {"save_path": str(item.get("save_path") or ""),
+                           "content_path": str(item.get("content_path") or ""), "progress": progress}
+        return out
+
     def version(self) -> str:
         """The connection test: log in, ``GET /api/v2/app/version`` (e.g. "v5.0.4" -> "5.0.4"),
         log out. Raises QbitError with the same plain messages as every other call."""

@@ -8,7 +8,7 @@ import os
 import sqlite3
 import time
 
-from . import abs_layout, drift, ingest, web
+from . import abs_layout, drift, ingest, provenance, web
 from . import series as series_mod
 from . import watcher as watcher_mod
 from .config import CONFIG, deprecated_env_lines, effective_val, rejected_env_lines, set_effective
@@ -145,6 +145,8 @@ def scan_once(state: State, force: bool = False) -> dict:
         log.info("ingest: %d unit(s) in %s", len(ingest_units), ingest.ingest_root())
         units = units + ingest_units
     CONTROL.begin_scan(len(units))
+    # PROVENANCE: the wishlist's claim on ingest paths, read from qBittorrent at most once, on first use
+    claims = provenance.Claims(state, ingest_units)
     try:
         seen = converted = held = failed = 0
         for index, unit in enumerate(units):
@@ -168,7 +170,7 @@ def scan_once(state: State, force: bool = False) -> dict:
             PREFETCH.schedule(state, next_eligible(state, units, index, force))
             if unit.source == SOURCE_INGEST:
                 try:
-                    process_unit(state, unit, log=log.info)
+                    process_unit(state, unit, log=log.info, claims=claims)
                 except OSError as exc:
                     # a seeding torrent can be removed while its files are being read; that
                     # is one skipped book, never a failed scan
