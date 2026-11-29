@@ -27,6 +27,7 @@ from . import drift
 from . import hardcover as hardcover_mod
 from . import ipupdate as ipupdate_mod
 from . import overrides as overrides_mod
+from . import overview as overview_mod
 from . import preset as preset_mod
 from . import series as series_mod
 from . import watcher as watcher_mod
@@ -1769,6 +1770,138 @@ function watch() {
 setInterval(watch, 5000);
 """
 
+# ---------------------------------------------------------------------------- Library page: setup tiles
+# Inserted as values (STYLES/SCRIPT are never .format()ed), so the braces below are plain CSS/JS. The tile
+# markup itself is built by render_overview() with f-strings, never placed inside the PAGE template.
+OVERVIEW_STYLES = """
+/* Setup tiles (Library page) */
+.ab-ov{flex:none;margin:12px 24px 0}
+.ab-ov-head{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--ab-text3);margin:0 0 6px}
+.ab-ov-tiles{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.ab-ov-tile{background:var(--ab-surface);border:1px solid var(--ab-border);border-radius:10px;min-width:0}
+.ab-ov-tile.ab-ov-done{opacity:.72}
+.ab-ov-tile.ab-ov-done:hover,.ab-ov-tile.ab-ov-done:focus-within,
+.ab-ov-tile.ab-ov-done:has(details[open]){opacity:1}
+.ab-ov-tile summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  column-gap:10px;row-gap:2px;align-items:start;padding:10px 12px;min-height:44px;box-sizing:border-box}
+.ab-ov-tile summary::-webkit-details-marker{display:none}
+.ab-ov-tile summary:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:-2px;
+  border-radius:10px}
+.ab-ov-n{grid-column:1;grid-row:1;align-self:start;width:22px;height:22px;border-radius:50%;
+  display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;
+  color:var(--ab-text2);
+  background:var(--ab-surface2);border:1px solid var(--ab-border)}
+.ab-ov-name{grid-column:2;grid-row:1;display:flex;align-items:center;gap:7px;min-height:22px;font-size:13.5px;
+  font-weight:600;color:var(--ab-text)}
+.ab-ov-sub{grid-column:2;grid-row:2;font-size:12.5px;color:var(--ab-text3);line-height:1.45;
+  overflow-wrap:anywhere}
+.ab-ov-chev{grid-column:3;grid-row:1;align-self:start;min-height:22px;display:inline-flex;align-items:center;
+  font-size:12px;color:var(--ab-text3)}
+.ab-ov-chev::after{content:"Steps \\25BE"}
+.ab-ov-tile details[open] .ab-ov-chev::after{content:"Close \\25B4"}
+.ab-ov-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--ab-text4)}
+.ab-ov-green .ab-ov-dot{background:var(--ab-green)}
+.ab-ov-amber .ab-ov-dot{background:var(--ab-amber)}
+.ab-ov-red .ab-ov-dot{background:var(--ab-red)}
+.ab-ov-word{font-size:11.5px;font-weight:500;color:var(--ab-text3)}
+.ab-ov-amber .ab-ov-word{color:var(--ab-amber)}
+.ab-ov-red .ab-ov-word{color:var(--ab-red)}
+.ab-ov-body{padding:0 12px 12px 44px;font-size:12.5px;color:var(--ab-text2);line-height:1.55;
+  overflow-wrap:anywhere}
+.ab-ov-steps{margin:0 0 8px;padding-left:18px}
+.ab-ov-steps li+li{margin-top:4px}
+.ab-ov-why{color:var(--ab-text3)}
+.ab-ov-field{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px 0}
+.ab-ov-field label{min-width:150px;color:var(--ab-text2)}
+.ab-ov-field .ab-in{width:auto;max-width:100%;min-height:36px}
+.ab-ov-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.ab-ov-row .btn{min-height:36px}
+.ab-ov-result{flex:1 1 220px;min-width:0}
+.ab-ov-opt{margin-top:6px;background:var(--ab-surface);border:1px solid var(--ab-border);border-radius:10px}
+.ab-ov-opt>summary{cursor:pointer;min-height:44px;box-sizing:border-box;display:flex;align-items:center;
+  gap:8px;padding:10px 12px;font-size:13px;font-weight:600;color:var(--ab-text2)}
+.ab-ov-opt>summary small{font-weight:400;color:var(--ab-text3)}
+.ab-ov-opt .ab-ov-body{padding-left:12px}
+.ab-hdrdry{margin-left:auto;font-size:12px;padding:4px 8px;min-height:32px}
+@media(max-width:640px){
+  .ab-ov{margin:10px 12px 0}
+  .ab-ov-body{padding-left:12px}
+  .ab-ov-field label{min-width:0;flex:1 1 100%}
+  .ab-ov-row .btn{min-height:44px}
+  .ab-hdrdry{min-height:44px}
+}
+"""
+
+OVERVIEW_SCRIPT = """
+// ---- Setup tiles: Check (one POST, the answer said in words) and in-place Save of existing settings
+function abOvCheck(btn, tile) {
+  const out = document.getElementById('ab-ov-result-' + tile);
+  btn.disabled = true;
+  if (out) { out.className = 'ab-fb ab-ov-result'; out.textContent = 'checking\\u2026'; }
+  fetch('/api/overview/check', {method:'POST', headers:{'Content-Type':'application/json'},
+                                body: JSON.stringify({tile: tile})})
+    .then(r => {
+      if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+      return r.json().then(res => ({ok: r.ok, res: res}));
+    })
+    .then(out2 => {
+      btn.disabled = false;
+      if (!out) return;
+      const good = out2.ok && out2.res.ok;
+      out.className = 'ab-fb ab-ov-result ' + (good ? 'ab-good' : 'ab-bad');
+      out.textContent = out2.res.message || out2.res.error || 'that did not work';
+    })
+    .catch(err => {
+      btn.disabled = false;
+      if (String(err && err.message) === 'signed out') return;
+      if (!out) return;
+      out.className = 'ab-fb ab-ov-result ab-bad';
+      out.textContent = 'Could not reach Audiobind - nothing was tested.';
+    });
+}
+function abOvSave(btn, boxId) {
+  const box = document.getElementById(boxId);
+  const out = document.getElementById(boxId + '-fb');
+  const settings = {};
+  box.querySelectorAll('[data-ov-key]').forEach(el => {
+    if (String(el.value) === String(el.dataset.initial)) return;
+    settings[el.dataset.ovKey] = el.type === 'number' ? parseInt(el.value, 10) : el.value;
+  });
+  if (Object.keys(settings).length === 0) {
+    out.className = 'ab-fb ab-ov-result'; out.textContent = 'nothing changed';
+    return;
+  }
+  btn.disabled = true;
+  out.className = 'ab-fb ab-ov-result'; out.textContent = 'saving\\u2026';
+  fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'},
+                          body: JSON.stringify({settings: settings, clear: []})})
+    .then(r => {
+      if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+      return r.json().then(res => ({ok: r.ok, res: res}));
+    })
+    .then(res => {
+      btn.disabled = false;
+      if (!res.ok) {
+        out.className = 'ab-fb ab-ov-result ab-bad';
+        out.textContent = res.res.error || 'could not save';
+        return;
+      }
+      out.className = 'ab-fb ab-ov-result ab-good'; out.textContent = 'saved';
+      setTimeout(() => location.reload(), 400);
+    })
+    .catch(err => {
+      btn.disabled = false;
+      if (String(err && err.message) === 'signed out') return;
+      out.className = 'ab-fb ab-ov-result ab-bad';
+      out.textContent = 'Could not reach Audiobind - nothing was saved.';
+    });
+}
+"""
+
+STYLES += OVERVIEW_STYLES
+SCRIPT += OVERVIEW_SCRIPT
+
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1811,11 +1944,13 @@ PAGE = """<!doctype html>
       <span class="ab-dot"></span>{health_text}<small>&middot; {service_check_in}</small>
     </span>
     <span class="ab-scan-age">{scan_freshness}</span>
+    {header_dry}
   </header>
 
 {ingest_warning}
 {queue_strip}
 {wizard_card}
+{overview}
 
   <section class="ab-controls" aria-label="Controls">
     {scan_button}
@@ -5606,6 +5741,157 @@ def _wizard_card(state) -> str:
     )
 
 
+#: the setup tiles' Check buttons (POST {"tile": "library" | "incoming"})
+OVERVIEW_CHECK_ROUTE = "/api/overview/check"
+
+#: the words beside a tile's dot, so its state never rests on colour alone
+OVERVIEW_WORDS = {overview_mod.GREEN: "Ready", overview_mod.AMBER: "Needs a look",
+                  overview_mod.RED: "Not set"}
+
+
+def _overview_steps(key: str) -> str:
+    """A tile's fold-out: imperative steps, each with its reason inline, and the tile's own check or form."""
+    def steps(*items: str) -> str:
+        return '<ol class="ab-ov-steps">' + "".join(f"<li>{item}</li>" for item in items) + "</ol>"
+
+    def check(label: str, what: str) -> str:
+        return (f'<div class="ab-ov-row"><button class="btn" type="button" id="ab-ov-check-{key}" '
+                f"onclick=\"abOvCheck(this, '{key}')\">{label}</button>"
+                f'<span class="ab-fb ab-ov-result" id="ab-ov-result-{key}" role="status">{what}</span></div>')
+
+    edit = "Docker &rarr; Audiobind &rarr; Edit"
+    if key == "library":
+        return steps(
+            f"In Unraid open {edit} and set <b>Output path</b> to the share your player reads "
+            '<span class="ab-ov-why">&mdash; finished books are saved there and nowhere else.</span>',
+            "Keep it a different folder from the Library path "
+            '<span class="ab-ov-why">&mdash; the library is read-only and never receives output.</span>',
+            "Press Apply, then Check "
+            '<span class="ab-ov-why">&mdash; you learn now, not after an hour of encoding, whether the '
+            "container can create files there.</span>",
+        ) + check("Check: write and delete a test file",
+                  "Creates one hidden test file and removes it. No book is touched.")
+    if key == "incoming":
+        return steps(
+            "Skip this tile if Audiobind only converts the books already in your library "
+            '<span class="ab-ov-why">&mdash; nothing is downloaded then.</span>',
+            f"Open {edit} &rarr; Show more settings and set <b>Ingest path</b> to the folder your "
+            'downloader finishes audiobooks into <span class="ab-ov-why">&mdash; the container can only see '
+            "folders mapped into it.</span>",
+            f"Set <b>Ingest dir</b> to <code>{_html(ingest_mod.MOUNT_PATH)}</code> "
+            '<span class="ab-ov-why">&mdash; the mapping alone does not switch ingest on.</span>',
+            "Press Apply (the container restarts), then Check "
+            '<span class="ab-ov-why">&mdash; it only lists the folder; downloads keep seeding '
+            "untouched.</span>",
+        ) + check("Check: list the folder", "Reads the folder list only. Nothing is written.") + (
+            '<p class="ab-ov-why">Prefer one question at a time? '
+            f'<a href="{wizard_mod.PATH}">Follow the setup guide</a>.</p>')
+    # publishing: the two existing settings, edited here and saved through /api/settings
+    return steps(
+        "Pick the output format "
+        '<span class="ab-ov-why">&mdash; your player decides which one it can read.</span>',
+        "Pick the quality floor "
+        '<span class="ab-ov-why">&mdash; a thinner source is lifted to it; a richer one keeps its own '
+        "bitrate up to 320k.</span>",
+        "Save "
+        '<span class="ab-ov-why">&mdash; new conversions follow it; books already converted are not touched.'
+        "</span>",
+    ) + (
+        '<div id="ab-ov-pub">'
+        + _overview_select("output_format", "Output format")
+        + _overview_select("audio_bitrate", "Quality floor")
+        + '<div class="ab-ov-row"><button class="btn ab-save" type="button" '
+        "onclick=\"abOvSave(this, 'ab-ov-pub')\">Save</button>"
+        '<span class="ab-fb ab-ov-result" id="ab-ov-pub-fb" role="status"></span></div></div>'
+        f'<p class="ab-ov-why">Folders follow the Audiobookshelf layout, <code>{_html(overview_mod.NAMING)}/'
+        "</code>. It is fixed, so there is nothing to set; Settings &rarr; Library moves older books "
+        "into it.</p>"
+    )
+
+
+def _overview_select(key: str, label: str) -> str:
+    """One existing select setting, editable in place (value and data-initial are the effective value)."""
+    value = str(setting_effective(key))
+    options = "".join(
+        f'<option value="{_attr(choice)}"{" selected" if choice.lower() == value.lower() else ""}>'
+        f"{_html(choice)}</option>"
+        for choice in setting_choices(key)
+    )
+    return (f'<div class="ab-ov-field"><label for="ab-ov-{key}">{_html(label)}</label>'
+            f'<select class="ab-in" id="ab-ov-{key}" data-ov-key="{key}" data-initial="{_attr(value)}">'
+            f"{options}</select></div>")
+
+
+def _overview_number(key: str, label: str, suffix: str) -> str:
+    lo, hi = setting_bounds(key)
+    value = _attr(str(setting_effective(key)))
+    unit = f" <span class=\"ab-ov-why\">{_html(suffix)}</span>" if suffix else ""
+    return (f'<div class="ab-ov-field"><label for="ab-ov-{key}">{_html(label)}</label>'
+            f'<input class="ab-in" type="number" id="ab-ov-{key}" data-ov-key="{key}" min="{lo}" max="{hi}" '
+            f'step="1" value="{value}" data-initial="{value}">{unit}</div>')
+
+
+def _overview_optional() -> str:
+    """The one Optional group: the Settings page's other general settings, editable here. The tracker's
+    settings are deliberately not in it."""
+    return (
+        '<details class="ab-ov-opt"><summary>Optional <small>match threshold, edition tolerance, '
+        "scan interval, CPU priority, Audible store</small></summary>"
+        '<div class="ab-ov-body" id="ab-ov-opt">'
+        + _overview_select("auto_convert", "Match threshold (auto-convert tier)")
+        + _overview_number("runtime_delta", "Wrong-edition tolerance", "%")
+        + _overview_number("scan_interval", "Scan interval", "min")
+        + _overview_number("nice", "CPU priority (nice)", "")
+        + _overview_select("region", "Audible store")
+        + '<div class="ab-ov-row"><button class="btn ab-save" type="button" '
+        "onclick=\"abOvSave(this, 'ab-ov-opt')\">Save</button>"
+        '<span class="ab-fb ab-ov-result" id="ab-ov-opt-fb" role="status"></span></div>'
+        '<p class="ab-ov-why">Preview library conversions (dry run) is the switch in the page header: '
+        'a state you flip, not a setting. Your account, Hardcover evidence and moving older books into the '
+        'Audiobookshelf layout stay on <a href="/settings">Settings</a>.</p>'
+        "</div></details>"
+    )
+
+
+def render_overview(books: int) -> str:
+    """The Library page's numbered setup tiles plus the Optional group. ``books``: converted books.
+
+    Built with f-strings and inserted through one ``{overview}`` placeholder, so no CSS/JS brace ever sits in
+    the PAGE template. A configured tile stays on the page, dimmed."""
+    items = []
+    for tile in overview_mod.tiles(books):
+        key, status = tile["key"], tile["status"]
+        done = " ab-ov-done" if status == overview_mod.GREEN else ""
+        items.append(
+            f'<li class="ab-ov-tile ab-ov-{status}{done}" data-tile="{key}" data-status="{status}">'
+            "<details><summary>"
+            f'<span class="ab-ov-n" aria-hidden="true">{tile["number"]}</span>'
+            '<span class="ab-ov-name"><span class="ab-ov-dot" aria-hidden="true"></span>'
+            f'{_html(tile["name"])}'
+            f' <span class="ab-ov-word">{OVERVIEW_WORDS[status]}</span></span>'
+            f'<span class="ab-ov-sub">{_html(tile["subtitle"])}</span>'
+            '<span class="ab-ov-chev" aria-hidden="true"></span>'
+            f'</summary><div class="ab-ov-body">{_overview_steps(key)}</div></details></li>'
+        )
+    return (
+        '<section class="ab-ov" id="ab-ov" aria-labelledby="ab-ov-head">'
+        '<h2 class="ab-ov-head" id="ab-ov-head">Setup</h2>'
+        f'<ol class="ab-ov-tiles">{"".join(items)}</ol>'
+        + _overview_optional()
+        + "</section>"
+    )
+
+
+def _header_dry(preview: bool) -> str:
+    """The compact dry-run switch in the page header (the full one stays with the other controls)."""
+    return (
+        f'<button class="btn ab-hdrdry dry{" on" if preview else ""}" type="button" '
+        f'aria-pressed="{str(preview).lower()}" '
+        'title="Preview mode: plans conversions without writing files." '
+        f'onclick="dry({str(not preview).lower()})">Dry run <span class="ab-switch"></span></button>'
+    )
+
+
 def _wizard_indicator(step: int, mode: str) -> str:
     """1 How books arrive · 2 Download client · 3 The address the tracker sees · 4 Your tracker · Done.
     The one shown is marked. After a route is chosen, show only the steps on that route."""
@@ -7449,6 +7735,8 @@ def render(state, status: str = "", query: str = "") -> str:
         dry_note=dry_note,
         queue_strip=queue_strip,
         wizard_card=_wizard_card(state) if (status in ("", "all") and not query) else "",
+        overview=render_overview(stats["converted"]) if (status in ("", "all") and not query) else "",
+        header_dry=_header_dry(preview),
         allclear=allclear,
         stat_hours="{}".format(stats["hours"]),
         stat_gb="{}".format(stats["gb"]),
@@ -10104,6 +10392,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/library/abs-layout":
             self._handle_abs_layout()
+            return
+        if path == OVERVIEW_CHECK_ROUTE:
+            payload = self._read_json()
+            if payload is None:
+                return
+            check = overview_mod.CHECKS.get(str(payload.get("tile", "")))
+            if check is None:
+                self._send(400, b'{"error":"unknown tile"}', "application/json")
+                return
+            self._send(200, json.dumps(check()).encode(), "application/json")
             return
         if path == "/api/discover/recommendations":
             payload = self._read_json()

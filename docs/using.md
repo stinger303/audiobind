@@ -10,6 +10,25 @@ including the final part. This bound allows uneven rips and splits sets with a w
 spread. If part sizes are unavailable, discovery uses the names alone. Volume numbers
 identify separate books.
 
+## Setup tiles
+
+The top of the Library page shows three numbered tiles. They stay on the page after setup and are dimmed
+once they are ready. Each tile has a dot and a word: green **Ready**, amber **Needs a look** (set, but a
+check failed) or red **Not set**. The line under the name says what the current state means for you.
+
+| # | Tile | Reads | Check |
+|---|---|---|---|
+| 1 | **Library** | `OUTPUT_ROOT` (the Output path) and the converted-book count | writes one hidden test file into the output folder, then deletes it. It never touches books, and it refuses to run if the output folder overlaps the library |
+| 2 | **Incoming** | `INGEST_DIR` (Ingest path and Ingest dir) | lists the folder only. Nothing is written |
+| 3 | **Publishing rules** | the **Output format** and **Output quality floor** settings. Folder naming is the fixed Audiobookshelf layout | none. The two settings can be changed and saved inside the tile |
+
+Open a tile to see the steps, with the reason for each one. The output and download folders are container
+settings, so their steps go through the Unraid template. A failed check says what it tested and how to fix
+it. Below the tiles, **Optional** holds the Library tab's other settings: auto-convert tier, wrong-edition
+tolerance, scan interval, CPU priority and Audible store. They save to the same settings as the Settings
+page. The page header also has a compact **Dry run** switch, which works the same way as **Preview library
+conversions**. The first-run guide, **Set up downloading**, works as before.
+
 ## Controls in the web UI
 
 The status page lists at most 400 books at a time. Typing in **Filter books** narrows the rows shown;
