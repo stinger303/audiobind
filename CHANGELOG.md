@@ -9,6 +9,26 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**A book Audiobind downloaded is a book Audiobind does not doubt.**
+
+The app searched the catalogue for a wishlist book, picked an edition and fetched it - then matched the files
+that arrived from their folder name alone, and reported that it was not sure the book was the book it had
+chosen. Measured on the live library: of 13 wishlist downloads, **11 were sitting in review or held**, two of
+them at HIGH confidence.
+
+### Added
+
+- **PROVENANCE** An arriving ingest folder is pinned to the ASIN the app downloaded into it. The link is the
+  torrent's own `content_path` read from the download client (one request per scan, none when nothing is
+  downloading), so the pin names the exact folder, not a name guess. A pinned book is published on that pin
+  rather than re-graded for lack of title or author evidence, because the evidence is the app's own action.
+  Two wishlist rows claiming one folder is a conflict: the unit is held and both ASINs are named. A download
+  client that is down or unconfigured produces no claims and changes nothing else.
+- **PROVENANCE** A download pin the catalogue cannot answer for is retried next scan instead of being held as
+  "gone"; only a well-formed "no such ASIN" is treated as a delisting.
+- **PROVENANCE** The Match column says `Downloaded by Audiobind` for a pin the app set, and keeps
+  `(you set it)` for one you set.
+
 **A folder called "Book 3" now reads as the third book of its series, not a book named Book 3.**
 
 Measured against the public matching benchmark (4,044 books, 3,612 with a confirmed listing): of 300 sampled
