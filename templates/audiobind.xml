@@ -26,6 +26,8 @@
   <MinVer>6.12</MinVer>
   <License>MIT</License>
   <Changes>
+### 0.26.4
+* Matching no longer publishes a wrong recording: a runtime outside tolerance, or one that cannot be compared, is held for review instead of graded. A malformed catalogue product no longer prevents a book from matching at all.
 ### 0.26.3
 * The library audit panel (Drift and Covers) has been removed from the page. The app corrects its own records without asking you to act on a count.
 ### 0.26.2
