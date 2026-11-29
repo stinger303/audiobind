@@ -47,7 +47,10 @@ class DetailMatchWrapperSpansThePanel(unittest.TestCase):
             page = web.render(state)
             state.close()
         self.assertIn('class="ab-detail-match"', page)
-        self.assertIn("ab-detail-' + section", web.SCRIPT)
+        # LIBRARY-REDESIGN: the row's deep-link buttons are gone; the window opens on its Overview tab,
+        # which holds the match wrapper
+        overview = page.split('role="tabpanel" id="ab-bwp-0-overview"')[1].split('role="tabpanel"')[0]
+        self.assertIn('class="ab-detail-match"', overview)
 
 
 class TestDetailPanelCopy(unittest.TestCase):

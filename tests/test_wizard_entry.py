@@ -38,9 +38,16 @@ class EntryCase(WizardCase):
         self.addCleanup(patcher.stop)
 
 
+WATCHER_TAB = "/settings?tab=watcher"
+FEED_LINE = '<p class="ab-feedline">'
+
+
 class TestLibraryCard(EntryCase):
+    """LIBRARY-REDESIGN: the card is configuration, so it lives on Settings > Watcher; the Library page
+    keeps one line that points there."""
+
     def test_a_fresh_install_shows_the_card_with_both_buttons(self):
-        _status, page = self.get("/")
+        _status, page = self.get(WATCHER_TAB)
         self.assertIn(CARD, page)
         self.assertIn("Do you also want Audiobind to fetch books for you?", page)
         self.assertRegex(page, r'<a class="btn ab-save" id="ab-wizcard-yes" href="/setup/downloading">'
@@ -50,35 +57,46 @@ class TestLibraryCard(EntryCase):
 
     def test_the_first_sentence_is_true_whether_or_not_a_scan_is_running(self):
         with mock.patch.object(type(CONTROL), "scanning", new_callable=mock.PropertyMock, return_value=True):
-            self.assertIn("Your library is being scanned.", self.get("/")[1])
+            self.assertIn("Your library is being scanned.", self.get(WATCHER_TAB)[1])
         with mock.patch.object(type(CONTROL), "scanning", new_callable=mock.PropertyMock, return_value=False):
-            page = self.get("/")[1]
+            page = self.get(WATCHER_TAB)[1]
         self.assertNotIn("is being scanned", page)
         self.assertIn("Your library is set up.", page)
 
-    def test_it_is_only_on_the_plain_library_view(self):
+    def test_it_is_on_the_watcher_tab_and_the_library_keeps_one_line(self):
+        self.assertIn(CARD, self.get(WATCHER_TAB)[1])
         for path in ("/?status=all", "/"):
-            self.assertIn(CARD, self.get(path)[1], path)
-        for path in ("/?status=review", "/?status=attention", "/?q=dune", "/settings", "/discover"):
-            self.assertNotIn(CARD, self.get(path)[1], path)
+            page = self.get(path)[1]
+            self.assertNotIn(CARD, page, path)
+            self.assertEqual(page.count(FEED_LINE), 1, path)
+            self.assertIn('href="/settings?tab=watcher"', page.split(FEED_LINE)[1].split("</p>")[0])
+        for path in ("/?status=review", "/?status=attention", "/?q=dune", "/discover"):
+            page = self.get(path)[1]
+            self.assertNotIn(CARD, page, path)
+            self.assertNotIn(FEED_LINE, page, path)
 
     def test_no_is_stored_and_the_card_never_returns(self):
         status, body = self.post(wizard.API, {"action": "dismiss"})
         self.assertEqual((status, json.loads(body)), (200, {"ok": True}))
         self.assertTrue(wizard.read(self.state)["dismissed"])
+        self.assertNotIn(CARD, self.get(WATCHER_TAB)[1])
         for path in ("/", "/?status=all"):
-            self.assertNotIn(CARD, self.get(path)[1])
+            self.assertNotIn(FEED_LINE, self.get(path)[1])
+        # the plain Set up downloading button takes the card's place
+        self.assertIn('<div class="ab-acct-row ab-wiz-open">', self.get(WATCHER_TAB)[1])
         # and it survives a restart: only the settings store is read
         from audiobind.state import State
 
         self.state.close()
         self.state = State(self.root / "state")
         web.Handler.state = self.state
-        self.assertNotIn(CARD, self.get("/")[1])
+        self.assertNotIn(CARD, self.get(WATCHER_TAB)[1])
+        self.assertNotIn(FEED_LINE, self.get("/")[1])
 
     def test_it_is_not_shown_while_a_tracker_is_already_set_up(self):
         self.tracker_configured()
-        self.assertNotIn(CARD, self.get("/")[1])
+        self.assertNotIn(CARD, self.get(WATCHER_TAB)[1])
+        self.assertNotIn(FEED_LINE, self.get("/")[1])
         self.assertFalse(wizard.read(self.state)["dismissed"], "hidden, not answered")
 
     def test_the_answer_endpoint_refuses_what_it_does_not_know(self):
@@ -95,8 +113,9 @@ class TestLibraryCard(EntryCase):
         self.assertFalse(wizard.read(self.state)["dismissed"])
 
     def test_the_script_posts_the_answer_and_removes_the_card(self):
-        self.assertIn("function abWizardDismiss()", web.SCRIPT)
-        self.assertIn("'/api/setup/downloading'", web.SCRIPT)
+        self.assertIn("function abWizardDismiss()", web.WATCHER_SCRIPT)
+        self.assertIn("'/api/setup/downloading'", web.WATCHER_SCRIPT)
+        self.assertNotIn("function abWizardDismiss()", web.SCRIPT)
 
 
 class TestSignedOutAnswer(EntryCase):

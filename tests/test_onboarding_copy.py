@@ -337,11 +337,15 @@ class TestFolders(WebCase):
         self.assertIn(str(ingest), rail)
         self.assertNotIn("set Ingest path", rail)
 
-    def test_the_library_rail_uses_the_same_off_wording(self):
+    def test_the_library_rail_no_longer_carries_container_paths(self):
+        # LIBRARY-REDESIGN: the ingest line is configuration; it stays on the Settings rail (above), and
+        # the Library page's rail is navigation only
         with mock.patch.object(CONFIG, "ingest_dir", ""):
             config._EFFECTIVE.clear()
             page = web.render(self.state)
-        self.assertIn("(off \u2014 set Ingest path in the container settings)", html_mod.unescape(page))
+        rail = page.split('<aside class="ab-rail">')[1].split("</aside>")[0]
+        self.assertNotIn("set Ingest path", rail)
+        self.assertNotIn("<b>ingest</b>", rail)
         self.assertNotIn("set INGEST_DIR to use it", page)
 
 

@@ -136,27 +136,27 @@ class TestRowMarkup(unittest.TestCase):
         self.addCleanup(self.state.close)
         self.state.save(book("Author/Book", "Book", "Author", "", ""))
 
-    def test_row_is_keyboard_reachable_and_collapsed(self):
+    def test_row_is_keyboard_reachable_and_opens_a_dialog(self):
+        # LIBRARY-REDESIGN: the row opens the book window (a dialog); nothing expands, so there is no
+        # aria-expanded and no caret
         page = web.render(self.state)
         row = page.split('<tr class="urow"')[1].split(">", 1)[0]
-        for fragment in ('tabindex="0"', 'role="button"', 'aria-expanded="false"',
-                         'onkeydown="abRowKey(event,this)"', 'onclick="toggleRow(this, event)"'):
+        for fragment in ('tabindex="0"', 'aria-haspopup="dialog"',
+                         'onkeydown="abRowKey(event,this)"', 'onclick="abOpenBook(this, event)"'):
             self.assertIn(fragment, row)
-        self.assertIn('class="ab-rowcaret"', page.split('<tr class="urow"')[1].split("</td>")[0])
-        self.assertRegex(page, r'<tr class="drow"[^>]*\bhidden>')
+        self.assertNotIn("aria-expanded", row)
+        self.assertNotIn("ab-rowcaret", page)
+        self.assertRegex(page, r'<div id="ab-bookwin" class="ab-bookwin" hidden>')
 
-    def test_css_and_script_keep_aria_in_sync(self):
+    def test_css_and_script_open_the_book_from_click_and_keys(self):
         page = web.render(self.state)
         self.assertIn(".ab-tbl tbody tr.urow{cursor:pointer}", page)
-        self.assertIn('tr.urow[aria-expanded="true"] .ab-rowcaret{transform:rotate(90deg)}', page)
-        toggle = page.split("function toggleRow(row, ev)")[1].split("function abRowKey")[0]
-        self.assertIn("abRowSync(row)", toggle)
-        self.assertNotIn("window.event", toggle)  # non-standard; Firefox has no window.event
-        self.assertIn("toggleRow(row, ev)", page.split("function abRowKey")[1].split("\n}\n")[0])
-        self.assertIn("aria-expanded", page.split("function abRowSync(row)")[1].split("function toggleRow")[0])
+        opener = page.split("function abOpenBook(row, ev, tab)")[1].split("function abCloseBook")[0]
+        self.assertNotIn("window.event", opener)  # non-standard; Firefox has no window.event
+        self.assertIn("ev.target.closest('a,button,input,select,textarea')", opener)
+        self.assertIn("abOpenBook(row, null)", page.split("function abRowKey")[1].split("\n}\n")[0])
         key = page.split("function abRowKey")[1].split("\n}\n")[0]
         self.assertIn("'Enter'", key)
         self.assertIn("' '", key)
-        self.assertIn("ev.target !== row", key)  # a key on the kebab does not toggle the row
-        self.assertIn("closest('a,button,input,select,textarea')", toggle)
+        self.assertIn("ev.target !== row", key)  # a key on the kebab does not open the book
         self.assertIn('class="ab-kebabwrap" onclick="event.stopPropagation()"', page)

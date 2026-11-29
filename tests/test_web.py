@@ -36,9 +36,10 @@ class TestEncodingBookHidden(unittest.TestCase):
 
     @staticmethod
     def sections(page):
+        # LIBRARY-REDESIGN: the counts live in the status filter, not in chips
         table = page.split('<tbody id="ab-body">')[1].split("</tbody>")[0]
-        chips = page.split('<a class="chip')[1:]
-        return table, "".join(chips)
+        statuses = page.split('<select id="ab-f-status"')[1].split("</select>")[0]
+        return table, statuses
 
     def test_encoding_book_leaves_table_chips_and_needs_you(self):
         self.control.begin_unit("A/Zorblax")
@@ -46,8 +47,7 @@ class TestEncodingBookHidden(unittest.TestCase):
         table, chips = self.sections(page)
         self.assertNotIn("Zorblax Saga", table)
         self.assertNotIn("Zorblax Saga", page)  # nowhere else either; banner shows the path
-        self.assertNotIn("?status=review", chips)
-        chips = page.split('<div class="chips ab-library-chips">', 1)[1].split("</div>", 1)[0]
+        self.assertNotIn('value="review"', chips)
         self.assertNotIn("Needs your review", chips)
         self.assertNotIn("ab-shelf", page)
         self.assertEqual(web.rail_counts(self.state, self.state.counts())["review"], 0)
@@ -57,15 +57,15 @@ class TestEncodingBookHidden(unittest.TestCase):
         self.control.current_unit = "A/Zorblax"  # both at once, as a race could leave it
         self.assertEqual(web.rail_counts(self.state, self.state.counts())["review"], 0)
         page = web.render(self.state)
-        self.assertNotIn("?status=attention", self.sections(page)[1])
+        self.assertNotIn('value="attention"', self.sections(page)[1])
         self.assertEqual(web.rail_counts(self.state, self.state.counts())["attention"], 0)
 
     def test_idle_book_still_listed(self):
         page = web.render(self.state)
         table, chips = self.sections(page)
         self.assertIn("Zorblax Saga", table)
-        self.assertIn("?status=review", chips)
-        self.assertIn('Needs your review <span class="n">1</span>', chips)
+        self.assertIn('<option value="review">Check matches (1)</option>', chips)
+        self.assertIn("Needs your review (1)</option>", chips)
         self.assertEqual(web.rail_counts(self.state, self.state.counts())["review"], 1)
 
 
@@ -105,11 +105,9 @@ class TestRender(unittest.TestCase):
         body_content = page.split('<tbody id="ab-body">')[1].split("</tbody>")[0]
         self.assertNotIn("Book 3", body_content)
 
-    def test_filter_chips_carry_counts(self):
+    def test_status_filter_carries_counts(self):
         page = web.render(self.state)
-        self.assertIn('href="/?status=ready"', page)
-        self.assertIn("ready ", page)
-        self.assertIn(">2<", page)
+        self.assertIn('<option value="ready">Ready (2)</option>', page)
 
     def test_unknown_filter_falls_back_to_everything(self):
         page = web.render(self.state, "nonsense")
@@ -130,13 +128,13 @@ class TestRender(unittest.TestCase):
         page = web.render(self.state)
         self.assertNotIn('class="ab-queue"', page)
 
-    def test_status_filters_are_linked_from_the_chips(self):
+    def test_status_filters_are_offered_in_the_status_control(self):
         page = web.render(self.state)
-        chips = page.split('<div class="chips ab-library-chips">', 1)[1].split("</div>", 1)[0]
-        page = chips + page.split("</aside>", 1)[0]
-        self.assertIn('href="/?status=review"', page)
-        self.assertIn('href="/?status=held"', page)
-        self.assertIn('href="/?status=failed"', page)
+        statuses = page.split('<select id="ab-f-status"', 1)[1].split("</select>", 1)[0]
+        page = statuses + page.split("</aside>", 1)[0]
+        self.assertIn('<option value="review"', page)
+        self.assertIn('<option value="held"', page)
+        self.assertIn('<option value="failed"', page)
         # Each rail item carries the live count
         self.assertIn('class="ab-count"', page)
 
@@ -144,7 +142,7 @@ class TestRender(unittest.TestCase):
         page = web.render(self.state)
         # 3 problem units: review, held, failed - the default view, no shelf
         self.assertNotIn('id="ab-shelf"', page)
-        self.assertIn('<a class="chip on ab-alert" href="/?status=attention">Needs your review <span class="n">3</span></a>', page)
+        self.assertIn('<option value="attention" selected>Needs your review (3)</option>', page)
         body = page.split('<tbody id="ab-body">')[1].split("</tbody>")[0]
         for title in ("Conversion failed", "Held", "Review"):
             self.assertIn(f'<span class="ab-group-t">{title}</span>', body)
@@ -168,8 +166,8 @@ class TestRender(unittest.TestCase):
             page = web.render(s)
             self.assertIn("Nothing needs your review.</p>", page)
             self.assertNotIn("ab-shelf", page)
-            chips = page.split('<div class="chips ab-library-chips">', 1)[1].split("</div>", 1)[0]
-            self.assertNotIn('href="/?status=attention">Needs your review', chips)
+            statuses = page.split('<select id="ab-f-status"', 1)[1].split("</select>", 1)[0]
+            self.assertNotIn('value="attention"', statuses)
         finally:
             s.close()
             d.cleanup()
@@ -235,8 +233,7 @@ class TestReasonLine(unittest.TestCase):
         page = web.render(self.state, "all")
         # Only the Done row itself should have no reason
         done_row_start = page.find('data-path="Author/Done"')
-        next_tr = page.find('<tr class="drow"', done_row_start)
-        done_row = page[done_row_start:next_tr] if next_tr > 0 else page[done_row_start:]
+        done_row = page[done_row_start:page.find("</tr>", done_row_start)]
         self.assertNotIn("ab-breason", done_row)
         self.assertNotIn('class="ab-why"', done_row)
 
@@ -263,9 +260,10 @@ class TestCompactActions(unittest.TestCase):
 
     def test_actions_still_render_for_problem_rows(self):
         page = web.render(self.state)
-        self.assertIn("Retry now", page)
-        self.assertIn("Convert anyway", page)
-        self.assertRegex(page, r'data-act="asin"[^>]*>Choose the exact Audible edition</button>')
+        # LIBRARY-REDESIGN: the book window's action row and the kebab carry the four actions
+        self.assertIn(">Check match</button>", page)
+        self.assertIn(">Convert</button>", page)
+        self.assertRegex(page, r'data-act="asin"[^>]*>Use this ASIN</button>')
         self.assertIn("function abEditAsin(", page)
         self.assertIn("set_asin')\">Choose the exact Audible edition</button>", page)
 
@@ -284,8 +282,8 @@ class TestDeleteUI(unittest.TestCase):
 
     def test_delete_button_is_in_detail_panel_not_the_row(self):
         page = web.render(self.state)
-        # Delete still appears inside the detail panel (drow)
-        detail_section = page.split('<tr class="drow"')[1].split("</tr>")[0]
+        # Delete appears in the book window's action row (the section waiting in #ab-bookstore)
+        detail_section = page.split('<section class="dd"')[1].split("</section>")[0]
         self.assertIn(">Delete<", detail_section)
         # The confirmation is now a shared modal, not inline
         self.assertIn('id="ab-modal"', page)

@@ -99,7 +99,10 @@ class TestFormsAndLabels(unittest.TestCase):
                 page = web.render(state)
             finally:
                 state.close()
-        self.assertRegex(page, r'<input id="ab-search"[^>]*aria-label="Filter books"')
+        self.assertRegex(page, r'<input id="ab-search"[^>]*aria-label="Search books"')
+        # every control in the filter bar is named
+        for control in ("status", "source", "series", "sort"):
+            self.assertRegex(page, rf'<select id="ab-f-{control}"[^>]*aria-label="[^"]+"')
 
     def test_settings_controls_get_named_from_their_label(self):
         src = web.SETTINGS_SCRIPT

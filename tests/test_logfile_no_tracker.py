@@ -110,7 +110,8 @@ class TestNoMam(unittest.TestCase):
             self.assertIn(f'data-setting="{field}"', settings)
         self.assertNotIn('id="ab-watch-run"', settings)
         self.assertNotIn('onclick="abWatcher(', settings)
-        self.assertIn("whether or not the watcher is configured", web.render(self.state))
+        # LIBRARY-REDESIGN: the ingest line is configuration and left the Library page for Settings
+        self.assertIn("whether or not the watcher is configured", settings)
 
     def test_wishlist_tab_falls_back_to_search(self):
         self.assertIn('aria-label="Title"', web.render_discover(self.state, "wishlist"))

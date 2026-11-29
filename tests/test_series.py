@@ -396,7 +396,7 @@ class TestPages(StateCase):
     def test_no_hook_for_a_book_outside_any_shelf_series(self):
         self.state.save(UnitState(path="Solo/Book", status="converted", title="Standalone", author="Nobody"))
         page = web.render(self.state, query="Standalone")
-        panel = re.search(r'<tr class="drow" data-path="Solo/Book".*?</tr>', page, re.S).group(0)
+        panel = re.search(r'<section class="dd" data-path="Solo/Book".*?</section>', page, re.S).group(0)
         self.assertNotIn("ab-series-hook", panel)
 
     def test_brace_in_a_series_title_renders(self):

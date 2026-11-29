@@ -44,11 +44,13 @@ class IngestWebCase(LiveServerCase):
         super().tearDown()
 
     def row_html(self, html, key):
-        """The table row and its detail panel for one book."""
+        """The table row and its book window section for one book (LIBRARY-REDESIGN: the section waits
+        in #ab-bookstore, outside the list)."""
         attr = web._attr(key)
-        start = html.index(f'<tr class="urow" onclick="toggleRow(this, event)" data-path="{attr}"')
-        end = html.index("</td></tr>", html.index(f'<tr class="drow" data-path="{attr}"', start))
-        return html[start:end]
+        start = html.index(f'<tr class="urow" onclick="abOpenBook(this, event)" data-path="{attr}"')
+        row = html[start:html.index("</tr>", start)]
+        found = re.search(rf'<section class="dd" data-path="{re.escape(attr)}".*?</section>', html, re.S)
+        return row + found.group(0)
 
 
 class TestIngestRows(IngestWebCase):
@@ -60,7 +62,8 @@ class TestIngestRows(IngestWebCase):
         self.assertIn("&#8675; ingest", ingest_row)
         self.assertNotIn("ab-ingest-badge", library_row)
         # same table, same columns
-        self.assertEqual(ingest_row.count("<td"), library_row.count("<td"))
+        cells = [r.split("</tr>")[0].count("<td") for r in (ingest_row, library_row)]
+        self.assertEqual(cells[0], cells[1])
 
     def test_badge_class_is_new_and_styled(self):
         self.assertIn(".ab-ingest-badge{", web.STYLES)
@@ -80,11 +83,13 @@ class TestIngestRows(IngestWebCase):
         html = web.render(self.state)
         ingest_row = self.row_html(html, KEY)
         library_row = self.row_html(html, "Author/Book")
-        self.assertEqual(ingest_row.count('data-source="ingest"'), 2)  # kebab + panel Delete
-        self.assertIn("keep seeding", ingest_row)  # the panel button's tooltip
+        # the row (the Source filter reads it) + the kebab + the book window's Delete
+        self.assertEqual(ingest_row.count('data-source="ingest"'), 3)
+        self.assertIn("keep seeding", ingest_row)  # the window button's tooltip
         self.assertIn(">Remove from library</button>", ingest_row)
         self.assertNotIn(">Remove from library</button>", library_row)
-        self.assertNotIn("data-source", library_row)
+        self.assertNotIn('data-source="ingest"', library_row)
+        self.assertEqual(library_row.count('data-source="library"'), 1)  # the row only
         self.assertIn("This permanently ", library_row)
 
     def test_search_for_ingest_narrows_to_ingest_rows(self):
@@ -96,15 +101,16 @@ class TestIngestRows(IngestWebCase):
         html = web.render(self.state)
         self.assertNotIn('id="ab-shelf"', html)
         body = html.split('<tbody id="ab-body">')[1].split("</tbody>")[0]
-        row_start = body.index(f'<tr class="urow" onclick="toggleRow(this, event)" data-path="{web._attr(KEY)}"')
+        row_start = body.index(
+            f'<tr class="urow" onclick="abOpenBook(this, event)" data-path="{web._attr(KEY)}"')
         self.assertLess(body.index('<span class="ab-group-t">Review</span>'), row_start)
         row = body[row_start:body.index("</tr>", row_start)]
         why, _todo = explain("review", "LOW", "", {}, tier=str(CONFIG.auto_convert))
         self.assertIn(web._attr(why), row)  # the full sentence on the WHY cell's hover
         self.assertIn('<span class="ab-why-l">Low match</span>', row)
         self.assertIn("ab-ingest-badge", row)
-        actions = body[row_start:]
-        for label in ("Retry now", "Convert anyway", "Choose the exact Audible edition"):
+        actions = self.row_html(html, KEY)
+        for label in (">Check match<", ">Convert<", ">Use this ASIN<", "Choose the exact Audible edition"):
             self.assertIn(label, actions)
 
     def test_no_badge_anywhere_when_there_are_no_ingest_rows(self):
