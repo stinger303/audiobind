@@ -10,24 +10,30 @@ including the final part. This bound allows uneven rips and splits sets with a w
 spread. If part sizes are unavailable, discovery uses the names alone. Volume numbers
 identify separate books.
 
-## Setup tiles
+## Settings tiles
 
-The top of the Library page shows three numbered tiles. They stay on the page after setup and are dimmed
-once they are ready. Each tile has a dot and a word: green **Ready**, amber **Needs a look** (set, but a
-check failed) or red **Not set**. The line under the name says what the current state means for you.
+The Settings page keeps its four tabs (**Library**, **Watcher**, **Account**, **Advanced**) and their
+`?tab=` links. Inside a tab, settings are grouped into numbered tiles, and the numbering starts at 1 on each
+tab. Each tile shows a dot and a word: green **Ready**, amber **Needs a look** (set, but a check failed or
+something needs attention) or red **Not set**. The line under the name says what the current state means
+for you. Tiles stay on the page and dim once they are ready. Open a tile to edit its fields there. Each
+tile has its own **Save**, which saves only that tile's fields. A tile whose value is set in the container
+has a **Check** button instead. **Save settings** at the bottom still saves every change on every tab.
 
-| # | Tile | Reads | Check |
-|---|---|---|---|
-| 1 | **Library** | `OUTPUT_ROOT` (the Output path) and the converted-book count | writes one hidden test file into the output folder, then deletes it. It never touches books, and it refuses to run if the output folder overlaps the library |
-| 2 | **Incoming** | `INGEST_DIR` (Ingest path and Ingest dir) | lists the folder only. Nothing is written |
-| 3 | **Publishing rules** | the **Output format** and **Output quality floor** settings. Folder naming is the fixed Audiobookshelf layout | none. The two settings can be changed and saved inside the tile |
+| Tab | Tiles |
+|---|---|
+| **Library** | **1 Output folder**: the Output path and the converted-book count. **Check** writes one hidden test file into the output folder and deletes it. It never touches books, and it refuses to run if the output folder overlaps the library. **2 Publishing rules**: quality profile, output format, quality floor and the Audiobookshelf naming layout (Preview / Apply). **3 Scanning**: scan interval, CPU priority and the library **Dry run** switch. **Optional** (collapsed): auto-convert tier, wrong-edition tolerance, Hardcover evidence and Reset |
+| **Watcher** | In this review build the acquisition source is hidden. The tab shows one line: *Acquisition source — hidden in this review build.* |
+| **Account** | Change password and username, and sign out, in one card. These forms are not numbered |
+| **Advanced** | One **Optional** group with the Audible store |
 
-Open a tile to see the steps, with the reason for each one. The output and download folders are container
-settings, so their steps go through the Unraid template. A failed check says what it tested and how to fix
-it. Below the tiles, **Optional** holds the Library tab's other settings: auto-convert tier, wrong-edition
-tolerance, scan interval, CPU priority and Audible store. They save to the same settings as the Settings
-page. The page header also has a compact **Dry run** switch, which works the same way as **Preview library
-conversions**. The first-run guide, **Set up downloading**, works as before.
+Switching tabs does not reload the page. Values you have typed on another tab are kept, and no check runs
+again. A bookmark or a refresh opens the tab named in `?tab=`. A link to a tile, such as
+`/settings?tab=library#ab-tile-output`, opens that tile.
+
+If the output folder or the publishing rules need attention, the Library page shows one line about it with
+a link to the tile in Settings. The page header also has a compact **Dry run** switch, which works the same
+way as **Preview library conversions**.
 
 ## Controls in the web UI
 

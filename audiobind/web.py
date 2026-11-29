@@ -1770,12 +1770,23 @@ function watch() {
 setInterval(watch, 5000);
 """
 
-# ---------------------------------------------------------------------------- Library page: setup tiles
-# Inserted as values (STYLES/SCRIPT are never .format()ed), so the braces below are plain CSS/JS. The tile
-# markup itself is built by render_overview() with f-strings, never placed inside the PAGE template.
+# ---------------------------------------------------------------------------- Settings page: numbered tiles
+# Inserted as values (STYLES/SETTINGS_SCRIPT are never .format()ed), so the braces below are plain CSS/JS. The
+# tile markup itself is built by render_tiles() with f-strings, never placed inside a page template.
 OVERVIEW_STYLES = """
-/* Setup tiles (Library page) */
+/* Numbered tiles (Settings tabs) and the Library page's one Settings line */
 .ab-ov{flex:none;margin:12px 24px 0}
+.ab-ov.ab-ov-settings{margin:12px 0 0;min-width:0}
+.ab-ov-line{flex:none;margin:10px 24px 0;font-size:12.5px;color:var(--ab-text2);display:flex;flex-wrap:wrap;
+  align-items:center;gap:4px 7px;overflow-wrap:anywhere}
+.ab-ov-line .ab-ov-dot.ab-ov-red{background:var(--ab-red)}
+.ab-ov-line .ab-ov-dot.ab-ov-amber{background:var(--ab-amber)}
+.ab-ov-card{margin-top:12px;background:var(--ab-surface);border:1px solid var(--ab-border);border-radius:10px;
+  padding:4px 12px 12px;min-width:0}
+.ab-ov-hidden{margin:14px 0 0;font-size:13px;color:var(--ab-text3)}
+.ab-ov-body .ab-setting{min-width:0}
+.ab-ov-body .ab-in,.ab-ov-body textarea{max-width:100%;box-sizing:border-box}
+.ab-ov-body .ab-acct{margin-top:10px}
 .ab-ov-head{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
   color:var(--ab-text3);margin:0 0 6px}
 .ab-ov-tiles{list-style:none;margin:0;padding:0;display:grid;gap:6px}
@@ -1798,7 +1809,7 @@ OVERVIEW_STYLES = """
   overflow-wrap:anywhere}
 .ab-ov-chev{grid-column:3;grid-row:1;align-self:start;min-height:22px;display:inline-flex;align-items:center;
   font-size:12px;color:var(--ab-text3)}
-.ab-ov-chev::after{content:"Steps \\25BE"}
+.ab-ov-chev::after{content:"Open \\25BE"}
 .ab-ov-tile details[open] .ab-ov-chev::after{content:"Close \\25B4"}
 .ab-ov-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--ab-text4)}
 .ab-ov-green .ab-ov-dot{background:var(--ab-green)}
@@ -1826,15 +1837,23 @@ OVERVIEW_STYLES = """
 .ab-hdrdry{margin-left:auto;font-size:12px;padding:4px 8px;min-height:32px}
 @media(max-width:640px){
   .ab-ov{margin:10px 12px 0}
+  .ab-ov.ab-ov-settings{margin:10px 0 0}
+  .ab-ov-line{margin:10px 12px 0}
   .ab-ov-body{padding-left:12px}
   .ab-ov-field label{min-width:0;flex:1 1 100%}
   .ab-ov-row .btn{min-height:44px}
+  .ab-ov-body select,.ab-ov-body input:not([type=checkbox]),.ab-ov-body textarea,.ab-ov-body .btn,
+  .ab-ov-card .ab-in,.ab-ov-card .btn,.ab-ov-card .ab-save,.ab-ov-body .ab-src-reset{min-height:44px}
+  .ab-ov-body select,.ab-ov-body input[type=text],.ab-ov-body input[type=password],
+  .ab-ov-body input[type=number],.ab-ov-body textarea{width:100%}
+  .ab-ov-body input[type=range]{flex:1 1 auto;min-width:0}
+  .ab-ov-body details>summary{min-height:44px;display:flex;align-items:center}
   .ab-hdrdry{min-height:44px}
 }
 """
 
 OVERVIEW_SCRIPT = """
-// ---- Setup tiles: Check (one POST, the answer said in words) and in-place Save of existing settings
+// ---- Settings tiles: Check (one POST, the answer said in words)
 function abOvCheck(btn, tile) {
   const out = document.getElementById('ab-ov-result-' + tile);
   btn.disabled = true;
@@ -1860,47 +1879,88 @@ function abOvCheck(btn, tile) {
       out.textContent = 'Could not reach Audiobind - nothing was tested.';
     });
 }
-function abOvSave(btn, boxId) {
+// A tile's own Save: the page's save, limited to the settings inside that tile (the rest stay as typed)
+function abSaveTile(boxId) {
   const box = document.getElementById(boxId);
-  const out = document.getElementById(boxId + '-fb');
-  const settings = {};
-  box.querySelectorAll('[data-ov-key]').forEach(el => {
-    if (String(el.value) === String(el.dataset.initial)) return;
-    settings[el.dataset.ovKey] = el.type === 'number' ? parseInt(el.value, 10) : el.value;
-  });
-  if (Object.keys(settings).length === 0) {
-    out.className = 'ab-fb ab-ov-result'; out.textContent = 'nothing changed';
-    return;
-  }
+  const only = new Set([...box.querySelectorAll('[data-setting]')].map(w => w.dataset.setting));
+  return abSaveSettings(boxId + '-fb', false, only);
+}
+// Scanning > Dry run: a state, flipped in place (no reload, so nothing typed elsewhere is lost)
+function abTileDry(btn) {
+  const on = btn.getAttribute('aria-pressed') !== 'true';
+  const fb = document.getElementById('ab-scan-dry-fb');
   btn.disabled = true;
-  out.className = 'ab-fb ab-ov-result'; out.textContent = 'saving\\u2026';
-  fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'},
-                          body: JSON.stringify({settings: settings, clear: []})})
+  fetch('/api/control', {method:'POST', headers:{'Content-Type':'application/json'},
+                         body: JSON.stringify({action: 'dry_run', value: on})})
     .then(r => {
       if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
       return r.json().then(res => ({ok: r.ok, res: res}));
     })
-    .then(res => {
+    .then(out => {
       btn.disabled = false;
-      if (!res.ok) {
-        out.className = 'ab-fb ab-ov-result ab-bad';
-        out.textContent = res.res.error || 'could not save';
-        return;
+      if (!out.ok) {
+        fb.className = 'ab-fb ab-ov-result ab-bad'; fb.textContent = out.res.error || 'not changed'; return;
       }
-      out.className = 'ab-fb ab-ov-result ab-good'; out.textContent = 'saved';
-      setTimeout(() => location.reload(), 400);
+      btn.setAttribute('aria-pressed', String(on));
+      btn.classList.toggle('on', on);
+      fb.className = 'ab-fb ab-ov-result ab-good';
+      fb.textContent = on ? 'dry run on: books are planned, nothing is written'
+                          : 'dry run off: books are converted';
     })
     .catch(err => {
       btn.disabled = false;
       if (String(err && err.message) === 'signed out') return;
-      out.className = 'ab-fb ab-ov-result ab-bad';
-      out.textContent = 'Could not reach Audiobind - nothing was saved.';
+      fb.className = 'ab-fb ab-ov-result ab-bad';
+      fb.textContent = 'Could not reach Audiobind - nothing was changed.';
     });
 }
+// ---- Settings tabs: every panel is already in the page, so a tab click only shows another panel. Nothing
+// is reloaded: an unsaved edit in another tab stays as typed and no check runs again. The links stay
+// plain links (?tab=), so a bookmark, a refresh, a new tab or no script at all still lands on the tab.
+function abShowTab(name, push) {
+  const panel = document.getElementById('ab-tab-' + name);
+  if (!panel || !panel.classList.contains('ab-tabpanel')) return false;
+  document.querySelectorAll('.ab-tabpanel').forEach(p => { p.hidden = p !== panel; });
+  document.querySelectorAll('.ab-tabs a').forEach(a => {
+    const on = a.getAttribute('href') === '/settings?tab=' + name;
+    a.classList.toggle('on', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  const bar = document.querySelector('#ab-settings-form > .ab-editbar');
+  if (bar) bar.hidden = name === 'account';
+  if (push) history.pushState({tab: name}, '', '/settings?tab=' + name);
+  return true;
+}
+document.addEventListener('click', ev => {
+  const a = ev.target.closest ? ev.target.closest('.ab-tabs a') : null;
+  if (!a || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+  const name = (new URL(a.href, location.href).searchParams.get('tab') || '').toLowerCase();
+  if (name && abShowTab(name, true)) ev.preventDefault();
+});
+window.addEventListener('popstate', () => {
+  const name = (new URLSearchParams(location.search).get('tab') || '').toLowerCase();
+  if (!abShowTab(name, false)) abShowTab('library', false);
+});
+// An anchor (#ab-tile-output, #library, ...) that lands inside a closed tile or the Optional group opens it
+function abOpenHash() {
+  if (!location.hash) return;
+  let el = null;
+  try { el = document.querySelector(location.hash); } catch (e) { return; }
+  if (!el) return;
+  const panel = el.closest('.ab-tabpanel');
+  if (panel && panel.hidden) abShowTab(panel.dataset.tab, false);
+  const own = el.querySelector(':scope > details');
+  if (own) own.open = true;
+  for (let d = el.closest('details'); d; d = d.parentElement ? d.parentElement.closest('details') : null) {
+    d.open = true;
+  }
+  el.scrollIntoView();
+}
+document.addEventListener('DOMContentLoaded', abOpenHash);
+window.addEventListener('hashchange', abOpenHash);
 """
 
 STYLES += OVERVIEW_STYLES
-SCRIPT += OVERVIEW_SCRIPT
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -2357,12 +2417,14 @@ function abSettingValue(el) {
 // is always empty - typing sends a new value, blank keeps the stored one, Clear removes it.
 // fbId: where to report (default: the top bar). quiet: no "nothing changed", no reload (the
 // connection tests save first). Resolves true when the values are saved (or nothing changed).
-function abSaveSettings(fbId, quiet) {
+// only: a Set of keys to limit the save to (a tile's own Save); omitted, every changed field.
+function abSaveSettings(fbId, quiet, only) {
   const fb = document.getElementById(fbId || 'ab-settings-fb');
   const settings = {};
   const clear = [];
   document.querySelectorAll('[data-setting]').forEach(wrap => {
     const key = wrap.dataset.setting;
+    if (only && !only.has(key)) return;  // a tile's own Save (abSaveTile): that tile's settings only
     const box = wrap.querySelector('input[data-clear]');
     if (box && box.checked) { clear.push(key); return; }
     const el = abSettingControl(wrap);
@@ -2536,6 +2598,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 });
 """
+
+SETTINGS_SCRIPT += OVERVIEW_SCRIPT
 
 SERIES_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -5244,8 +5308,9 @@ ABS_LAYOUT_WARNING = (
 )
 
 
-def render_library_section() -> str:
-    """Settings > Library: "Match Audiobookshelf layout" - preview, then apply behind a confirm."""
+def render_library_section(hardcover: bool = True) -> str:
+    """Settings > Library: "Match Audiobookshelf layout" - preview, then apply behind a confirm. The
+    Library tab's tiles put Hardcover evidence in the Optional group, so they pass ``hardcover=False``."""
     return (
         '<section class="ab-acct" id="library" aria-labelledby="ab-lib-head">'
         '<h2 class="ab-acct-head" id="ab-lib-head">Library</h2>'
@@ -5262,7 +5327,7 @@ def render_library_section() -> str:
         '<button class="btn" type="button" id="ab-abs-apply" disabled onclick="abAbsAsk()">Apply</button>'
         '<span class="ab-fb" id="ab-abs-fb" role="status"></span></div>'
         '<div id="ab-abs-plan" hidden></div>'
-        + _hardcover_section()
+        + (_hardcover_section() if hardcover else "")
         + "</section>"
     )
 
@@ -5749,121 +5814,37 @@ OVERVIEW_WORDS = {overview_mod.GREEN: "Ready", overview_mod.AMBER: "Needs a look
                   overview_mod.RED: "Not set"}
 
 
-def _overview_steps(key: str) -> str:
-    """A tile's fold-out: imperative steps, each with its reason inline, and the tile's own check or form."""
-    def steps(*items: str) -> str:
-        return '<ol class="ab-ov-steps">' + "".join(f"<li>{item}</li>" for item in items) + "</ol>"
-
-    def check(label: str, what: str) -> str:
-        return (f'<div class="ab-ov-row"><button class="btn" type="button" id="ab-ov-check-{key}" '
-                f"onclick=\"abOvCheck(this, '{key}')\">{label}</button>"
-                f'<span class="ab-fb ab-ov-result" id="ab-ov-result-{key}" role="status">{what}</span></div>')
-
-    edit = "Docker &rarr; Audiobind &rarr; Edit"
-    if key == "library":
-        return steps(
-            f"In Unraid open {edit} and set <b>Output path</b> to the share your player reads "
-            '<span class="ab-ov-why">&mdash; finished books are saved there and nowhere else.</span>',
-            "Keep it a different folder from the Library path "
-            '<span class="ab-ov-why">&mdash; the library is read-only and never receives output.</span>',
-            "Press Apply, then Check "
-            '<span class="ab-ov-why">&mdash; you learn now, not after an hour of encoding, whether the '
-            "container can create files there.</span>",
-        ) + check("Check: write and delete a test file",
-                  "Creates one hidden test file and removes it. No book is touched.")
-    if key == "incoming":
-        return steps(
-            "Skip this tile if Audiobind only converts the books already in your library "
-            '<span class="ab-ov-why">&mdash; nothing is downloaded then.</span>',
-            f"Open {edit} &rarr; Show more settings and set <b>Ingest path</b> to the folder your "
-            'downloader finishes audiobooks into <span class="ab-ov-why">&mdash; the container can only see '
-            "folders mapped into it.</span>",
-            f"Set <b>Ingest dir</b> to <code>{_html(ingest_mod.MOUNT_PATH)}</code> "
-            '<span class="ab-ov-why">&mdash; the mapping alone does not switch ingest on.</span>',
-            "Press Apply (the container restarts), then Check "
-            '<span class="ab-ov-why">&mdash; it only lists the folder; downloads keep seeding '
-            "untouched.</span>",
-        ) + check("Check: list the folder", "Reads the folder list only. Nothing is written.") + (
-            '<p class="ab-ov-why">Prefer one question at a time? '
-            f'<a href="{wizard_mod.PATH}">Follow the setup guide</a>.</p>')
-    # publishing: the two existing settings, edited here and saved through /api/settings
-    return steps(
-        "Pick the output format "
-        '<span class="ab-ov-why">&mdash; your player decides which one it can read.</span>',
-        "Pick the quality floor "
-        '<span class="ab-ov-why">&mdash; a thinner source is lifted to it; a richer one keeps its own '
-        "bitrate up to 320k.</span>",
-        "Save "
-        '<span class="ab-ov-why">&mdash; new conversions follow it; books already converted are not touched.'
-        "</span>",
-    ) + (
-        '<div id="ab-ov-pub">'
-        + _overview_select("output_format", "Output format")
-        + _overview_select("audio_bitrate", "Quality floor")
-        + '<div class="ab-ov-row"><button class="btn ab-save" type="button" '
-        "onclick=\"abOvSave(this, 'ab-ov-pub')\">Save</button>"
-        '<span class="ab-fb ab-ov-result" id="ab-ov-pub-fb" role="status"></span></div></div>'
-        f'<p class="ab-ov-why">Folders follow the Audiobookshelf layout, <code>{_html(overview_mod.NAMING)}/'
-        "</code>. It is fixed, so there is nothing to set; Settings &rarr; Library moves older books "
-        "into it.</p>"
-    )
+def _tile_check(key: str, label: str, what: str) -> str:
+    """A tile's Check button (container-set values cannot be saved here, only checked)."""
+    return (f'<div class="ab-ov-row"><button class="btn" type="button" id="ab-ov-check-{key}" '
+            f"onclick=\"abOvCheck(this, '{key}')\">{label}</button>"
+            f'<span class="ab-fb ab-ov-result" id="ab-ov-result-{key}" role="status">{what}</span></div>')
 
 
-def _overview_select(key: str, label: str) -> str:
-    """One existing select setting, editable in place (value and data-initial are the effective value)."""
-    value = str(setting_effective(key))
-    options = "".join(
-        f'<option value="{_attr(choice)}"{" selected" if choice.lower() == value.lower() else ""}>'
-        f"{_html(choice)}</option>"
-        for choice in setting_choices(key)
-    )
-    return (f'<div class="ab-ov-field"><label for="ab-ov-{key}">{_html(label)}</label>'
-            f'<select class="ab-in" id="ab-ov-{key}" data-ov-key="{key}" data-initial="{_attr(value)}">'
-            f"{options}</select></div>")
+def _tile_save(box_id: str) -> str:
+    """A tile's own Save: posts only the changed settings inside ``box_id`` (abSaveTile). A plain button, so
+    the form's one Save settings stays the only submit and the only filled button."""
+    return (f'<div class="ab-ov-row"><button class="btn" type="button" id="{box_id}-save" '
+            f"onclick=\"abSaveTile('{box_id}')\">Save</button>"
+            f'<span class="ab-fb ab-ov-result" id="{box_id}-fb" role="status"></span></div>')
 
 
-def _overview_number(key: str, label: str, suffix: str) -> str:
-    lo, hi = setting_bounds(key)
-    value = _attr(str(setting_effective(key)))
-    unit = f" <span class=\"ab-ov-why\">{_html(suffix)}</span>" if suffix else ""
-    return (f'<div class="ab-ov-field"><label for="ab-ov-{key}">{_html(label)}</label>'
-            f'<input class="ab-in" type="number" id="ab-ov-{key}" data-ov-key="{key}" min="{lo}" max="{hi}" '
-            f'step="1" value="{value}" data-initial="{value}">{unit}</div>')
+def _tile_steps(*items: str) -> str:
+    return '<ol class="ab-ov-steps">' + "".join(f"<li>{item}</li>" for item in items) + "</ol>"
 
 
-def _overview_optional() -> str:
-    """The one Optional group: the Settings page's other general settings, editable here. The tracker's
-    settings are deliberately not in it."""
-    return (
-        '<details class="ab-ov-opt"><summary>Optional <small>match threshold, edition tolerance, '
-        "scan interval, CPU priority, Audible store</small></summary>"
-        '<div class="ab-ov-body" id="ab-ov-opt">'
-        + _overview_select("auto_convert", "Match threshold (auto-convert tier)")
-        + _overview_number("runtime_delta", "Wrong-edition tolerance", "%")
-        + _overview_number("scan_interval", "Scan interval", "min")
-        + _overview_number("nice", "CPU priority (nice)", "")
-        + _overview_select("region", "Audible store")
-        + '<div class="ab-ov-row"><button class="btn ab-save" type="button" '
-        "onclick=\"abOvSave(this, 'ab-ov-opt')\">Save</button>"
-        '<span class="ab-fb ab-ov-result" id="ab-ov-opt-fb" role="status"></span></div>'
-        '<p class="ab-ov-why">Preview library conversions (dry run) is the switch in the page header: '
-        'a state you flip, not a setting. Your account, Hardcover evidence and moving older books into the '
-        'Audiobookshelf layout stay on <a href="/settings">Settings</a>.</p>'
-        "</div></details>"
-    )
-
-
-def render_overview(books: int) -> str:
-    """The Library page's numbered setup tiles plus the Optional group. ``books``: converted books.
-
-    Built with f-strings and inserted through one ``{overview}`` placeholder, so no CSS/JS brace ever sits in
-    the PAGE template. A configured tile stays on the page, dimmed."""
+def render_tiles(group: str, tiles: list[dict]) -> str:
+    """One tab's numbered tiles. Each tile dict carries ``key``, ``number``, ``name``, ``status``,
+    ``subtitle`` and ``body`` (its fields, opened in place behind the disclosure). The numbers come from the
+    tile dicts (``overview.numbered``), which restart at 1 for every tab. Built with f-strings, never inside a
+    ``.format()`` template. A green tile stays on the page, dimmed."""
     items = []
-    for tile in overview_mod.tiles(books):
+    for tile in tiles:
         key, status = tile["key"], tile["status"]
         done = " ab-ov-done" if status == overview_mod.GREEN else ""
         items.append(
-            f'<li class="ab-ov-tile ab-ov-{status}{done}" data-tile="{key}" data-status="{status}">'
+            f'<li class="ab-ov-tile ab-ov-{status}{done}" id="ab-tile-{key}" data-tile="{key}" '
+            f'data-status="{status}">'
             "<details><summary>"
             f'<span class="ab-ov-n" aria-hidden="true">{tile["number"]}</span>'
             '<span class="ab-ov-name"><span class="ab-ov-dot" aria-hidden="true"></span>'
@@ -5871,15 +5852,126 @@ def render_overview(books: int) -> str:
             f' <span class="ab-ov-word">{OVERVIEW_WORDS[status]}</span></span>'
             f'<span class="ab-ov-sub">{_html(tile["subtitle"])}</span>'
             '<span class="ab-ov-chev" aria-hidden="true"></span>'
-            f'</summary><div class="ab-ov-body">{_overview_steps(key)}</div></details></li>'
+            f'</summary><div class="ab-ov-body" id="ab-tile-{key}-body">{tile["body"]}</div></details></li>'
         )
+    return f'<ol class="ab-ov-tiles" data-tiles="{group}">{"".join(items)}</ol>'
+
+
+def render_optional(group: str, summary: str, body: str) -> str:
+    """A tab's one unnumbered Optional group: quieter, collapsed, below the tiles."""
+    return (f'<details class="ab-ov-opt" id="ab-opt-{group}"><summary>Optional '
+            f'<small>{_html(summary)}</small></summary>'
+            f'<div class="ab-ov-body" id="ab-opt-{group}-body">{body}</div></details>')
+
+
+def _scan_dry_switch(preview: bool) -> str:
+    """Settings > Library > Scanning: the library dry run. A state you flip (POST /api/control), not a
+    setting, so it is not in the form's data-setting set; it flips in place, without a reload."""
     return (
-        '<section class="ab-ov" id="ab-ov" aria-labelledby="ab-ov-head">'
-        '<h2 class="ab-ov-head" id="ab-ov-head">Setup</h2>'
-        f'<ol class="ab-ov-tiles">{"".join(items)}</ol>'
-        + _overview_optional()
+        '<div class="ab-setting ab-ov-dry">'
+        '<span class="ab-setting-label">Dry run</span>'
+        '<div class="ab-setting-hint" id="ab-scan-dry-note">When on, conversions are planned without writing '
+        "files.</div>"
+        f'<div class="ab-ov-row"><button class="btn dry{" on" if preview else ""}" type="button" '
+        'id="ab-scan-dry" '
+        f'aria-pressed="{str(preview).lower()}" aria-describedby="ab-scan-dry-note" '
+        'onclick="abTileDry(this)">Preview library conversions <span class="ab-switch"></span></button>'
+        '<span class="ab-fb ab-ov-result" id="ab-scan-dry-fb" role="status"></span></div></div>'
+    )
+
+
+def _library_tab(state, books: int, fields: dict[str, str]) -> str:
+    """Settings > Library: 1 Output folder, 2 Publishing rules, 3 Scanning, then the Optional group.
+    ``fields`` are the existing setting controls (data-setting wrappers), keyed by setting."""
+    edit = "Docker &rarr; Audiobind &rarr; Edit"
+    bodies = {
+        "output": _tile_steps(
+            f"In Unraid open {edit} and set <b>Output path</b> to the share your player reads "
+            '<span class="ab-ov-why">&mdash; finished books are saved there and nowhere else.</span>',
+            "Keep it a different folder from the Library path "
+            '<span class="ab-ov-why">&mdash; the library is read-only and never receives output.</span>',
+            "Press Apply, then Check "
+            '<span class="ab-ov-why">&mdash; you learn now, not after an hour of encoding, whether the '
+            "container can create files there.</span>",
+        ) + _tile_check("library", "Check: write and delete a test file",
+                        "Creates one hidden test file and removes it. No book is touched."),
+        "publishing": (
+            fields["profile"] + fields["output_format"] + fields["audio_bitrate"]
+            + _tile_save("ab-tile-publishing-body")
+            + '<p class="ab-ov-why">New conversions follow these; books already converted are not '
+            "touched.</p>"
+            + render_library_section(hardcover=False)
+        ),
+        "scanning": (
+            fields["scan_interval"] + fields["nice"] + _tile_save("ab-tile-scanning-body")
+            + _scan_dry_switch(CONTROL.dry_run)
+        ),
+    }
+    tiles = [{**tile, "body": bodies[tile["key"]]}
+             for tile in overview_mod.library_tab_tiles(books, CONTROL.dry_run)]
+    optional = (
+        fields["auto_convert"] + fields["runtime_delta"] + _tile_save("ab-opt-library-body")
+        + '<details class="ab-setting"><summary>Match tiers and player compatibility</summary>'
+        '<p>High means the title and author strongly match an Audible edition. Medium means the match '
+        'has weaker evidence. Low matches, mixed collections and books without a match need review.</p>'
+        '<p>Audiobookshelf and Plex can read the chapter marks in MP3s. Apple Music and iTunes '
+        'need M4B for chapter marks.</p></details>'
+        + _hardcover_section()
+        + '<div class="ab-setting"><p class="ab-setting-hint">Reset uses the values from the container '
+        'environment for conversion, scanning, Audible store and Watcher schedules, limits and '
+        'guard.</p>'
+        '<button class="btn ab-reset-general" type="button" onclick="abResetSettings()">'
+        'Reset conversion, scanning, catalog and Watcher limits and guard</button>'
+        '<span class="ab-fb" id="ab-reset-general-fb" role="status"></span></div>'
+    )
+    return (
+        '<section class="ab-ov ab-ov-settings" aria-label="Library settings">'
+        + render_tiles("library", tiles)
+        + render_optional("library", "match threshold, edition tolerance, Hardcover evidence, reset",
+                          optional)
+        + "</section>"
+        + '<p class="ab-setting-hint">Changes take effect on the next scan or conversion. '
+        'Existing output files stay as they are.</p>'
+    )
+
+
+def _advanced_tab(region_field: str) -> str:
+    """Settings > Advanced: no numbered tiles, one Optional group - the Audible store and, when the
+    acquisition source is shown, the container-only values (all of them are the tracker's)."""
+    container = "" if ACQUISITION_HIDDEN else _container_only_section()
+    return (
+        '<section class="ab-ov ab-ov-settings" aria-label="Advanced settings">'
+        + render_optional("advanced",
+                          "Audible store" + ("" if ACQUISITION_HIDDEN else ", set in the container"),
+                          region_field + _tile_save("ab-opt-advanced-body") + container)
         + "</section>"
     )
+
+
+def _account_tab(state) -> str:
+    """Settings > Account: the existing forms, unchanged, as one unnumbered card (they are not a sequence)."""
+    return f'<div class="ab-ov-card">{render_account_section(state)}{SIGNOUT_PANEL_HTML}</div>'
+
+
+def _watcher_tab(state) -> str:
+    """Settings > Watcher. In this review build the acquisition source is not rendered: one plain line.
+    render_watcher_section (and WATCHER_SCRIPT) are untouched; ACQUISITION_HIDDEN = False restores them."""
+    if ACQUISITION_HIDDEN:
+        return f'<p class="ab-ov-hidden" id="ab-acq-hidden">{_html(ACQUISITION_HIDDEN_LINE)}</p>'
+    return render_watcher_section(state)
+
+
+def render_setup_line(books: int) -> str:
+    """The Library page's one Settings line: shown only when an Output folder / Publishing rules tile is not
+    green, naming the first such tile and linking to it. Empty otherwise (the tiles live on Settings)."""
+    gap = overview_mod.setup_gap(books)
+    if gap is None:
+        return ""
+    name, subtitle = gap["name"], gap["subtitle"]
+    text = subtitle if subtitle.startswith(name) else f"{name}: {subtitle}"
+    return (f'<p class="ab-ov-line" id="ab-ov-line"><span class="ab-ov-dot ab-ov-{gap["status"]}" '
+            f'aria-hidden="true"></span>{_html(text)} &middot; '
+            f'<a href="/settings?tab=library#ab-tile-{gap["key"]}">Open Settings</a></p>')
 
 
 def _header_dry(preview: bool) -> str:
@@ -6626,10 +6718,10 @@ def render_settings(state, tab: str = "") -> str:
     total = sum(counts.values())
     set_effective(state)
 
-    controls_parts = []
+    fields: dict[str, str] = {}
 
     # 0. Quality profile (client-side preset - not itself a stored setting)
-    controls_parts.append(
+    fields["profile"] = (
         '<div class="ab-setting" data-profile>'
         '<span class="ab-setting-label">Quality profile</span>'
         '<div class="ab-setting-hint">Fills in the automatic conversion and output quality settings.</div>'
@@ -6647,7 +6739,7 @@ def render_settings(state, tab: str = "") -> str:
     def custom(key: str) -> bool:
         return is_custom(SETTING_MAP[key])
 
-    controls_parts.append(
+    fields["output_format"] = (
         _setting_select(
             "output_format",
             "Output format",
@@ -6658,7 +6750,7 @@ def render_settings(state, tab: str = "") -> str:
             hint=OUTPUT_FORMAT_HINT,
         )
     )
-    controls_parts.append(
+    fields["auto_convert"] = (
         _setting_select(
             "auto_convert",
             "Auto-convert tier",
@@ -6669,7 +6761,7 @@ def render_settings(state, tab: str = "") -> str:
             hint="Choose how sure Audiobind must be before it converts a book on its own.",
         )
     )
-    controls_parts.append(
+    fields["audio_bitrate"] = (
         _setting_select(
             "audio_bitrate",
             "Output quality floor",
@@ -6681,7 +6773,7 @@ def render_settings(state, tab: str = "") -> str:
         )
     )
     lo, hi = setting_bounds("runtime_delta")
-    controls_parts.append(
+    fields["runtime_delta"] = (
         _setting_range(
             "runtime_delta",
             "Wrong-edition tolerance",
@@ -6695,7 +6787,7 @@ def render_settings(state, tab: str = "") -> str:
         )
     )
     lo, hi = setting_bounds("scan_interval")
-    controls_parts.append(
+    fields["scan_interval"] = (
         _setting_number(
             "scan_interval",
             "Scan interval",
@@ -6709,7 +6801,7 @@ def render_settings(state, tab: str = "") -> str:
         )
     )
     lo, hi = setting_bounds("nice")
-    controls_parts.append(
+    fields["nice"] = (
         _setting_range(
             "nice",
             "CPU priority (nice)",
@@ -6722,8 +6814,8 @@ def render_settings(state, tab: str = "") -> str:
             hint="Higher values give other apps more time to use the CPU.",
         )
     )
-    # Advanced: the Audible store and what only the container can set
-    advanced = (
+    # Advanced: the Audible store (what only the container can set is added by _advanced_tab)
+    region = (
         _setting_select(
             "region",
             "Audible store",
@@ -6737,11 +6829,9 @@ def render_settings(state, tab: str = "") -> str:
             },
             hint="Applies to future catalog lookups.",
         )
-        + _container_only_section()
     )
 
     tab = settings_tab(tab)
-    account = render_account_section(state) + SIGNOUT_PANEL_HTML
 
     def panel(name: str, body: str) -> str:
         hidden = "" if name == tab else " hidden"
@@ -6766,27 +6856,10 @@ def render_settings(state, tab: str = "") -> str:
         ingest_line=_ingest_line(),
         ingest_warning=_ingest_warning(),
         settings_tabs=settings_tab_bar(tab),
-        library_panel=panel(
-            "library",
-            "\n".join(controls_parts)
-            + '<p class="ab-setting-hint">Changes take effect on the next scan or conversion. '
-            'Existing output files stay as they are.</p>'
-            + '<details class="ab-setting"><summary>Match tiers and player compatibility</summary>'
-            '<p>High means the title and author strongly match an Audible edition. Medium means the match '
-            'has weaker evidence. Low matches, mixed collections and books without a match need review.</p>'
-            '<p>Audiobookshelf and Plex can read the chapter marks in MP3s. Apple Music and iTunes '
-            'need M4B for chapter marks.</p></details>'
-            + '<div class="ab-setting"><p class="ab-setting-hint">Reset uses the values from the container '
-            'environment for conversion, scanning, Audible store and Watcher schedules, limits and '
-            'guard.</p>'
-            '<button class="btn ab-reset-general" type="button" onclick="abResetSettings()">'
-            'Reset conversion, scanning, catalog and Watcher limits and guard</button>'
-            '<span class="ab-fb" id="ab-reset-general-fb" role="status"></span></div>'
-            + render_library_section(),
-        ),
-        watcher_panel=panel("watcher", render_watcher_section(state)),
-        advanced_panel=panel("advanced", advanced),
-        account_panel=panel("account", account),
+        library_panel=panel("library", _library_tab(state, library_stats(state)["converted"], fields)),
+        watcher_panel=panel("watcher", _watcher_tab(state)),
+        advanced_panel=panel("advanced", _advanced_tab(region)),
+        account_panel=panel("account", _account_tab(state)),
         savebar_hidden=" hidden" if tab == "account" else "",
         nav_script=NAV_SCRIPT,
         settings_script=SETTINGS_SCRIPT,
@@ -6798,6 +6871,13 @@ def render_settings(state, tab: str = "") -> str:
 
 #: the Settings page's tabs, in order: (?tab= value, label). The first is the default.
 SETTINGS_TABS = (("library", "Library"), ("watcher", "Watcher"), ("account", "Account"), ("advanced", "Advanced"))
+
+#: Review build: the acquisition source (the tracker, its download client, guard and IP updater, and the
+#: container-only tracker values on Advanced) is not rendered on the Settings page; the Watcher tab shows
+#: ACQUISITION_HIDDEN_LINE instead. render_watcher_section, _container_only_section and WATCHER_SCRIPT are
+#: untouched. To restore them, change this one line to: ACQUISITION_HIDDEN = False
+ACQUISITION_HIDDEN = True
+ACQUISITION_HIDDEN_LINE = "Acquisition source \u2014 hidden in this review build."
 
 
 def settings_tab(value: str) -> str:
@@ -7735,7 +7815,7 @@ def render(state, status: str = "", query: str = "") -> str:
         dry_note=dry_note,
         queue_strip=queue_strip,
         wizard_card=_wizard_card(state) if (status in ("", "all") and not query) else "",
-        overview=render_overview(stats["converted"]) if (status in ("", "all") and not query) else "",
+        overview=render_setup_line(stats["converted"]) if (status in ("", "all") and not query) else "",
         header_dry=_header_dry(preview),
         allclear=allclear,
         stat_hours="{}".format(stats["hours"]),
