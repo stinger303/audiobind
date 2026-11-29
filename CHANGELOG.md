@@ -7,6 +7,28 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.3] - 2026-11-28
+
+**The library audit panel is gone. The app keeps the library correct on its own.**
+
+### Removed
+
+- **REMOVE-AUDIT** The `Drift` and `Covers` cards are no longer on the Library page, and the two JSON reports
+  they called are gone with them. The app is not an audit tool: it resolves and records what it can see without
+  asking anyone to act on a count.
+- **REMOVE-AUDIT** Their stylesheet, the script that filled the cards, and the page-verifier checks that looked
+  for them are removed too.
+
+### Kept
+
+- The silent self-correction behind them: a row whose output moved is still resolved, and a folder the app can
+  see is still recorded (`OUTPUT_FALLBACK_ROOTS`). Both reports remain available from the command line
+  (`audiobind library drift`, `audiobind covers audit`).
+
+### Tests
+
+- The two route cases now assert the routes answer `404`, so the panel cannot come back unnoticed.
+
 ## [0.26.2] - 2026-11-28
 
 **The audit stops guessing where an old output folder is, and asks.**

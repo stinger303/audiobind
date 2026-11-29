@@ -26,6 +26,8 @@
   <MinVer>6.12</MinVer>
   <License>MIT</License>
   <Changes>
+### 0.26.3
+* The library audit panel (Drift and Covers) has been removed from the page. The app corrects its own records without asking you to act on a count.
 ### 0.26.2
 * Looking for books published under an earlier output folder now searches only the folders you configure, instead of browsing whatever sits beside the output folder.
 * An unreadable folder is skipped with one clear line instead of stopping the check.
