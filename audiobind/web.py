@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from . import __version__, matching
-from . import abs_layout, catalog, coveraudit
+from . import abs_layout, catalog
 from . import ingest as ingest_mod
 from . import auth as auth_mod
 from . import discover as discover_mod
@@ -670,14 +670,6 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-series-hook .btn{flex:none;text-decoration:none}
 
 .ab-disc-wrap{padding:14px 24px 24px;display:flex;flex-direction:column;gap:14px;max-width:1180px}
-.ab-audits{display:flex;flex-wrap:wrap;gap:8px;margin:8px 24px;flex:none}
-.ab-audit{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:6px 10px;
-  border:1px solid var(--ab-border);border-radius:8px;background:var(--ab-surface);font-size:12px}
-.ab-audit a{color:var(--ab-accent-bright)}
-.ab-audit a[hidden],.ab-audit[hidden]{display:none}
-.ab-audit a.ab-audit-info{color:var(--ab-text2);background:var(--ab-blue-soft);border-radius:999px;
-  padding:0 8px}
-.ab-audit-status{color:var(--ab-text3)}
 .ab-out-gone{color:var(--ab-amber)}
 .ab-wizcard{flex:none;margin:12px 24px 0;background:var(--ab-surface);border:1px solid rgba(94,106,210,.45);
   border-radius:10px;padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
@@ -1506,31 +1498,7 @@ function abRowKey(ev, row) {
   ev.preventDefault();
   toggleRow(row, ev);
 }
-// SELF-CORRECT-5: the strip shows only what needs a human - a zero count has no pill, and a card
-// whose every count is zero (and whose walk finished) is not shown at all
-function abAuditFill(card, report) {
-  const status = card.querySelector('.ab-audit-status');
-  let shown = 0;
-  card.querySelectorAll('[data-count]').forEach(link => {
-    const key = link.dataset.count;
-    const count = Array.isArray(report[key]) ? report[key].length : (report.counts || {})[key];
-    link.querySelector('b').textContent = count;
-    link.hidden = !(count > 0);
-    if (count > 0) shown += 1;
-  });
-  status.textContent = report.truncated ? 'Orphan walk incomplete' : '';
-  card.hidden = !shown && !report.truncated;
-}
 document.addEventListener('DOMContentLoaded', () => {
-  document.querySelectorAll('.ab-audit').forEach(card => {
-    const links = card.querySelectorAll('[data-count]');
-    const status = card.querySelector('.ab-audit-status');
-    fetch(links[0].getAttribute('href')).then(response => {
-      if (!response.ok) throw new Error('Report unavailable');
-      return response.json();
-    }).then(report => abAuditFill(card, report))
-      .catch(() => { status.textContent = 'Report unavailable'; });
-  });
   // a manual Retry now / Choose the exact Audible edition that still needs a decision re-opens its panel
   document.querySelectorAll('tr.drow[data-reopen]').forEach(panel => {
     panel.hidden = false;
@@ -1871,8 +1839,6 @@ PAGE = """<!doctype html>
       <div>{stat_gb} GB written</div>
     </details>
   </section>
-
-{audit_cards}
 
   <section class="ab-toolbar" aria-label="Filters">
     <div class="chips ab-library-chips">{chips}</div>
@@ -6820,45 +6786,6 @@ POST_ONLY_ROUTES = {
 ATTENTION_ALIASES = ("attention", "needs-you")
 
 
-#: SELF-CORRECT-5: informational counts - not faults - with the hint their pill carries. They start
-#: hidden and abAuditFill shows them only above zero
-AUDIT_INFO_HINTS = {
-    "elsewhere_outputs": (
-        "These books are published in an output folder this install no longer writes to: the output "
-        "folder was changed after they were converted. Nothing is missing. Move them if you want them "
-        "in the new folder; otherwise there is nothing to do."
-    ),
-}
-
-
-def _audit_link(route: str, key: str, label: str) -> str:
-    hint = AUDIT_INFO_HINTS.get(key)
-    extra = f' class="ab-audit-info" title="{_attr(hint)}" hidden' if hint else ""
-    return f'<a href="{route}" data-count="{key}"{extra}>{label} <b>&hellip;</b></a>'
-
-
-def _audit_cards() -> str:
-    cards = []
-    for name, route, counts in (
-        ("Drift", drift.ROUTE, (
-            ("missing_sources", "Missing sources"), ("missing_outputs", "Missing outputs"),
-            ("elsewhere_outputs", "Older output folder"), ("orphans", "Orphans"),
-        )),
-        ("Covers", coveraudit.ROUTE, (
-            ("ok", "OK"), ("missing", "Missing"), ("too_small", "Too small"), ("not_square", "Not square"),
-            ("unreadable", "Unreadable"), ("duplicates", "Duplicate groups"),
-        )),
-    ):
-        card_id = f"ab-audit-{name.lower()}"
-        links = "".join(_audit_link(route, key, label) for key, label in counts)
-        cards.append(
-            f'<section class="ab-audit" id="{card_id}" aria-labelledby="{card_id}-head">'
-            f'<strong id="{card_id}-head">{name}</strong>{links}'
-            '<span class="ab-audit-status" role="status"></span></section>'
-        )
-    return '<div class="ab-audits">' + "".join(cards) + '</div>'
-
-
 def render(state, status: str = "", query: str = "") -> str:
     counts = state.counts()
     stats = library_stats(state)
@@ -7509,7 +7436,6 @@ def render(state, status: str = "", query: str = "") -> str:
         queue_strip=queue_strip,
         wizard_card=_wizard_card(state) if (status in ("", "all") and not query) else "",
         allclear=allclear,
-        audit_cards=_audit_cards() if view in ("all", "attention") and not query else "",
         stat_hours="{}".format(stats["hours"]),
         stat_gb="{}".format(stats["gb"]),
         stat_pct_width=max(0.0, min(100.0, stats["progress"])),
@@ -8438,7 +8364,7 @@ class Handler(BaseHTTPRequestHandler):
             return 0  # the public liveness probe: it only ever says "ok" or "stale"
         version = self._session_version(creds)
         sid = auth_mod.cookie_value(self.headers.get("Cookie"))
-        if sid and auth_mod.SESSIONS.valid(sid, version, prune=clean not in (drift.ROUTE, coveraudit.ROUTE)):
+        if sid and auth_mod.SESSIONS.valid(sid, version):
             return 0
         header = self.headers.get("Authorization") or ""
         scheme, _, given = header.partition(" ")
@@ -8752,17 +8678,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/cover"):
             self._send_cover(params.get("asin", ""), params.get("path", ""))
-            return
-        if path.rstrip("/") == drift.ROUTE:
-            try:
-                limit = drift.parse_limit(params.get("limit", str(drift.DEFAULT_LIMIT)))
-            except ValueError:
-                self._send(400, b'{"error":"limit must be a non-negative integer"}', "application/json")
-                return
-            self._send(200, json.dumps(drift.report(self.state, limit)).encode(), "application/json")
-            return
-        if path.rstrip("/") == coveraudit.ROUTE:
-            self._send(200, json.dumps(coveraudit.report(self.state)).encode(), "application/json")
             return
         if path.startswith("/api/units"):
             units = self.state.all(status or None, blobs=False)  # the listing carries no detail/alternates
@@ -10124,9 +10039,6 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_logout()
             return
         if self._auth_refused(path):
-            return
-        if path in (drift.ROUTE, coveraudit.ROUTE):
-            self._send(405, b'{"error":"use GET for this report"}', "application/json", {"Allow": "GET"})
             return
         refusal = self._post_refusal()
         if refusal is not None:
