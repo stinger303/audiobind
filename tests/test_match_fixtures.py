@@ -88,9 +88,8 @@ KNOWN_GAPS = {
     # ranking: a knockoff that ties the real edition at score 1.0 (exact title, real author) wins
     # on search order; _rank_key never prefers a non-knockoff. Fails safe: graded LOW.
     "real_book_beats_knockoffs": "knockoff wins a score tie",
-    # "series" is a title_sim stopword (weight 0.2): "The Maze Runner Series" ~ "The Maze Runner"
-    # at 0.957, so a series-named box set is graded HIGH as book 1. The runtime check holds it.
-    "series_named_box_set": "box set graded HIGH as book 1",
+    # MATCH-COLLECTION closed series_named_box_set ("box set graded HIGH as book 1"): a folder named
+    # "<X> Series" is a collection folder, and one book picked for it is held at LOW
     # units._split reads "Dungeon Crawler Carl 01 - Dungeon Crawler Carl" as "<title> - <author>"
     # (the right side looks like a name, the left has a digit), so the echo never reaches the
     # matcher; the parent folder's real author is ignored. Fails safe: graded LOW.

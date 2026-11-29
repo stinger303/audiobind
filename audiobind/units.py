@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, SOURCE_LIBRARY
-from .util import COLLECTION_RE, NOISE_RE, PART_RE, SEQ_RE, SERIES_DIR_RE, STOPWORDS, clean, natkey, norm
+from .util import NOISE_RE, PART_RE, SEQ_RE, SERIES_DIR_RE, STOPWORDS, clean, collection_name, natkey, norm
 
 AUDIO_EXT = {".mp3", ".m4b", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".opus", ".wav", ".wma"}
 
@@ -633,4 +633,4 @@ def looks_like_collection(unit: BookUnit, file_hours: list[float]) -> bool:
             return True
     elif 1 < unit.n_files <= 20 and shortest > COLLECTION_FILE_HOURS:
         return True
-    return bool(COLLECTION_RE.search(unit.name if unit.key else os.path.basename(unit.path)))
+    return collection_name(unit.name if unit.key else os.path.basename(unit.path))

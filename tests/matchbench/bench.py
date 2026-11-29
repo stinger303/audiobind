@@ -807,7 +807,8 @@ def grade_with(match: matching.Match, gates: dict) -> str:
     """grade() with its literal gates taken from ``gates`` (the mirror ``mutate`` moves)."""
     if not match.product:
         return "NONE"
-    if match.knockoff or match.edition_conflict or match.veto or match.hint_conflict:
+    if (match.knockoff or match.edition_conflict or match.veto or match.hint_conflict
+            or match.collection_note):
         return "LOW"
     # MATCH-HOLES: a runtime that disagrees or could not be compared, and a folder that named no
     # author (title-only, or inferred from the series), are LOW
@@ -841,6 +842,8 @@ def limiting_reasons(match: matching.Match) -> list[str]:
         reasons.append("veto")
     if match.hint_conflict:
         reasons.append("hint")
+    if match.collection_note:
+        reasons.append("collection")
     if matching.language_penalized(match.language):
         reasons.append("foreign")
     if match.unasked_adaptation or match.missing_adaptation:
