@@ -8,6 +8,33 @@ Append-only log of choices that had an alternative and a reason. Newest first.
 
 ---
 
+## 2026-11-29 · A book the app fetched is not a book the app doubts
+
+- **Decision:** an ingest folder that a wishlist torrent wrote into is pinned to the ASIN the app downloaded
+  into it (`units.pin_source = "download"`), and that pin publishes the book without re-grading it for title
+  or author evidence. Only a contradiction stops it — a runtime that does not match the edition, or unreadable
+  audio — and the note then names both numbers. Measured before the fix: 13 wishlist downloads, 11 stuck in
+  review or held, two of them at HIGH.
+- **Why:** the app searched for a book, chose an edition, fetched it, and then reported that it was not sure
+  the book was the book it had chosen. The match is evidence the app cannot have about anything else, and
+  asking the owner to re-confirm his own request teaches him to ignore the question.
+- **Rejected:** loosening the title floor for everything. Generosity belongs where the app already acted;
+  a folder it did not fetch keeps every strict gate.
+
+## 2026-11-29 · The bench runs in dry run; converting is the owner's word
+
+- **Decision:** during testing the bench container keeps `dry_run` on, so a scan records what it *would* do
+  and writes no media. A converting pass is run only when the owner asks for one — including from the
+  orchestrator, who may audit read-only and must not convert to make a result look finished.
+- **Why:** a manual re-check pass converted six wishlist books on the live bench without being asked. The
+  app would have converted them on its own schedule, which is not the point: the work happened on live data
+  the owner had not authorised, and the honest answer had to be "that was me, not the app".
+- **Consequence:** a dry-run reading taken from a fresh `docker exec` is the *default*, not the daemon's live
+  state — each exec is a new process. The daemon's own startup line (`dry run: on (saved switch)`) is the
+  evidence that counts.
+
+---
+
 ## 2026-11-28 · The app corrects its own records; it does not report an audit
 
 - **Decision:** the Library page carries no library audit. The `Drift` and `Covers` cards and the two JSON reports behind them are removed; the behaviour they described stays, silently. A row whose output moved is still resolved, a folder the app can see is still recorded, and both reports remain available as owner tooling on the command line.
