@@ -9,7 +9,11 @@ Every tile reads settings that already exist; this module owns no configuration 
                      naming is the fixed Audiobookshelf layout (``library.m4b_path``), not a setting
 * Scanning         - ``scan_interval``, ``nice`` and the library dry run (a state, ``CONTROL.dry_run``)
 
-``library_tab_tiles`` is Settings > Library; ``tiles`` is the pass-1 set, kept for its callers and tests.
+* Watcher tiles    - Tracker, Session, Download client, Watching: read from ``watcher.WATCHER.status()``
+                     (passed in, so this module never imports the watcher) and the existing tracker settings
+
+``library_tab_tiles`` is Settings > Library; ``watcher_tab_tiles`` is Settings > Watcher; ``tiles`` is the
+pass-1 set, kept for its callers and tests.
 
 A tile's ``status`` is ``green`` (set and its check passed), ``amber`` (set, but a check failed) or ``red``
 (not set). Its ``subtitle`` says what that means for the person, never the variable's name.
@@ -25,6 +29,7 @@ import errno
 import os
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import ingest as ingest_mod
 from .config import CONFIG, setting_choices, setting_effective
@@ -155,6 +160,95 @@ def library_tab_tiles(books: int, dry_run: bool) -> list[dict]:
     return numbered([("output", "Output folder", library_tile(books)),
                      ("publishing", "Publishing rules", publishing_tile()),
                      ("scanning", "Scanning", scanning_tile(dry_run))])
+
+
+def _set(key: str) -> bool:
+    return bool(str(setting_effective(key) or "").strip())
+
+
+#: Tracker tile: the settings it needs besides the address, in the words the subtitle uses
+TRACKER_PARTS = (("tracker_search_path", "search path"), ("tracker_search_body", "search request"),
+                 ("tracker_download_path", "download path"))
+
+
+def tracker_tile(s: dict) -> dict:
+    """Settings > Watcher tile 1. ``s`` is ``watcher.WATCHER.status()``. Amber only while the tracker has
+    asked Audiobind to back off (a fact the status already holds; nothing is looked up to draw this)."""
+    host = s.get("tracker_host") or ""
+    if not host:
+        return {"status": RED, "subtitle": "not set, so the watcher has nowhere to search"}
+    gaps = [word for key, word in TRACKER_PARTS if not _set(key)]
+    if gaps:
+        return {"status": RED, "subtitle": f"{host} · {' and '.join(gaps)} not set, so nothing is searched"}
+    if s.get("backoff_seconds"):
+        wait = int(s["backoff_seconds"])
+        return {"status": AMBER,
+                "subtitle": f"{host} · the tracker asked for a pause, so nothing is searched for {wait}s"}
+    # the host only: the paths are shown in their own fields and nowhere else
+    return {"status": GREEN, "subtitle": f"{host} · search and download set, so wanted books are looked for"}
+
+
+def session_tile(s: dict) -> dict:
+    """Settings > Watcher tile 2: the session cookie. Green only after a real tracker request succeeded with
+    it (``session_state``); saved but never used is amber, because nobody knows yet whether it works."""
+    parts = (("tracker_cookie_name", "cookie name"), ("tracker_session", "cookie value"))
+    missing = [word for key, word in parts if not _set(key)]
+    if missing:
+        return {"status": RED, "subtitle": f"{' and '.join(missing)} not set, so the tracker will not answer "
+                                           "a search"}
+    state = s.get("session_state") or "unknown"
+    if state == "rejected":
+        return {"status": AMBER, "subtitle": "rejected by the tracker, so every search fails until you paste "
+                                             "a fresh one"}
+    if state == "signed_in":
+        return {"status": GREEN, "subtitle": "signed in · the last tracker request was accepted"}
+    return {"status": AMBER, "subtitle": "saved, not used yet, so it is unknown whether the tracker accepts "
+                                         "it · press Test"}
+
+
+def client_tile(s: dict) -> dict:
+    """Settings > Watcher tile 3: the download client, by the same rule the watcher uses to stay off
+    (``watcher.disabled_reason``): an address always, and a login where the client has no anonymous one."""
+    kind = s.get("download_client") or "qbittorrent"
+    label = "qBittorrent" if kind == "qbittorrent" else (s.get("client_label") or kind)
+    url = s.get("qbit_url") if kind == "qbittorrent" else s.get("client_url")
+    if not str(url or "").strip():
+        return {"status": RED, "subtitle": "not set, so nothing is downloaded"}
+    host = urlsplit(url).netloc or url
+    if kind == "qbittorrent" and not s.get("qbit_credentials"):
+        return {"status": RED, "subtitle": f"{label} · {host} · no login, so nothing is downloaded"}
+    if kind == "deluge" and not _set("deluge_pass"):
+        return {"status": RED, "subtitle": f"{label} · {host} · no password, so nothing is downloaded"}
+    word = "category" if kind == "qbittorrent" else "label"
+    name = s.get("qbit_category") or "audiobooks"
+    return {"status": GREEN, "subtitle": f"{label} · {host} · {word} {name}"}
+
+
+def watching_tile(s: dict) -> dict:
+    """Settings > Watcher tile 4: the cadence and limits, and whether a cycle will actually run."""
+    books, minutes = int(s.get("max_per_cycle") or 0), int(s.get("interval_min") or 0)
+    lead = f"Every {minutes} min · up to {books} book{'' if books == 1 else 's'} a cycle"
+    if not s.get("configured"):
+        return {"status": RED, "subtitle": f"{lead} · off until the tracker and session are set, so nothing "
+                                           "is searched"}
+    if not s.get("enabled"):
+        return {"status": RED, "subtitle": f"{lead} · off until the download client is set, so nothing is "
+                                           "searched"}
+    if s.get("paused"):
+        return {"status": AMBER, "subtitle": f"{lead} · paused, so nothing is searched until you resume it"}
+    if s.get("egress_guard") in ("blocked", "unknown") and s.get("egress_checked_at"):
+        return {"status": AMBER, "subtitle": f"{lead} · stopped by the IP guard, so nothing is searched"}
+    if s.get("watcher_dry_run"):
+        return {"status": AMBER, "subtitle": f"{lead} · preview on, so books are found but never downloaded"}
+    return {"status": GREEN, "subtitle": lead}
+
+
+def watcher_tab_tiles(s: dict) -> list[dict]:
+    """Settings > Watcher: 1 Tracker, 2 Session, 3 Download client, 4 Watching."""
+    return numbered([("tracker", "Tracker", tracker_tile(s)),
+                     ("session", "Session", session_tile(s)),
+                     ("client", "Download client", client_tile(s)),
+                     ("watching", "Watching", watching_tile(s))])
 
 
 def setup_gap(books: int) -> dict | None:
