@@ -293,9 +293,15 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0) -
     searched_author = unit.author_guess or (
         audit.match.query_author if audit.name_source == NAME_SOURCE_EMBEDDED else ""
     )
-    if not searched_author and audit.match.product:
+    # MATCH-HOLES: a searched match carries its own author / runtime note (the reason it was held at
+    # LOW); the older one-line notes stay for a pin, which is never graded. One note each, never two
+    if audit.match.product and audit.match.author_note:
+        audit.notes.append(audit.match.author_note)
+    elif not searched_author and audit.match.product:
         audit.notes.append("author taken from catalog")
-    if audit.match.product and not audit.runtime_matches:
+    if audit.match.product and audit.match.runtime_note:
+        audit.notes.append(audit.match.runtime_note)
+    elif audit.match.product and not audit.runtime_matches:
         audit.notes.append(f"runtime {audit.hours}h vs catalog {audit.match.product.hours}h")
     elif unit.multi_part and audit.match.product:
         audit.notes.append("parts verified complete")
@@ -1154,6 +1160,8 @@ def _record_row(
                 "title_sim": audit.match.title_sim,
                 "author_sim": audit.match.author_sim,
                 "author_known": audit.match.author_known,
+                # MATCH-HOLES: the author above was inferred from the series name, not the folder
+                "author_from_series": audit.match.author_from_series,
                 "pinned": audit.match.asin_override,
                 "language": audit.match.product.language if audit.match.product else "",
                 "language_penalized": audit.match.language_penalized,

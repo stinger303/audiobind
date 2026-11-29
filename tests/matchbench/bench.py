@@ -114,7 +114,6 @@ SCORE_FIELDS = ("t_sim", "a_sim", "margin", "coverage", "pool", "rt_delta", "sea
 GRADE_GATES = {
     "high_title": 0.88, "high_author": 0.85, "high_margin": 0.05,
     "medium_title": 0.85, "medium_author": 0.60,
-    "title_only": 0.96, "title_only_margin": 0.10,
 }
 _ACTIVE_GATES = dict(GRADE_GATES)
 
@@ -810,18 +809,18 @@ def grade_with(match: matching.Match, gates: dict) -> str:
         return "NONE"
     if match.knockoff or match.edition_conflict or match.veto or match.hint_conflict:
         return "LOW"
+    # MATCH-HOLES: a runtime that disagrees or could not be compared, and a folder that named no
+    # author (title-only, or inferred from the series), are LOW
+    if match.runtime_note or not match.author_known or match.author_from_series:
+        return "LOW"
     foreign = matching.language_penalized(match.language)  # blank is not English (F1)
     title, author = match.title_sim, match.author_sim
     window_only = match.title_window_coverage < matching.MIN_HIGH_WINDOW_COVERAGE
     adaptation = bool(match.unasked_adaptation or match.missing_adaptation)
-    if match.author_known:
-        if (title >= gates["high_title"] and author >= gates["high_author"] and match.margin >= gates["high_margin"]
-                and not window_only and not foreign and not adaptation):
-            return "HIGH"
-        if title >= gates["medium_title"] and author >= gates["medium_author"] and match.margin > 0 and not window_only:
-            return "MEDIUM"
-        return "LOW"
-    if title >= gates["title_only"] and match.margin >= gates["title_only_margin"] and not window_only:
+    if (title >= gates["high_title"] and author >= gates["high_author"] and match.margin >= gates["high_margin"]
+            and not window_only and not foreign and not adaptation):
+        return "HIGH"
+    if title >= gates["medium_title"] and author >= gates["medium_author"] and match.margin > 0 and not window_only:
         return "MEDIUM"
     return "LOW"
 
@@ -848,7 +847,9 @@ def limiting_reasons(match: matching.Match) -> list[str]:
         reasons.append("adaptation")
     if match.title_window_coverage < matching.MIN_HIGH_WINDOW_COVERAGE:
         reasons.append("window-only")
-    if not match.author_known:
+    if match.runtime_note:
+        reasons.append("runtime")
+    if not match.author_known or match.author_from_series:
         reasons.append("no-author")
     else:
         if match.title_sim < g["high_title"]:
@@ -1953,8 +1954,6 @@ KNOBS: tuple[Knob, ...] = (
     _g("high_margin", 0.05, (0.0, 0.02, 0.04, 0.06, 0.10, 0.20)),
     _g("medium_title", 0.85, (0.70, 0.78, 0.82, 0.88, 0.92, 0.97)),
     _g("medium_author", 0.60, (0.30, 0.45, 0.55, 0.65, 0.75, 0.90)),
-    _g("title_only", 0.96, (0.85, 0.90, 0.94, 0.98, 0.99, 1.00)),
-    _g("title_only_margin", 0.10, (0.0, 0.04, 0.08, 0.12, 0.20, 0.40)),
     Knob("EMBEDDED_SCORE_EDGE", 0.10, (0.0, 0.02, 0.05, 0.15, 0.25, 0.50), "module", pipeline, "EMBEDDED_SCORE_EDGE"),
     Knob("PIN_GIVE_UP_AFTER", 3, (1, 2, 4, 6, 10), "module", matching, "PIN_GIVE_UP_AFTER"),
     Knob("runtime tolerance", 0.15, (0.02, 0.05, 0.10, 0.20, 0.25, 0.35), "tolerance"),

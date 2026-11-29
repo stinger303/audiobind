@@ -38,10 +38,14 @@ CACHE_MAX_ENTRIES = 256
 class InvalidProduct(RuntimeError):
     """A catalogue response contains malformed product data."""
 
+    def __init__(self, message: str, field: str = "") -> None:
+        super().__init__(message)
+        self.field = field
+
 
 def _require(condition: bool, field: str) -> None:
     if not condition:
-        raise InvalidProduct(f"Invalid catalogue product field: {field}")
+        raise InvalidProduct(f"Invalid catalogue product field: {field}", field)
 
 
 def _valid_asin(value) -> bool:
@@ -97,12 +101,41 @@ def _validate_images(product: dict) -> None:
     ), "product_images")
 
 
+#: (asin, field) pairs already logged as dropped: every query of one book may return the same bad
+#: product, and it is reported once. Bounded; cleared with the response cache
+_dropped: set[tuple[str, str]] = set()
+#: its own lock: cache_get validates while it holds _cache_lock
+_dropped_lock = threading.Lock()
+
+
+def _log_dropped(asin, field: str) -> None:
+    key = (repr(asin), field)
+    with _dropped_lock:
+        if key in _dropped:
+            return
+        if len(_dropped) >= CACHE_MAX_ENTRIES:
+            _dropped.clear()
+        _dropped.add(key)
+    log.warning("Dropped catalogue product %r: invalid field %s", asin, field)
+
+
 def _validate_payload(url: str, payload: dict) -> None:
     if "products" in payload or url.split("?", 1)[0] == AUDIBLE:
         products = payload.get("products")
         _require(isinstance(products, list), "products")
+        # MATCH-HOLES: one product the catalogue got wrong is dropped, never the whole search - the
+        # other candidates are still scored. Dropped before caching; logged once (_log_dropped)
+        kept = []
         for product in products:
-            _validate_product(product, "runtime_length_min")
+            try:
+                _validate_product(product, "runtime_length_min")
+            except InvalidProduct as exc:
+                asin = product.get("asin") if isinstance(product, dict) else None
+                _log_dropped(asin, exc.field or str(exc))
+                continue
+            kept.append(product)
+        if len(kept) != len(products):
+            payload["products"] = kept
     book_prefix = f"{AUDNEX}/books/"
     if url.startswith(book_prefix):
         asin = urllib.parse.unquote(url[len(book_prefix):].split("?", 1)[0])
@@ -118,6 +151,8 @@ def _validate_payload(url: str, payload: dict) -> None:
 def cache_clear() -> None:
     with _cache_lock:
         _cache.clear()
+    with _dropped_lock:
+        _dropped.clear()
 
 
 def cache_get(url: str):
@@ -291,7 +326,11 @@ def search(
         params["author"] = author
     if keywords:
         params["keywords"] = keywords
-    data = _get_json(AUDIBLE + "?" + urllib.parse.urlencode(params)) or {}
+    try:
+        data = _get_json(AUDIBLE + "?" + urllib.parse.urlencode(params)) or {}
+    except InvalidProduct as exc:  # a malformed response is no candidates, never a failed match
+        log.warning("Dropped catalogue search response: %s", exc)
+        return []
     return [Product.from_audible(p) for p in (data.get("products") or [])]
 
 

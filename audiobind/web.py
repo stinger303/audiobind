@@ -3248,7 +3248,21 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
         bars.append(
             _ev_bar("Title match", f"{_pct(title_sim)}%", _pct(title_sim), _sim_fill(title_sim), title_note)
         )
-        if author_known:
+        if author_known and match.get("author_from_series"):
+            # MATCH-HOLES: the author was inferred from the series name and then found on that
+            # series' own books - circular, so it is shown as no evidence, never as agreement
+            q_author = str(match.get("query_author") or "")
+            bars.append(
+                _ev_bar(
+                    "Author match",
+                    "&mdash;",
+                    0,
+                    "",
+                    f"Your folder names no author &mdash; &ldquo;{_html(q_author)}&rdquo; was inferred "
+                    "from the series name, so it is not evidence",
+                )
+            )
+        elif author_known:
             q_author = str(match.get("query_author") or "")
             if authors and q_author and q_author.strip().lower() != authors[0].strip().lower():
                 author_note = f"&ldquo;{_html(q_author)}&rdquo; vs &ldquo;{_html(authors[0])}&rdquo;"
