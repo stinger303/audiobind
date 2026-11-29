@@ -144,7 +144,9 @@ class TestTheInstrumentCatchesFailures(unittest.TestCase):
             run, g, _ = _run()
         damage = [f for f in g.failures if f.startswith("F would_convert_wrong:")]
         self.assertTrue(any("Three Body Problem" in f for f in damage), damage)
-        self.assertGreater(bench.score(run.corpus).hold_saved, 0)  # the runtime check held the rest
+        # the runtime check stopped the rest. MATCH-HOLES: it grades them LOW -> review, so they are
+        # counted by their limiting reason, not as decision "hold" (hold_saved)
+        self.assertGreater(sum(o.verdict == "wrong" and "runtime" in o.reasons for o in run.corpus), 0)
 
     def test_a_tie_break_change_is_a_decision_change(self):
         real = matching._rank_key
@@ -468,7 +470,6 @@ class TestDecision(unittest.TestCase):
 
     def test_the_tolerance_comes_from_the_settings_path(self):
         base, _ = bench.run_bench()
-        holds = bench.score(base.corpus).decisions["hold"]
         had = "runtime_delta" in config._EFFECTIVE
         config._EFFECTIVE["runtime_delta"] = 5  # what the settings page stores: a percent
         try:
@@ -478,8 +479,16 @@ class TestDecision(unittest.TestCase):
                 config._EFFECTIVE.pop("runtime_delta", None)
         self.assertEqual(tight.tolerance, 0.05)
         self.assertEqual(tight.tolerance_source, "settings override")
-        self.assertGreater(bench.score(tight.corpus).decisions["hold"], holds)
-        self.assertGreater(bench.score(tight.corpus).hold_wrong, 0)
+        # MATCH-HOLES: a runtime outside the tolerance grades LOW -> review (it used to be decision
+        # "hold"), so the tighter tolerance shows as fewer conversions and more right picks held at
+        # LOW for runtime - the old hold_wrong
+
+        def runtime_held_right(run):
+            return sum(o.verdict == "right" and "runtime" in o.reasons for o in run.corpus)
+
+        self.assertLess(bench.score(tight.corpus).decisions["convert"],
+                        bench.score(base.corpus).decisions["convert"])
+        self.assertGreater(runtime_held_right(tight), runtime_held_right(base))
 
     def test_decide_follows_choose_action_and_lists_unknown_runtime(self):
         unit = BookUnit(path="/library/x", name="x", parent="/library", parts=[Part(name="x", files=["/a.mp3"])])
@@ -674,7 +683,8 @@ class TestCaseMutation(unittest.TestCase):
         """A gap only had to "still fail", so its other expectations could break unseen (15 of them
         did not register a flip). gap_fails pins how it fails; now every one does."""
         gaps = [r for r in self.rows if r["gap"]]
-        self.assertGreaterEqual(len({r["case"] for r in gaps}), 12)
+        # MATCH-HOLES: 12 -> 11, boxset_named_for_series left known_gap (the runtime gate fixed it)
+        self.assertGreaterEqual(len({r["case"] for r in gaps}), 11)
         self.assertEqual([(r["case"], r["key"], r["verdict"]) for r in gaps if r["verdict"] != bench.LOAD_BEARING], [])
 
     def test_what_is_not_load_bearing_is_only_a_label_under_a_tier_ceiling(self):
@@ -685,10 +695,13 @@ class TestCaseMutation(unittest.TestCase):
         under a LOW ceiling, where the picked-ASIN label can never be load-bearing (the ceiling already
         forbids everything it could flag). The label is still required - the harness reads it as the
         case's labelled edition for the pool check - so it is a reviewed remainder, not a vacuous case.
+
+        MATCH-HOLES raised it from 10 to 11: boxset_named_for_series left known_gap, and its `none`
+        label now sits under the max_tier LOW it gained - the same shape as boxset_complete_collection.
         """
         spec = {c["name"]: c["expect"] for c in bench.load_adversarial()["cases"]}
         rest = [r for r in self.rows if r["verdict"] != bench.LOAD_BEARING]
-        self.assertEqual(len(rest), 10)
+        self.assertEqual(len(rest), 11)
         for r in rest:
             self.assertEqual(r["verdict"], bench.BASELINE_ONLY, r)
             if r["case"] == "asin_hint_right_name_wrong":
@@ -712,8 +725,9 @@ class TestCaseMutation(unittest.TestCase):
         self.assertIn("VACUOUS CASES (no load-bearing expectation): 1", text)
 
     def test_a_misspelt_expectation_fails_admission(self):
+        # MATCH-HOLES: the files carry the pick's runtime (10.48h), so the case grades as before
         typo = {"name": "zz_typo", "classes": [], "folder": "Andy Weir - The Martian", "catalog": ["martian"],
-                "expect": {"asin": "B082BHJMFF", "max_teir": "LOW"}, "why": "test"}
+                "hours": 10.48, "expect": {"asin": "B082BHJMFF", "max_teir": "LOW"}, "why": "test"}
         with self._with_cases(typo):
             run, g, _ = _run()
         out = next(o for o in run.adversarial if o.key == "adv:zz_typo")
@@ -741,15 +755,17 @@ class TestCaseMutation(unittest.TestCase):
 
     def test_the_flags_are_two_way(self):
         spec = bench.load_adversarial()
-        case = next(c for c in spec["cases"] if c["name"] == "swap_by_author")  # HIGH, right, in pool, held
+        # HIGH, right, in pool, converted (MATCH-HOLES: the case now carries its pick's runtime, so it
+        # is written instead of held on an unknown runtime - no_write flips side)
+        case = next(c for c in spec["cases"] if c["name"] == "swap_by_author")
 
         def problems(**expect):
             with bench.sealed(bench.FrozenCatalog({})):
                 return bench.evaluate_case(dict(case, expect=dict(asin="B082BHJMFF", **expect)),
                                            spec["products"]).expect_problems
 
-        self.assertEqual(problems(must_pick=True, in_pool=True, no_write=True, no_pick=False), [])
-        self.assertEqual(len(problems(must_pick=False, in_pool=False, no_write=False, no_pick=True)), 4)
+        self.assertEqual(problems(must_pick=True, in_pool=True, no_write=False, no_pick=False), [])
+        self.assertEqual(len(problems(must_pick=False, in_pool=False, no_write=True, no_pick=True)), 4)
 
 
 class TestModelCatalog(unittest.TestCase):

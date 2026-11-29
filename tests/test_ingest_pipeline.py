@@ -131,13 +131,16 @@ class TestIngestConverts(PipelineCase):
         self.assertEqual(self.state.get(KEY).status, "review")
         self.assertEqual(self.encode_calls, [])
 
-    def test_runtime_disagreement_is_held_like_a_library_book(self):
+    def test_runtime_disagreement_goes_to_review_like_a_library_book(self):
+        # MATCH-HOLES: a runtime outside the tolerance grades the match LOW and sends it to review
+        # (it used to grade HIGH and be held)
         self.add_torrent()
         long_edition = Product(asin="B0LONG0001", title="Project Hail Mary", authors=["Andy Weir"],
                                hours=16.0, language="english")
         self.scan(products=(long_edition,))
         row = self.state.get(KEY)
-        self.assertEqual(row.status, "held")
+        self.assertEqual((row.status, row.confidence), ("review", "LOW"))
+        self.assertIn("vs catalog 16.0h", row.note)
         self.assertEqual(self.encode_calls, [])
 
     def test_no_match_lands_in_review(self):

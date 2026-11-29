@@ -23,9 +23,10 @@ class TestGrade(unittest.TestCase):
         match = Match(product=product(), title_sim=1.0, author_sim=1.0, margin=0.4, author_known=True)
         self.assertEqual(grade(match), "HIGH")
 
-    def test_title_exact_but_author_unknown_is_medium(self):
+    def test_title_exact_but_author_unknown_is_low(self):
+        # MATCH-HOLES: a folder that names no author is LOW however exact the title (was MEDIUM)
         match = Match(product=product(), title_sim=1.0, author_sim=0.0, margin=0.3, author_known=False)
-        self.assertEqual(grade(match), "MEDIUM")
+        self.assertEqual(grade(match), "LOW")
 
     def test_ambiguous_title_only_is_low(self):
         match = Match(product=product(), title_sim=1.0, author_sim=0.0, margin=0.0, author_known=False)
@@ -330,7 +331,8 @@ class TestAsinHint(unittest.TestCase):
         fake = StrictCatalog([])
         with mock.patch.object(catalog, "search", fake), \
                 mock.patch.object(catalog, "book", lambda asin: self.book(title_on_record)):
-            return matching.match_unit(book_unit("In Too Deep", asin_hint="B0CLGF5CFH"))
+            # MATCH-HOLES: the files' runtime equals the record's (600 min), so only the author decides
+            return matching.match_unit(book_unit("In Too Deep", asin_hint="B0CLGF5CFH"), local_hours=10.0)
 
     def test_a_hint_whose_title_fails_the_floor_is_ignored(self):
         m = self.run_hint("A Completely Different Book")
@@ -343,7 +345,8 @@ class TestAsinHint(unittest.TestCase):
         self.assertEqual((m.score, m.title_sim), (1.0, 1.0))
         self.assertFalse(m.asin_override)
         self.assertEqual(m.confidence, grade(m))
-        self.assertEqual(m.confidence, "MEDIUM")  # title-only: never HIGH from a name alone
+        # title-only: never HIGH from a name alone - MATCH-HOLES: LOW (was MEDIUM), the folder names no author
+        self.assertEqual(m.confidence, "LOW")
 
     # A1: grade() must see the hint's real title similarity. MATCHING-05: and the total is the real
     # score too - a hint is evidence, never boosted to 1.0

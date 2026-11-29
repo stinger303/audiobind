@@ -37,13 +37,14 @@ def audnex(asin, title, author, minutes):
     return {"asin": asin, "title": title, "authors": [{"name": author}], "runtimeLengthMin": minutes}
 
 
-def run(the_unit, products, records=None):
-    """match_unit against a fake catalog; ``records`` are the Audnex books by ASIN."""
+def run(the_unit, products, records=None, local_hours=23.57):
+    """match_unit against a fake catalog; ``records`` are the Audnex books by ASIN. ``local_hours`` is the
+    files' runtime (MATCH-HOLES: a case passes its expected pick's, so the runtime agrees)."""
     records = records or {}
     with patch("audiobind.matching.catalog") as cat:
         cat.search.return_value = products
         cat.book.side_effect = lambda asin: records.get(asin, {})
-        match = match_unit(the_unit, local_hours=23.57)
+        match = match_unit(the_unit, local_hours=local_hours)
         return match, cat.book
 
 
@@ -228,7 +229,7 @@ def moneyball_pair():
 class TestCorroboration(unittest.TestCase):
     def test_without_audnex_the_pair_is_ambiguous(self):
         exact, near = moneyball_pair()
-        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near])
+        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], None, exact.hours)
         self.assertEqual(match.asin, "B0EXACT")
         self.assertLess(match.margin, 0.05)
         self.assertEqual(match.confidence, "MEDIUM")
@@ -238,7 +239,7 @@ class TestCorroboration(unittest.TestCase):
         # MATCHING-04: no Audnex record is "unknown", not "does not exist" - it widens no margin
         exact, near = moneyball_pair()
         records = {"B0EXACT": audnex("B0EXACT", MONEYBALL, LEWIS, 600)}
-        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], records)
+        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], records, exact.hours)
         self.assertEqual(match.asin, "B0EXACT")
         self.assertTrue(match.corroborated)
         self.assertLess(match.margin, 0.05)
@@ -251,7 +252,7 @@ class TestCorroboration(unittest.TestCase):
         # MATCHING-04: a record proves the runner-up exists, not that it is the book asked for
         exact, near = moneyball_pair()
         records = {"B0NEAR": audnex("B0NEAR", "Money Ball", LEWIS, 600)}
-        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], records)
+        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], records, exact.hours)
         self.assertEqual(match.asin, "B0EXACT")
         self.assertIsNone(match.corroborated)
         self.assertEqual(match.confidence, "MEDIUM")
@@ -263,7 +264,7 @@ class TestCorroboration(unittest.TestCase):
             "B0EXACT": audnex("B0EXACT", MONEYBALL, LEWIS, 600),
             "B0NEAR": audnex("B0NEAR", "Money Ball", LEWIS, 600),
         }
-        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], records)
+        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], records, exact.hours)
         self.assertEqual(match.asin, "B0EXACT")
         self.assertEqual(match.confidence, "MEDIUM")
 
@@ -274,13 +275,13 @@ class TestCorroboration(unittest.TestCase):
             # Audnex has a record for the rival, but it is a different length entirely
             "B0NEAR": audnex("B0NEAR", "Money Ball", LEWIS, 60),
         }
-        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], records)
+        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], records, exact.hours)
         self.assertEqual(match.confidence, "HIGH")
         self.assertFalse(match.alternates[0]["corroborated"])
 
     def test_single_candidate_without_an_audnex_record_is_unchanged(self):
         exact, _near = moneyball_pair()
-        match, book = run(unit(MONEYBALL, LEWIS), [exact])
+        match, book = run(unit(MONEYBALL, LEWIS), [exact], None, exact.hours)
         self.assertEqual(match.confidence, "HIGH")
         self.assertEqual(match.margin, 1.0)
         self.assertIsNone(match.corroborated)
@@ -289,7 +290,7 @@ class TestCorroboration(unittest.TestCase):
     def test_clear_winner_is_never_looked_up(self):
         exact = product("B0EXACT", MONEYBALL, LEWIS, 10.0)
         far = product("B0FAR", "The Big Short", LEWIS, 10.0)
-        match, book = run(unit(MONEYBALL, LEWIS), [exact, far])
+        match, book = run(unit(MONEYBALL, LEWIS), [exact, far], None, exact.hours)
         self.assertEqual(match.confidence, "HIGH")
         book.assert_not_called()
 
