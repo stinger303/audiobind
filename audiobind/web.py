@@ -562,7 +562,11 @@ body.ab-book-on{overflow:hidden}
 .ab-bw-head{grid-area:head;display:flex;gap:20px;align-items:flex-start;padding-right:40px;margin-bottom:16px}
 .ab-bw-headmain{flex:1;min-width:0}
 /* LIBRARY-REDESIGN: the Overview tab is reading text, so it sits at the comfortable end of the
-   scale - 16.5px over 1.65 and capped at 68 characters, which is where a line stops being work */
+   scale - 16.5px over 1.65 and capped at 64 characters, which is where a line stops being work.
+   The panel itself is a multi-column grid, so these blocks have to span all of it. */
+.ab-bw-panel > .ab-bw-syn,
+.ab-bw-panel > .ab-series-shelf,
+.ab-bw-panel > .ab-allclear{grid-column:1/-1}
 .ab-bw-syn{margin:0 0 20px;max-width:64ch}
 .ab-bw-syn-lede{margin:0 0 6px;font-size:16.5px;line-height:1.5;color:var(--ab-text);font-weight:500}
 .ab-bw-syn-lede[hidden]{display:none}
