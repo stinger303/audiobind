@@ -935,10 +935,20 @@ def _output_collision(state: State, audit: Audit, paths, snapshot: dict) -> str:
     output, asin = _published_edition(row) if row else ({}, "")
     folder = next(iter(paths)).parent.resolve()
     owned = asin == audit.match.asin and bool(asin) and Path(output["path"]).parent.resolve() == folder
-    ids = (_manifest_files(output) or {}) if owned else {}
+    manifest = _manifest_files(output) if owned else None
+    ids = manifest or {}
+    # AB-OWN-OUTPUT: a row written before the manifest existed still records the file's name and
+    # size; with the same ASIN (``owned``) that file is ours when both still agree
+    mb = output.get("mb") if owned and manifest is None else None
+    sized = isinstance(mb, (int, float)) and not isinstance(mb, bool) and mb > 0
+    legacy = (Path(output["path"]).name, mb * 1e6) if sized else None
 
     def proven_audio(path, identity):
-        return identity is not None and identity[0] == stat.S_IFREG and ids.get(path.name) == identity[-2:]
+        if identity is None or identity[0] != stat.S_IFREG:
+            return False
+        if legacy is not None:
+            return path.name == legacy[0] and abs(identity[-2] - legacy[1]) <= max(2e6, 0.02 * legacy[1])
+        return ids.get(path.name) == identity[-2:]
 
     def collision(path):
         return (f"Output collision: {path.name} already exists, but Audiobind cannot verify "
