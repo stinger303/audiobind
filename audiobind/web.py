@@ -6366,16 +6366,24 @@ def _wizard_open_button(hidden: bool = False) -> str:
     )
 
 
-def _dedupe_paragraphs(paragraphs: list[str]) -> list[str]:
-    """Audible descriptions often repeat one promotional paragraph verbatim, and the summary
-    usually repeats it a third time. Keep the first of each, in order: reading only."""
-    seen: set[str] = set()
+def _dedupe_paragraphs(paragraphs: list[str], summary: str = "") -> list[str]:
+    """Audible descriptions repeat one promotional paragraph verbatim, and the summary is usually
+    that same paragraph again. The summary already sits above the description as the lede, so a
+    paragraph that repeats it is dropped rather than shown twice."""
+    def key(text: str) -> str:
+        return " ".join(text.lower().split())
+
+    lede = key(summary)
+    seen: set[str] = {lede} if lede else set()
     kept: list[str] = []
     for chunk in paragraphs:
-        key = " ".join(chunk.lower().split())
-        if key in seen:
+        normalised = key(chunk)
+        if normalised in seen:
             continue
-        seen.add(key)
+        # the description sometimes carries the lede with extra trailing copy
+        if lede and (normalised.startswith(lede[:60]) or lede.startswith(normalised[:60])):
+            continue
+        seen.add(normalised)
         kept.append(chunk)
     return kept
 
@@ -10028,11 +10036,12 @@ class Handler(BaseHTTPRequestHandler):
                 catalog.re_strip(chunk).strip()
                 for chunk in re.split(r"</(?:p|div)\s*>|<br\s*/?>", raw, flags=re.IGNORECASE)
             ]
+            summary = catalog.re_strip(
+                str(record.get("summary") or record.get("merchandising_summary") or "")
+            )
             body = {
-                "summary": catalog.re_strip(
-                    str(record.get("summary") or record.get("merchandising_summary") or "")
-                ),
-                "paragraphs": _dedupe_paragraphs([chunk for chunk in paragraphs if chunk]),
+                "summary": summary,
+                "paragraphs": _dedupe_paragraphs([chunk for chunk in paragraphs if chunk], summary),
             }
             self._send(200, json.dumps(body).encode(), "application/json")
             return

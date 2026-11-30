@@ -377,6 +377,15 @@ class SynopsisTests(LiveServerCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["paragraphs"], ["Same pitch.", "Real text."])
 
+    def test_the_summary_is_not_repeated_as_the_first_paragraph(self):
+        record = {"asin": "B00LOWLOW1", "summary": "A short pitch.",
+                  "description": "<p>A short pitch.</p><p>The real first paragraph.</p>"}
+        with mock.patch.object(catalog, "cached_book", return_value=record):
+            status, body = self.describe()
+        self.assertEqual(status, 200)
+        self.assertEqual(body["summary"], "A short pitch.")
+        self.assertEqual(body["paragraphs"], ["The real first paragraph."])
+
     def test_an_outage_is_an_empty_synopsis_not_a_broken_window(self):
         with mock.patch.object(catalog, "cached_book", return_value=None), \
                 mock.patch.object(catalog, "book", side_effect=RuntimeError("catalog down")):
