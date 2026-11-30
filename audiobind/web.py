@@ -1313,6 +1313,35 @@ function abWatcherDry(on) {
 }
 // Retry now / Convert anyway / Choose the exact Audible edition, from a detail panel or a table row:
 // each of those carries data-path, so the nearest one names the book
+// A manual action answers at once and works on a thread, so a refusal that lands two seconds later
+// used to vanish: the button said "queued", the page reloaded, and nothing ever named the reason.
+// This waits for the book's state to actually move, says what happened, and only then reloads.
+function abUnitOutcome(u) {
+  const note = (u.note || '').trim();
+  const first = note.split('. ')[0];
+  if (u.status === 'converted') return 'Converted - it is in your library.';
+  if (u.status === 'converting' || u.status === 'queued') return 'Converting now - this can take a while.';
+  if (note) return u.status + ' - ' + first + (/[.!?]$/.test(first) ? '' : '.');
+  return 'Finished: ' + u.status + '.';
+}
+function abSettleUnit(path, done) {
+  let before = null;
+  let ticks = 0;
+  const started = Date.now();
+  const poll = () => fetch('/api/units')
+    .then(r => r.json())
+    .then(list => {
+      const u = (list || []).find(item => item.path === path);
+      const key = u ? u.status + '|' + (u.note || '') : 'gone';
+      if (before === null) { before = key; }
+      else if (u && key !== before) { abToast(abUnitOutcome(u)); done(); return; }
+      if (Date.now() - started < 15000) setTimeout(poll, 700);
+      else done();
+    })
+    .catch(() => done());
+  setTimeout(poll, 500);
+}
+
 function abUnitAction(btn, action) {
   const el = btn.closest('[data-path]');
   if (!el) return;
@@ -1333,6 +1362,15 @@ function abUnitAction(btn, action) {
                  'starts encoding it. If it was already converted it is encoded again. ' +
                  'Encoding can take a long time.')) return;
     note = 'queued - converting…';
+  } else if (action === 'replace') {
+    const folder = (btn && btn.dataset.replaceFolder) || 'its output folder';
+    if (!confirm(`Replace the file and convert again?
+
+The file already there is moved aside first, not deleted:
+${folder}
+
+If the new conversion fails, it goes back where it was.`)) return;
+    note = 'moving the existing file aside, then converting…';
   } else if (action === 'recheck') {
     note = 're-checking against Audible…';
   } else if (action === 'redownload') {
@@ -1353,7 +1391,9 @@ function abUnitAction(btn, action) {
         return;
       }
       if (action === 'redownload' && out.res.message) abToast(out.res.message);
-      setTimeout(() => location.reload(), action === 'redownload' ? 1600 : 700);
+      if (action === 'redownload') { setTimeout(() => location.reload(), 1600); return; }
+      // wait for the book to actually move before reloading, so a refusal is not silent
+      abSettleUnit(body.path, () => location.reload());
     })
     .catch(() => {
       abToast(AB_DOWN);
@@ -8453,6 +8493,17 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
                 'title="Re-download needs an ASIN to search for: match this book, or paste its ASIN, '
                 'first.">Re-download</button>'
             )
+        # A book whose conversion was refused because a file already sits at its output path: the
+        # owner's answer is "replace it and encode again", so the file is moved aside, named in the
+        # confirm, and only discarded once a fresh encode has landed.
+        replace_button = ""
+        if str(unit.note or "").startswith("Output collision:"):
+            replace_button = (
+                '<button type="button" class="warn" title="Move the existing file aside and encode '
+                'this book again" data-replace-folder="'
+                + _attr(str(Path(str(unit.output or "")).parent))
+                + '" onclick="abUnitAction(this,\'replace\')">Replace and convert</button>'
+            )
         actions_row = (
             '<div class="ab-bw-actions">'
             '<button type="button" title="Ask Audible about this book again and convert it if it passes your '
@@ -8461,6 +8512,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
             "flagged it.\" onclick=\"abUnitAction(this,'force')\">Convert</button>"
             '<button type="button" title="Paste the exact Audible edition (its ASIN) for this book." '
             'onclick="abUseAsin(this)">Use this ASIN</button>'
+            + replace_button
             + redownload_button +
             '<button type="button" class="btn danger ab-bw-delete" '
             'title="Review what this delete will remove" '
@@ -8890,7 +8942,65 @@ def reset_manual_slots(n: int | None = None) -> None:
     MANUAL_SLOTS = threading.BoundedSemaphore(max(1, n if n is not None else CONFIG.manual_workers))
 
 
-def run_manual(state, unit, force: bool = False, slot=None, reencode: bool = False) -> None:
+def stage_replacement(unit_state) -> list[tuple[Path, Path]]:
+    """Move a book's existing audio files aside so a fresh encode can take their place.
+
+    Only "Replace and convert" calls this, per book, after the owner confirmed. Files are renamed
+    beside themselves rather than deleted: a conversion that fails puts them back untouched, so the
+    library is never left with a gap.
+    """
+    recorded = str(unit_state.output or "").strip()
+    folder = Path(recorded).parent if recorded else None
+    if not folder or not folder.is_dir():
+        return []
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    moved: list[tuple[Path, Path]] = []
+    for path in sorted(folder.iterdir()):
+        if not path.is_file() or path.suffix.lower() not in pipeline_mod.AUDIO_EXT:
+            continue
+        if ".replaced-" in path.name:
+            continue
+        aside = path.with_name(f"{path.stem}.replaced-{stamp}{path.suffix}")
+        try:
+            path.rename(aside)
+        except OSError:
+            for was, now in moved:  # nothing half-moved: put back what already went aside
+                try:
+                    now.rename(was)
+                except OSError:
+                    pass
+            raise
+        moved.append((path, aside))
+    return moved
+
+
+def settle_replacement(moved: list[tuple[Path, Path]]) -> str:
+    """Decide the moved files' fate: "replaced" (a new file is there), "restored" (it failed)."""
+    if not moved:
+        return ""
+    folder = moved[0][0].parent
+    try:
+        landed = any(path.is_file() and ".replaced-" not in path.name
+                     and path.suffix.lower() in pipeline_mod.AUDIO_EXT for path in folder.iterdir())
+    except OSError:
+        landed = False
+    if landed:
+        for _was, aside in moved:
+            try:
+                aside.unlink()
+            except OSError:
+                pass
+        return "replaced"
+    for was, aside in moved:
+        try:
+            aside.rename(was)
+        except OSError:
+            pass
+    return "restored"
+
+
+def run_manual(state, unit, force: bool = False, slot=None, reencode: bool = False,
+               moved=None) -> None:
     """A Retry / Choose the exact Audible edition / Convert anyway request, run off the request thread.
 
     The book leaves the queue however it ends - converted, still in review, held, a dry
@@ -8903,6 +9013,10 @@ def run_manual(state, unit, force: bool = False, slot=None, reencode: bool = Fal
     except Exception:  # noqa: BLE001 - a background thread has nobody to raise to
         logging.getLogger("audiobind").exception("manual action for %s failed", unit.state_key)
     finally:
+        if moved:
+            fate = settle_replacement(moved)
+            logging.getLogger("audiobind").info(
+                "replace and convert: %s the files that were moved aside (%d)", fate, len(moved))
         CONTROL.dequeue(unit.state_key)
         if slot is not None:
             slot.release()
@@ -10873,7 +10987,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(result).encode(), "application/json")
             return
 
-        if action not in ("retry", "force", "recheck", "set_asin"):
+        if action not in ("retry", "force", "recheck", "set_asin", "replace"):
             self._send(400, b'{"error":"unknown action"}', "application/json")
             return
         # every manual action re-audits the book off the request thread: never stack one on a
@@ -10951,8 +11065,10 @@ class Handler(BaseHTTPRequestHandler):
                         self.state.lock_fields(rel, {"asin"})
                     logging.getLogger("audiobind").info("manual %s requested for %s", started_action, rel)
                     started.set()
-                    force = action == "force"
-                    run_manual(self.state, unit, force=force, reencode=force, slot=slot)
+                    force = action in ("force", "replace")
+                    moved = stage_replacement(unit) if action == "replace" else None
+                    run_manual(self.state, unit, force=force, reencode=force, slot=slot,
+                               moved=moved)
             except Exception as exc:
                 if started.is_set():
                     raise
