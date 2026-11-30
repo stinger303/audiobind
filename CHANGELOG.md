@@ -7,6 +7,25 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [Unreleased]
+
+**A book Audiobind already published is not a stranger on the next re-check.**
+
+After a **Re-check all**, 26 books the app had already published came back as
+`Output collision: … already exists, but Audiobind cannot verify that it belongs to this book and edition`.
+Measured on the live library: 25 of the 26 were provably the app's own output — the row records the
+file it wrote (path, size, ASIN) and on disk the size still matched, with the same ASIN.
+
+### Fixed
+
+- **AB-OWN-OUTPUT** Ownership of an existing output file no longer depends only on the per-file manifest.
+  When a row was written before manifests existed and its recorded ASIN is the one just matched, the
+  file is treated as ours when its name matches the recorded path and its size is within 2 % (or 2 MB)
+  of the recorded size. A changed size, a different ASIN, a different file name, a tampered manifest
+  row, or a row with no recorded size all still stop for a person.
+  Known limit: on a book under about 100 MB the 2 MB floor is looser than 2 %, so a size change that
+  small would be accepted; real audiobooks are far above it.
+
 ## [0.26.6] - 2026-11-29
 
 **A book Audiobind downloaded is a book Audiobind does not doubt.**
