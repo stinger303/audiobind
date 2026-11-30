@@ -226,11 +226,15 @@ class DetailDialogTests(LibraryRedesignBase):
         self.assertNotIn('class="ab-detail-match"', overview)
         self.assertIn('class="ab-detail-match"', match)
         rail = re.search(r'<aside class="ab-bw-rail".*?</aside>', section, re.S).group(0)
-        for label in ("ASIN", "Match", "Duration", "Narrator", "Series", "Bitrate", "Added", "Source"):
+        # the rail is DETAILS: the match verdict is not here, it is on the Match tab
+        for label in ("ASIN", "Duration", "Narrator", "Series", "Bitrate", "Added", "Source"):
             self.assertIn(f"<dt>{label}</dt>", rail)
-        # our confidence and its plain-language reason, not a star rating
-        self.assertIn("Low &middot; 42%", rail)
-        self.assertIn("Low match", rail)
+        self.assertNotIn("<dt>Match</dt>", rail)
+        # the plain-language reason lives with the evidence now
+        self.assertIn("Low confidence", match)
+        self.assertIn("Why it&#x27;s waiting for you", match.replace("'", "&#x27;"))
+        # the rail carries identifiers and numbers; our confidence and its plain-language
+        # reason are on the Match tab, never a star rating
         self.assertIn("B00LOWLOW1", rail)
         self.assertIn("Dick Hill", rail)
         self.assertIn("Jack Reacher #5", rail)
@@ -363,6 +367,15 @@ class SynopsisTests(LiveServerCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["summary"], "A short pitch.")
         self.assertEqual(body["paragraphs"], ["First para.", "Second para."])
+
+    def test_a_repeated_paragraph_is_shown_once(self):
+        # Audible repeats its promotional opener inside the description itself
+        record = {"asin": "B00LOWLOW1", "summary": "",
+                  "description": "<p>Same pitch.</p><p>Real text.</p><p>Same pitch.</p>"}
+        with mock.patch.object(catalog, "cached_book", return_value=record):
+            status, body = self.describe()
+        self.assertEqual(status, 200)
+        self.assertEqual(body["paragraphs"], ["Same pitch.", "Real text."])
 
     def test_an_outage_is_an_empty_synopsis_not_a_broken_window(self):
         with mock.patch.object(catalog, "cached_book", return_value=None), \
