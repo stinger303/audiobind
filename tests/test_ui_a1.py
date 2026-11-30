@@ -99,7 +99,10 @@ class TestFormsAndLabels(unittest.TestCase):
                 page = web.render(state)
             finally:
                 state.close()
-        self.assertRegex(page, r'<input id="ab-search"[^>]*aria-label="Filter books"')
+        self.assertRegex(page, r'<input id="ab-search"[^>]*aria-label="Search books"')
+        # every control in the filter bar is named
+        for control in ("status", "source", "series", "sort"):
+            self.assertRegex(page, rf'<select id="ab-f-{control}"[^>]*aria-label="[^"]+"')
 
     def test_settings_controls_get_named_from_their_label(self):
         src = web.SETTINGS_SCRIPT
@@ -222,15 +225,38 @@ class TestSettingsKeepUnsavedEdits(unittest.TestCase):
 
 
 class TestPhoneInputs(unittest.TestCase):
-    def test_phone_inputs_are_16px_so_ios_does_not_zoom(self):
+    def test_phone_inputs_are_at_least_16px_so_ios_does_not_zoom(self):
+        # the rule is a floor, not one number: iOS zooms the page when a box under 16px takes focus
         phone = web.STYLES.split("@media(max-width:640px){", 1)[1]
-        self.assertRegex(phone[:400], r"select, textarea\{font-size:16px\}")
+        found = re.search(r"select, textarea\{font-size:([0-9.]+)px\}", phone[:400])
+        self.assertIsNotNone(found, "no phone input rule")
+        self.assertGreaterEqual(float(found.group(1)), 16.0)
 
     def test_placeholder_and_focus_use_readable_colours(self):
         self.assertIn(".ab-in::placeholder{color:var(--ab-text4)", web.STYLES)
         self.assertNotIn("#5d6479", web.STYLES)
         self.assertRegex(web.STYLES, r"\.ab-in:focus\{outline:2px solid var\(--ab-accent-bright\)")
         self.assertNotIn("outline:none;border-color:#2b5ea8", web.STYLES)
+
+
+# Pass 2 review build: the Settings page hides the acquisition source (web.ACQUISITION_HIDDEN). These tests
+# cover that code, which is kept intact, so they render it the way the one-line restore would.
+# tests/test_settings_tiles.py covers the hidden build.
+_ACQUISITION_SHOWN = None
+
+
+def setUpModule():
+    global _ACQUISITION_SHOWN
+    from unittest import mock as _mock
+
+    from audiobind import web as _web
+
+    _ACQUISITION_SHOWN = _mock.patch.object(_web, "ACQUISITION_HIDDEN", False)
+    _ACQUISITION_SHOWN.start()
+
+
+def tearDownModule():
+    _ACQUISITION_SHOWN.stop()
 
 
 if __name__ == "__main__":

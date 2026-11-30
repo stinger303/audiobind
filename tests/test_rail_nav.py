@@ -54,8 +54,10 @@ class TestRailNav(unittest.TestCase):
         self.attention = render_with([REVIEW, DONE], "attention")
 
     def test_default_is_still_the_attention_view(self):
-        self.assertIn('<a class="chip on ab-alert" href="/?status=attention">', self.default)
-        self.assertIn('<a class="chip" href="/?status=all">', self.default)
+        # LIBRARY-REDESIGN: the status filter, not chips, says which view this is
+        self.assertRegex(self.default,
+                         r'<option value="attention" selected>Needs your review \(\d+\)</option>')
+        self.assertRegex(self.default, r'<option value="all">All \(\d+\)</option>')
 
     def test_library_points_at_the_library(self):
         for page in (self.default, self.all, self.attention):

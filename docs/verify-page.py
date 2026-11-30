@@ -175,15 +175,40 @@ check("no unexpanded {placeholders}",
 check("search box present", 'id="ab-search"' in html)
 check("sortable headers present", html.count("ab-sort") >= 5)
 check("fixed column widths", "<colgroup>" in html)
-check("status chips still present", 'class="chip' in html)
+# ---- LIBRARY-REDESIGN: one filter bar, three views of one list, the book in a dialog
+main_html = html.split('<main class="ab-main">')[1].split("</main>")[0]
+check("one filter mechanism: no count chips, one form, one search box, one Clear",
+      'class="chip' not in main_html and main_html.count("<form") == 1
+      and main_html.count('type="search"') == 1
+      and len(re.findall(r">\s*Clear\s*<", main_html)) == 1 and 'href="/?status=' not in main_html)
+check("filter bar: status, source, series and sort controls, once each",
+      all(main_html.count(f'id="ab-f-{k}"') == 1 for k in ("status", "source", "series", "sort")))
+_switch = re.search(r'<div class="ab-viewswitch" role="radiogroup".*?</div>', html, re.S).group(0)
+check("view switcher: three radios, grid is the default",
+      _switch.count('role="radio"') == 3 and 'id="ab-books" data-view="grid"' in html
+      and 'id="ab-books" data-view="table"' in get("/?view=table"))
+check("the detail is a dialog, not an expanding row",
+      "drow" not in html and "toggleRow" not in html
+      and 'role="dialog" aria-modal="true" aria-labelledby="ab-book-title"' in html
+      and html.split('<tbody id="ab-body">')[1].split("</tbody>")[0].count('class="dd"') == 0)
+_styles = "".join(re.findall(r"<style>(.*?)</style>", html, re.S))
+_root = re.search(r":root\s*\{[^}]*\}", _styles).group(0)
+_outside = _styles.replace(_root, "") + " ".join(re.findall(r'style="([^"]*)"', html))
+check("every colour literal in the served page is inside :root",
+      not re.search(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", _outside),
+      str(re.findall(r"#[0-9a-fA-F]{3,8}\b|\brgba?\([^)]*\)", _outside)[:5]))
+check("covers: lazy images with fixed dimensions on an initials tile",
+      re.search(r'<div class="ab-cov ab-tile-\d"><span class="ab-cov-ini" aria-hidden="true">[^<]+</span>'
+                r'<img class="ab-cov-img" [^>]*loading="lazy"[^>]*width="300" height="300"',
+                html) is not None)
 check("favicon link intact", "/favicon.svg" in html)
 check("dark theme intact", "#08090a" in html)
 check("quoted title escaped", "&quot;Quoted&quot;" in html)
 # ---- 0.21.0 "Needs you": the default view is the triage list, grouped; the shelf is gone
 check("no Needs-attention shelf (markup, script or styles)",
       "ab-shelf" not in html and "abShelfInit" not in html and "SHELF_KEY" not in html)
-check("Needs your review chip is the default, marked on",
-      '<a class="chip on ab-alert" href="/?status=attention">Needs your review <span class="n">4</span></a>' in html)
+check("Needs your review is the default status, selected, its count in the option",
+      '<option value="attention" selected>Needs your review (4)</option>' in html)
 check("Needs your review rows are grouped by reason",
       all(f'<span class="ab-group-t">{t}</span>' in html for t in ("Conversion failed", "Held", "Review"))
       and 'class="ab-why"' in html and "ab-breason" not in html)
@@ -193,8 +218,12 @@ label_rule = re.search(r"\.ab-st-label\{([^}]*)\}", html)
 check(".ab-st-age is not the ellipsized element; the label is",
       age_rule is not None and "ellipsis" not in age_rule.group(1) and "flex:none" in age_rule.group(1)
       and label_rule is not None and "text-overflow:ellipsis" in label_rule.group(1))
-foot = html.split('<div class="ab-rail-foot">')[1].split("</div>")[0]
-check("rail-foot path breaks at slashes (&#8203;), titles stay plain",
+check("the container paths left the Library page's rail",
+      "<b>library</b>" not in html.split('<aside class="ab-rail">')[1].split("</aside>")[0]
+      and "<b>output</b>" not in html.split('<aside class="ab-rail">')[1].split("</aside>")[0])
+# the paths stay on the Settings page, where configuration lives
+foot = get("/settings").split('<div class="ab-rail-foot">')[1].split("</div>")[0]
+check("settings rail-foot path breaks at slashes (&#8203;), titles stay plain",
       "/&#8203;" in foot and all("&#8203;" not in t for t in re.findall(r'title="([^"]*)"', foot)))
 check("the version appears in navigation, outside the working header",
       "Version v" in html.split('<div class="ab-rail-foot">')[1].split("</aside>")[0]
@@ -205,7 +234,7 @@ converted_table = converted_html.split("<colgroup>")[1].split("</table>")[0]
 check("Converted uses the Why column space for Match",
       'data-column="why"' not in converted_table and 'class="ab-whycell"' not in converted_table
       and '<col class="ab-col-tier" style="width:min(450px,36vw)">' in converted_table
-      and 'colspan="4"' in converted_table)
+      and 'colspan="5"' in converted_table)
 # 0.21.0-dev4 column budget: Book is the one column without a width, so it gets what the
 # others leave; Match is a fixed 150 px (a meter and one word). A change that hands the slack
 # back to Match fails here. Below 1360 px the stylesheet narrows Why; 9 px is the scrollbar.
@@ -213,7 +242,9 @@ colgroup = html.split("<colgroup>")[1].split("</colgroup>")[0]
 cols = re.findall(r'<col(?: class="([^"]*)")? style="width:([^"]+)">', colgroup)
 narrow_why = re.search(r"col\.ab-col-why\{width:([^!;}]+)", html)
 check("Match is a fixed 150 px column", ("ab-col-tier", "150px") in cols)
-check("Book has no width (bare <col>), so it absorbs the room", '<col style="width:50px"><col><col class="ab-col-why"' in colgroup)
+check("Book has no width (bare <col>), so it absorbs the room; Status follows it",
+      '<col style="width:50px"><col><col class="ab-col-status" style="width:120px">'
+      '<col class="ab-col-why"' in colgroup)
 
 
 def _px(width: str, viewport: int) -> float:
@@ -248,7 +279,9 @@ check("ingest detail shows the container source dir",
       'Ingest source (read-only, still seeding): <span class="dim"><code>'
       "/ingest/Andy Weir - Project Hail Mary [TRACKER] {B08G9PRS1K}</code>" in html)
 markers = html.count('data-source="ingest"')
-check("ingest Delete controls marked (kebab + panel) and no library row marked", markers == 2, f"found {markers}")
+check("ingest row and its Delete controls marked (row + kebab + book window), no library row marked",
+      markers == 3 and html.count('data-delete-summary="') == 4,
+      f"found {markers} markers, {html.count('data-delete-summary=')} delete summaries")
 check("detail panels rendered", all_html.count('class="dd"') == len(BOOKS) + len(SERIES_BOOKS)
       and html.count('class="dd"') == 4)
 check("no CDN references", "http://" not in html + all_html and "https://" not in html + all_html)
@@ -543,8 +576,9 @@ check("no tracker: no wishlist tab, rail count or Add to wishlist anywhere",
       "/discover/wishlist" not in notracker_pages and 'id="ab-rail-wanted"' not in notracker_pages
       and ">Add to wishlist</button>" not in notracker_pages
       and 'onclick="abSeriesWantAll(' not in notracker_pages and 'onclick="abSeriesWant(' not in notracker_pages)
+# LIBRARY-REDESIGN: the ingest line is configuration, so it left the Library page's rail for Settings
 check("no tracker: the ingest folder is said to work either way",
-      "converted whether or not the watcher is configured" in get("/"))
+      "converted whether or not the watcher is configured" in get("/settings"))
 status, _, refused = fetch("/api/watcher", json.dumps({"action": "run"}).encode(),
                            {"Content-Type": "application/json", "Cookie": COOKIE})
 check("Run a cycle now is refused while the watcher is off", status == 409 and "TRACKER_SESSION" in refused)
@@ -593,13 +627,16 @@ check("watcher: the session and QBIT_PASS are never served",
 
 # ---- 0.21.0-dev5: the watcher's connection settings on the page
 print("watcher connection settings:")
+# pass 3: the Watcher tab is a status header and the tiles 1 Tracker, 2 Session, 3 Download client, 4 Watching
 watch_block = on_settings[on_settings.index('<section class="ab-acct ab-watch" id="watcher"'):]
-watch_block = watch_block[:watch_block.index("</section>")]
+watch_block = watch_block[:watch_block.index('<div class="ab-tabpanel" id="ab-tab-advanced"')]
 filled_buttons = watch_block.count('class="ab-save"')
-check("watcher: Where it looks / How often it looks / Test the connection, no filled button in the panel",
-      all(t in on_settings for t in ("Where it looks", "How often it looks", "Test the connection"))
-      and all(f'data-setting="{k}"' in watch_block for k in config.WATCHER_SETTING_KEYS)
-      and filled_buttons == 0, f"{filled_buttons} filled buttons in the panel")
+watch_tiles = re.findall(r'data-tile="(\w+)"', watch_block)
+check("watcher: tiles Tracker / Session / Download client / Watching, every setting once, no filled button",
+      watch_tiles == ["tracker", "session", "client", "watching"]
+      and all(watch_block.count(f'data-setting="{k}"') == 1 for k in config.WATCHER_SETTING_KEYS)
+      and "How often it looks" in watch_block and "Test the tracker" in watch_block
+      and filled_buttons == 0, f"tiles {watch_tiles}, {filled_buttons} filled buttons in the panel")
 check("watcher: the secrets are empty password boxes that say a value is set",
       watch_block.count('type="password" class="ab-in" value="" data-initial="" placeholder="set - leave blank to keep it"') == 2
       and watch_block.count("data-clear") == 2,
@@ -660,11 +697,14 @@ check("wizard: signed out, an answer is refused", status in (401, 403), str(stat
 status, headers, _ = fetch("/api/setup/downloading", headers={"Cookie": COOKIE})
 check("wizard: the answer route is POST only", status == 405 and headers.get("Allow") == "POST", str(status))
 library_page = get("/")
-check("wizard: the Library page shows the one-time card",
-      'id="ab-wizcard"' in library_page and ">No, just my library</button>" in library_page
-      and f'href="{WIZ}">Set up downloading</a>' in library_page)
-check("wizard: the Watcher tab has the Set up downloading button",
-      'id="ab-wiz-open"' in get("/settings?tab=watcher"))
+watcher_tab = get("/settings?tab=watcher")
+check("wizard: the one-time card is on the Watcher tab; the Library page keeps one line pointing there",
+      'id="ab-wizcard"' in watcher_tab and ">No, just my library</button>" in watcher_tab
+      and f'href="{WIZ}">Set up downloading</a>' in watcher_tab and 'id="ab-wizcard"' not in library_page
+      and library_page.count('<p class="ab-feedline">') == 1
+      and 'href="/settings?tab=watcher"' in library_page)
+check("wizard: the Watcher tab has the Set up downloading button (hidden until the card is answered)",
+      '<div class="ab-acct-row ab-wiz-open" hidden>' in watcher_tab and 'id="ab-wiz-open"' in watcher_tab)
 step1 = get(WIZ)
 check("wizard: step 1 is served with the three answers and the whole step list",
       "Step 1 of 4" in step1 and step1.count('<input type="radio" name="ab-arrive"') == 3
@@ -739,7 +779,8 @@ done_page = get(WIZ + "?step=1")
 check("wizard: 'only my library' closes the flow with the plain sentence and goes back to the Library",
       "Audiobind will convert what is already in your library." in done_page and 'href="/?status=all"' in done_page
       and 'id="ab-wiz-title">Done</h2>' in get(WIZ + "?step=2"))
-check("wizard: answering it also answers the Library card", 'id="ab-wizcard"' not in get("/"))
+check("wizard: answering it also answers the card and the Library line",
+      'id="ab-wizcard"' not in get("/settings?tab=watcher") and '<p class="ab-feedline">' not in get("/"))
 status, _, _ = post_json("/api/setup/downloading", {"action": "mode", "mode": "teleport"})
 check("wizard: an answer it does not know is refused", status == 400, str(status))
 

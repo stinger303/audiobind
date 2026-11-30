@@ -133,7 +133,7 @@ class TestRenderReadsInBulk(unittest.TestCase):
         self.assertIn("Target shown", page)
         self.assertIn("Audio format: test codec", page)
         self.assertIn("showing the first 1 of 2", page)
-        self.assertIn('Needs your review <span class="n">3</span>', page)
+        self.assertIn('<option value="attention">Needs your review (3)</option>', page)
         self.assertNotIn("Target queued", page)
         self.assertNotIn("Target overflow", page)
         self.assertNotIn("Target converted", page)

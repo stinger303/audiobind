@@ -377,7 +377,7 @@ def rows(page):
 
 
 class TestStatusDot(unittest.TestCase):
-    def test_one_labeled_dot_per_row_replaces_the_pill(self):
+    def test_one_status_pill_per_row_and_the_age_in_the_title(self):
         page = render_with(
             [
                 UnitState(path="A/1", status="converted", title="61 Hours", hours=13.18),
@@ -386,9 +386,10 @@ class TestStatusDot(unittest.TestCase):
             ],
             status="all",
         )
-        self.assertNotIn('class="pill', table(page))
-        # 0.21.0-dev4: no Waiting column - the status and its age are the row's tooltip
+        # LIBRARY-REDESIGN: status is a column again - one pill per row, its word beside the dot
+        # (0.21.0-dev4: no Waiting column - the age stays in the row's tooltip)
         for row in rows(page):
+            self.assertEqual(row.count('class="pill '), 1)
             self.assertNotIn('class="ab-st-dot"', row)
         body = table(page)
         for word in ("Converted", "Held", "Review"):
@@ -427,14 +428,15 @@ class TestTableSemantics(unittest.TestCase):
         self.assertIn("white-space:nowrap", num_rule)
 
     def test_match_values_never_wrap(self):
-        rule = web.STYLES.split(".ab-match{")[1].split("}")[0]
+        rule = re.search(r"(?m)^\.ab-match\{([^}]*)\}", web.STYLES).group(1)
         self.assertIn("white-space:nowrap", rule)
         self.assertIn("text-overflow:ellipsis", rule)
 
     def test_sortable_headers_are_real_buttons_with_the_arrow_on_the_active_sort(self):
         page = render_with([UnitState(path="A/1", status="converted", title="T")])
         heads = re.findall(r'<th class="ab-sort[^"]*" data-column="(\w+)" aria-sort="(\w+)">(.*?)</th>', page)
-        self.assertEqual([h[0] for h in heads], list(web.SORT_COLUMNS))
+        # LIBRARY-REDESIGN: the table renderer's Status column follows Book
+        self.assertEqual([h[0] for h in heads], ["title", "status", "why", "tier"])
         for column, aria, inner in heads:
             self.assertTrue(inner.startswith('<button type="button" class="ab-sortbtn">'), inner)
             if column == "scan":  # the default sort
@@ -447,9 +449,11 @@ class TestTableSemantics(unittest.TestCase):
     def test_no_new_columns(self):
         # 0.21.0-dev4: Book, Why, Match - Length and Waiting are gone; rows still carry sort
         # data for length and last activity, and newest-first stays the default order
+        # LIBRARY-REDESIGN adds exactly one: Status (web.STATUS_COLUMN, after Book in the table renderer)
         self.assertEqual(web.SORT_COLUMNS, ("title", "why", "tier"))
-        self.assertEqual(web.SORT_KEYS, ("title", "why", "tier", "runtime", "scan"))
+        self.assertEqual(web.SORT_KEYS, ("title", "why", "tier", "status", "runtime", "scan"))
         self.assertEqual([c[1] for c in web.COLUMNS], ["Book", "Why", "Match"])
+        self.assertEqual(web.STATUS_COLUMN[:2], ("status", "Status"))
 
 
 class TestMatchWording(unittest.TestCase):
@@ -517,10 +521,8 @@ class TestKebabMenu(unittest.TestCase):
             self.assertIn('aria-haspopup="menu" aria-expanded="false"', row)
             menu = row.split('<div class="ab-menu" role="menu" hidden>')[1].split("</div>")[0]
             labels = re.findall(r'role="menuitem"[^>]*>([^<]+)</button>', menu)
-            self.assertEqual(
-                labels, ["Open details", "Choose the exact Audible edition", "Re-check against Audible",
-                         "Delete&hellip;"]
-            )
+            # LIBRARY-REDESIGN: the row itself opens the book, so the menu is the four actions
+            self.assertEqual(labels, ["Check match", "Convert", "Use this ASIN", "Delete&hellip;"])
             self.assertIn("&#8942;</button>", row)
 
     def test_the_kebab_carries_what_delete_needs_safely_escaped(self):
@@ -540,8 +542,9 @@ class TestKebabMenu(unittest.TestCase):
         self.assertIn("e.key === 'ArrowDown'", menu_js)
         self.assertIn("e.key === 'ArrowUp'", menu_js)
         self.assertIn("abOpenDeleteModal(kebab, button && button.dataset.deleteSummary)", menu_js)
-        self.assertIn("abEditAsin(row)", menu_js)  # Choose the exact Audible edition keeps its behavior
-        self.assertIn("abUnitAction(item, 'recheck')", menu_js)
+        self.assertIn("abEditAsin(row)", menu_js)  # Use this ASIN keeps its behavior
+        self.assertIn("act === 'recheck' || act === 'force'", menu_js)
+        self.assertIn("abUnitAction(item, act)", menu_js)
 
     def test_an_open_menu_holds_off_the_auto_reload(self):
         busy = web.SCRIPT.split("function abBusy(")[1].split("\n}")[0]

@@ -10,10 +10,50 @@ including the final part. This bound allows uneven rips and splits sets with a w
 spread. If part sizes are unavailable, discovery uses the names alone. Volume numbers
 identify separate books.
 
+## Settings tiles
+
+The Settings page keeps its four tabs (**Library**, **Watcher**, **Account**, **Advanced**) and their
+`?tab=` links. Inside a tab, settings are grouped into numbered tiles, and the numbering starts at 1 on each
+tab. Each tile shows a dot and a word: green **Ready**, amber **Needs a look** (set, but a check failed or
+something needs attention) or red **Not set**. The line under the name says what the current state means
+for you. Tiles stay on the page and dim once they are ready. Open a tile to edit its fields there. Each
+tile has its own **Save**, which saves only that tile's fields. A tile whose value is set in the container
+has a **Check** button instead. **Save settings** at the bottom still saves every change on every tab.
+
+| Tab | Tiles |
+|---|---|
+| **Library** | **1 Output folder**: the Output path and the converted-book count. **Check** writes one hidden test file into the output folder and deletes it. It never touches books, and it refuses to run if the output folder overlaps the library. **2 Publishing rules**: quality profile, output format, quality floor and the Audiobookshelf naming layout (Preview / Apply). **3 Scanning**: scan interval, CPU priority and the library **Dry run** switch. **Optional** (collapsed): auto-convert tier, wrong-edition tolerance, Hardcover evidence and Reset |
+| **Watcher** | A short status header first: the watcher's state, **Run a cycle now**, **Pause watcher**, **Preview tracker downloads** and the setup guide (**Set up downloading** while it is not set up). Then **1 Tracker**: the preset box, tracker URL, search path, request body, method, encoding and category, the download path and parameters, User-Agent, and **Save and test tracker**. **2 Session**: why Audiobind needs its own session, the cookie name and value, and **Test**. **3 Download client**: which client, its address, login and category (or label), and **Save and test**. Audiobind has no save-path setting: the client's category decides where downloads go. **4 Watching**: VIP / Premium, how often it looks, books per cycle and the download and freeleech limits (the cadence fields appear once the tracker and session are set). **Optional** (collapsed): the container-only `TRACKER_PROXY` / `TRACKER_HOME_IP` note, the guard and address-seen rows, the allowed IP with **Check IP**, and the allowed-IP updater. Each status row sits in the tile it is about. With `ACQUISITION_HIDDEN` set in the code, the tab shows one line instead: *Acquisition source — hidden in this review build.* |
+| **Account** | Change password and username, and sign out, in one card. These forms are not numbered |
+| **Advanced** | One **Optional** group with the Audible store |
+
+Switching tabs does not reload the page. Values you have typed on another tab are kept, and no check runs
+again. A bookmark or a refresh opens the tab named in `?tab=`. A link to a tile, such as
+`/settings?tab=library#ab-tile-output`, opens that tile.
+
+If the output folder or the publishing rules need attention, the Library page shows one line about it with
+a link to the tile in Settings. The page header also has a compact **Dry run** switch, which works the same
+way as **Preview library conversions**.
+
 ## Controls in the web UI
 
-The status page lists at most 400 books at a time. Typing in **Filter books** narrows the rows shown;
-pressing Enter searches the whole library.
+The status page lists at most 400 books at a time. One filter bar above the list holds every filter:
+search, **Status** (each status with its count), **Source** (library or ingest folder), **Series**,
+**Sort**, and one **Clear**. Typing in the search box narrows the books shown; pressing Enter searches
+the whole library within the chosen status. Picking a status loads that view.
+
+The list has three views, switched with the Grid / List / Table control beside the filter bar: **Grid**
+(covers, title, author, status), **List** (one dense line per book, with series and match) and
+**Table** (the columns, a small cover and the sortable headers). All three show the same books. The
+browser remembers your choice; `?view=grid|list|table` in the address picks one for that page. A book
+without a fetched cover shows a tile with its initials.
+
+Clicking a book (or Enter on a focused row) opens its window: cover, status, match and the actions
+**Check match**, **Convert**, **Use this ASIN** and **Delete**, then the **Overview**, **Files** and
+**History** tabs and a details rail (ASIN, match percentage and its reason, duration, narrator,
+series, average bitrate, source path). Escape, the close button or a click outside closes it and
+returns you to the row. The same four actions sit in each row's **⋮** menu, which appears when you
+hover over or tab to the row.
 
 The status page is also the control panel:
 
@@ -42,9 +82,9 @@ neither header, like the `curl` lines above, keep working. They still need the B
 password (see [Signing in](install.md#signing-in)). Keep the port on your LAN all the same.
 
 When an ASIN in your ingest folder name belongs to a different book from the suggested match,
-the book’s detail panel names both titles.
+the book’s window names both titles.
 
-Before adding a format or using Convert anyway, Audiobind checks the existing destination against
+Before adding a format or using Convert, Audiobind checks the existing destination against
 the file identities recorded for this book and edition. An output collision sends the book to
 Review and leaves the existing files in place. This can happen with older records that lack file
 identities, when an existing format came from another edition, or when a companion file that
@@ -239,5 +279,5 @@ with the book's `path` and `"confirm": true`. First inspect the published files,
 staged files. Dismissing the quarantine leaves them all on disk and allows book operations
 to resume, subject to the usual file ownership checks.
 
-In the review queue, **View conversion error**, **Compare runtimes**, and **Check Audible match**
-open the relevant part of the book's details. Choose another edition or edit overrides in those details.
+In the review queue, open a book to see why it is waiting (the Overview tab: the conversion error, the
+runtime comparison or the Audible match). Choose another edition or edit overrides there.

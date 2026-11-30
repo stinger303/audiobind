@@ -169,7 +169,9 @@ class TestRenderedSearchAndSort(unittest.TestCase):
     def test_book_cell_has_max_width_and_actcol_is_fixed(self):
         page = web.render(self.state)
         self.assertIn("td.ab-bookcell{display:flex;flex-direction:column;gap:1px;min-width:0;max-width:min(720px,100%)}", web.STYLES)
-        self.assertIn("<col style=\"width:50px\"><col><col class=\"ab-col-why\"", page)  # Book: no width, takes the rest
+        # Book: no width, takes the rest; Status (LIBRARY-REDESIGN) follows it
+        self.assertIn("<col style=\"width:50px\"><col><col class=\"ab-col-status\" style=\"width:120px\">"
+                      "<col class=\"ab-col-why\"", page)
         self.assertIn('<col class="ab-col-tier" style="width:150px">', page)
         self.assertIn("text-overflow:ellipsis", web.STYLES)
 
@@ -177,7 +179,7 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         """Auto table layout let long titles push columns past any max-width."""
         page = web.render(self.state)
         self.assertIn("table-layout:fixed", page)
-        self.assertIn("white-space:nowrap", web.STYLES.split(".ab-btitle")[1][:200])
+        self.assertIn("white-space:nowrap", web.STYLES.split(".ab-bookcell .ab-btitle{")[1][:200])
         self.assertNotIn("max-width:38%", web.STYLES)
 
     def test_the_sticky_header_spans_every_column(self):
@@ -192,17 +194,22 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         self.assertNotIn("&flag;", page)
         self.assertNotIn("&boxur;", page)
 
+    # LIBRARY-REDESIGN: the container paths are configuration - gone from the Library page's rail, still
+    # on the Settings page's
     def test_the_rail_footer_labels_its_paths(self):
-        page = web.render(self.state)
+        page = web.render_settings(self.state)
         self.assertIn("<b>library</b>", page)
         self.assertIn("<b>output</b>", page)
+        library_rail = web.render(self.state).split('<aside class="ab-rail">')[1].split("</aside>")[0]
+        self.assertNotIn("<b>library</b>", library_rail)
+        self.assertNotIn("<b>output</b>", library_rail)
 
     def test_the_rail_footer_prefers_the_host_paths(self):
         saved = (web.CONFIG.host_library, web.CONFIG.host_output)
         web.CONFIG.host_library = "/mnt/user/data/media/audiobooks"
         web.CONFIG.host_output = "/mnt/user/data/media/audiobooks-fixed"
         try:
-            page = web.render(self.state)
+            page = web.render_settings(self.state)
         finally:
             web.CONFIG.host_library, web.CONFIG.host_output = saved
         self.assertIn("/mnt/user/data/media/audiobooks", page)
@@ -214,7 +221,7 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         web.CONFIG.host_library = "/mnt/user/data/media/audiobooks-extra-long-path"
         web.CONFIG.host_output = "/mnt/user/data/media/audiobooks-fixed-long-path"
         try:
-            page = web.render(self.state)
+            page = web.render_settings(self.state)
         finally:
             web.CONFIG.host_library, web.CONFIG.host_output = saved
         self.assertIn("overflow-wrap:anywhere", web.STYLES)
@@ -237,7 +244,8 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         self.assertIn('title="Finish the book that is encoding', running)
         self.assertIn('title="Abort the current conversion immediately', running)
         self.assertIn('title="Preview mode: reports what it would do', page)
-        self.assertIn('title="Re-check this book against the catalog', page)
+        self.assertIn('title="Ask Audible about this book again and convert it if it passes your rules.',
+                      page)
         self.assertIn('title="Convert this book even though', page)
         self.assertIn('title="Choose the exact Audible edition and check this book against it.', page)
         self.assertIn('title="Review what this delete will remove"', page)
@@ -417,14 +425,17 @@ class RowCapSearchTests(unittest.TestCase):
 
     def test_the_filter_box_submits_q(self):
         page = self.render("all")
-        form = re.search(r'<form[^>]*class="ab-searchwrap"[^>]*>', page).group(0)
+        form = re.search(r'<form[^>]*class="ab-filterbar"[^>]*>', page).group(0)
         self.assertIn('method="get"', form)
         box = re.search(r'<input id="ab-search"[^>]*>', page).group(0)
         self.assertIn('name="q"', box)
 
     def test_a_status_view_keeps_its_status_when_searching(self):
-        self.assertIn('<input type="hidden" name="status" value="converted">', self.render("converted"))
-        self.assertNotIn('name="status"', self.render(""))
+        # LIBRARY-REDESIGN: the status filter is a field of the same form, so Enter keeps the view
+        page = self.render("converted")
+        self.assertRegex(page, r'<select id="ab-f-status" class="ab-fsel" name="status"')
+        self.assertRegex(page, r'<option value="converted" selected>Converted \(\d+\)</option>')
+        self.assertEqual(page.count('name="status"'), 1)
 
     def test_the_q_path_reaches_it(self):
         """Confirmation, not a regression: the server-side filter already ran before the cap."""

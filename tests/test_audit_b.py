@@ -16,22 +16,22 @@ from audiobind.state import State, UnitState
 
 class AuditUsabilityTests(unittest.TestCase):
 
-    def test_exception_rows_have_one_labelled_detail_action(self):
+    def test_exception_rows_open_the_book_and_keep_only_the_kebab(self):
+        # LIBRARY-REDESIGN: the per-row detail buttons were the page's largest source of noise. The
+        # row itself opens the book window (whose Overview holds the reason and the match), and the
+        # kebab is the only control in the reading path.
         with tempfile.TemporaryDirectory() as temp, closing(State(Path(temp))) as state:
             for status in ("failed", "held", "review"):
                 state.save(UnitState(path="Books/" + status, status=status, confidence="MEDIUM"))
             page = web.render(state)
         rows = re.findall(r'<tr class="urow".*?</tr>', page, re.S)
-        for status, label, target in (
-            ("failed", "View conversion error", "reason"),
-            ("held", "Compare runtimes", "reason"),
-            ("review", "Check Audible match", "match"),
-        ):
+        for status in ("failed", "held", "review"):
             row = next(row for row in rows if f'data-group="{status}"' in row)
-            self.assertEqual(row.count('class="btn ab-row-detail"'), 1)
-            self.assertIn(f'''abOpenRowDetail(this,'{target}')">{label}</button>''', row)
+            self.assertNotIn("ab-row-detail", row)
+            self.assertIn('onclick="abOpenBook(this, event)"', row)
             self.assertIn('aria-haspopup="menu"', row)
         self.assertIn('class="ab-detail-match" tabindex="-1"', page)
+        self.assertIn('class="ab-detail-reason" tabindex="-1"', page)
 
     def test_match_cell_is_displayed_at_tablet_widths(self):
         tablet = web.STYLES.split("/* Library rows through 820 px */", 1)[-1]
@@ -44,8 +44,12 @@ class AuditUsabilityTests(unittest.TestCase):
     def test_library_filters_wrap_on_phones(self):
         with tempfile.TemporaryDirectory() as temp, closing(State(Path(temp))) as state:
             page = web.render(state)
-        self.assertIn('<div class="chips ab-library-chips">', page)
-        self.assertRegex(web.STYLES, r'\.ab-library-chips\{[^}]*flex-wrap:wrap;overflow:visible')
+        # LIBRARY-REDESIGN: the one filter bar wraps to three columns, then two on a phone
+        self.assertIn('<form id="ab-searchform" class="ab-filterbar"', page)
+        self.assertIn(".ab-filterbar{flex-basis:100%;grid-template-columns:repeat(3,minmax(0,1fr))}",
+                      web.STYLES)
+        phone = web.STYLES.split("@media(max-width:480px){")[1]
+        self.assertIn(".ab-filterbar{grid-template-columns:1fr 1fr}", phone)
 
     def test_missing_ingest_warning_has_main_pane_disclosure(self):
         with tempfile.TemporaryDirectory() as temp, closing(State(Path(temp))) as state:
@@ -73,8 +77,8 @@ class AuditUsabilityTests(unittest.TestCase):
     def test_connection_tests_name_the_save_and_explain_failed_tests(self):
         for markup, button_ids in (
             (web._hardcover_section(), ("ab-hc-test",)),
-            (web._watch_connection_fields(), ("ab-dc-test",)),
-            (web._watch_test_and_save(), ("ab-watch-test-qbit", "ab-watch-test-tracker")),
+            (web._download_client_fields(), ("ab-dc-test",)),
+            (web._watch_test_and_save(), ("ab-watch-test-tracker",)),
             (web._wizard_step2(None, "localhost"), ("ab-wiz-test",)),
             (web._wizard_step4(None), ("ab-wiz-test",)),
         ):
@@ -100,9 +104,10 @@ class AuditUsabilityTests(unittest.TestCase):
         actions_at = watcher.index('class="ab-acct-row ab-watch-actions"')
         diagnostics_at = watcher.index("<details")
         self.assertLess(actions_at, diagnostics_at)
-        setup = watcher[diagnostics_at:]
-        self.assertIn("<summary>Tracker and download client setup</summary>", setup)
-        self.assertLess(setup.index("Search request body"), setup.index("</details>"))
+        # pass 3: the connection fields sit in the numbered tiles below the actions, each folded in its tile
+        tracker = watcher.split('id="ab-tile-tracker"', 1)[1].split('id="ab-tile-session"', 1)[0]
+        self.assertLess(actions_at, watcher.index('id="ab-tile-tracker"'))
+        self.assertLess(tracker.index("Search request body"), tracker.index("</details>"))
 
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
     def test_first_poll_reloads_if_series_refresh_already_finished(self):
