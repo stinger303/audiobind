@@ -25,6 +25,10 @@ file it wrote (path, size, ASIN) and on disk the size still matched, with the sa
   row, or a row with no recorded size all still stop for a person.
   Known limit: on a book under about 100 MB the 2 MB floor is looser than 2 %, so a size change that
   small would be accepted; real audiobooks are far above it.
+- **AB-OWN-OUTPUT** A book proven already on disk is recorded **`converted`**, not `ready`, and says
+  `already in your library - Audiobind made this file`. `ready` means "waiting to be published"; these
+  books are done, and leaving them in `ready` kept them in that filter and re-audited on every scan.
+  The log line reads `already in your library: <path>`.
 
 ## [0.26.6] - 2026-11-29
 
