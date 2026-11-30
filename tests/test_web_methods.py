@@ -58,7 +58,10 @@ class TestUnknownApiPaths(MethodCase):
             status, headers, body = self.get(path)
             self.assertEqual(status, 404, path)
             self.assertTrue(headers.get("Content-Type", "").startswith("application/json"), path)
-            self.assertEqual(json.loads(body), {"error": "not found"}, path)
+            # An unknown path is what a re-issued stale page hits, so the message tells the
+            # operator to reload rather than saying "not found" and stopping there.
+            message = json.loads(body)["error"]
+            self.assertIn("Reload the page", message, path)
             self.assertNotIn(b"<html", body.lower(), path)
 
     def test_known_get_routes_and_pages_are_unchanged(self):
