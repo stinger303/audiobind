@@ -287,8 +287,8 @@ class TestMarkup(FoldersCase):
 
     def test_every_tile_folds_open_in_place_with_steps(self):
         block = self.overview_html(self.settings())
-        self.assertEqual(block.count('<li class="ab-ov-tile'), 3)
-        self.assertEqual(block.count('<details><summary>'), 3)
+        self.assertEqual(block.count('<li class="ab-ov-tile'), 4)  # Output, Publishing, Scanning, ABS
+        self.assertEqual(block.count('<details><summary>'), 4)
         self.assertEqual(block.count('<ol class="ab-ov-steps">'), 1)  # the container-set Output folder
         self.assertIn("abOvCheck(this, 'library')", block)
         self.assertIn('data-setting="output_format"', block)
@@ -305,10 +305,13 @@ class TestMarkup(FoldersCase):
         for key in ("auto_convert", "runtime_delta"):
             self.assertIn(f'data-setting="{key}"', block)
 
-    def test_dry_run_has_a_compact_switch_in_the_header(self):
-        header = self.render().split('<header class="ab-topbar">', 1)[1].split("</header>", 1)[0]
-        self.assertIn('class="btn ab-hdrdry dry', header)
-        self.assertIn("onclick=\"dry(", header)
+    def test_dry_run_has_exactly_one_control_on_the_page(self):
+        # the compact header pill duplicated the labelled switch twenty pixels below it
+        page = self.render()
+        header = page.split('<header class="ab-topbar">', 1)[1].split("</header>", 1)[0]
+        self.assertNotIn("dry", header)
+        self.assertEqual(page.count('onclick="dry('), 1)
+        self.assertIn("Preview library conversions", page)
 
     def test_number_badge_is_top_aligned(self):
         rule = web.STYLES.split(".ab-ov-n{", 1)[1].split("}", 1)[0]

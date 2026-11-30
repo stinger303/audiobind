@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import __version__, matching
+from . import __version__, absscan, matching
 from . import abs_layout, catalog
 from . import ingest as ingest_mod
 from . import auth as auth_mod
@@ -1328,6 +1328,8 @@ function abUnitAction(btn, action) {
     note = 'queued - converting…';
   } else if (action === 'recheck') {
     note = 're-checking against Audible…';
+  } else if (action === 'redownload') {
+    note = 'asking the tracker for a fresh copy…';
   }
   const label = btn.textContent;
   btn.disabled = true;
@@ -1343,7 +1345,8 @@ function abUnitAction(btn, action) {
         btn.textContent = label;
         return;
       }
-      setTimeout(() => location.reload(), 700);
+      if (action === 'redownload' && out.res.message) abToast(out.res.message);
+      setTimeout(() => location.reload(), action === 'redownload' ? 1600 : 700);
     })
     .catch(() => {
       abToast('could not reach the daemon');
@@ -1362,22 +1365,39 @@ function unitDelete(btn) {
   abOpenDeleteModal(btn, btn.dataset.deleteSummary);
 }
 let abDeleteTrigger = null;
+// Re-download is a delete that then queues a fresh download: the files go first, so the same modal
+// names exactly what leaves the disk before anything is queued. The intent rides on the button
+// (data-redownload) rather than a module flag, so the modal reads it and nothing global can be left
+// set by a previous click.
+function unitRedownload(trigger) {
+  trigger.dataset.redownload = '1';
+  abOpenDeleteModal(trigger, trigger.dataset.deleteSummary);
+}
 function abOpenDeleteModal(trigger, summary) {
   abDeleteTrigger = trigger;
   const ingest = trigger.dataset.source === 'ingest';
+  const again = trigger.dataset.redownload === '1';
   document.getElementById('ab-modal-title').textContent =
-    ingest ? 'Remove from Audiobind?' : 'Delete this book?';
+    again ? 'Re-download this book?'
+      : (ingest ? 'Remove from Audiobind?' : 'Delete this book?');
   document.getElementById('ab-modal-warning').textContent =
     summary || 'File removal could not be checked. Cancel and open the book details.';
+  if (again && summary) {
+    document.getElementById('ab-modal-warning').textContent =
+      summary + ' Then Audiobind asks the tracker for a fresh copy of this book. The new copy ' +
+      'arrives as its own source folder and converts on the next scan.';
+  }
   const confirmBtn = document.getElementById('ab-modal-confirm');
   confirmBtn.disabled = !summary;
-  confirmBtn.textContent = ingest ? 'Remove from library' : 'DELETE PERMANENTLY';
+  confirmBtn.textContent = again ? 'DELETE AND RE-DOWNLOAD'
+    : (ingest ? 'Remove from library' : 'DELETE PERMANENTLY');
   document.getElementById('ab-modal').hidden = false;
   document.getElementById('ab-modal-cancel').focus();
 }
 
 function abModalCancel() {
   document.getElementById('ab-modal').hidden = true;
+  if (abDeleteTrigger) delete abDeleteTrigger.dataset.redownload;
   if (abDeleteTrigger) abDeleteTrigger.focus();
 }
 
@@ -1435,6 +1455,27 @@ function abModalConfirm() {
         messages.push('There was no converted copy to remove.');
       }
       abToast(messages.join(' '));
+      if (abDeleteTrigger && abDeleteTrigger.dataset.redownload === '1') {
+        // the files are gone; now ask the tracker for a fresh copy. If this fails the book is still
+        // on the wishlist screen's reach - the message names that instead of pretending it worked.
+        fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({action:'redownload', path: path,
+            asin: abDeleteTrigger ? (abDeleteTrigger.dataset.asin || '') : '',
+            title: abDeleteTrigger ? (abDeleteTrigger.dataset.title || '') : ''})})
+          .then(r => r.json())
+          .then(queued => {
+            abToast(queued.ok
+              ? 'Deleted. ' + (queued.message || 'Queued for a fresh download.')
+              : 'Deleted, but the fresh download could not be queued: ' +
+                (queued.error || 'unknown error') + '. Press Re-download again.');
+            setTimeout(() => location.reload(), 1800);
+          })
+          .catch(() => {
+            abToast('Deleted, but the daemon could not be reached to queue the new download.');
+            setTimeout(() => location.reload(), 1800);
+          });
+        return;
+      }
       setTimeout(() => location.reload(), 500);
     })
     .catch(() => {
@@ -2262,7 +2303,6 @@ OVERVIEW_STYLES = """
   gap:8px;padding:10px 12px;font-size:14.5px;font-weight:600;color:var(--ab-text2)}
 .ab-ov-opt>summary small{font-weight:400;color:var(--ab-text3)}
 .ab-ov-opt .ab-ov-body{padding-left:12px}
-.ab-hdrdry{margin-left:auto;font-size:13px;padding:4px 8px;min-height:32px}
 @media(max-width:640px){
   .ab-ov{margin:10px 12px 0}
   .ab-ov.ab-ov-settings{margin:10px 0 0}
@@ -2276,7 +2316,6 @@ OVERVIEW_STYLES = """
   .ab-ov-body input[type=number],.ab-ov-body textarea{width:100%}
   .ab-ov-body input[type=range]{flex:1 1 auto;min-width:0}
   .ab-ov-body details>summary{min-height:44px;display:flex;align-items:center}
-  .ab-hdrdry{min-height:44px}
 }
 """
 
@@ -2431,7 +2470,6 @@ PAGE = """<!doctype html>
       <span class="ab-dot"></span>{health_text}<small>&middot; {service_check_in}</small>
     </span>
     <span class="ab-scan-age">{scan_freshness}</span>
-    {header_dry}
   </header>
 
 {ingest_warning}
@@ -6249,6 +6287,33 @@ function abWatchTest(target, fbId, url) {
 }
 // Settings > Watcher > session cookie: Test sends the typed value (or the saved one when blank) in ONE
 // search and saves nothing; the answer is in plain words.
+function abTestAbs() {
+  const fb = document.getElementById('ab-test-abs-fb');
+  const btn = document.getElementById('ab-test-abs');
+  const urlBox = document.querySelector('[data-setting="abs_url"] input');
+  const tokenBox = document.querySelector('[data-setting="abs_token"] input[type=password]');
+  fb.className = 'ab-fb';
+  fb.textContent = 'testing...';
+  btn.disabled = true;
+  fetch('/api/abs/test', {method:'POST', headers:{'Content-Type':'application/json'},
+                          body: JSON.stringify({url: urlBox ? urlBox.value : '',
+                                                token: tokenBox ? tokenBox.value : ''})})
+    .then(r => {
+      if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+      return r.json().then(body => ({ok: r.ok && body.ok, message: body.message || ''}));
+    })
+    .then(res => {
+      fb.className = 'ab-fb ' + (res.ok ? 'ab-good' : 'ab-bad');
+      fb.textContent = res.message;
+      btn.disabled = false;
+    })
+    .catch(() => {
+      fb.className = 'ab-fb ab-bad';
+      fb.textContent = 'could not reach the daemon';
+      btn.disabled = false;
+    });
+}
+
 function abTestSession() {
   const fb = document.getElementById('ab-test-session-fb');
   const btn = document.getElementById('ab-test-session');
@@ -6567,6 +6632,22 @@ def _library_tab(state, books: int, fields: dict[str, str]) -> str:
             fields["scan_interval"] + fields["nice"] + _tile_save("ab-tile-scanning-body")
             + _scan_dry_switch(CONTROL.dry_run)
         ),
+        "audiobookshelf": (
+            _watch_text("abs_url", "Audiobookshelf address", "http://172.17.0.1:13378",
+                        hint="Where your Audiobookshelf runs. Audiobind sits inside the VPN "
+                             "container, whose firewall blocks the LAN, so a service on this same "
+                             "NAS is http://172.17.0.1:&lt;its port&gt;. Leave both boxes blank to "
+                             "ignore it.")
+            + _watch_secret("abs_token", "API token")
+            + _tile_save("ab-tile-abs-body")
+            + '<div class="ab-ov-row"><button class="btn" type="button" id="ab-test-abs" '
+            'onclick="abTestAbs()">Test</button>'
+            '<span class="ab-fb" id="ab-test-abs-fb" role="status"></span></div>'
+            + '<p class="ab-ov-why">Audiobind asks Audiobookshelf to scan as soon as a book is '
+            "published, so the new file appears at once instead of after the delete and publish sit "
+            "apart. Make a token in ABS under Settings &rarr; Users &rarr; your user &rarr; API Tokens."
+            "</p>"
+        ),
     }
     tiles = [{**tile, "body": bodies[tile["key"]]}
              for tile in overview_mod.library_tab_tiles(books, CONTROL.dry_run)]
@@ -6633,16 +6714,6 @@ def render_setup_line(books: int) -> str:
     return (f'<p class="ab-ov-line" id="ab-ov-line"><span class="ab-ov-dot ab-ov-{gap["status"]}" '
             f'aria-hidden="true"></span>{_html(text)} &middot; '
             f'<a href="/settings?tab=library#ab-tile-{gap["key"]}">Open Settings</a></p>')
-
-
-def _header_dry(preview: bool) -> str:
-    """The compact dry-run switch in the page header (the full one stays with the other controls)."""
-    return (
-        f'<button class="btn ab-hdrdry dry{" on" if preview else ""}" type="button" '
-        f'aria-pressed="{str(preview).lower()}" '
-        'title="Preview mode: plans conversions without writing files." '
-        f'onclick="dry({str(not preview).lower()})">Dry run <span class="ab-switch"></span></button>'
-    )
 
 
 def _wizard_indicator(step: int, mode: str) -> str:
@@ -7898,6 +7969,8 @@ WATCHER_TEST_ROUTES = {"/api/watcher/test-qbit": "qbit", "/api/watcher/test-trac
 WATCHER_PRESET_ROUTE = "/api/watcher/preset"
 #: Settings > Library > Hardcover evidence: Test connection (POST only)
 HARDCOVER_TEST_ROUTE = "/api/hardcover/test"
+#: Settings > Library > Audiobookshelf: Test connection (POST only)
+ABS_TEST_ROUTE = "/api/abs/test"
 
 #: routes do_POST serves and do_GET does not: a GET on one is 405 + "Allow: POST", never the page
 #: shell (/api/series, /api/wishlist, /api/watcher, /api/discover/recommendations take both)
@@ -7915,6 +7988,7 @@ POST_ONLY_ROUTES = {
     wizard_mod.API: "the setup guide's answers are a POST",
     **{route: "a connection test is a POST" for route in WATCHER_TEST_ROUTES},
     HARDCOVER_TEST_ROUTE: "a connection test is a POST",
+    ABS_TEST_ROUTE: "a connection test is a POST",
     WATCHER_PRESET_ROUTE: "filling from the preset file is a POST",
 }
 
@@ -8343,6 +8417,24 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
             pin_source=pin_sources.get(unit.path, ""),
         )
         match_attr = f' title="{_attr(match_title)}"' if match_title else ""
+        # Re-download replaces the book: the files go first, then the tracker is asked for a fresh
+        # copy. A book with no ASIN has nothing to search for, so the button says why instead of
+        # deleting something it cannot replace.
+        _asin = (unit.asin or "").strip()
+        if valid_asin(_asin):
+            redownload_button = (
+                '<button type="button" class="btn ab-bw-redl" '
+                'title="Delete this book\\u2019s files and ask the tracker for a fresh copy." '
+                f'data-delete-summary="{_attr(delete_title)}" onclick="unitRedownload(this)" '
+                f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}" '
+                f'data-asin="{_attr(_asin)}"{delete_source_attr}>Re-download</button>'
+            )
+        else:
+            redownload_button = (
+                '<button type="button" class="btn ab-bw-redl" disabled '
+                'title="Re-download needs an ASIN to search for: match this book, or paste its ASIN, '
+                'first.">Re-download</button>'
+            )
         actions_row = (
             '<div class="ab-bw-actions">'
             '<button type="button" title="Ask Audible about this book again and convert it if it passes your '
@@ -8351,6 +8443,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
             "flagged it.\" onclick=\"abUnitAction(this,'force')\">Convert</button>"
             '<button type="button" title="Paste the exact Audible edition (its ASIN) for this book." '
             'onclick="abUseAsin(this)">Use this ASIN</button>'
+            + redownload_button +
             '<button type="button" class="btn danger ab-bw-delete" '
             'title="Review what this delete will remove" '
             f'data-delete-summary="{_attr(delete_title)}" onclick="unitDelete(this)" '
@@ -8685,7 +8778,6 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
         queue_strip=queue_strip,
         wizard_card=_wizard_card(state) if (status in ("", "all") and not query) else "",
         overview=render_setup_line(stats["converted"]) if (status in ("", "all") and not query) else "",
-        header_dry=_header_dry(preview),
         feed_line=feed_line,
         allclear=allclear,
         stat_hours="{}".format(stats["hours"]),
@@ -10082,6 +10174,13 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             CONTROL.end_delete(rel)
 
+    def _handle_abs_test(self) -> None:
+        """POST /api/abs/test: {"url", "token"} - blank boxes mean "test what is saved"."""
+        payload = self._read_json() or {}
+        works, message = absscan.check(str(payload.get("url") or ""), str(payload.get("token") or ""))
+        body = {"ok": works, "message": message}
+        self._send(200 if works else 400, json.dumps(body).encode(), "application/json")
+
     def _handle_unit_action(self, rel: str, action: str, payload: dict, output_claim=None) -> None:
         if action == "describe":
             # LIBRARY-REDESIGN: the Overview tab shows what the book is about. The catalogue
@@ -10134,6 +10233,75 @@ class Handler(BaseHTTPRequestHandler):
             blocks = _dedupe_paragraphs(blocks, lede)
             body = {"summary": lede, "paragraphs": blocks}
             self._send(200, json.dumps(body).encode(), "application/json")
+            return
+        if action == "redownload":
+            # Ask the tracker for this book again. Nothing in the library is touched: the fresh copy
+            # arrives as a new source folder and the existing file stays until you delete it, so this
+            # is safe to press on a book whose match looks wrong.
+            state = self.state
+            if state is None:
+                self._send(500, b'{"error":"the daemon has no state yet"}', "application/json")
+                return
+            # The Re-download button deletes the book first, so by the time this runs the row is
+            # usually gone: the ASIN and title travel with the request for exactly that reason.
+            unit = state.get(rel)
+            asin = ""
+            if unit is not None:
+                try:
+                    asin = str((state.get_overrides(rel) or {}).get("asin") or "")
+                except Exception:  # noqa: BLE001 - no override row is not an error
+                    asin = ""
+                asin = asin or str(unit.asin or "")
+            asin = (asin or str(payload.get("asin") or "")).strip().upper()
+            if unit is None and not valid_asin(asin):
+                self._send(404, b'{"error":"no such unit"}', "application/json")
+                return
+            if not valid_asin(asin):
+                self._send(
+                    409,
+                    json.dumps({
+                        "error": "This book has no ASIN yet, so there is nothing to search for. "
+                                 "Match it or paste the edition's ASIN, then re-download."
+                    }).encode(),
+                    "application/json",
+                )
+                return
+            row = state.wishlist_get(asin)
+            if row is None:
+                item, _added, error = discover_mod.add(state, {
+                    "asin": asin,
+                    "title": str(payload.get("title") or (unit.title if unit else rel) or rel),
+                    "authors": [unit.author] if (unit and unit.author) else [],
+                    "hours": (unit.hours if unit else 0) or 0,
+                    "origin": "redownload",
+                })
+                if item is None:
+                    self._send(400, json.dumps({"error": error or "that book could not be queued"}).encode(),
+                               "application/json")
+                    return
+                said = "queued for a fresh download"
+            else:
+                current = str(row.get("status") or "")
+                if current in ("downloading", "downloaded", "in_library"):
+                    state.wishlist_requeue(asin)
+                    said = "queued again for a fresh download"
+                elif current in ("not_found", "error"):
+                    state.wishlist_retry(asin)
+                    said = "queued again for a fresh download"
+                else:
+                    said = "already waiting for the watcher"
+                row = state.wishlist_get(asin) or row
+            logging.getLogger("audiobind").info("re-download queued: %s (%s)", rel, asin)
+            self._send(
+                200,
+                json.dumps({
+                    "ok": True,
+                    "asin": asin,
+                    "wishlist_status": (row or {}).get("status") or "wanted",
+                    "message": f"{said}. The watcher searches the tracker on its next cycle.",
+                }).encode(),
+                "application/json",
+            )
             return
         if action == "set_meta":
             if self.state.get(rel) is None:
@@ -11386,6 +11554,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == HARDCOVER_TEST_ROUTE:
             self._handle_hardcover_test()
+            return
+        if path == ABS_TEST_ROUTE:
+            self._handle_abs_test()
             return
         if path == WATCHER_PRESET_ROUTE:
             self._handle_watcher_preset()

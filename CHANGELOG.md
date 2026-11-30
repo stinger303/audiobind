@@ -9,6 +9,49 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**Audiobookshelf is told the moment a book is published.**
+
+Settings > Library now has a fourth tile for Audiobookshelf: its address and an API token, with a
+Test button that names the libraries it found. Once both are saved, every publish asks ABS to scan,
+so a new file appears at once instead of waiting for its schedule. The token is a secret: it is
+never written into a page, and the box only ever says whether one is set.
+
+It is optional and best-effort. With no address and no token nothing changes, ABS being down or
+refusing the token never fails a conversion, and every failure is a sentence in the log rather than
+an exception in the pipeline.
+
+**Re-download replaces the book.** The button in the book window deletes the book's files through
+the same audited delete path as Delete (the modal names them first) and then puts the book back on
+the download queue for a fresh copy. A book with no ASIN gets a disabled button and the reason,
+instead of a search that cannot run.
+
+**One dry-run control.** The duplicate pill in the page header is gone.
+
+**A failed Audiobookshelf test says what to try.** Audiobind shares the VPN container's
+network namespace, whose firewall blocks the LAN: a service on this same NAS is reachable at
+`http://172.17.0.1:<port>`, not its LAN address. The tile's hint carries that example and the
+failure message names it, instead of leaving you to guess at addresses.
+
+**`docs/known-issues.md`.** The traps this work hit are written down with the rule that
+stops a repeat: the VPN firewall and the docker-bridge address, setting validators above the
+settings table, the five places a new setting must be registered, the two files a version
+bump touches, and why the modal carries re-download intent on the button rather than a
+global. `tests/test_docs_links.py` keeps it linked from the README and its links real.
+
+
+**A book whose match looks wrong can be downloaded again.**
+
+**Re-download**, in the book window next to the other actions, puts the book back on the download
+queue so the watcher searches the tracker for a fresh copy. Nothing in your library is touched: the
+new copy arrives as its own source folder and the file you already have stays until you delete it.
+A book with no ASIN is refused with the reason, because there is nothing to search for yet. A book
+already on the wishlist is re-queued rather than duplicated.
+
+**One dry-run control, not two.** The header carried a compact dry-run pill twenty pixels above the
+labelled "Preview library conversions" switch that does the same thing. The pill is gone; the named
+switch with its explanation stays with the other controls.
+
+
 **A failed conversion says why, where you are already looking.**
 
 The advice told people to "Open View conversion error" to see what happened, and no screen ever

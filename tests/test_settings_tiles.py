@@ -83,7 +83,7 @@ class TestNumbering(SettingsCase):
         page = self.page()
         by_tab = {tab: badges(html) for tab, html in panels(page).items()}
         self.assertEqual(sorted(by_tab), sorted(TABS))
-        self.assertEqual(by_tab["library"], [1, 2, 3])
+        self.assertEqual(by_tab["library"], [1, 2, 3, 4])
         for tab, numbers in by_tab.items():
             self.assertEqual(numbers, list(range(1, len(numbers) + 1)), tab)
         # Account and Advanced are not a sequence; the Watcher has its own four (pass 3)
@@ -106,11 +106,11 @@ class TestLibraryTab(SettingsCase):
     def library(self):
         return panels(self.page())["library"]
 
-    def test_three_tiles_in_order_then_one_optional_group(self):
+    def test_four_tiles_in_order_then_one_optional_group(self):
         lib = self.library()
         names = re.findall(
             r'<span class="ab-ov-name"><span class="ab-ov-dot" aria-hidden="true"></span>([^<]+?) <', lib)
-        self.assertEqual(names, ["Output folder", "Publishing rules", "Scanning"])
+        self.assertEqual(names, ["Output folder", "Publishing rules", "Scanning", "Audiobookshelf"])
         self.assertEqual(lib.count('<details class="ab-ov-opt"'), 1)
         self.assertLess(lib.index('data-tile="scanning"'), lib.index('<details class="ab-ov-opt"'))
 
@@ -242,7 +242,7 @@ class TestTabSwitching(SettingsCase):
             self.assertEqual(sorted(pages[tab]), sorted(TABS))
             for other in TABS:
                 self.assertEqual(stable(pages[tab][other]), stable(pages["library"][other]), (tab, other))
-        self.assertEqual(badges(pages["advanced"]["library"]), [1, 2, 3])
+        self.assertEqual(badges(pages["advanced"]["library"]), [1, 2, 3, 4])
 
     def test_switching_is_in_place_and_reruns_nothing(self):
         script = web.SETTINGS_SCRIPT

@@ -1,0 +1,124 @@
+"""Telling Audiobookshelf to scan: optional, best-effort, and never a way to leak the token.
+
+The pipeline calls into this after a book is published. Everything here has to survive ABS being
+down, wrong, or absent - a conversion must never fail because the announcement did.
+"""
+
+import io
+import json
+import pathlib
+import tempfile
+import unittest
+from unittest import mock
+
+from audiobind import absscan, config, web
+from audiobind.state import State
+
+
+class _Response(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+def _answer(payload):
+    return _Response(json.dumps(payload).encode())
+
+
+class ScanRequestTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = (config.CONFIG.abs_url, config.CONFIG.abs_token)
+        config.CONFIG.abs_url = ""
+        config.CONFIG.abs_token = ""
+
+    def tearDown(self):
+        config.CONFIG.abs_url, config.CONFIG.abs_token = self.saved
+
+    def test_unconfigured_is_a_sentence_not_an_error(self):
+        self.assertFalse(absscan.configured())
+        self.assertIn("not set up", absscan.request_scan())
+
+    def test_it_asks_every_library_to_scan(self):
+        config.CONFIG.abs_url = "http://abs.local:13378/"
+        config.CONFIG.abs_token = "tok"
+        seen = []
+
+        def fake(request, timeout=None):
+            seen.append((request.get_method(), request.full_url, request.headers.get("Authorization")))
+            if request.full_url.endswith("/api/libraries"):
+                return _answer({"libraries": [{"id": "one"}, {"id": "two"}]})
+            return _answer({"ok": True})
+
+        with mock.patch.object(absscan.urllib.request, "urlopen", side_effect=fake):
+            self.assertEqual(absscan.request_scan(), "")
+        methods = [(method, url.rsplit("/", 1)[-1]) for method, url, _auth in seen]
+        self.assertEqual(methods, [("GET", "libraries"), ("POST", "scan"), ("POST", "scan")])
+        self.assertEqual(seen[0][2], "Bearer tok")
+
+    def test_a_refused_token_says_so(self):
+        config.CONFIG.abs_url = "http://abs.local:13378"
+        config.CONFIG.abs_token = "bad"
+
+        def fake(request, timeout=None):
+            raise absscan.urllib.error.HTTPError(request.full_url, 401, "nope", {}, None)
+
+        with mock.patch.object(absscan.urllib.request, "urlopen", side_effect=fake):
+            self.assertIn("refused the API token", absscan.request_scan())
+
+    def test_an_outage_is_not_a_crash(self):
+        config.CONFIG.abs_url = "http://abs.local:13378"
+        config.CONFIG.abs_token = "tok"
+        with mock.patch.object(absscan.urllib.request, "urlopen", side_effect=OSError("down")):
+            self.assertIn("Could not reach", absscan.request_scan())
+            absscan.scan_quietly()  # and the pipeline's hook stays silent
+
+    def test_the_hook_swallows_everything(self):
+        with mock.patch.object(absscan, "request_scan", side_effect=RuntimeError("boom")):
+            absscan.scan_quietly()
+
+
+class SettingsFieldTests(unittest.TestCase):
+    """The token needs a place to live, and it must never come back out."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.state = State(pathlib.Path(self.dir.name))
+
+    def tearDown(self):
+        self.state.close()
+        self.dir.cleanup()
+
+    def page(self):
+        return web.render_settings(self.state, tab="library")
+
+    def test_the_library_tab_has_an_audiobookshelf_tile_with_both_boxes(self):
+        page = self.page()
+        self.assertIn("Audiobookshelf", page)
+        self.assertIn('data-setting="abs_url"', page)
+        self.assertIn('data-setting="abs_token"', page)
+        self.assertIn("abTestAbs()", page)
+
+    def test_a_saved_token_is_never_written_into_the_page(self):
+        saved = (config.CONFIG.abs_url, config.CONFIG.abs_token)
+        try:
+            config.CONFIG.abs_url = "http://abs.local:13378"
+            config.CONFIG.abs_token = "super-secret-token-value"
+            page = self.page()
+            self.assertNotIn("super-secret-token-value", page)
+            self.assertIn("set - leave blank to keep it", page)
+            self.assertIn("abs.local:13378", page)  # the address is not a secret
+        finally:
+            config.CONFIG.abs_url, config.CONFIG.abs_token = saved
+
+    def test_the_address_must_be_a_url(self):
+        with self.assertRaises(ValueError):
+            config.WATCHER_TEXT_CHECKS["abs_url"][1]("abs.local:13378")
+        self.assertEqual(config.WATCHER_TEXT_CHECKS["abs_url"][1]("http://abs.local:13378/"),
+                         "http://abs.local:13378")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -438,6 +438,9 @@ class Config:
     qbit_category: str = "audiobooks"
     qbit_user: str = ""
     qbit_pass: str = field(default="", repr=False)
+    #: Audiobookshelf's own address and an API token, so a fresh publish can be announced to it
+    abs_url: str = ""
+    abs_token: str = field(default="", repr=False)
     #: which download client the watcher hands torrents to (DOWNLOAD_CLIENT). The default keeps every
     #: existing install on qBittorrent; the category above (QBIT_CATEGORY) is used by every client -
     #: as Deluge's label, Transmission's label or rTorrent's custom1. The other clients' settings are
@@ -547,6 +550,8 @@ class Config:
             qbit_category=_env("QBIT_CATEGORY", "audiobooks") or "audiobooks",
             qbit_user=_env("QBIT_USER", ""),
             qbit_pass=os.environ.get("QBIT_PASS", ""),  # a password keeps its spaces
+            abs_url=os.environ.get("ABS_URL", ""),
+            abs_token=os.environ.get("ABS_TOKEN", ""),
             download_client=_download_client(_env("DOWNLOAD_CLIENT", "")),
             deluge_url=_env_url("DELUGE_URL", _deluge_url, rejected),
             deluge_pass=os.environ.get("DELUGE_PASS", ""),
@@ -636,11 +641,15 @@ IPUPDATE_SETTING_KEYS = ("ip_updater",)
 #: defaults" (the token is a secret typed into the page, like the tracker session).
 HARDCOVER_SETTING_KEYS = ("hardcover_evidence", "hardcover_token")
 
+#: Audiobookshelf (Settings > Library): its address and an API token, so a fresh publish is announced.
+#: Never wiped by "Reset to defaults" - the token is a secret typed into the page.
+ABS_SETTING_KEYS = ("abs_url", "abs_token")
+
 SETTING_KEYS = (GENERAL_SETTING_KEYS + WATCHER_SETTING_KEYS + CLIENT_SETTING_KEYS + IPUPDATE_SETTING_KEYS
-                + HARDCOVER_SETTING_KEYS)
+                + HARDCOVER_SETTING_KEYS + ABS_SETTING_KEYS)
 
 #: settings whose value is never sent to a browser: not in a page, an attribute, a JSON answer or a log
-SECRET_SETTING_KEYS = frozenset({"tracker_session", "qbit_pass", "deluge_pass", "transmission_pass", "rtorrent_pass",
+SECRET_SETTING_KEYS = frozenset({"tracker_session", "abs_token", "qbit_pass", "deluge_pass", "transmission_pass", "rtorrent_pass",
                                  "hardcover_token"})
 
 SETTING_MAP: dict[str, str] = {
@@ -665,6 +674,7 @@ SETTING_MAP: dict[str, str] = {
     "ip_updater": "ip_updater",
     "hardcover_evidence": "hardcover_evidence",
     "hardcover_token": "hardcover_token",
+    **{key: key for key in ABS_SETTING_KEYS},
 }
 
 SETTING_TYPES: dict[str, type] = {
@@ -689,7 +699,9 @@ SETTING_TYPES: dict[str, type] = {
     **{key: str for key in CLIENT_SETTING_KEYS},
     "ip_updater": str,  # one of IP_UPDATER_MODES
     "hardcover_evidence": str,  # one of HARDCOVER_EVIDENCE_MODES
-    "hardcover_token": str,  # secret
+    "hardcover_token": str,
+    "abs_url": str,
+    "abs_token": str,  # secret
 }
 
 #: the values the settings page offers; an environment value outside these is added to the
@@ -806,6 +818,17 @@ def _session_shape(value: str) -> str:
 
 #: key -> (label, validator) for the watcher's text settings. Each validator takes the typed text
 #: and returns what is stored, or raises ValueError with a plain message (never the value itself).
+def _abs_url(raw) -> str:
+    """The Audiobookshelf address, or blank. http(s) only: this is fetched server-side."""
+    text = _plain_text("Audiobookshelf URL", raw, 300)
+    if not text:
+        return ""
+    if not text.lower().startswith(("http://", "https://")):
+        raise ValueError("Audiobookshelf URL: start with http:// or https:// (for example "
+                         "http://192.168.1.10:13378)")
+    return text.rstrip("/")
+
+
 WATCHER_TEXT_CHECKS = {
     "tracker_url": ("Tracker URL", lambda raw: _from_startup_check("Tracker URL", _tracker_url, raw)),
     "tracker_session": ("Session cookie value", lambda raw: _session_shape(
@@ -828,6 +851,9 @@ WATCHER_TEXT_CHECKS = {
     "qbit_user": ("qBittorrent user", lambda raw: _plain_text("qBittorrent user", raw, 200)),
     "qbit_pass": ("qBittorrent password", lambda raw: _plain_text("qBittorrent password", raw, 300, keep_spaces=True)),
     "qbit_category": ("qBittorrent category", lambda raw: _plain_text("qBittorrent category", raw, 200)),
+    "abs_url": ("Audiobookshelf URL", _abs_url),
+    "abs_token": ("Audiobookshelf API token",
+                  lambda raw: _plain_text("Audiobookshelf API token", raw, 400, keep_spaces=False)),
     # the other download clients (download_client itself is a select, checked against its choices)
     "deluge_url": ("Deluge URL", _deluge_url),
     "deluge_pass": ("Deluge password", lambda raw: _plain_text("Deluge password", raw, 300, keep_spaces=True)),
@@ -954,6 +980,10 @@ def setting_env(key: str):
         return str(CONFIG.hardcover_evidence or "off")
     if key == "hardcover_token":
         return str(CONFIG.hardcover_token or "")
+    if key == "abs_url":
+        return str(CONFIG.abs_url or "")
+    if key == "abs_token":
+        return str(CONFIG.abs_token or "")
     return client_setting_env_defaults().get(key)
 
 

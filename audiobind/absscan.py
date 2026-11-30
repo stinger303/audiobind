@@ -1,0 +1,134 @@
+"""Tell Audiobookshelf that a book just landed, so it appears without waiting for a scan.
+
+Audiobind and Audiobookshelf share one folder, and ABS rescans a folder when a file changes - but a
+delete and a later publish are two separate events, and ABS may see the gap. Asking ABS to scan the
+moment a book is published closes that: the new file is on disk before ABS looks.
+
+Everything here is best-effort. ABS being down, slow or misconfigured must never fail a conversion,
+so every failure is logged at debug level and swallowed.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import urllib.error
+import urllib.request
+
+log = logging.getLogger(__name__)
+
+#: ABS answers slowly when it is indexing; this is a courtesy call, not a step in the pipeline
+TIMEOUT = 5.0
+
+
+def configured() -> bool:
+    """True when both the address and a token are set."""
+    from .config import CONFIG
+
+    return bool(str(CONFIG.abs_url or "").strip() and str(CONFIG.abs_token or "").strip())
+
+
+def _call(url: str, token: str, method: str = "GET") -> dict | list | None:
+    request = urllib.request.Request(url, method=method, headers={
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+    })
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        body = response.read()
+    if not body:
+        return None
+    try:
+        return json.loads(body)
+    except ValueError:
+        return None
+
+
+def libraries() -> list[dict]:
+    """The libraries ABS knows about (id and name).
+
+    Raises on a bad address, a refused token or an outage - ``request_scan`` turns that into words.
+    """
+    from .config import CONFIG
+
+    base = str(CONFIG.abs_url or "").strip().rstrip("/")
+    token = str(CONFIG.abs_token or "").strip()
+    if not base or not token:
+        raise RuntimeError("Audiobookshelf is not set up: add its address and an API token in Settings.")
+    found = _call(f"{base}/api/libraries", token) or {}
+    items = found.get("libraries") if isinstance(found, dict) else found
+    return [library for library in (items or []) if isinstance(library, dict) and library.get("id")]
+
+
+#: Measured, not guessed: the container shares the VPN's network namespace, whose firewall drops
+#: traffic to the LAN. The host's docker bridge is reachable, so a service published on the same NAS
+#: is answered there. Anything else (a different machine) means opening outbound access in Gluetun.
+VIA_HOST = ("This container shares the VPN's network namespace, which blocks the LAN. For "
+            "Audiobookshelf on this same NAS use http://172.17.0.1:<its port>.")
+
+
+def check(url: str = "", token: str = "") -> tuple[bool, str]:
+    """(works, message). Tests what was typed, or what is saved when a box is left blank."""
+    from .config import CONFIG
+
+    base = (url or str(CONFIG.abs_url or "")).strip().rstrip("/")
+    secret = (token or str(CONFIG.abs_token or "")).strip()
+    if not base or not secret:
+        return False, "Add the address and an API token first."
+    if not base.lower().startswith(("http://", "https://")):
+        return False, "The address must start with http:// or https:// ."
+    try:
+        found = _call(f"{base}/api/libraries", secret) or {}
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return False, "Audiobookshelf refused that token."
+        return False, f"Audiobookshelf answered {exc.code}."
+    except Exception:  # noqa: BLE001 - a failed test is a sentence, not a traceback
+        return False, ("Could not reach " + base + ". " + VIA_HOST)
+    items = (found.get("libraries") if isinstance(found, dict) else found) or []
+    names = [str(item.get("name") or item.get("id") or "") for item in items if isinstance(item, dict)]
+    if not names:
+        return True, "Connected, but this Audiobookshelf has no libraries to scan."
+    return True, "Connected. Libraries: " + ", ".join(name for name in names if name)[:200]
+
+
+def request_scan() -> str:
+    """Ask ABS to scan every library. Returns "" on success, or a short reason it did not happen."""
+    if not configured():
+        return "Audiobookshelf is not set up: add its address and an API token in Settings."
+    try:
+        found = libraries()
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return "Audiobookshelf refused the API token. Make one in ABS under Settings > Users."
+        return f"Audiobookshelf answered {exc.code}."
+    except Exception as exc:  # noqa: BLE001 - a courtesy call never breaks a conversion
+        log.debug("Audiobookshelf scan: could not list libraries: %s", exc)
+        return "Could not reach Audiobookshelf. " + VIA_HOST
+    if not found:
+        return "Audiobookshelf has no libraries to scan."
+    from .config import CONFIG
+
+    base = str(CONFIG.abs_url or "").strip().rstrip("/")
+    token = str(CONFIG.abs_token or "").strip()
+    scanned = 0
+    for library in found:
+        try:
+            _call(f"{base}/api/libraries/{library['id']}/scan", token, method="POST")
+            scanned += 1
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Audiobookshelf scan: library %s refused the scan: %s", library.get("id"), exc)
+    if not scanned:
+        return "Audiobookshelf accepted the token but refused every scan."
+    return ""
+
+
+def scan_quietly() -> None:
+    """The pipeline's hook: never raises, never waits long, never speaks."""
+    try:
+        reason = request_scan()
+        if reason:
+            log.debug("Audiobookshelf scan skipped: %s", reason)
+        else:
+            log.info("Audiobookshelf: asked to scan after a publish")
+    except Exception:  # noqa: BLE001 - the last line of defence
+        log.debug("Audiobookshelf scan hook failed", exc_info=True)
