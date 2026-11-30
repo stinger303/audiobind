@@ -50,7 +50,8 @@ class TestC4SignalAdvice(unittest.TestCase):
         self.assertNotIn("damaged", low)
         self.assertLess(what.lower().index("memory"), what.lower().index("retry now"))
         sentence = advice.GROUP_REASONS[key][1].lower()
-        self.assertIn("view conversion error", sentence)
+        self.assertIn("open the book", sentence)
+        self.assertNotIn("view conversion error", sentence)
 
     def test_another_signal_does_not_claim_memory(self):
         key, _label = advice.short_reason("failed", "HIGH", SIGTERM)

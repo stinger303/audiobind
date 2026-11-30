@@ -585,6 +585,14 @@ body.ab-book-on{overflow:hidden}
 .ab-syn-more{margin-top:8px;height:28px;padding:0 10px;font-size:13px}
 .ab-syn-more[hidden]{display:none}
 .ab-bw-syn-wait{margin:0;font-size:14px;color:var(--ab-text4);font-style:italic}
+/* the recorded reason a conversion stopped, at the top of Overview */
+.ab-bw-err{margin:0 0 18px;padding:12px 14px;border-radius:8px;max-width:64ch;
+  border:1px solid var(--ab-red-a28);background:var(--ab-red-soft)}
+.ab-bw-err-head{margin:0 0 6px;font-size:12px;font-weight:600;letter-spacing:.7px;
+  text-transform:uppercase;color:var(--ab-red)}
+.ab-bw-err-body{margin:0 0 8px;font-size:14px;line-height:1.55;color:var(--ab-text);
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+.ab-bw-err-hint{margin:0;font-size:13px;line-height:1.5;color:var(--ab-text3)}
 .ab-bw-title{font-size:20px;font-weight:600;letter-spacing:-.2px;color:var(--ab-text);overflow-wrap:anywhere}
 .ab-bw-author{margin:2px 0 0;font-size:14.5px;color:var(--ab-text3)}
 .ab-bw-pills{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 0 0}
@@ -8157,6 +8165,20 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
 
         # a manual re-check (Retry now / Choose the exact Audible edition) that still ended in a
         # decision-needed state says so up top
+        # The reason the conversion stopped, said where it is asked for. The failure advice used to
+        # send people to a "conversion error" view that no screen ever rendered: the message was
+        # recorded in units.note and only surfaced inside the Match tab's evidence list.
+        conv_error = ""
+        if unit.status in ("failed", "interrupted") and unit.note:
+            conv_error = (
+                '<div class="ab-bw-err" role="note">'
+                '<h4 class="ab-bw-err-head">What Audiobind recorded</h4>'
+                f'<p class="ab-bw-err-body">{_html(unit.note)}</p>'
+                '<p class="ab-bw-err-hint">Retry now runs the conversion again. If it ends the same '
+                'way, the message above is what it hit.</p>'
+                "</div>"
+            )
+
         banner = ""
         if data.get("reopen") and unit.status in ("review", "held", "failed"):
             tier = str(effective_val("auto_convert") or "high").lower()
@@ -8378,7 +8400,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
             '<button type="button" class="ab-syn-more" hidden onclick="abSynMore(this)">Show more</button>'
             "</div>"
         ).format(path=_attr(unit.path))
-        overview = banner + synopsis + series_hook_html(series_shelf["by_path"].get(unit.path))
+        overview = conv_error + banner + synopsis + series_hook_html(series_shelf["by_path"].get(unit.path))
         match = (
             toprow
             + '<div class="ab-detail-match" tabindex="-1" aria-label="The Audible match">'

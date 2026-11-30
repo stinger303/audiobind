@@ -493,5 +493,58 @@ class NarrowScreenTests(unittest.TestCase):
                       "border-radius:0", narrow)
 
 
+class ConversionErrorNoteTests(unittest.TestCase):
+    """A failed conversion says why, in the window, on the tab that opens first.
+
+    The advice used to send people to a "conversion error" view that never existed: the message
+    lived in units.note and only appeared inside the Match tab's evidence list.
+    """
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.state = State(pathlib.Path(self.dir.name))
+
+    def tearDown(self):
+        self.state.close()
+        self.dir.cleanup()
+
+    def page_for(self, **changes):
+        fields = {
+            "status": "failed",
+            "note": "[Errno 13] Permission denied: '/config/media-output-0c78ad.lock'",
+        }
+        fields.update(changes)
+        unit = replace(review_unit(), **fields)
+        self.state.save(unit)
+        return web.render(self.state)
+
+    def overview(self, page: str) -> str:
+        return page.split('role="tabpanel" id="ab-bwp-0-overview"')[1].split('role="tabpanel"')[0]
+
+    def test_a_failed_book_shows_the_recorded_message_on_overview(self):
+        page = self.page_for()
+        self.assertIn("What Audiobind recorded", page)
+        self.assertIn("Permission denied", self.overview(page))
+
+    def test_the_message_is_not_repeated_on_the_other_tabs(self):
+        page = self.page_for()
+        for tab in ("match", "files", "history"):
+            panel = page.split(f'role="tabpanel" id="ab-bwp-0-{tab}"')[1].split('role="tabpanel"')[0]
+            self.assertNotIn("What Audiobind recorded", panel)
+
+    def test_a_stopped_conversion_shows_it_too(self):
+        page = self.page_for(status="interrupted", note="stopped by operator")
+        self.assertIn("What Audiobind recorded", self.overview(page))
+
+    def test_a_converted_book_never_shows_it(self):
+        page = self.page_for(status="converted")
+        self.assertNotIn("What Audiobind recorded", page)
+
+    def test_the_message_is_escaped(self):
+        page = self.page_for(note="<script>alert(1)</script> failed")
+        self.assertNotIn("<script>alert(1)</script>", page)
+        self.assertIn("&lt;script&gt;", page)
+
+
 if __name__ == "__main__":
     unittest.main()

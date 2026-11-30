@@ -9,6 +9,15 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**A failed conversion says why, where you are already looking.**
+
+The advice told people to "Open View conversion error" to see what happened, and no screen ever
+showed it: the message was recorded in `units.note` and only surfaced inside the Match tab's
+evidence list. A failed or stopped book now opens with **What Audiobind recorded** at the top of
+Overview, the message in monospace so a path reads as a path, and a line saying Retry now runs it
+again. The advice names that instead of a view that does not exist.
+
+
 ### The library reads better, and a book opens on what the book is
 
 **Bigger type throughout.** 129 of the app's 190 font-size declarations sat at 11-12.5px, below the
