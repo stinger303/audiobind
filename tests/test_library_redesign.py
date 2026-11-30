@@ -448,6 +448,18 @@ class SynopsisTests(LiveServerCase):
         live.assert_not_called()
 
 
+class RailSpacingTests(unittest.TestCase):
+    """A two-line label must grow its pill instead of overflowing it."""
+
+    def test_rail_items_are_min_height_not_fixed_height(self):
+        rule = web.STYLES.split(".ab-rail-item{", 1)[1].split("}", 1)[0]
+        self.assertIn("min-height:34px", rule)
+        # a bare height (not min-height) is what clips a wrapped label
+        self.assertIsNone(re.search(r"(?<!min-)height:34px", rule))
+        self.assertIn("padding:7px 10px", rule)
+        self.assertIn("line-height:1.3", rule)
+
+
 class GridDensityTests(unittest.TestCase):
     """Five across at a desktop width. The old auto-fill floor of 150 px put eight across at
     1600 px and truncated titles; a wider window must grow the covers, not add a column."""

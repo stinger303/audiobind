@@ -191,10 +191,13 @@ body{
 .ab-rail-section{margin-top:6px;display:flex;flex-direction:column;gap:5px}
 .ab-rail-label{font-size:11px;font-weight:500;color:var(--ab-text4);
   text-transform:uppercase;letter-spacing:.8px;padding:8px 10px 4px;}
+/* min-height, not height: "Needs your review" wraps at the rail's 212px, and a fixed 34px box
+   left the second line touching the pill's edge */
 .ab-rail-item{display:flex;align-items:center;gap:9px;position:relative;
-  padding:0 10px;height:34px;color:var(--ab-text3);text-decoration:none;
+  padding:7px 10px;min-height:34px;line-height:1.3;color:var(--ab-text3);text-decoration:none;
   border-radius:6px;font-size:14.5px;font-weight:500;border:1px solid transparent;
   transition:background .12s,color .12s;}
+.ab-rail-item > .ab-glyph,.ab-rail-item > .ab-count{flex:none}
 .ab-rail-item:hover{background:var(--ab-veil-04);color:var(--ab-text2)}
 .ab-rail-item:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:-2px;border-color:var(--ab-accent-bright)}
 .ab-rail-item.ab-active{background:var(--ab-accent-soft);color:var(--ab-text)}
