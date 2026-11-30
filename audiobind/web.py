@@ -6366,6 +6366,20 @@ def _wizard_open_button(hidden: bool = False) -> str:
     )
 
 
+def _dedupe_paragraphs(paragraphs: list[str]) -> list[str]:
+    """Audible descriptions often repeat one promotional paragraph verbatim, and the summary
+    usually repeats it a third time. Keep the first of each, in order: reading only."""
+    seen: set[str] = set()
+    kept: list[str] = []
+    for chunk in paragraphs:
+        key = " ".join(chunk.lower().split())
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(chunk)
+    return kept
+
+
 def _wizard_card(state) -> str:
     """The one-time, dismissible "Fetch books too?" card, on Settings > Watcher (LIBRARY-REDESIGN moved it off
     the Library page, which keeps one line pointing here). Not shown once it was answered, nor while a tracker
@@ -7762,7 +7776,7 @@ def book_rail(unit, data: dict, overrides: dict, src: dict, out: dict, now: floa
     source = ingest_mod.source_dir(unit.path) if is_ingest_row(unit) else unit.path
     rows = (
         ("ASIN", asin),
-        ("Match", head + (f'<span class="ab-bw-reason">{reason}</span>' if reason else "")),
+        # LIBRARY-REDESIGN: the match verdict lives on the Match tab, not in the details rail
         ("Duration", fmt_hours(src.get("hours") or unit.hours)),
         ("Narrator", _html(narrators) or DASH),
         ("Series", _html(series) or DASH),
@@ -10018,7 +10032,7 @@ class Handler(BaseHTTPRequestHandler):
                 "summary": catalog.re_strip(
                     str(record.get("summary") or record.get("merchandising_summary") or "")
                 ),
-                "paragraphs": [chunk for chunk in paragraphs if chunk],
+                "paragraphs": _dedupe_paragraphs([chunk for chunk in paragraphs if chunk]),
             }
             self._send(200, json.dumps(body).encode(), "application/json")
             return
