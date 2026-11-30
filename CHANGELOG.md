@@ -32,6 +32,12 @@ network namespace, whose firewall blocks the LAN: a service on this same NAS is 
 `http://172.17.0.1:<port>`, not its LAN address. The tile's hint carries that example and the
 failure message names it, instead of leaving you to guess at addresses.
 
+**A book waiting on a decision opens on the decision.** A book in review or held now opens its
+window on **Match** instead of Overview - it is in that state because its match needs you, and the
+evidence is the answer to "why is this here". The Match tab is red for those books, with a dot after
+the label, so the reason for the flag is visible in the tab strip. A converted or ready book still
+opens on Overview.
+
 **Every error now ends with something to do.** The daemon-down failure is one sentence that says
 to check the container and reload, used by every button that can hit it. Handler messages that named
 a state and stopped there now name the next step: a book that is missing says to reload, a session

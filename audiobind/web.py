@@ -606,8 +606,15 @@ body.ab-book-on{overflow:hidden}
 .ab-bw-tabs [role="tab"]{height:34px;border:none;border-bottom:2px solid transparent;border-radius:0;
   background:none;color:var(--ab-text3)}
 .ab-bw-tabs [role="tab"]:hover{background:none;color:var(--ab-text2)}
+/* a book waiting on a match decision: the Match tab carries the error colour and a dot */
+.ab-bw-tabs [role="tab"].ab-tab-issue{color:var(--ab-red)}
+.ab-bw-tabs [role="tab"].ab-tab-issue:hover{color:var(--ab-red)}
+.ab-bw-tabs [role="tab"].ab-tab-issue::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ab-red);margin-left:7px;vertical-align:middle}
 .ab-bw-tabs [role="tab"][aria-selected="true"]{color:var(--ab-text);
   border-bottom-color:var(--ab-accent-bright)}
+/* selection must not paint over the flag: a selected problem tab keeps the error colour */
+.ab-bw-tabs [role="tab"].ab-tab-issue[aria-selected="true"]{color:var(--ab-red);
+  border-bottom-color:var(--ab-red)}
 .ab-bw-panel{grid-area:panel;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:22px;
   align-content:start;padding-top:16px;min-width:0}
 .ab-bw-panel[hidden]{display:none}
@@ -1555,7 +1562,8 @@ function abOpenBook(row, ev, tab) {
   abBookReturn = row;
   win.hidden = false;
   document.body.classList.add('ab-book-on');
-  abBookTab(section, tab || 'overview', false);
+  // a book in review or held opens on the tab that explains it (see NEEDS_MATCH_STATUSES)
+  abBookTab(section, tab || section.dataset.openTab || 'overview', false);
   abLoadSynopsis(section);
   body.scrollTop = 0;
   const close = win.querySelector('.ab-bookwin-close');
@@ -3365,6 +3373,11 @@ def _fmt_age(seconds: float) -> str:
 
 #: an unknown or empty value is an explicit em-dash - never blank, "N/A" or "null"
 DASH = '<span class="ab-dash">&mdash;</span>'
+
+#: Statuses that exist because the match needs a decision. A book in one of these is waiting on the
+#: reader, so its book window opens on Match and the tab carries the red flag - the evidence is the
+#: answer to "why is this here", and making the reader find the tab is friction for no reason.
+NEEDS_MATCH_STATUSES = ("review", "held")
 #: ages read relative ("5h ago") up to this many days old, then as the date itself
 AGE_CUTOFF_DAYS = 7
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -8467,12 +8480,18 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
             + "</div></header>"
         )
         tabs = (("overview", "Overview"), ("match", "Match"), ("files", "Files"), ("history", "History"))
+        # A book in review or held is in that state for one reason - its match - so the window opens
+        # on the evidence that explains it. A converted or ready book opens on Overview, which is
+        # about the book itself.
+        needs_match = unit.status in NEEDS_MATCH_STATUSES
+        first = "match" if needs_match else "overview"
         tablist = (
             '<div class="ab-bw-tabs" role="tablist" aria-label="Book details">'
             + "".join(
                 f'<button type="button" role="tab" id="ab-bwt-{n}-{key}" aria-controls="ab-bwp-{n}-{key}" '
-                f'data-tab="{key}" aria-selected="{"true" if i == 0 else "false"}" '
-                f'tabindex="{0 if i == 0 else -1}" onclick="abTabClick(this)" '
+                f'class="{"ab-tab-issue" if key == "match" and needs_match else ""}" '
+                f'data-tab="{key}" aria-selected="{"true" if key == first else "false"}" '
+                f'tabindex="{0 if key == first else -1}" onclick="abTabClick(this)" '
                 f'onkeydown="abTabKey(event,this)">{label}</button>'
                 for i, (key, label) in enumerate(tabs)
             )
@@ -8480,7 +8499,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
         )
 
         def tabpanel(key: str, body: str) -> str:
-            hidden = "" if key == "overview" else " hidden"
+            hidden = "" if key == first else " hidden"
             return (
                 f'<div class="ab-bw-panel" role="tabpanel" id="ab-bwp-{n}-{key}" '
                 f'aria-labelledby="ab-bwt-{n}-{key}" tabindex="0"{hidden}>{body}</div>'
@@ -8511,7 +8530,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
         history = block("History", book_history(unit, data, locked, pin_sources.get(unit.path, ""), now))
         rail = book_rail(unit, data, overrides_by_path.get(unit.path, {}), src, out, now)
         return (
-            f'<section class="dd" data-path="{_attr(unit.path)}"{reopen_attr}>'
+            f'<section class="dd" data-path="{_attr(unit.path)}" '
+            f'data-open-tab="{first}"{reopen_attr}>'
             + head
             + tablist
             + tabpanel("overview", overview)
