@@ -10087,14 +10087,19 @@ class Handler(BaseHTTPRequestHandler):
             summary = catalog.re_strip(
                 str(record.get("summary") or record.get("merchandising_summary") or "")
             )
-            body = {
-                "summary": summary,
-                "paragraphs": [
-                    block
-                    for chunk in _dedupe_paragraphs([c for c in paragraphs if c], summary)
-                    for block in _split_long_paragraph(chunk)
-                ],
-            }
+            blocks = [
+                block
+                for chunk in [c for c in paragraphs if c]
+                for block in _split_long_paragraph(chunk)
+            ]
+            # The summary is a one-line pitch, and only worth a lede when it is one: Audible often
+            # puts the whole description in it, which would be a wall of text above the same story.
+            lede = summary if (summary and len(summary) <= 220 and blocks) else ""
+            if not blocks:
+                blocks = _split_long_paragraph(summary) if summary else []
+            # repeats within the description are dropped whether or not there is a lede
+            blocks = _dedupe_paragraphs(blocks, lede)
+            body = {"summary": lede, "paragraphs": blocks}
             self._send(200, json.dumps(body).encode(), "application/json")
             return
         if action == "set_meta":

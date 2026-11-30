@@ -382,7 +382,7 @@ class SynopsisTests(LiveServerCase):
 
     def test_a_wall_of_text_is_broken_into_paragraphs(self):
         # Audible sends the whole description as one paragraph; one 3,000-character block is unreadable
-        wall = " ".join(["This is a sentence about the book."] * 40)
+        wall = " ".join(f"Sentence {i} says something about the book and its people." for i in range(40))
         record = {"asin": "B00LOWLOW1", "summary": "", "description": f"<p>{wall}</p>"}
         with mock.patch.object(catalog, "cached_book", return_value=record):
             status, body = self.describe()
@@ -390,6 +390,25 @@ class SynopsisTests(LiveServerCase):
         self.assertGreater(len(body["paragraphs"]), 1)
         self.assertTrue(all(len(p) <= 380 for p in body["paragraphs"]))
         self.assertEqual(" ".join(body["paragraphs"]), wall)
+
+    def test_a_summary_as_long_as_the_description_is_not_a_lede(self):
+        # Audible sometimes puts the entire description in the summary: a lede that long is a
+        # wall of text above the same story, so the text belongs to the body and gets split
+        long_text = " ".join(["A sentence about the book and its people."] * 30)
+        record = {"asin": "B00LOWLOW1", "summary": long_text, "description": f"<p>{long_text}</p>"}
+        with mock.patch.object(catalog, "cached_book", return_value=record):
+            status, body = self.describe()
+        self.assertEqual(status, 200)
+        self.assertEqual(body["summary"], "")
+        self.assertGreater(len(body["paragraphs"]), 1)
+
+    def test_a_short_summary_still_leads(self):
+        record = {"asin": "B00LOWLOW1", "summary": "A short pitch.",
+                  "description": "<p>Different opening.</p><p>More text.</p>"}
+        with mock.patch.object(catalog, "cached_book", return_value=record):
+            status, body = self.describe()
+        self.assertEqual(body["summary"], "A short pitch.")
+        self.assertEqual(body["paragraphs"][0], "Different opening.")
 
     def test_the_summary_is_not_repeated_as_the_first_paragraph(self):
         record = {"asin": "B00LOWLOW1", "summary": "A short pitch.",
