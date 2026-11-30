@@ -8635,7 +8635,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
         service_check_in = "never checked in"
     else:
         health_text = "Service alive" if healthy else "Service check-in overdue"
-        service_check_in = f"checked in {_fmt_age(heartbeat_age)}"
+        service_check_in = f"checked {_fmt_age(heartbeat_age)}"
 
     return PAGE.format(
         **_rail_view_marks(view),
