@@ -104,7 +104,7 @@ class TestNeedsYouView(unittest.TestCase):
         header = page.split('<header', 1)[1].split('</header>', 1)[0]
         self.assertIn("Last scan finished 10m ago", header)
         self.assertIn("Service alive", header)
-        self.assertIn("checked in 0s ago", header)
+        self.assertIn("checked 0s ago", header)
 
     def test_chip_order_needs_you_first_all_last(self):
         names = re.findall(r'<option value="(\w+)"', chips(render_with([HELD, REVIEW, DONE])))
