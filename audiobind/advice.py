@@ -105,11 +105,11 @@ GROUP_REASONS = {
     "runtime_gap": ("Held", _RUNTIME_HEADER),
     "encoder_error": (
         "Conversion failed",
-        "Open View conversion error to see what Audiobind recorded for each book.",
+        "Open the book to see what Audiobind recorded. Retry now runs it again.",
     ),
     "encoder_killed": (
         "Conversion failed",
-        "The conversion was stopped. Open View conversion error to see what Audiobind recorded.",
+        "The conversion was stopped. Open the book to see what Audiobind recorded.",
     ),
     "unmeasured": (
         "Held",
