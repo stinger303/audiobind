@@ -1440,7 +1440,7 @@ def process_unit(
         return Audit(unit=unit, action="busy")
     try:
         with state.unit_writer(unit.state_key):
-            return _process_unit(state, unit, log, force, manual, reencode, claims)
+            return _process_unit(state, unit, log, force, manual, reencode, claims, replace)
     except WriterBusy as exc:
         log(f"  {exc} - skipped")
         return Audit(unit=unit, action="busy")
@@ -1449,7 +1449,7 @@ def process_unit(
 
 
 def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, reencode: bool,
-                  claims: provenance.Claims | None = None) -> Audit:
+                  claims: provenance.Claims | None = None, replace: bool = False) -> Audit:
     """Audit, then convert when the confidence tier and runtime check allow it.
 
     ``force`` is the operator saying "I looked at this, convert it anyway": the tier, the runtime
@@ -1496,7 +1496,8 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
             missing_beside(Path(kept))
         try:
             result = convert_unit(audit, log=log, cancelled=dismissed, heartbeat=state.heartbeat,
-                                  reencode=reencode, at=Path(kept) if kept else None, state=state)
+                                  reencode=reencode, at=Path(kept) if kept else None, state=state,
+                                  replace=replace)
             if result is None:  # dry run, already published, or removed while it waited
                 nothing_written()
         except Stopped:

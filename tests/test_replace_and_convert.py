@@ -86,6 +86,19 @@ class WiringTests(unittest.TestCase):
                        "_convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace)"):
             self.assertIn(needle, pipeline_source)
 
+    def test_every_hop_of_the_chain_forwards_the_flag(self):
+        """The first attempt threaded the flag through three signatures and stopped one call short:
+        process_unit called convert_unit without it, so the gate never saw it and the action was a
+        no-op that still reported a collision. Check the CALL, not just the signatures."""
+        source = pathlib.Path(pipeline.__file__).read_text()
+        after_call = source.split("result = convert_unit(", 1)[1]
+        call = after_call.split("if result is None", 1)[0]
+        self.assertIn("replace=replace", call, "the audit step must pass the flag to convert_unit")
+        # process_unit is a thin wrapper around _process_unit, and the nested convert() lives in the
+        # inner one: a flag that stops at the wrapper is a NameError at the first real click
+        self.assertIn("replace: bool = False) -> Audit:", source)
+        self.assertIn("_process_unit(state, unit, log, force, manual, reencode, claims, replace)", source)
+
     def test_the_gate_stages_only_when_asked_then_judges_again(self):
         source = pathlib.Path(pipeline.__file__).read_text()
         self.assertIn("if audit.output_collision and replace:", source)

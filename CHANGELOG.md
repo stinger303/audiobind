@@ -42,6 +42,11 @@ runs. If a new file lands the backups stay for you to remove; if nothing lands t
 under their own names, so a book is never left with only a backup. The staging happens in the pipeline,
 where the destinations are actually known - a review row records no output path.
 
+**Replace and convert actually replaces.** The flag reached the audit and the conversion function but
+not the call between them, so the action staged nothing and reported the same collision - the failure
+looked identical to the bug it was meant to fix. Every hop is now covered by a test that reads the CALL,
+not just the signatures.
+
 **A button that says "queued" now says what happened.** Retry now, Convert anyway and Re-check
 answer immediately and do their work on a background thread, so a refusal that lands two seconds later
 used to vanish: the button said "queued", the page reloaded after 700ms, and the book was simply back in
