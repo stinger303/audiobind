@@ -84,7 +84,7 @@ class TestForcedDryRun(StateCase):
         row = self.run_forced(out_exists=False)
         self.assertEqual(row.status, "ready")
         self.assertIn("dry run", row.note)
-        self.assertNotIn("already published", row.note)
+        self.assertNotIn("already in your library", row.note)
 
     def test_unverified_existing_output_goes_to_review_even_in_dry_run(self):
         row = self.run_forced(out_exists=True)

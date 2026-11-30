@@ -247,7 +247,10 @@ class TestPublishedFileIsHonoured(PipelineCase):
         # ... and a later Retry that matches again does not encode a second copy
         row = self.run_unit(manual=True)
         self.assertEqual(self.encode_calls, [])
-        self.assertEqual((row.status, row.output), ("ready", str(old)))
+        # AB-OWN-OUTPUT-2: proven ours and already on disk - a done book, not one waiting to publish
+        self.assertEqual((row.status, row.output, row.note),
+                         ("converted", str(old), "already in your library - Audiobind made this file"))
+        self.assertEqual(pipeline.recorded_output(row).get("path"), str(old))  # the proof is carried
         self.assertEqual(list(self.out.rglob("*.m4b")), [old])
 
     def test_a_row_whose_file_is_gone_is_not_given_a_stale_output(self):

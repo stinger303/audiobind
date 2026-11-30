@@ -10,8 +10,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from audiobind import pipeline
+from audiobind.control import CONTROL
 
 ASIN = "B014JWR5I4"
 SIZE = 30_000_000  # 30 MB, sparse: large enough that 40 % exceeds the 2 MB floor
@@ -97,6 +99,41 @@ class OwnOutputTest(unittest.TestCase):
         output = self.legacy()
         del output["mb"]
         self.assertIn("Output collision", self.check(output))
+
+
+try:
+    from test_ingest_pipeline import KEY, PipelineCase
+except ImportError:
+    from tests.test_ingest_pipeline import KEY, PipelineCase
+
+
+class NothingWrittenOutcomeTest(PipelineCase):
+    """AB-OWN-OUTPUT-2: what a check that wrote nothing records for the row."""
+
+    def test_already_published_book_is_recorded_converted(self):
+        self.add_torrent()
+        out = self.root / "out" / "Project Hail Mary.m4b"
+
+        def published(audit, log=print, **_kw):
+            # convert_unit found every format on disk and proven ours: todo empty, nothing written
+            audit.out_path = str(out)
+            audit.already_published = True
+            return None
+
+        with mock.patch.object(pipeline, "convert_unit", side_effect=published):
+            self.scan()
+        row = self.state.get(KEY)
+        self.assertEqual((row.status, row.output, row.note),
+                         ("converted", str(out), "already in your library - Audiobind made this file"))
+        self.assertEqual(self.encode_calls, [])
+
+    def test_dry_run_with_nothing_written_stays_ready(self):
+        self.add_torrent()
+        CONTROL.set_dry_run(True)
+        self.scan()
+        row = self.state.get(KEY)
+        self.assertEqual((row.status, row.note), ("ready", "dry run - nothing written"))
+        self.assertEqual(self.encode_calls, [])
 
 
 if __name__ == "__main__":
