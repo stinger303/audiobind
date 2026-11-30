@@ -154,11 +154,19 @@ Rows carried over from older versions can lack both. Measured on the owner's lib
 those two are the ones that hit the refusal.
 
 The escape hatch is **Replace and convert**, offered only on rows whose note is that refusal. It renames
-the existing audio beside itself (`.replaced-<stamp>`) rather than deleting it, encodes fresh with
-`force`, and only then unlinks the copies. If the encode fails or the folder still holds no new audio,
-the originals are renamed back and the library is left exactly as it was. `stage_replacement` /
-`settle_replacement` in `web.py` hold that contract; `tests/test_replace_and_convert.py` proves both
-outcomes plus the no-stacking case.
+the existing files beside themselves (`.bak-<stamp>`, the convention Convert anyway already uses) and
+judges the collision again before encoding. If a new file lands, the `.bak-` copies stay as a safety net
+for the operator to remove; if nothing lands, they are renamed back under their own names, so a book is
+never left with only a backup.
+
+**Stage inside the pipeline, never in the request handler.** The first attempt staged from the row's
+`output` field, which is empty for a book that never published - so the action silently staged nothing
+and the same collision came back. The pipeline computes the destinations (`library.m4b_path`, or a saved
+anchor), so that is the only place that knows which files are in the way. The audit carries the moved
+pairs (`audit.replaced`) and `run_manual` settles them once the run ends.
+
+The measured case that exposed this: a Re-download deletes the row that recorded Audiobind's own output,
+and the fresh download then collides with an orphaned file nothing can prove a claim to.
 
 **Rule:** never "fix" a collision refusal by loosening the ownership proof. Add a way for the operator to
 say "yes, replace it" instead, and make the destructive half of it reversible until the new file exists.

@@ -1366,10 +1366,11 @@ function abUnitAction(btn, action) {
     const folder = (btn && btn.dataset.replaceFolder) || 'its output folder';
     if (!confirm(`Replace the file and convert again?
 
-The file already there is moved aside first, not deleted:
+The file already there is renamed beside itself with a .bak- timestamp - nothing is deleted:
 ${folder}
 
-If the new conversion fails, it goes back where it was.`)) return;
+If the new conversion fails, the old file is put back under its own name. If it succeeds, delete the
+.bak- copy once you are happy with the new one.`)) return;
     note = 'moving the existing file aside, then converting…';
   } else if (action === 'recheck') {
     note = 're-checking against Audible…';
@@ -8942,81 +8943,25 @@ def reset_manual_slots(n: int | None = None) -> None:
     MANUAL_SLOTS = threading.BoundedSemaphore(max(1, n if n is not None else CONFIG.manual_workers))
 
 
-def stage_replacement(unit_state) -> list[tuple[Path, Path]]:
-    """Move a book's existing audio files aside so a fresh encode can take their place.
-
-    Only "Replace and convert" calls this, per book, after the owner confirmed. Files are renamed
-    beside themselves rather than deleted: a conversion that fails puts them back untouched, so the
-    library is never left with a gap.
-    """
-    recorded = str(unit_state.output or "").strip()
-    folder = Path(recorded).parent if recorded else None
-    if not folder or not folder.is_dir():
-        return []
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    moved: list[tuple[Path, Path]] = []
-    for path in sorted(folder.iterdir()):
-        if not path.is_file() or path.suffix.lower() not in pipeline_mod.AUDIO_EXT:
-            continue
-        if ".replaced-" in path.name:
-            continue
-        aside = path.with_name(f"{path.stem}.replaced-{stamp}{path.suffix}")
-        try:
-            path.rename(aside)
-        except OSError:
-            for was, now in moved:  # nothing half-moved: put back what already went aside
-                try:
-                    now.rename(was)
-                except OSError:
-                    pass
-            raise
-        moved.append((path, aside))
-    return moved
-
-
-def settle_replacement(moved: list[tuple[Path, Path]]) -> str:
-    """Decide the moved files' fate: "replaced" (a new file is there), "restored" (it failed)."""
-    if not moved:
-        return ""
-    folder = moved[0][0].parent
-    try:
-        landed = any(path.is_file() and ".replaced-" not in path.name
-                     and path.suffix.lower() in pipeline_mod.AUDIO_EXT for path in folder.iterdir())
-    except OSError:
-        landed = False
-    if landed:
-        for _was, aside in moved:
-            try:
-                aside.unlink()
-            except OSError:
-                pass
-        return "replaced"
-    for was, aside in moved:
-        try:
-            aside.rename(was)
-        except OSError:
-            pass
-    return "restored"
-
-
 def run_manual(state, unit, force: bool = False, slot=None, reencode: bool = False,
-               moved=None) -> None:
+               replace: bool = False) -> None:
     """A Retry / Choose the exact Audible edition / Convert anyway request, run off the request thread.
 
     The book leaves the queue however it ends - converted, still in review, held, a dry
     run, already published or an exception - or it would vanish from every list until a
     restart (render() hides queued books and shows them in the queue strip instead).
     """
+    audit = None
     try:
         # reencode: only Convert anyway may encode a book that is already converted again
-        process_unit(state=state, unit=unit, log=_log, force=force, manual=True, reencode=reencode)
+        audit = process_unit(state=state, unit=unit, log=_log, force=force, manual=True,
+                             reencode=reencode, replace=replace)
     except Exception:  # noqa: BLE001 - a background thread has nobody to raise to
         logging.getLogger("audiobind").exception("manual action for %s failed", unit.state_key)
     finally:
-        if moved:
-            fate = settle_replacement(moved)
-            logging.getLogger("audiobind").info(
-                "replace and convert: %s the files that were moved aside (%d)", fate, len(moved))
+        if audit is not None and getattr(audit, "replaced", None):
+            # Replace and convert: keep the backup when a new file landed, put it back when none did
+            pipeline_mod.settle_replacement(audit, _log)
         CONTROL.dequeue(unit.state_key)
         if slot is not None:
             slot.release()
@@ -11066,9 +11011,8 @@ class Handler(BaseHTTPRequestHandler):
                     logging.getLogger("audiobind").info("manual %s requested for %s", started_action, rel)
                     started.set()
                     force = action in ("force", "replace")
-                    moved = stage_replacement(unit) if action == "replace" else None
                     run_manual(self.state, unit, force=force, reencode=force, slot=slot,
-                               moved=moved)
+                               replace=action == "replace")
             except Exception as exc:
                 if started.is_set():
                     raise

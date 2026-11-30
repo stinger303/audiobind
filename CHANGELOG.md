@@ -36,9 +36,11 @@ failure message names it, instead of leaving you to guess at addresses.
 already holds an m4b is refused rather than overwritten when the row records neither a size nor a file
 manifest - the guard that stops Audiobind destroying a file it did not make. That refusal was a dead end
 for the 100-book library carried over from older versions, two rows of which record nothing. The book
-window now offers **Replace and convert** on exactly those rows: the existing audio is renamed beside
-itself (never deleted up front), a fresh encode runs, and the old file is discarded only once a new one
-has landed. A conversion that fails puts the original back, byte for byte.
+window now offers **Replace and convert** on exactly those rows: the existing files are renamed beside
+themselves (`.bak-<stamp>`, never deleted up front), the collision is judged again, and a fresh encode
+runs. If a new file lands the backups stay for you to remove; if nothing lands they are renamed back
+under their own names, so a book is never left with only a backup. The staging happens in the pipeline,
+where the destinations are actually known - a review row records no output path.
 
 **A button that says "queued" now says what happened.** Retry now, Convert anyway and Re-check
 answer immediately and do their work on a background thread, so a refusal that lands two seconds later
