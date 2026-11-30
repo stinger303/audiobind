@@ -32,6 +32,21 @@ network namespace, whose firewall blocks the LAN: a service on this same NAS is 
 `http://172.17.0.1:<port>`, not its LAN address. The tile's hint carries that example and the
 failure message names it, instead of leaving you to guess at addresses.
 
+**Replace and convert, for a file Audiobind cannot prove it wrote.** A book whose output path
+already holds an m4b is refused rather than overwritten when the row records neither a size nor a file
+manifest - the guard that stops Audiobind destroying a file it did not make. That refusal was a dead end
+for the 100-book library carried over from older versions, two rows of which record nothing. The book
+window now offers **Replace and convert** on exactly those rows: the existing audio is renamed beside
+itself (never deleted up front), a fresh encode runs, and the old file is discarded only once a new one
+has landed. A conversion that fails puts the original back, byte for byte.
+
+**A button that says "queued" now says what happened.** Retry now, Convert anyway and Re-check
+answer immediately and do their work on a background thread, so a refusal that lands two seconds later
+used to vanish: the button said "queued", the page reloaded after 700ms, and the book was simply back in
+review with no stated reason. The page now waits for that book's state to actually move, says what
+happened - "review - Output collision: ..." - and reloads only then. Bounded at 15 seconds, and a daemon
+that cannot be reached still reloads rather than hanging.
+
 **A book waiting on a decision opens on the decision.** A book in review or held now opens its
 window on **Match** instead of Overview - it is in that state because its match needs you, and the
 evidence is the answer to "why is this here". The Match tab is red for those books, with a dot after

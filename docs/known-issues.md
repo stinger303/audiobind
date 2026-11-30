@@ -141,6 +141,28 @@ folder read to Audiobookshelf as one book with two tracks — worse than a gap. 
 - The post-publish scan is what makes the re-add prompt rather than eventual. It is best-effort:
   Audiobookshelf being down logs a line and never fails a conversion.
 
+## A published file Audiobind cannot prove it wrote
+
+**Standing, by design.** Before writing to an output path that already holds files, the pipeline proves
+ownership: the row's recorded ASIN matching the planned edition, and either a per-file manifest
+(`ids`) or the recorded size (`mb`) still agreeing with what is on disk. A row that records neither is
+refused with `Output collision: ... Audiobind cannot verify that it belongs to this book and edition`,
+and nothing is overwritten, because the alternative is destroying a file Audiobind did not make.
+
+Rows carried over from older versions can lack both. Measured on the owner's library: 108 rows hold
+`output` as a plain path, 94 of them still record `out_mb`, and two recorded neither size nor manifest -
+those two are the ones that hit the refusal.
+
+The escape hatch is **Replace and convert**, offered only on rows whose note is that refusal. It renames
+the existing audio beside itself (`.replaced-<stamp>`) rather than deleting it, encodes fresh with
+`force`, and only then unlinks the copies. If the encode fails or the folder still holds no new audio,
+the originals are renamed back and the library is left exactly as it was. `stage_replacement` /
+`settle_replacement` in `web.py` hold that contract; `tests/test_replace_and_convert.py` proves both
+outcomes plus the no-stacking case.
+
+**Rule:** never "fix" a collision refusal by loosening the ownership proof. Add a way for the operator to
+say "yes, replace it" instead, and make the destructive half of it reversible until the new file exists.
+
 ## Audiobookshelf rewrites `metadata.json` on its own scans
 
 **Standing.** After the first publish, Audiobookshelf can rewrite the `metadata.json` Audiobind
