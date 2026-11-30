@@ -225,9 +225,12 @@ class TestSettingsKeepUnsavedEdits(unittest.TestCase):
 
 
 class TestPhoneInputs(unittest.TestCase):
-    def test_phone_inputs_are_16px_so_ios_does_not_zoom(self):
+    def test_phone_inputs_are_at_least_16px_so_ios_does_not_zoom(self):
+        # the rule is a floor, not one number: iOS zooms the page when a box under 16px takes focus
         phone = web.STYLES.split("@media(max-width:640px){", 1)[1]
-        self.assertRegex(phone[:400], r"select, textarea\{font-size:16px\}")
+        found = re.search(r"select, textarea\{font-size:([0-9.]+)px\}", phone[:400])
+        self.assertIsNotNone(found, "no phone input rule")
+        self.assertGreaterEqual(float(found.group(1)), 16.0)
 
     def test_placeholder_and_focus_use_readable_colours(self):
         self.assertIn(".ab-in::placeholder{color:var(--ab-text4)", web.STYLES)

@@ -10,10 +10,29 @@ import pathlib
 import re
 import tempfile
 import unittest
+from dataclasses import replace
 from unittest import mock
 
-from audiobind import web
+from audiobind import catalog, web
 from audiobind.state import State, UnitState
+
+try:
+    from live import LiveServerCase
+except ImportError:
+    from tests.live import LiveServerCase
+
+
+def review_unit():
+    """One book in review, with a match, for the window's own tests."""
+    match = {"asin": "B00LOWLOW1", "title": "Echo Burning", "authors": ["Lee Child"],
+             "narrators": ["Dick Hill"], "score": 0.42, "title_sim": 0.5, "author_sim": 1.0,
+             "confidence": "LOW", "series": "Jack Reacher", "sequence": "5"}
+    return UnitState(
+        path="Child/Echo Burning", status="review", title="Echo Burning", author="Lee Child",
+        confidence="LOW", asin="B00LOWLOW1", hours=14.5, files=12, src_mb=420.0,
+        detail=json.dumps({"match": match, "source": {"files": 12, "parts": 12, "mb": 420.0,
+                                                      "hours": 14.5, "codecs": ["mp3"]}}),
+    )
 
 COLOUR = re.compile(
     r"#[0-9a-fA-F]{3,8}\b|\brgba?\([^)]*\)|\bhsla?\([^)]*\)"
@@ -65,6 +84,15 @@ class LibraryRedesignBase(unittest.TestCase):
         """The book window section for one book."""
         found = re.search(rf'<section class="dd" data-path="{re.escape(path)}".*?</section>', page, re.S)
         return found.group(0)
+
+    @staticmethod
+    def window(page: str, path: str) -> str:
+        """The whole book window: a section that nests others, so slice to the next window
+        rather than to the first closing tag (``section`` stops short of the tab panels)."""
+        start = page.index(f'<section class="dd" data-path="{path}"')
+        rest = page[start:]
+        nxt = rest.find('<section class="dd" data-path=', 1)
+        return rest if nxt == -1 else rest[:nxt]
 
     @staticmethod
     def row(page: str, path: str) -> str:
@@ -177,17 +205,26 @@ class DetailDialogTests(LibraryRedesignBase):
     def test_the_book_window_exposes_tabs_close_and_the_match_reason(self):
         page = web.render(self.state, "all")
         self.assertRegex(page, r'<button type="button" class="ab-bookwin-close" aria-label="Close[^"]*"')
-        section = self.section(page, "Child/Echo Burning")
+        section = self.window(page, "Child/Echo Burning")
         tablist = re.search(r'<div class="ab-bw-tabs" role="tablist"[^>]*>(.*?)</div>',
                             section, re.S).group(1)
         tabs = re.findall(r'<button type="button" role="tab"[^>]*>([^<]+)</button>', tablist)
-        self.assertEqual(tabs, ["Overview", "Files", "History"])
-        self.assertEqual(section.count('role="tabpanel"'), 3)
+        # LIBRARY-REDESIGN: Match is its own tab; Overview answers "what is this book?"
+        self.assertEqual(tabs, ["Overview", "Match", "Files", "History"])
+        self.assertEqual(section.count('role="tabpanel"'), 4)
         for tab_id in re.findall(r'role="tab" id="([^"]+)"', tablist):
             self.assertIn(f'aria-labelledby="{tab_id}"', section)
         self.assertIn('aria-selected="true"', tablist)
         self.assertEqual(tablist.count('aria-selected="true"'), 1)
         self.assertIn('<h2 class="ab-bw-title">Echo Burning</h2>', section)
+        # the match evidence sits on the Match tab, never in the Overview the window opens on
+        n = re.search(r'id="ab-bwt-(\d+)-overview"', section).group(1)
+        overview = section.split(f'role="tabpanel" id="ab-bwp-{n}-overview"', 1)[1].split(
+            f'role="tabpanel" id="ab-bwp-{n}-match"', 1)[0]
+        match = section.split(f'role="tabpanel" id="ab-bwp-{n}-match"', 1)[1].split('role="tabpanel"', 1)[0]
+        self.assertIn('class="ab-bw-syn"', overview)
+        self.assertNotIn('class="ab-detail-match"', overview)
+        self.assertIn('class="ab-detail-match"', match)
         rail = re.search(r'<aside class="ab-bw-rail".*?</aside>', section, re.S).group(0)
         for label in ("ASIN", "Match", "Duration", "Narrator", "Series", "Bitrate", "Added", "Source"):
             self.assertIn(f"<dt>{label}</dt>", rail)
@@ -303,6 +340,46 @@ class ConfigurationMovedTests(LibraryRedesignBase):
         self.assertIn('id="ab-wizcard"', panel)
         self.assertIn("Fetch books too?", panel)
         self.assertIn("function abWizardDismiss(", watcher)
+
+
+class SynopsisTests(LiveServerCase):
+    """The Overview tab's synopsis comes from the catalogue record, and never breaks the window."""
+
+    def setUp(self):
+        super().setUp()
+        self.state.save(review_unit())
+
+    def describe(self):
+        return self.post({"action": "describe", "path": "Child/Echo Burning"})
+
+    def test_the_record_is_handed_over_as_paragraphs(self):
+        record = {
+            "asin": "B00LOWLOW1",
+            "summary": "A short pitch.",
+            "description": "<p>First para.</p><p>Second para.</p>",
+        }
+        with mock.patch.object(catalog, "cached_book", return_value=record):
+            status, body = self.describe()
+        self.assertEqual(status, 200)
+        self.assertEqual(body["summary"], "A short pitch.")
+        self.assertEqual(body["paragraphs"], ["First para.", "Second para."])
+
+    def test_an_outage_is_an_empty_synopsis_not_a_broken_window(self):
+        with mock.patch.object(catalog, "cached_book", return_value=None), \
+                mock.patch.object(catalog, "book", side_effect=RuntimeError("catalog down")):
+            status, body = self.describe()
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"summary": "", "paragraphs": []})
+
+    def test_no_asin_means_no_lookup(self):
+        self.state.save(replace(review_unit(), asin=""))
+        with mock.patch.object(catalog, "cached_book") as cached, \
+                mock.patch.object(catalog, "book") as live:
+            status, body = self.describe()
+        self.assertEqual(status, 200)
+        self.assertEqual(body["paragraphs"], [])
+        cached.assert_not_called()
+        live.assert_not_called()
 
 
 class GridDensityTests(unittest.TestCase):
