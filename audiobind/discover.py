@@ -26,7 +26,7 @@ from .util import norm, sim
 log = logging.getLogger("audiobind")
 
 #: where a wishlist row came from (shown in the list; free text from API callers is refused)
-ORIGINS = ("search", "for_you", "series", "api")
+ORIGINS = ("search", "for_you", "series", "api", "redownload")
 MAX_TITLE = 300
 MAX_NAME = 200
 MAX_AUTHORS = 10

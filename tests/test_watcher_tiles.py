@@ -76,7 +76,7 @@ class TestOrderAndNumbering(WatcherCase):
             self.assertIn(f'<ol class="ab-ov-tiles" data-tiles="{tab}">', html)
             self.assertIn('<section class="ab-ov ab-ov-settings"', html)
         self.assertEqual(TILE_NAME.findall(panels(page)["library"]),
-                         ["Output folder", "Publishing rules", "Scanning"])
+                         ["Output folder", "Publishing rules", "Scanning", "Audiobookshelf"])
 
     def test_numbering_unchanged_without_the_tracker(self):
         with self.unconfigured():

@@ -155,11 +155,30 @@ def tiles(books: int) -> list[dict]:
                      ("publishing", "Publishing rules", publishing_tile())])
 
 
+def audiobookshelf_tile() -> dict:
+    """Settings > Library tile 4: where Audiobookshelf is, so a fresh publish can be announced.
+
+    Green once both the address and a token are stored; amber when it is half set (alerts nothing);
+    a plain sentence when it is not used at all, since it is optional.
+    """
+    url = str(setting_effective("abs_url") or "").strip()
+    token = bool(str(setting_effective("abs_token") or "").strip())
+    if not url and not token:
+        return {"status": GREEN, "subtitle": "not used - Audiobookshelf finds new books on its own"}
+    if not token:
+        return {"status": RED, "subtitle": "no API token, so Audiobookshelf is never told about a publish"}
+    if not url:
+        return {"status": RED, "subtitle": "no address, so Audiobookshelf is never told about a publish"}
+    host = url.split("://", 1)[-1]
+    return {"status": GREEN, "subtitle": f"{host} · told to scan after each publish"}
+
+
 def library_tab_tiles(books: int, dry_run: bool) -> list[dict]:
-    """Settings > Library: 1 Output folder, 2 Publishing rules, 3 Scanning."""
+    """Settings > Library: 1 Output folder, 2 Publishing rules, 3 Scanning, 4 Audiobookshelf."""
     return numbered([("output", "Output folder", library_tile(books)),
                      ("publishing", "Publishing rules", publishing_tile()),
-                     ("scanning", "Scanning", scanning_tile(dry_run))])
+                     ("scanning", "Scanning", scanning_tile(dry_run)),
+                     ("audiobookshelf", "Audiobookshelf", audiobookshelf_tile())])
 
 
 def _set(key: str) -> bool:

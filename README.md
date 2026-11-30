@@ -122,6 +122,7 @@ Delete refuses and nothing is removed.
 - [Configuration](docs/configuration.md) - every environment variable with its default, and the output formats (M4B, MP3, both).
 - [Acquisition](docs/acquisition.md) - bring your own downloader, the optional private-tracker wishlist watcher, running it through a VPN.
 - [Development](docs/development.md) - running the tests and building the image, and the correctness traps in the encoder.
+- [Known issues and traps](docs/known-issues.md) - what has gone wrong before, the rule that stops a repeat, and the standing limits (the VPN firewall and Audiobookshelf, re-download's window).
 - [SECURITY.md](SECURITY.md) - how to report a vulnerability privately, and what is in and out of scope.
 - [CHANGELOG.md](CHANGELOG.md) - what changed in each release.
 

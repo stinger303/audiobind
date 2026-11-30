@@ -16,7 +16,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import catalog, encode, hardcover, ingest, library, matching, provenance
+from . import absscan, catalog, encode, hardcover, ingest, library, matching, provenance
 from . import overrides as overrides_mod
 from .config import CONFIG, effective_auto_tiers, effective_val
 from .control import CONTROL, Stopped
@@ -869,6 +869,10 @@ def _publish_recorded(state: State, audit: Audit, formats: list[str], results: d
                 return None
             os.rename(name, backup)
         _sync_directory(folder)
+        # a published book is exactly the moment ABS should look: the file is on disk and complete,
+        # so its scan can never catch a half-written state
+        absscan.scan_quietly()
+
         def record_copy(temp: Path, path: Path) -> None:
             # Persist the copy's identity before its rename. Recovery can recognize the
             # destination even if this process dies immediately after the replace.
