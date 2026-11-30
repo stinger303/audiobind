@@ -1,0 +1,356 @@
+"""The Settings page's numbered tiles: what each one says and which colour its dot is. No HTML here.
+
+Every tile reads settings that already exist; this module owns no configuration of its own:
+
+* Library / Output folder - OUTPUT_ROOT (``CONFIG.output_root``; HOST_OUTPUT only changes the path shown)
+* Incoming         - INGEST_DIR (``ingest.configured_dir()`` / ``ingest.status()``); kept with its Check,
+                     but no Settings tab renders it (the Library tab's set is Output, Publishing, Scanning)
+* Publishing rules - ``output_format`` and ``audio_bitrate`` (the Settings page's own keys); the folder
+                     naming is the fixed Audiobookshelf layout (``library.m4b_path``), not a setting
+* Scanning         - ``scan_interval``, ``nice`` and the library dry run (a state, ``CONTROL.dry_run``)
+
+* Watcher tiles    - Tracker, Session, Download client, Watching: read from ``watcher.WATCHER.status()``
+                     (passed in, so this module never imports the watcher) and the existing tracker settings
+
+``library_tab_tiles`` is Settings > Library; ``watcher_tab_tiles`` is Settings > Watcher; ``tiles`` is the
+pass-1 set, kept for its callers and tests.
+
+A tile's ``status`` is ``green`` (set and its check passed), ``amber`` (set, but a check failed) or ``red``
+(not set). Its ``subtitle`` says what that means for the person, never the variable's name.
+
+The render-time status only looks (``os.access`` / ``is_dir``). The one write is ``check_library``, run when
+the person presses Check: it creates one uniquely named probe file in the output folder with O_EXCL (it can
+never replace a file) and removes it again. Nothing else is created, renamed, moved or deleted anywhere.
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+import uuid
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from . import ingest as ingest_mod
+from .config import CONFIG, setting_choices, setting_effective
+
+GREEN, AMBER, RED = "green", "amber", "red"
+
+#: the folder layout new conversions are filed in (library.m4b_path); shown, never configurable
+NAMING = "Author/Series/1 - Title"
+
+#: the probe file's name prefix; a random suffix makes every probe a file nobody else owns
+PROBE_PREFIX = ".audiobind-overview-probe-"
+
+
+def _shown_output() -> str:
+    """The output folder the way the person knows it: the host path when the template passed it."""
+    return CONFIG.host_output or str(CONFIG.output_root)
+
+
+def _output_unset() -> bool:
+    raw = str(CONFIG.output_root or "").strip()
+    return raw in ("", ".")
+
+
+def _inside(a: Path, b: Path) -> bool:
+    """True when ``a`` is ``b`` or sits inside it (both resolved)."""
+    return a == b or b in a.parents
+
+
+def _output_overlaps_library() -> bool:
+    try:
+        out = Path(CONFIG.output_root).resolve()
+        lib = Path(CONFIG.library_root).resolve()
+    except OSError:
+        return False
+    return _inside(out, lib) or _inside(lib, out)
+
+
+def library_tile(books: int) -> dict:
+    """Tile 1. ``books`` is the number of converted books (the page already counts them)."""
+    shown = _shown_output()
+    count = f"{books} book{'' if books == 1 else 's'}"
+    if _output_unset():
+        return {"status": RED, "subtitle": "not set, so finished books have nowhere to go"}
+    root = Path(CONFIG.output_root)
+    if not root.is_dir():
+        return {"status": RED,
+                "subtitle": f"Output folder · {shown} · not found, so finished books have nowhere to go"}
+    if _output_overlaps_library():
+        return {"status": AMBER, "subtitle": f"Output folder · {shown} · overlaps the library folder, "
+                                             "so nothing is converted until they are apart"}
+    if not os.access(root, os.W_OK | os.X_OK):
+        return {"status": AMBER, "subtitle": f"Output folder · {shown} · not writable, "
+                                             "so every conversion will fail"}
+    return {"status": GREEN, "subtitle": f"Output folder · {shown} · {count}"}
+
+
+def incoming_tile() -> dict:
+    """Tile 2, from ingest.status() (looks and counts only)."""
+    st = ingest_mod.status()
+    folder = st["dir"]
+    if not st["configured"]:
+        return {"status": RED, "subtitle": "not set, so nothing appears to audit"}
+    lead = f"Download folder · {folder}"
+    if not st["mounted"]:
+        return {"status": AMBER, "subtitle": f"{lead} · not found, so nothing appears to audit"}
+    if not st["readable"]:
+        return {"status": AMBER, "subtitle": f"{lead} · cannot be read, so nothing appears to audit"}
+    if st["overlap"]:
+        return {"status": AMBER, "subtitle": f"{lead} · overlaps the library or output folder, so it is off"}
+    if not st["running"]:
+        return {"status": AMBER, "subtitle": f"{lead} · off until the container restarts"}
+    return {"status": GREEN, "subtitle": lead}
+
+
+def _floor_kbps(raw: str) -> int | None:
+    try:
+        value = int(str(raw).strip().lower().rstrip("k"))
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def publishing_tile() -> dict:
+    """Tile 3: naming (fixed) + output format + quality floor. Both settings always have a value (an env
+    default), so this tile is never red; amber means a value the encoder cannot use as given."""
+    fmt = str(setting_effective("output_format") or "").strip().upper()
+    raw_floor = str(setting_effective("audio_bitrate") or "").strip().lower()
+    kbps = _floor_kbps(raw_floor)
+    if kbps is None:
+        return {"status": AMBER, "subtitle": f"Naming · {NAMING} · floor {raw_floor or 'blank'} is not "
+                                             "a bitrate, so 128k is used instead"}
+    if fmt not in setting_choices("output_format"):
+        return {"status": AMBER, "subtitle": f"Naming · {NAMING} · {kbps}k floor · format "
+                                             f"{fmt or 'blank'} is unknown, so books may not convert"}
+    return {"status": GREEN, "subtitle": f"Naming · {NAMING} · {kbps}k floor · {fmt}"}
+
+
+def scanning_tile(dry_run: bool) -> dict:
+    """Settings > Library tile 3: scan interval, CPU priority and the library dry run (a state, not a
+    setting). Amber while the dry run is on, because then nothing is written."""
+    minutes = setting_effective("scan_interval")
+    lead = f"Every {minutes} min · CPU priority {setting_effective('nice')}"
+    if dry_run:
+        return {"status": AMBER,
+                "subtitle": f"{lead} · dry run on, so books are planned but nothing is written"}
+    return {"status": GREEN, "subtitle": f"{lead} · new books are picked up within {minutes} min"}
+
+
+def numbered(rows: list[tuple[str, str, dict]]) -> list[dict]:
+    """``(key, name, tile)`` rows to tile dicts numbered from 1. Each call starts again at 1, so every
+    Settings tab numbers its own tiles."""
+    return [{"key": key, "number": n, "name": name, **tile} for n, (key, name, tile) in enumerate(rows, 1)]
+
+
+def tiles(books: int) -> list[dict]:
+    """The tiles in order, each ``{"key", "number", "name", "status", "subtitle"}``.
+
+    Two tiles of the brief are not here because their settings do not exist: Safety limits (no delete guard,
+    batch cap or missing guard setting) and Alerts (NOTIFY_URL is read into CONFIG but nothing sends to it, so
+    a tile would promise alerts that never arrive). Tracker settings are deliberately not a tile."""
+    return numbered([("library", "Library", library_tile(books)),
+                     ("incoming", "Incoming", incoming_tile()),
+                     ("publishing", "Publishing rules", publishing_tile())])
+
+
+def library_tab_tiles(books: int, dry_run: bool) -> list[dict]:
+    """Settings > Library: 1 Output folder, 2 Publishing rules, 3 Scanning."""
+    return numbered([("output", "Output folder", library_tile(books)),
+                     ("publishing", "Publishing rules", publishing_tile()),
+                     ("scanning", "Scanning", scanning_tile(dry_run))])
+
+
+def _set(key: str) -> bool:
+    return bool(str(setting_effective(key) or "").strip())
+
+
+#: Tracker tile: the settings it needs besides the address, in the words the subtitle uses
+TRACKER_PARTS = (("tracker_search_path", "search path"), ("tracker_search_body", "search request"),
+                 ("tracker_download_path", "download path"))
+
+
+def tracker_tile(s: dict) -> dict:
+    """Settings > Watcher tile 1. ``s`` is ``watcher.WATCHER.status()``. Amber only while the tracker has
+    asked Audiobind to back off (a fact the status already holds; nothing is looked up to draw this)."""
+    host = s.get("tracker_host") or ""
+    if not host:
+        return {"status": RED, "subtitle": "not set, so the watcher has nowhere to search"}
+    gaps = [word for key, word in TRACKER_PARTS if not _set(key)]
+    if gaps:
+        return {"status": RED, "subtitle": f"{host} · {' and '.join(gaps)} not set, so nothing is searched"}
+    if s.get("backoff_seconds"):
+        wait = int(s["backoff_seconds"])
+        return {"status": AMBER,
+                "subtitle": f"{host} · the tracker asked for a pause, so nothing is searched for {wait}s"}
+    # the host only: the paths are shown in their own fields and nowhere else
+    return {"status": GREEN, "subtitle": f"{host} · search and download set, so wanted books are looked for"}
+
+
+def session_tile(s: dict) -> dict:
+    """Settings > Watcher tile 2: the session cookie. Green only after a real tracker request succeeded with
+    it (``session_state``); saved but never used is amber, because nobody knows yet whether it works."""
+    parts = (("tracker_cookie_name", "cookie name"), ("tracker_session", "cookie value"))
+    missing = [word for key, word in parts if not _set(key)]
+    if missing:
+        return {"status": RED, "subtitle": f"{' and '.join(missing)} not set, so the tracker will not answer "
+                                           "a search"}
+    state = s.get("session_state") or "unknown"
+    if state == "rejected":
+        return {"status": AMBER, "subtitle": "rejected by the tracker, so every search fails until you paste "
+                                             "a fresh one"}
+    if state == "signed_in":
+        return {"status": GREEN, "subtitle": "signed in · the last tracker request was accepted"}
+    return {"status": AMBER, "subtitle": "saved, not used yet, so it is unknown whether the tracker accepts "
+                                         "it · press Test"}
+
+
+def client_tile(s: dict) -> dict:
+    """Settings > Watcher tile 3: the download client, by the same rule the watcher uses to stay off
+    (``watcher.disabled_reason``): an address always, and a login where the client has no anonymous one."""
+    kind = s.get("download_client") or "qbittorrent"
+    label = "qBittorrent" if kind == "qbittorrent" else (s.get("client_label") or kind)
+    url = s.get("qbit_url") if kind == "qbittorrent" else s.get("client_url")
+    if not str(url or "").strip():
+        return {"status": RED, "subtitle": "not set, so nothing is downloaded"}
+    host = urlsplit(url).netloc or url
+    if kind == "qbittorrent" and not s.get("qbit_credentials"):
+        return {"status": RED, "subtitle": f"{label} · {host} · no login, so nothing is downloaded"}
+    if kind == "deluge" and not _set("deluge_pass"):
+        return {"status": RED, "subtitle": f"{label} · {host} · no password, so nothing is downloaded"}
+    word = "category" if kind == "qbittorrent" else "label"
+    name = s.get("qbit_category") or "audiobooks"
+    return {"status": GREEN, "subtitle": f"{label} · {host} · {word} {name}"}
+
+
+def watching_tile(s: dict) -> dict:
+    """Settings > Watcher tile 4: the cadence and limits, and whether a cycle will actually run."""
+    books, minutes = int(s.get("max_per_cycle") or 0), int(s.get("interval_min") or 0)
+    lead = f"Every {minutes} min · up to {books} book{'' if books == 1 else 's'} a cycle"
+    if not s.get("configured"):
+        return {"status": RED, "subtitle": f"{lead} · off until the tracker and session are set, so nothing "
+                                           "is searched"}
+    if not s.get("enabled"):
+        return {"status": RED, "subtitle": f"{lead} · off until the download client is set, so nothing is "
+                                           "searched"}
+    if s.get("paused"):
+        return {"status": AMBER, "subtitle": f"{lead} · paused, so nothing is searched until you resume it"}
+    if s.get("egress_guard") in ("blocked", "unknown") and s.get("egress_checked_at"):
+        return {"status": AMBER, "subtitle": f"{lead} · stopped by the IP guard, so nothing is searched"}
+    if s.get("watcher_dry_run"):
+        return {"status": AMBER, "subtitle": f"{lead} · preview on, so books are found but never downloaded"}
+    return {"status": GREEN, "subtitle": lead}
+
+
+def watcher_tab_tiles(s: dict) -> list[dict]:
+    """Settings > Watcher: 1 Tracker, 2 Session, 3 Download client, 4 Watching."""
+    return numbered([("tracker", "Tracker", tracker_tile(s)),
+                     ("session", "Session", session_tile(s)),
+                     ("client", "Download client", client_tile(s)),
+                     ("watching", "Watching", watching_tile(s))])
+
+
+def setup_gap(books: int) -> dict | None:
+    """The first Settings > Library tile that is not green, leaving out Scanning (a dry run is a choice, not
+    a gap); ``None`` when there is nothing to fix. The Library page shows this as its one Settings line."""
+    for tile in library_tab_tiles(books, dry_run=False)[:2]:
+        if tile["status"] != GREEN:
+            return tile
+    return None
+
+
+# ---------------------------------------------------------------------------- the Check buttons
+def _write_failure(folder: str, exc: OSError) -> str:
+    """One sentence: what was tested, what went wrong, the fix."""
+    lead = f"Could not write to {folder}"
+    code = exc.errno
+    if code in (errno.EACCES, errno.EPERM):
+        return (f"{lead} — the container user cannot create files there (PUID/PGID mismatch). Give the "
+                "folder to the PUID/PGID the container runs as, or change PUID/PGID to its owner.")
+    if code == errno.EROFS:
+        return (f"{lead} — it is mounted read-only. Set the Output path's access mode to Read/Write "
+                "in the container settings.")
+    if code == errno.ENOSPC:
+        return f"{lead} — the disk is full. Free some space, or point the Output path at another share."
+    if code == errno.ENOENT:
+        return (f"{lead} — the folder does not exist inside the container. Map the Output path to a "
+                "folder on your server in the container settings.")
+    return f"{lead} — {exc.strerror or type(exc).__name__}."
+
+
+def _result(ok: bool, status: str, message: str) -> dict:
+    return {"ok": ok, "status": status, "message": message}
+
+
+def check_library() -> dict:
+    """Write one probe file into the output folder and delete it. ``{"ok", "status", "message"}``.
+
+    Refuses (and writes nothing) when the output folder is unset or overlaps the library folder - the library
+    is read-only by design and this check must never be the thing that writes into it."""
+    folder = str(CONFIG.output_root)
+    if _output_unset():
+        return _result(False, RED, "No output folder is set, so there was nothing to test. "
+                                   "Map the Output path in the container settings.")
+    if _output_overlaps_library():
+        return _result(False, AMBER, f"Did not test {folder} — it overlaps the library folder "
+                                     f"{CONFIG.library_root}, which Audiobind never writes to. Point the "
+                                     "Output path at a separate folder.")
+    root = Path(folder)
+    if not root.is_dir():
+        missing = FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
+        return _result(False, RED, _write_failure(folder, missing))
+    probe = root / f"{PROBE_PREFIX}{uuid.uuid4().hex}"
+    try:
+        fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError as exc:
+        return _result(False, AMBER, _write_failure(folder, exc))
+    try:
+        os.write(fd, b"audiobind write test\n")
+    except OSError as exc:
+        message = _write_failure(folder, exc)
+    else:
+        message = ""
+    finally:
+        os.close(fd)
+    try:
+        probe.unlink()
+    except OSError as exc:
+        why = exc.strerror or type(exc).__name__
+        return _result(False, AMBER, f"Wrote a test file to {folder} but could not delete it ({why}). "
+                                     f"Remove {probe.name} by hand; the container user can create files "
+                                     "there but not delete them, so replacing a book would fail too.")
+    if message:
+        return _result(False, AMBER, message)
+    return _result(True, GREEN, f"Wrote and deleted a test file in {folder}: finished books can be "
+                                "saved there.")
+
+
+def check_incoming() -> dict:
+    """List the download folder, read-only. ``{"ok", "status", "message"}``."""
+    st = ingest_mod.status()
+    folder = st["dir"]
+    mount = ingest_mod.MOUNT_PATH
+    if not st["configured"]:
+        fix = st["half"] or (f"Map your downloader's finished folder to {mount} "
+                             f"({ingest_mod.UNRAID_INGEST_PATH}), then set Ingest dir to {mount}.")
+        return _result(False, RED, f"No download folder is set, so there was nothing to test. {fix}")
+    if not st["mounted"]:
+        return _result(False, AMBER, f"Could not find {folder} — no folder is mounted there inside the "
+                                     f"container. Map it: {ingest_mod.UNRAID_INGEST_PATH}.")
+    if not st["readable"]:
+        return _result(False, AMBER, f"Could not list {folder} — the container user cannot read it "
+                                     "(PUID/PGID mismatch). Give the PUID/PGID the container runs as read "
+                                     "access to it.")
+    if st["overlap"]:
+        return _result(False, AMBER, f"Listed {folder}, but it overlaps the library or output folder, so "
+                                     "ingest stays off (books would be converted twice). Use a separate "
+                                     "folder.")
+    count = st["folders"] or 0
+    lead = f"Listed {folder}: {count} folder{'' if count == 1 else 's'} inside, nothing was changed."
+    if not st["running"]:
+        return _result(True, AMBER, f"{lead} Restart the container to start watching it.")
+    return _result(True, GREEN, lead)
+
+
+CHECKS = {"library": check_library, "incoming": check_incoming}

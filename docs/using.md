@@ -10,6 +10,31 @@ including the final part. This bound allows uneven rips and splits sets with a w
 spread. If part sizes are unavailable, discovery uses the names alone. Volume numbers
 identify separate books.
 
+## Settings tiles
+
+The Settings page keeps its four tabs (**Library**, **Watcher**, **Account**, **Advanced**) and their
+`?tab=` links. Inside a tab, settings are grouped into numbered tiles, and the numbering starts at 1 on each
+tab. Each tile shows a dot and a word: green **Ready**, amber **Needs a look** (set, but a check failed or
+something needs attention) or red **Not set**. The line under the name says what the current state means
+for you. Tiles stay on the page and dim once they are ready. Open a tile to edit its fields there. Each
+tile has its own **Save**, which saves only that tile's fields. A tile whose value is set in the container
+has a **Check** button instead. **Save settings** at the bottom still saves every change on every tab.
+
+| Tab | Tiles |
+|---|---|
+| **Library** | **1 Output folder**: the Output path and the converted-book count. **Check** writes one hidden test file into the output folder and deletes it. It never touches books, and it refuses to run if the output folder overlaps the library. **2 Publishing rules**: quality profile, output format, quality floor and the Audiobookshelf naming layout (Preview / Apply). **3 Scanning**: scan interval, CPU priority and the library **Dry run** switch. **Optional** (collapsed): auto-convert tier, wrong-edition tolerance, Hardcover evidence and Reset |
+| **Watcher** | A short status header first: the watcher's state, **Run a cycle now**, **Pause watcher**, **Preview tracker downloads** and the setup guide (**Set up downloading** while it is not set up). Then **1 Tracker**: the preset box, tracker URL, search path, request body, method, encoding and category, the download path and parameters, User-Agent, and **Save and test tracker**. **2 Session**: why Audiobind needs its own session, the cookie name and value, and **Test**. **3 Download client**: which client, its address, login and category (or label), and **Save and test**. Audiobind has no save-path setting: the client's category decides where downloads go. **4 Watching**: VIP / Premium, how often it looks, books per cycle and the download and freeleech limits (the cadence fields appear once the tracker and session are set). **Optional** (collapsed): the container-only `TRACKER_PROXY` / `TRACKER_HOME_IP` note, the guard and address-seen rows, the allowed IP with **Check IP**, and the allowed-IP updater. Each status row sits in the tile it is about. With `ACQUISITION_HIDDEN` set in the code, the tab shows one line instead: *Acquisition source — hidden in this review build.* |
+| **Account** | Change password and username, and sign out, in one card. These forms are not numbered |
+| **Advanced** | One **Optional** group with the Audible store |
+
+Switching tabs does not reload the page. Values you have typed on another tab are kept, and no check runs
+again. A bookmark or a refresh opens the tab named in `?tab=`. A link to a tile, such as
+`/settings?tab=library#ab-tile-output`, opens that tile.
+
+If the output folder or the publishing rules need attention, the Library page shows one line about it with
+a link to the tile in Settings. The page header also has a compact **Dry run** switch, which works the same
+way as **Preview library conversions**.
+
 ## Controls in the web UI
 
 The status page lists at most 400 books at a time. One filter bar above the list holds every filter:
