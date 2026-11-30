@@ -223,6 +223,9 @@ class DetailDialogTests(LibraryRedesignBase):
             f'role="tabpanel" id="ab-bwp-{n}-match"', 1)[0]
         match = section.split(f'role="tabpanel" id="ab-bwp-{n}-match"', 1)[1].split('role="tabpanel"', 1)[0]
         self.assertIn('class="ab-bw-syn"', overview)
+        self.assertIn('<h4 class="ab-bw-syn-head">About this book</h4>', overview)
+        self.assertIn('ab-bw-syn-body ab-clamped', overview)
+        self.assertIn('class="ab-syn-more"', overview)
         self.assertNotIn('class="ab-detail-match"', overview)
         self.assertIn('class="ab-detail-match"', match)
         rail = re.search(r'<aside class="ab-bw-rail".*?</aside>', section, re.S).group(0)
@@ -376,6 +379,17 @@ class SynopsisTests(LiveServerCase):
             status, body = self.describe()
         self.assertEqual(status, 200)
         self.assertEqual(body["paragraphs"], ["Same pitch.", "Real text."])
+
+    def test_a_wall_of_text_is_broken_into_paragraphs(self):
+        # Audible sends the whole description as one paragraph; one 3,000-character block is unreadable
+        wall = " ".join(["This is a sentence about the book."] * 40)
+        record = {"asin": "B00LOWLOW1", "summary": "", "description": f"<p>{wall}</p>"}
+        with mock.patch.object(catalog, "cached_book", return_value=record):
+            status, body = self.describe()
+        self.assertEqual(status, 200)
+        self.assertGreater(len(body["paragraphs"]), 1)
+        self.assertTrue(all(len(p) <= 380 for p in body["paragraphs"]))
+        self.assertEqual(" ".join(body["paragraphs"]), wall)
 
     def test_the_summary_is_not_repeated_as_the_first_paragraph(self):
         record = {"asin": "B00LOWLOW1", "summary": "A short pitch.",
