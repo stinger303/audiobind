@@ -563,11 +563,20 @@ body.ab-book-on{overflow:hidden}
 .ab-bw-headmain{flex:1;min-width:0}
 /* LIBRARY-REDESIGN: the Overview tab is reading text, so it sits at the comfortable end of the
    scale - 16.5px over 1.65 and capped at 68 characters, which is where a line stops being work */
-.ab-bw-syn{margin:0 0 18px;max-width:68ch}
-.ab-bw-syn-lede{margin:0 0 14px;font-size:16.5px;line-height:1.55;color:var(--ab-text);font-weight:500}
+.ab-bw-syn{margin:0 0 20px;max-width:64ch}
+.ab-bw-syn-lede{margin:0 0 6px;font-size:16.5px;line-height:1.5;color:var(--ab-text);font-weight:500}
 .ab-bw-syn-lede[hidden]{display:none}
+.ab-bw-syn-head{margin:16px 0 8px;font-size:12px;font-weight:600;letter-spacing:.7px;
+  text-transform:uppercase;color:var(--ab-text4)}
+.ab-bw-syn-wrap{position:relative}
 .ab-bw-syn-body p{margin:0 0 12px;font-size:15px;line-height:1.65;color:var(--ab-text2)}
 .ab-bw-syn-body p:last-child{margin-bottom:0}
+/* collapsed: about six lines, fading out so it reads as "there is more", not as cut text */
+.ab-bw-syn-body.ab-clamped{max-height:11.5em;overflow:hidden}
+.ab-bw-syn-body.ab-clamped::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3.5em;
+  background:linear-gradient(to bottom,transparent 0%,var(--ab-panel) 85%);pointer-events:none}
+.ab-syn-more{margin-top:8px;height:28px;padding:0 10px;font-size:13px}
+.ab-syn-more[hidden]{display:none}
 .ab-bw-syn-wait{margin:0;font-size:14px;color:var(--ab-text4);font-style:italic}
 .ab-bw-title{font-size:20px;font-weight:600;letter-spacing:-.2px;color:var(--ab-text);overflow-wrap:anywhere}
 .ab-bw-author{margin:2px 0 0;font-size:14.5px;color:var(--ab-text3)}
@@ -1524,8 +1533,25 @@ function abLoadSynopsis(section) {
         p.textContent = chunk;
         body.appendChild(p);
       });
+      abSynMoreState(box);
     })
     .catch(() => { box.dataset.loaded = ''; });
+}
+// the clamp is only worth a button when it actually hides something
+function abSynMoreState(box) {
+  const body = box.querySelector('.ab-bw-syn-body');
+  const more = box.querySelector('.ab-syn-more');
+  if (!body || !more) return;
+  if (!body.classList.contains('ab-clamped')) { more.hidden = true; return; }
+  more.hidden = body.scrollHeight <= body.clientHeight + 4;
+}
+function abSynMore(btn) {
+  const box = btn.closest('.ab-bw-syn');
+  const body = box && box.querySelector('.ab-bw-syn-body');
+  if (!body) return;
+  const open = body.classList.toggle('ab-clamped') === false;
+  btn.textContent = open ? 'Show less' : 'Show more';
+  if (open) abSynMoreState(box);
 }
 function abCloseBook(keepFocus) {
   const win = abBookWin();
@@ -6366,6 +6392,25 @@ def _wizard_open_button(hidden: bool = False) -> str:
     )
 
 
+def _split_long_paragraph(text: str, limit: int = 380) -> list[str]:
+    """Audible often sends the whole description as ONE paragraph. Break it at sentence
+    boundaries into readable blocks; a single 3,000-character wall is not readable text."""
+    if len(text) <= limit:
+        return [text]
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    blocks: list[str] = []
+    current = ""
+    for sentence in sentences:
+        if current and len(current) + len(sentence) + 1 > limit:
+            blocks.append(current.strip())
+            current = sentence
+        else:
+            current = f"{current} {sentence}".strip() if current else sentence
+    if current.strip():
+        blocks.append(current.strip())
+    return blocks
+
+
 def _dedupe_paragraphs(paragraphs: list[str], summary: str = "") -> list[str]:
     """Audible descriptions repeat one promotional paragraph verbatim, and the summary is usually
     that same paragraph again. The summary already sits above the description as the lede, so a
@@ -8320,7 +8365,10 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
         synopsis = (
             '<div class="ab-bw-syn" data-path="{path}">'
             '<p class="ab-bw-syn-lede"></p>'
-            '<div class="ab-bw-syn-body"><p class="ab-bw-syn-wait">Loading the description…</p></div>'
+            '<h4 class="ab-bw-syn-head">About this book</h4>'
+            '<div class="ab-bw-syn-wrap"><div class="ab-bw-syn-body ab-clamped">'
+            '<p class="ab-bw-syn-wait">Loading the description…</p></div></div>'
+            '<button type="button" class="ab-syn-more" hidden onclick="abSynMore(this)">Show more</button>'
             "</div>"
         ).format(path=_attr(unit.path))
         overview = banner + synopsis + series_hook_html(series_shelf["by_path"].get(unit.path))
@@ -10041,7 +10089,11 @@ class Handler(BaseHTTPRequestHandler):
             )
             body = {
                 "summary": summary,
-                "paragraphs": _dedupe_paragraphs([chunk for chunk in paragraphs if chunk], summary),
+                "paragraphs": [
+                    block
+                    for chunk in _dedupe_paragraphs([c for c in paragraphs if c], summary)
+                    for block in _split_long_paragraph(chunk)
+                ],
             }
             self._send(200, json.dumps(body).encode(), "application/json")
             return
