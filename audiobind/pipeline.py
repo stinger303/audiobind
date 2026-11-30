@@ -170,6 +170,8 @@ class Audit:
     #: where convert_unit would file the book, and whether it was already there
     out_path: str = ""
     already_published: bool = False
+    #: (original, aside) pairs moved aside by an explicit Replace and convert, settled after the run
+    replaced: list = field(default_factory=list)
     output_collision: str = ""
     #: which names the catalog match was searched with: "folder" (the folder/file name, as
     #: always) or "embedded" (an ingest unit's own audio tags, after the folder found nothing)
@@ -519,7 +521,7 @@ def _refuse_uncontained(destinations: list[Path]) -> None:
 
 
 def convert_unit(audit: Audit, log=print, cancelled=None, heartbeat=None, reencode: bool = False,
-                 at: Path | None = None, *, state: State):
+                 at: Path | None = None, *, state: State, replace: bool = False):
     """Encode, verify and file one book. Returns the EncodeResult (or None in a dry run).
 
     "Already published" means every requested format is on disk and verified for this edition.
@@ -534,10 +536,39 @@ def convert_unit(audit: Audit, log=print, cancelled=None, heartbeat=None, reenco
     and the verified result takes their place through the publication journal.
     """
     with state.unit_writer(audit.unit.state_key):
-        return _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state)
+        return _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace)
 
 
-def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state):
+def _stage_collisions(destinations, primary: Path) -> list[tuple[Path, Path]]:
+    """Rename whatever already sits at the destinations aside, for an explicit Replace and convert.
+
+    Never deletes: each file keeps its bytes under ``<name>.bak-<stamp>`` beside itself, the same
+    convention Convert anyway already uses, so a failed encode leaves the library recoverable and a
+    successful one leaves the old copy for the operator to remove when he is happy.
+    """
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    moved: list[tuple[Path, Path]] = []
+    for path in [*destinations, primary.with_name("cover.jpg"), primary.with_name("metadata.json")]:
+        try:
+            if not path.is_file():
+                continue
+        except OSError:
+            continue
+        target = _backup_path(path, stamp)
+        try:
+            path.rename(target)
+        except OSError:
+            for original, aside in moved:  # nothing half-moved
+                try:
+                    aside.rename(original)
+                except OSError:
+                    pass
+            raise
+        moved.append((path, target))
+    return moved
+
+
+def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace: bool = False):
     unit, match = audit.unit, audit.match
     if not match.product:
         raise ValueError("cannot convert without a catalog match")
@@ -573,6 +604,17 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state):
                 return None
             existing = _publication_snapshot(out_path)
             audit.output_collision = _output_collision(state, audit, paths.values(), existing)
+        if audit.output_collision and replace:
+            # The operator said "replace it" for this book: the files in the way are renamed aside,
+            # never deleted, and the collision is judged again against what is left.
+            moved = _stage_collisions(paths.values(), out_path)
+            audit.replaced = list(moved)
+            if moved:
+                for original, aside in moved:
+                    log(f"  replace: {original.name} -> {aside.name}")
+                with state.publication_lock():
+                    existing = _publication_snapshot(out_path)
+                    audit.output_collision = _output_collision(state, audit, paths.values(), existing)
         if audit.output_collision:
             return None
         if CONTROL.deleting(unit.state_key):
@@ -652,6 +694,33 @@ def _write_sidecar(out_path: Path, book: dict, match, chapters: list[dict], dura
         return False
     encode.write_abs_metadata(sidecar, book, match, chapters, duration)
     return True
+
+
+def settle_replacement(audit: Audit, log=print) -> str:
+    """After a Replace and convert: "kept" (a new file is there), "restored" (nothing landed).
+
+    The encoding half is what can fail, so this is the promise that makes the action safe - the book
+    is never left with only a ``.bak-`` copy and no audio under its own name.
+    """
+    moved = getattr(audit, "replaced", None) or []
+    if not moved:
+        return ""
+    folder = moved[0][0].parent
+    try:
+        landed = any(path.is_file() and ".bak-" not in path.name
+                     and path.suffix.lower() in AUDIO_EXT for path in folder.iterdir())
+    except OSError:
+        landed = False
+    if landed:
+        log(f"  replace: kept {len(moved)} backup(s) beside the new file")
+        return "kept"
+    for original, aside in moved:
+        try:
+            aside.rename(original)
+        except OSError:
+            log(f"  replace: could not put {original.name} back")
+    log(f"  replace: nothing was published, {len(moved)} file(s) put back")
+    return "restored"
 
 
 def _backup_path(path: Path, stamp: str) -> Path:
@@ -1362,6 +1431,7 @@ def process_unit(
     manual: bool = False,
     reencode: bool = False,
     claims: provenance.Claims | None = None,
+    replace: bool = False,
 ) -> Audit:
     """``claims``: this scan's claim map (provenance.Claims); one is made on demand when a caller
     (a manual re-check, the CLI) has none."""
