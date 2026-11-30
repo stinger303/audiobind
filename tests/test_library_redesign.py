@@ -391,6 +391,17 @@ class SynopsisTests(LiveServerCase):
         self.assertTrue(all(len(p) <= 380 for p in body["paragraphs"]))
         self.assertEqual(" ".join(body["paragraphs"]), wall)
 
+    def test_the_longer_of_the_two_fields_is_the_body(self):
+        # Audible sometimes puts the whole blurb in the summary and one line in the description
+        blurb = " ".join(f"Detail {i} about the story and its people." for i in range(30))
+        record = {"asin": "B00LOWLOW1", "summary": blurb, "description": "<p>One line.</p>"}
+        with mock.patch.object(catalog, "cached_book", return_value=record):
+            status, body = self.describe()
+        self.assertEqual(status, 200)
+        self.assertEqual(body["summary"], "One line.")
+        self.assertGreater(len(body["paragraphs"]), 1)
+        self.assertTrue(body["paragraphs"][0].startswith("Detail 0 about"))
+
     def test_a_summary_as_long_as_the_description_is_not_a_lede(self):
         # Audible sometimes puts the entire description in the summary: a lede that long is a
         # wall of text above the same story, so the text belongs to the body and gets split

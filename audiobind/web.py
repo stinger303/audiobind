@@ -10087,17 +10087,21 @@ class Handler(BaseHTTPRequestHandler):
             summary = catalog.re_strip(
                 str(record.get("summary") or record.get("merchandising_summary") or "")
             )
-            blocks = [
-                block
-                for chunk in [c for c in paragraphs if c]
-                for block in _split_long_paragraph(chunk)
-            ]
-            # The summary is a one-line pitch, and only worth a lede when it is one: Audible often
-            # puts the whole description in it, which would be a wall of text above the same story.
-            lede = summary if (summary and len(summary) <= 220 and blocks) else ""
-            if not blocks:
+            description = " ".join(chunk for chunk in paragraphs if chunk).strip()
+            # Audible is inconsistent about which field carries the blurb: sometimes the summary
+            # holds the whole description and the description holds one line, and sometimes the
+            # reverse. The longer text is the body; the shorter one is a lede only if it is short.
+            if len(description) >= len(summary):
+                blocks = [
+                    block
+                    for chunk in [c for c in paragraphs if c]
+                    for block in _split_long_paragraph(chunk)
+                ]
+                short = summary
+            else:
                 blocks = _split_long_paragraph(summary) if summary else []
-            # repeats within the description are dropped whether or not there is a lede
+                short = description
+            lede = short if (short and len(short) <= 220) else ""
             blocks = _dedupe_paragraphs(blocks, lede)
             body = {"summary": lede, "paragraphs": blocks}
             self._send(200, json.dumps(body).encode(), "application/json")
