@@ -34,8 +34,9 @@ names what is still missing.
 
 Instead of filling the Watcher tab field by field, you can use the guide at `/setup/downloading`.
 When you're signed in, choose **View the setup guide** on Settings > Watcher to resume where you left off.
-You can also open the guide from the Library page's one-time card or the **Set up downloading** button
-that appears on the Watcher tab before the watcher is configured. It saves into the very same settings the
+You can also open the guide from the one-time "Fetch books too?" card at the top of the Watcher tab (the
+Library page carries one line pointing to it), or from the **Set up downloading** button that takes the
+card's place on the Watcher tab, before the watcher is configured, once you have answered it. It saves into the very same settings the
 Watcher tab saves, through the same checks, and remembers where you were across a container
 restart.
 
@@ -121,7 +122,7 @@ file only lists categories: you get the dropdown and no fill button, and nothing
 decide. You can copy the address. The check works with the guard off or armed,
 and it never contacts the tracker. **Save and test tracker** runs one real search for the title in the box (it starts
 as a common one) and reports `Found N results; first: <title> — <author>`, or says the site answered but
-found nothing, which points at the search body and category. **Save and test qBittorrent** also lists the categories
+found nothing, which points at the search body and category. **Save and test** in the Download client tile also lists the categories
 qBittorrent has, shows where your category saves, and checks that against the folder Audiobind watches;
 it only reads, and it says what it could not tell rather than guessing.
 
@@ -186,8 +187,9 @@ The watcher has its own **Preview tracker downloads** switch (Settings > Watcher
 library preview on the main page: it searches and notes what it *would* download, and downloads
 nothing. Settings > **Watcher** shows its status (last and next cycle, last error, backoff),
 **Run a cycle now** and **Pause watcher** (kept across restarts); these, and **Preview tracker downloads**, appear once the tracker settings are complete. Tracker sessions are often locked to
-an IP address: create the session for the IP the container reaches the tracker from. Open **Tracker and
-download client setup** below the Watcher status to edit the connection fields or test them.
+an IP address: create the session for the IP the container reaches the tracker from. Below the Watcher status,
+open the tiles **1 Tracker**, **2 Session**, **3 Download client** and **4 Watching** to edit those fields or
+test them. Each tile has its own **Save**; the guard, Check IP and the allowed-IP updater are under **Optional**.
 
 ```bash
 curl -H "$AUTH" localhost:8080/api/watcher                            # status, never a secret

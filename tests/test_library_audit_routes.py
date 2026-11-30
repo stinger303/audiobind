@@ -143,7 +143,7 @@ class TestRowSaysItsFileIsGone(DriftCase):
                                   output_root=str(self.out)))
         page = web.render(self.state, status="all")
         self.assertEqual(page.count(self.GONE), 1)
-        gone_panel = page.split(self.GONE, 1)[0].rsplit('<tr class="drow"', 1)[1]
+        gone_panel = page.split(self.GONE, 1)[0].rsplit('<section class="dd"', 1)[1]
         self.assertIn('data-path="B"', gone_panel)
         self.assertEqual(self.state.get("B").status, "converted")
 

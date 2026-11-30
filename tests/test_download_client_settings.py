@@ -62,7 +62,8 @@ class TestDefaultIsUnchanged(WatcherSettingsCase):
             self.assertIn(f'<div class="ab-dc" data-client="{kind}" hidden>', page)
         self.assertIn('<div class="ab-dc" data-client="qbittorrent">', page)
         self.assertIn(">Save and test</button>", page)
-        self.assertIn(">Save and test qBittorrent</button>", page)
+        # pass 3: the second, client-named test button (ab-watch-test-qbit) merged into this tile's own
+        self.assertNotIn('id="ab-watch-test-qbit"', page)
 
 
 class TestChoosingAnotherClient(WatcherSettingsCase):
@@ -85,7 +86,8 @@ class TestChoosingAnotherClient(WatcherSettingsCase):
                 self.assertIn(f'<option value="{kind}" selected>', page)
                 self.assertIn(f'<div class="ab-dc" data-client="{kind}">', page)
                 self.assertIn('<div class="ab-dc" data-client="qbittorrent" hidden>', page)
-                self.assertIn(f">Save and test {config.DOWNLOAD_CLIENTS[kind]}</button>", page)
+                # pass 3: the client's one test is the Download client tile's own Save and test
+                self.assertIn('id="ab-dc-test"', page.split('id="ab-tile-client"', 1)[1])
 
     def test_secrets_never_reach_the_page(self):
         self.save({"settings": {"download_client": "deluge", "deluge_pass": "UNIQUE-DELUGE-PW",
@@ -146,3 +148,22 @@ class TestUnusableClientDegrades(WatcherSettingsCase):
         row = re.search(r"<dt>Deluge</dt><dd>(.*?)</dd>", web.render_watcher_section(self.state))
         self.assertIsNotNone(row)
         self.assertIn("deluge:8112", row.group(1))
+
+# Pass 2 review build: the Settings page hides the acquisition source (web.ACQUISITION_HIDDEN). These tests
+# cover that code, which is kept intact, so they render it the way the one-line restore would.
+# tests/test_settings_tiles.py covers the hidden build.
+_ACQUISITION_SHOWN = None
+
+
+def setUpModule():
+    global _ACQUISITION_SHOWN
+    from unittest import mock as _mock
+
+    from audiobind import web as _web
+
+    _ACQUISITION_SHOWN = _mock.patch.object(_web, "ACQUISITION_HIDDEN", False)
+    _ACQUISITION_SHOWN.start()
+
+
+def tearDownModule():
+    _ACQUISITION_SHOWN.stop()

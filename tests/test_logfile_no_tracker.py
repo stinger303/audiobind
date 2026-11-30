@@ -110,7 +110,8 @@ class TestNoMam(unittest.TestCase):
             self.assertIn(f'data-setting="{field}"', settings)
         self.assertNotIn('id="ab-watch-run"', settings)
         self.assertNotIn('onclick="abWatcher(', settings)
-        self.assertIn("whether or not the watcher is configured", web.render(self.state))
+        # LIBRARY-REDESIGN: the ingest line is configuration and left the Library page for Settings
+        self.assertIn("whether or not the watcher is configured", settings)
 
     def test_wishlist_tab_falls_back_to_search(self):
         self.assertIn('aria-label="Title"', web.render_discover(self.state, "wishlist"))
@@ -126,6 +127,25 @@ class TestNoMam(unittest.TestCase):
             settings = web.render_settings(self.state)
             self.assertIn('id="ab-watch-run"', settings)
             self.assertNotIn("Acquisition source (optional)", settings)
+
+# Pass 2 review build: the Settings page hides the acquisition source (web.ACQUISITION_HIDDEN). These tests
+# cover that code, which is kept intact, so they render it the way the one-line restore would.
+# tests/test_settings_tiles.py covers the hidden build.
+_ACQUISITION_SHOWN = None
+
+
+def setUpModule():
+    global _ACQUISITION_SHOWN
+    from unittest import mock as _mock
+
+    from audiobind import web as _web
+
+    _ACQUISITION_SHOWN = _mock.patch.object(_web, "ACQUISITION_HIDDEN", False)
+    _ACQUISITION_SHOWN.start()
+
+
+def tearDownModule():
+    _ACQUISITION_SHOWN.stop()
 
 
 if __name__ == "__main__":

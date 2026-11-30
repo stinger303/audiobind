@@ -9,6 +9,30 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### The library reads better, and a book opens on what the book is
+
+**Bigger type throughout.** 129 of the app's 190 font-size declarations sat at 11-12.5px, below the
+range that dashboard and interaction-heavy UI guidance recommends (12-20px, with a 14-20px body).
+Every size moved up about 11%: body 13.5 to 15px, labels 11 to 12px, table cells 11.5 to 12.5px.
+Reading text (the book synopsis) is 16.5px over 1.65 in a 64-character column.
+
+**Five covers across, on every view.** The grid used auto-fill with a 150px floor, so a 1600px
+window put eight across and truncated titles. It is five at a desktop width now, stepping to four
+and three as the window narrows, and a wider window grows the covers instead of adding a column.
+
+**The book window opens on the Overview, not the match.** Overview answers "what is this book?" with
+the catalogue summary and description; Match is its own tab and keeps the evidence, the confidence
+meter, the editions list, the metadata editor and the ASIN box. The details rail carries identifiers
+and numbers only - the match verdict moved to the tab.
+
+**The synopsis is readable.** The older of Audible's two blurb fields is used consistently, the text
+is split at sentence boundaries, clamped to about six lines with a Show more, and it never repeats
+its own lede.
+
+**Smaller fixes.** "Needs your review" in the rail wraps without touching its pill's edge; the health
+pill says "checked 2s ago", not "checked in 2s ago".
+
+
 **A book Audiobind already published is not a stranger on the next re-check.**
 
 After a **Re-check all**, 26 books the app had already published came back as

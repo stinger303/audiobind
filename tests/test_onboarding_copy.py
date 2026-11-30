@@ -337,11 +337,15 @@ class TestFolders(WebCase):
         self.assertIn(str(ingest), rail)
         self.assertNotIn("set Ingest path", rail)
 
-    def test_the_library_rail_uses_the_same_off_wording(self):
+    def test_the_library_rail_no_longer_carries_container_paths(self):
+        # LIBRARY-REDESIGN: the ingest line is configuration; it stays on the Settings rail (above), and
+        # the Library page's rail is navigation only
         with mock.patch.object(CONFIG, "ingest_dir", ""):
             config._EFFECTIVE.clear()
             page = web.render(self.state)
-        self.assertIn("(off \u2014 set Ingest path in the container settings)", html_mod.unescape(page))
+        rail = page.split('<aside class="ab-rail">')[1].split("</aside>")[0]
+        self.assertNotIn("set Ingest path", rail)
+        self.assertNotIn("<b>ingest</b>", rail)
         self.assertNotIn("set INGEST_DIR to use it", page)
 
 
@@ -397,7 +401,9 @@ class TestVpnCopy(WebCase):
 
     def test_the_watcher_tab_says_what_the_vpn_settings_cover_and_where_the_two_live(self):
         panel = html_mod.unescape(self.watcher())
-        intro = panel.split('<div class="ab-acct-title">Where it looks</div>')[1].split("</div>")[0]
+        # pass 3: the note moved from the old "Where it looks" intro to the Watcher tab's Optional group
+        optional = panel.split('id="ab-opt-watcher"')[1]
+        intro = optional.split('id="ab-watch-container-only">')[1].split("</div>")[0]
         self.assertIn(WEB_SCOPE, intro)
         self.assertIn(UNRAID_PATH, intro)
         self.assertLess(intro.index("Two settings stay container-only"), intro.index(UNRAID_PATH))
@@ -537,6 +543,25 @@ class TestWishlistTabHint(WebCase):
     def test_no_ready_line_when_the_watcher_cannot_run(self):
         self.configured(qbit_user="", qbit_pass="")  # configured, but nowhere to send a torrent
         self.assertNotIn("ab-watch-ready", self.watcher())
+
+# Pass 2 review build: the Settings page hides the acquisition source (web.ACQUISITION_HIDDEN). These tests
+# cover that code, which is kept intact, so they render it the way the one-line restore would.
+# tests/test_settings_tiles.py covers the hidden build.
+_ACQUISITION_SHOWN = None
+
+
+def setUpModule():
+    global _ACQUISITION_SHOWN
+    from unittest import mock as _mock
+
+    from audiobind import web as _web
+
+    _ACQUISITION_SHOWN = _mock.patch.object(_web, "ACQUISITION_HIDDEN", False)
+    _ACQUISITION_SHOWN.start()
+
+
+def tearDownModule():
+    _ACQUISITION_SHOWN.stop()
 
 
 if __name__ == "__main__":
