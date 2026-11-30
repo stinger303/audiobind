@@ -305,6 +305,30 @@ class ConfigurationMovedTests(LibraryRedesignBase):
         self.assertIn("function abWizardDismiss(", watcher)
 
 
+class GridDensityTests(unittest.TestCase):
+    """Five across at a desktop width. The old auto-fill floor of 150 px put eight across at
+    1600 px and truncated titles; a wider window must grow the covers, not add a column."""
+
+    def test_five_columns_is_the_desktop_default_and_never_auto_fills(self):
+        grid = web.STYLES.split('.ab-books[data-view="grid"] .ab-tbl tbody{', 1)[1].split("}", 1)[0]
+        self.assertIn("grid-template-columns:repeat(5,minmax(0,1fr))", grid)
+        self.assertNotIn("auto-fill", grid)
+
+    def test_wide_windows_do_not_add_a_sixth_column(self):
+        # any rule that widens the desktop grid must not; only the narrow steps down
+        styles = web.STYLES
+        self.assertNotIn("repeat(6,minmax(0,1fr))", styles)
+        self.assertIn("@media(max-width:1279px){.ab-books[data-view=\"grid\"] .ab-tbl tbody{"
+                      "grid-template-columns:repeat(4,minmax(0,1fr))}}", styles)
+        self.assertIn("@media(max-width:999px){.ab-books[data-view=\"grid\"] .ab-tbl tbody{"
+                      "grid-template-columns:repeat(3,minmax(0,1fr))}}", styles)
+
+    def test_review_view_uses_the_same_grid(self):
+        # every status view renders the same #ab-books container, so the density is shared
+        self.assertNotIn('[data-status="review"] .ab-tbl tbody{grid-template-columns', web.STYLES)
+        self.assertNotIn('#ab-books[data-status', web.STYLES)
+
+
 class NarrowScreenTests(unittest.TestCase):
     def test_400px_rules(self):
         narrow = web.STYLES.split("@media(max-width:480px){")[1]
