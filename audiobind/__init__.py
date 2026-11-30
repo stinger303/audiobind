@@ -1,3 +1,3 @@
 """Audiobind - merge, convert and correctly tag audiobook libraries."""
 
-__version__ = "0.26.6-dev1"
+__version__ = "0.27.0-dev1"
