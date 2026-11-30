@@ -22,6 +22,30 @@ A machine that is not this NAS cannot be reached this way at all. That needs Glu
 rules opened deliberately — the firewall is on for a reason, and a scan trigger is not a good enough
 reason on its own.
 
+## Every error must ship a next step
+
+**Rule, enforced by `tests/test_error_remedies.py`.** An operator sees a message and has to know what
+to do next; a message that only reports what broke is a dead end. Two buckets, and every message has
+to be in one deliberately:
+
+- **Actionable** - it contains the next step: press, check, reload, sign in, paste, retry, cancel. The
+  handler messages, the tile hints and the failure copy all live here.
+- **Internal** - a protocol refusal a correct page never sends (`bad request`, `unknown action`,
+  `bad Content-Length`), listed by exact string in the test. If one of these ever appears on screen,
+  that is a bug in the page, not a wording problem.
+
+A new message that is in neither bucket fails the suite. That is the point: it forces the decision at
+the moment the message is written instead of shipping "not found" and letting the operator guess.
+
+Where this bit: "Could not reach Audiobookshelf." was accurate, actionable-looking, and useless. The
+browser, meanwhile, showed raw handler strings (`not found`, `that book is not on your wishlist`) that
+name a state and nothing else.
+
+Also covered: the one failure almost every button shares - the daemon being down - is a single
+`AB_DOWN` sentence in the page script ending with "Check the Audiobind container is running, then
+reload this page." Fifteen call sites use it; a sixteenth that writes its own bare "could not reach
+the daemon" drops the next step for that button only, and the test fails on it.
+
 ## A Test button that only says "could not reach"
 
 **Fixed.** The failure message above named no alternative, so the only thing to try was to keep

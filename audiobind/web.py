@@ -1184,7 +1184,7 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 # <=1080 px the rail is an off-canvas drawer; the hamburger in the top strip opens it. Every page
 # carries this. Above 1080 px the rail is the plain sidebar and none of this does anything.
 NAV_SCRIPT = """
-// A session that ends while a page is open makes every API call answer 401 "authentication required".
+// A session that ends while a page is open makes every API call answer 401 "Your session has ended. Sign in again to continue.".
 // Most buttons would toast that bare phrase (a few already redirect); one wrapper sends them all to the
 // sign-in page instead, so the next step is on screen rather than a status line to decode.
 (function () {
@@ -1282,7 +1282,7 @@ function abControl(payload, delay, btn) {
     .catch(err => {
       if (String(err && err.message) === 'signed out') return;
       undo();
-      abToast('Could not reach the daemon - nothing was changed.');
+      abToast(AB_DOWN + ' Nothing was changed.');
     });
 }
 function act(action) {
@@ -1349,7 +1349,7 @@ function abUnitAction(btn, action) {
       setTimeout(() => location.reload(), action === 'redownload' ? 1600 : 700);
     })
     .catch(() => {
-      abToast('could not reach the daemon');
+      abToast(AB_DOWN);
       btn.disabled = false;
       btn.textContent = label;
     });
@@ -1471,7 +1471,8 @@ function abModalConfirm() {
             setTimeout(() => location.reload(), 1800);
           })
           .catch(() => {
-            abToast('Deleted, but the daemon could not be reached to queue the new download.');
+            abToast('Deleted, but the daemon could not be reached to queue the new download. ' +
+                'Press Re-download again once it is back.');
             setTimeout(() => location.reload(), 1800);
           });
         return;
@@ -1479,7 +1480,7 @@ function abModalConfirm() {
       setTimeout(() => location.reload(), 500);
     })
     .catch(() => {
-      abToast('could not reach the daemon');
+      abToast(AB_DOWN);
       btn.disabled = false;
       btn.textContent = label;
     });
@@ -1490,6 +1491,10 @@ window.addEventListener('keydown', function(e) {
   if (e.key === 'Escape' && modal && !modal.hidden) abModalCancel();
 });
 
+// The daemon being unreachable is the one failure almost every button shares, so it is a
+// single sentence that ends with the next step. A toast that says only what broke leaves the
+// operator reloading an app that is genuinely down.
+const AB_DOWN = 'Could not reach the daemon. Check the Audiobind container is running, then reload this page.';
 function abToast(text) {
   const el = document.getElementById('ab-toast');
   if (!el) return;
@@ -1521,7 +1526,7 @@ function abUseEdition(btn) {
       setTimeout(() => location.reload(), 700);
     })
     .catch(() => {
-      abToast('could not reach the daemon');
+      abToast(AB_DOWN);
       btn.disabled = false;
       btn.textContent = label;
     });
@@ -1816,7 +1821,7 @@ function abLockChip(chip) {
         ? 'Unlocked - Re-check against Audible to match this book on its own again'
         : 'Unlocked - this field follows the catalog again');
     })
-    .catch(() => { chip.disabled = false; abToast('could not reach the daemon'); });
+    .catch(() => { chip.disabled = false; abToast(AB_DOWN); });
 }
 // Open and close the row's action menu.
 function abMenuOpen() { return document.querySelector('.ab-menu:not([hidden])'); }
@@ -3195,7 +3200,7 @@ function abSeriesMark(btn, on) {
       setTimeout(() => location.reload(), 700);
     })
     .catch(() => {
-      abToast('could not reach the daemon');
+      abToast(AB_DOWN);
       btn.disabled = false;
       btn.textContent = label;
     });
@@ -3236,7 +3241,7 @@ function abSeriesWant(btn) {
       abToast(out.res.added ? 'Added to your wishlist' : 'Already on your wishlist');
     })
     .catch(() => {
-      abToast('could not reach the daemon');
+      abToast(AB_DOWN);
       btn.disabled = false;
       btn.textContent = label;
     });
@@ -3260,7 +3265,7 @@ function abSeriesWantAll(btn) {
       setTimeout(() => location.reload(), 700);
     })
     .catch(() => {
-      abToast('could not reach the daemon');
+      abToast(AB_DOWN);
       btn.disabled = false;
       btn.textContent = label;
     });
@@ -4672,7 +4677,7 @@ function abWant(btn, origin) {
       abToast(out.res.added ? 'Added to your wishlist' : 'Already on your wishlist');
     })
     .catch(() => {
-      abToast('could not reach the daemon');
+      abToast(AB_DOWN);
       btn.disabled = false;
       btn.textContent = label;
       speak();
@@ -4700,7 +4705,7 @@ function abUnwant(btn) {
       abRailWanted(out.res.count);
       abToast('Taken off your wishlist');
     })
-    .catch(() => { abToast('could not reach the daemon'); btn.disabled = false; });
+    .catch(() => { abToast(AB_DOWN); btn.disabled = false; });
 }
 // Retry: a not-found / failed wishlist book goes back to wanted for the next watcher cycle
 function abRetry(btn) {
@@ -4718,7 +4723,7 @@ function abRetry(btn) {
       btn.remove();
       abToast('Back to wanted - the watcher searches for it in its next cycle');
     })
-    .catch(() => { abToast('could not reach the daemon'); btn.disabled = false; });
+    .catch(() => { abToast(AB_DOWN); btn.disabled = false; });
 }
 // Re-queue: a book already handed to qBittorrent (or in the library) goes back to wanted. Confirms first:
 // the existing torrent is not removed, so the watcher can send a second copy.
@@ -4741,7 +4746,7 @@ function abRequeue(btn) {
       btn.remove();
       abToast('Back to wanted - the watcher searches for it in its next cycle');
     })
-    .catch(() => { abToast('could not reach the daemon'); btn.disabled = false; });
+    .catch(() => { abToast(AB_DOWN); btn.disabled = false; });
 }
 // Edit title: the watcher searches this title for the row (blank = the catalog title again)
 function abEditTitle(btn) {
@@ -4807,7 +4812,7 @@ function abEditTitle(btn) {
         abToast(custom ? 'Saved - the watcher searches for that title in its next cycle'
                        : 'Back to the catalog title - the watcher searches for it in its next cycle');
       })
-      .catch(() => { abToast('could not reach the daemon'); save.disabled = false; });
+      .catch(() => { abToast(AB_DOWN); save.disabled = false; });
   };
 }
 // For you: the page shows the stored suggestions only. Opening it asks for a refresh, which
@@ -4842,7 +4847,7 @@ function abRecsRefresh(force) {
       if (out.res.refreshing) { abRecsLive(true); abRecsPoll(before); }
       else if (force) abToast('Suggestions are up to date');
     })
-    .catch(() => abToast('could not reach the daemon'));
+    .catch(() => abToast(AB_DOWN));
 }
 document.addEventListener('DOMContentLoaded', () => {
   if (document.getElementById('ab-recs')) abRecsRefresh(false);
@@ -9755,7 +9760,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(
                 401,
-                b'{"error":"authentication required"}',
+                b'{"error":"Your session has ended. Sign in again to continue."}',
                 "application/json",
                 {"WWW-Authenticate": 'Bearer realm="audiobind"'},
             )
@@ -10114,7 +10119,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.rstrip("/") == "/api" or path.startswith("/api/"):
             # an API client asked for something that does not exist: JSON, never the page shell
-            self._send(404, b'{"error":"not found"}', "application/json")
+            self._send(404, b'{"error":"That is not here any more. Reload the page."}', "application/json")
             return
         body = render(self.state, status, params.get("q", ""), params.get("view", ""))
         self._send(200, body.encode(), "text/html; charset=utf-8")
@@ -10188,7 +10193,7 @@ class Handler(BaseHTTPRequestHandler):
             # at all; only a book with nothing cached reaches Audible, and only when opened.
             unit = self.state.get(rel)
             if unit is None:
-                self._send(404, b'{"error":"no such unit"}', "application/json")
+                self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
                 return
             asin = ""
             try:
@@ -10240,7 +10245,7 @@ class Handler(BaseHTTPRequestHandler):
             # is safe to press on a book whose match looks wrong.
             state = self.state
             if state is None:
-                self._send(500, b'{"error":"the daemon has no state yet"}', "application/json")
+                self._send(500, b'{"error":"Audiobind is still starting up. Wait a moment, then reload the page."}', "application/json")
                 return
             # The Re-download button deletes the book first, so by the time this runs the row is
             # usually gone: the ASIN and title travel with the request for exactly that reason.
@@ -10254,7 +10259,7 @@ class Handler(BaseHTTPRequestHandler):
                 asin = asin or str(unit.asin or "")
             asin = (asin or str(payload.get("asin") or "")).strip().upper()
             if unit is None and not valid_asin(asin):
-                self._send(404, b'{"error":"no such unit"}', "application/json")
+                self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
                 return
             if not valid_asin(asin):
                 self._send(
@@ -10305,7 +10310,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if action == "set_meta":
             if self.state.get(rel) is None:
-                self._send(404, b'{"error":"no such unit"}', "application/json")
+                self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
                 return
             before = overrides_mod.custom_fields(self.state.get_overrides(rel))
             clean = overrides_mod.normalise(payload.get("fields") or {})
@@ -10342,7 +10347,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, b'{"error":"that field cannot be locked"}', "application/json")
                 return
             if self.state.get(rel) is None:
-                self._send(404, b'{"error":"no such unit"}', "application/json")
+                self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
                 return
             if not self.state.unlock_field(rel, field):
                 self._send(409, b'{"error":"that field is not locked"}', "application/json")
@@ -10368,7 +10373,7 @@ class Handler(BaseHTTPRequestHandler):
             except WriterBusy as exc:
                 self._send(409, json.dumps({"error": str(exc)}).encode(), "application/json")
                 return
-            result = {"ok": True, "message": message} if released else {"error": "No publication quarantine."}
+            result = {"ok": True, "message": message} if released else {"error": "Nothing is quarantined for this book. Reload the book to see its current state."}
             self._send(200 if released else 404, json.dumps(result).encode(), "application/json")
             return
 
@@ -10378,7 +10383,7 @@ class Handler(BaseHTTPRequestHandler):
             # the key is dismissed so the next scan does not convert the torrent all over again
             unit_state = self.state.get(rel)
             if unit_state is None:
-                self._send(404, b'{"error":"no such unit"}', "application/json")
+                self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
                 return
             ingest_row = ingest_mod.is_ingest(rel) or unit_state.source == SOURCE_INGEST
 
@@ -10503,7 +10508,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Publication recovery may have re-pointed the row since the initial read.
                 unit_state = self.state.get(rel)
                 if unit_state is None:
-                    self._send(404, b'{"error":"no such unit"}', "application/json")
+                    self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
                     return
                 planned = plan_output(unit_state, again=True)
                 if planned is None:
@@ -10511,7 +10516,7 @@ class Handler(BaseHTTPRequestHandler):
                 not_ours, out_trash, out_shared, out_wrote, out_name = planned
                 if out_trash is not None:
                     if pipeline_mod.publication_folder_quarantined(self.state, out_trash):
-                        self._send(409, b'{"error":"This output folder has a quarantined publication."}',
+                        self._send(409, b'{"error":"This output folder has a quarantined publication. Release it from the Files tab on the book first."}',
                                    "application/json")
                         return
                     output_claim.enter_context(self.state.output_writer(out_trash))
@@ -10591,7 +10596,7 @@ class Handler(BaseHTTPRequestHandler):
                         if [pipeline_mod.source_target(lib_root, raw) for raw in raw_targets] != targets:
                             current = None
                     except pipeline_mod.SourceContainmentError:
-                        self._send(409, b'{"error":"The source changed on disk during deletion and now '
+                        self._send(409, b'{"error":"The source changed on disk during deletion, so nothing was deleted. '
                                    b'escapes the library root."}', "application/json")
                         return
                     except (OSError, ValueError, RuntimeError):
@@ -10896,7 +10901,7 @@ class Handler(BaseHTTPRequestHandler):
                     "application/json",
                 )
                 return ""
-            self._send(404, b'{"error":"no such unit"}', "application/json")
+            self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
             return ""
 
         if action == "set_asin":
@@ -10904,13 +10909,13 @@ class Handler(BaseHTTPRequestHandler):
             if not valid_asin(asin):
                 self._send(
                     400,
-                    b'{"error":"that is not an ASIN - it is 8-14 letters and digits, like B005EHN61O"}',
+                    b'{"error":"That is not an ASIN. Copy one from the Audible page - it is 8-14 letters and digits, like B005EHN61O."}',
                     "application/json",
                 )
                 return ""
         # atomic: two requests for one book can't both get past this
         if not CONTROL.try_enqueue(rel):
-            self._send(409, b'{"error":"this book is busy with another action"}', "application/json")
+            self._send(409, b'{"error":"This book is busy with another action. Wait for it to finish, then try again."}', "application/json")
             return ""
         started = threading.Event()
         failure = []
@@ -11107,12 +11112,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, b'{"error":"unknown action"}', "application/json")
             return
         if not valid_asin(asin):
-            self._send(400, b'{"error":"that is not an ASIN"}', "application/json")
+            self._send(400, b'{"error":"That is not an ASIN. Copy one from the Audible page."}', "application/json")
             return
         if action == "mark_owned":
             # only books from a series listing we fetched - not any string someone posts
             if self.state.series_image(asin) is None:
-                self._send(404, b'{"error":"that book is not in any of your series"}', "application/json")
+                self._send(404, b'{"error":"That book is not in any of your series. Open Series and pick a book from a listing."}', "application/json")
                 return
             self.state.set_owned_mark(asin, True)
         else:
@@ -11133,10 +11138,10 @@ class Handler(BaseHTTPRequestHandler):
         if remove:
             asin = str(payload.get("asin", "")).strip().upper()
             if not valid_asin(asin):
-                self._send(400, b'{"error":"that is not an ASIN"}', "application/json")
+                self._send(400, b'{"error":"That is not an ASIN. Copy one from the Audible page."}', "application/json")
                 return
             if not self.state.wishlist_remove(asin):
-                self._send(404, b'{"error":"that book is not on your wishlist"}', "application/json")
+                self._send(404, b'{"error":"That book is not on your wishlist. Add it from Discover first."}', "application/json")
                 return
             logging.getLogger("audiobind").info("wishlist: removed %s", asin)
             body = {"ok": True, "asin": asin, "removed": True, "count": self.state.wishlist_count()}
@@ -11169,11 +11174,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         asin = str(payload.get("asin", "")).strip().upper()
         if not valid_asin(asin):
-            self._send(400, b'{"error":"that is not an ASIN"}', "application/json")
+            self._send(400, b'{"error":"That is not an ASIN. Copy one from the Audible page."}', "application/json")
             return
         row = self.state.wishlist_get(asin)
         if row is None:
-            self._send(404, b'{"error":"that book is not on your wishlist"}', "application/json")
+            self._send(404, b'{"error":"That book is not on your wishlist. Add it from Discover first."}', "application/json")
             return
         if not self.state.wishlist_retry(asin):
             body = {"error": f"only a book that was not found or failed can be retried (this one is {row['status']})"}
@@ -11192,11 +11197,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         asin = str(payload.get("asin", "")).strip().upper()
         if not valid_asin(asin):
-            self._send(400, b'{"error":"that is not an ASIN"}', "application/json")
+            self._send(400, b'{"error":"That is not an ASIN. Copy one from the Audible page."}', "application/json")
             return
         row = self.state.wishlist_get(asin)
         if row is None:
-            self._send(404, b'{"error":"that book is not on your wishlist"}', "application/json")
+            self._send(404, b'{"error":"That book is not on your wishlist. Add it from Discover first."}', "application/json")
             return
         if not self.state.wishlist_requeue(asin):
             body = {"error": "only a book that is downloading, downloaded or in your library can be re-queued "
@@ -11217,17 +11222,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         asin = str(payload.get("asin", "")).strip().upper()
         if not valid_asin(asin):
-            self._send(400, b'{"error":"that is not an ASIN"}', "application/json")
+            self._send(400, b'{"error":"That is not an ASIN. Copy one from the Audible page."}', "application/json")
             return
         title = payload.get("title", "")
         if title is None:
             title = ""
         if not isinstance(title, str) or len(title) > 300:
-            self._send(400, b'{"error":"the title must be text of at most 300 characters"}', "application/json")
+            self._send(400, b'{"error":"The title must be at most 300 characters. Shorten it and save again."}', "application/json")
             return
         row = self.state.wishlist_set_search_title(asin, title)
         if row is None:
-            self._send(404, b'{"error":"that book is not on your wishlist"}', "application/json")
+            self._send(404, b'{"error":"That book is not on your wishlist. Add it from Discover first."}', "application/json")
             return
         logging.getLogger("audiobind").info("wishlist: search title for %s %s", asin,
                                             "set" if row["search_title"] else "cleared")
@@ -11312,7 +11317,7 @@ class Handler(BaseHTTPRequestHandler):
         if plan["replace"] and not overwrite:
             self._send(409, json.dumps({
                 "ok": False, "needs_confirm": True, "replace": [preset_mod.label_of(k) for k in plan["replace"]],
-                "error": "Some of these fields already hold something else."}).encode(), "application/json")
+                "error": "Some of these fields already hold something else. Choose Replace to overwrite them, or Cancel to leave them as they are."}).encode(), "application/json")
             return
         keys = plan["fill"] + (plan["replace"] if overwrite else [])
         if keys:
@@ -11594,7 +11599,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(body).encode(), "application/json")
             return
         if not self.path.startswith("/api/control"):
-            self._send(404, b'{"error":"not found"}', "application/json")
+            self._send(404, b'{"error":"That is not here any more. Reload the page."}', "application/json")
             return
         payload = self._read_json()
         if payload is None:

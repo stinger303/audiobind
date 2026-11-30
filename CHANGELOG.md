@@ -32,6 +32,13 @@ network namespace, whose firewall blocks the LAN: a service on this same NAS is 
 `http://172.17.0.1:<port>`, not its LAN address. The tile's hint carries that example and the
 failure message names it, instead of leaving you to guess at addresses.
 
+**Every error now ends with something to do.** The daemon-down failure is one sentence that says
+to check the container and reload, used by every button that can hit it. Handler messages that named
+a state and stopped there now name the next step: a book that is missing says to reload, a session
+that ended says to sign in, an ASIN that will not parse says to copy one from the Audible page. The
+rule is enforced by `tests/test_error_remedies.py`, which requires every served error to be either
+actionable or explicitly listed as an internal protocol refusal.
+
 **`docs/known-issues.md`.** The traps this work hit are written down with the rule that
 stops a repeat: the VPN firewall and the docker-bridge address, setting validators above the
 settings table, the five places a new setting must be registered, the two files a version
