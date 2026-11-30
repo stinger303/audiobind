@@ -124,7 +124,7 @@ class ConvertAnywayAtCurrentLayoutTests(PipelineCase):
         self.assertEqual(out.read_bytes(), b"m4b")  # the new encode replaced the old file
         row = self.state.get(KEY)
         self.assertEqual((row.status, row.output), ("converted", str(out)))
-        self.assertFalse(any("already published" in m for m in logs), logs)
+        self.assertFalse(any("already in your library" in m for m in logs), logs)
 
     def test_a_manual_retry_still_leaves_the_existing_output_alone(self):
         out = self.converted_at_current_layout()

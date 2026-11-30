@@ -580,7 +580,7 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state):
         todo = formats if reencode else [fmt for fmt in formats if existing[str(paths[fmt])] is None]
         if not todo:
             audit.already_published = True
-            log(f"  already published: {out_path}")
+            log(f"  already in your library: {out_path}")
             return None
         if CONTROL.dry_run:
             for fmt in todo:
@@ -1461,7 +1461,8 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
                 else:
                     log(f"  already converted at {prev.output} - run Match Audiobookshelf layout to move it")
             else:
-                rec("ready", output=audit.out_path, note="already published - verified for this edition")
+                rec("converted", output=audit.out_path,
+                    note="already in your library - Audiobind made this file")
         else:
             rec("ready", note="dry run - nothing written")
 
