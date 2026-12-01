@@ -392,10 +392,24 @@ AUTHOR_MATCH = 0.90
 _BRACKETS_RE = re.compile(r"\s*[\(\[\{][^\)\]\}]*[\)\]\}]")
 
 
+#: a tracker post may carry two names for the same book - "Private Rogue aka Missing Persons". Both
+#: halves are that book's name, so a wishlist row matching either one is a match, not a near miss.
+_ALIAS_RE = re.compile(r"\s+(?:aka|a\.?k\.?a\.?|also\s+known\s+as)\s+", re.I)
+
+
 def _title_variants(title: str) -> list[str]:
-    """The title as given, without bracketed tags, and without a subtitle after a colon."""
-    base = clean(title)
-    out = [title, base, _BRACKETS_RE.sub("", title).strip()]
+    """The title as given, without bracketed tags, and without a subtitle after a colon.
+
+    An explicit alias ("X aka Y") contributes both names, because the poster is telling us the book
+    has two titles and a row may carry either.
+    """
+    parts = [title]
+    for half in _ALIAS_RE.split(title):
+        if half.strip():
+            parts.append(half.strip())
+    out = []
+    for text in parts:
+        out += [text, clean(text), _BRACKETS_RE.sub("", text).strip()]
     for text in list(out):
         if ":" in text:
             out.append(text.split(":", 1)[0].strip())
