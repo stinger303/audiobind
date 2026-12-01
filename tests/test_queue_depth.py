@@ -141,5 +141,65 @@ class WaitingListTests(QueueDepthCase):
         self.assertEqual(sum(t.name.startswith("manual-") for t in threading.enumerate()), 1)
 
 
+class GuaranteeTests(QueueDepthCase):
+    """Item 2: the per-book check-and-add and the delete / audit claims hold for a waiting book."""
+
+    def fill(self):
+        """Book00 running (holds the one slot), Book01 waiting at position 1."""
+        self.assertEqual(self.act("Book00")[0], 200)
+        self.assertTrue(wait_for(lambda: self.started == ["Author/Book00"]))
+        status, body = self.act("Book01")
+        self.assertEqual((status, body.get("queued")), (200, True), body)
+
+    def test_a_second_request_for_a_waiting_book_is_refused_with_the_per_book_message(self):
+        self.fill()
+        for action in ("retry", "force", "recheck"):
+            with self.subTest(action=action):
+                status, body = self.act("Book01", action)
+                self.assertEqual(status, 409, body)
+                self.assertEqual(body["error"], "this book is already waiting for an action")
+        self.assertEqual([w["unit"] for w in web.MANUAL_QUEUE.waiting()], ["Author/Book01"],
+                         "the refused duplicates added nothing to the list")
+
+    def test_a_waiting_book_cannot_be_deleted(self):
+        self.fill()
+        status, body = self.post({"action": "delete", "path": "Author/Book01", "confirm": True})
+        self.assertEqual(status, 409, body)
+        self.assertIn("waiting for a manual action", body["error"])
+        self.assertIsNotNone(self.state.get("Author/Book01"), "the row is still there")
+        self.assertTrue((self.lib / "Author" / "Book01" / "01.mp3").exists())
+        self.gate.set()
+        self.assertTrue(wait_for(lambda: "Author/Book01" in self.started), "it still starts in its turn")
+
+    def test_a_delete_claim_refuses_admission_to_the_waiting_list(self):
+        self.assertEqual(self.act("Book00")[0], 200)
+        self.assertEqual(CONTROL.begin_delete("Author/Book01"), "")
+        try:
+            status, body = self.act("Book01")
+            self.assertEqual(status, 409, body)
+            self.assertIn("busy with another action", body["error"])
+            self.assertEqual(web.MANUAL_QUEUE.waiting(), [])
+        finally:
+            CONTROL.end_delete("Author/Book01")
+
+    def test_a_delete_claim_refuses_the_queued_start(self):
+        # begin_delete refuses a waiting book, so put the claim in place behind its back: the drainer's
+        # re-check must still let the delete win and drop the book from the queue unstarted
+        self.fill()
+        with CONTROL._lock:
+            CONTROL._deleting.add("Author/Book01")
+        try:
+            self.gate.set()
+            self.assertTrue(wait_for(lambda: CONTROL.queue_snapshot()["count"] == 0
+                                     and web.MANUAL_QUEUE.running() == 0))
+            self.assertEqual(self.started, ["Author/Book00"], "the claimed book never started")
+            self.assertEqual(web.MANUAL_QUEUE.waiting(), [])
+        finally:
+            CONTROL.end_delete("Author/Book01")
+        # and the slot it would have used is free again
+        self.assertEqual(self.act("Book02")[0], 200)
+        self.assertTrue(wait_for(lambda: "Author/Book02" in self.started))
+
+
 if __name__ == "__main__":
     unittest.main()
