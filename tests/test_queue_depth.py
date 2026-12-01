@@ -7,13 +7,14 @@ running - try again when it finishes": there was no waiting list at all.
 import os
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
 from audiobind import web
 from audiobind.config import Config
 from audiobind.control import CONTROL
-from audiobind.state import UnitState
+from audiobind.state import UnitState, WriterBusy
 
 try:
     from live import LiveServerCase
@@ -238,6 +239,65 @@ class DrainerStartFailureTests(QueueDepthCase):
         self.assertEqual((status, body.get("queued"), body.get("position")), (200, True, 1), body)
         self.gate.set()
         self.assertTrue(wait_for(lambda: self.started == ["Author/Book00", "Author/Book01"]), self.started)
+
+
+class ClaimTokenTests(QueueDepthCase):
+    """QD-FIX F2: a failed launch releases only its own claim, never a newer request's on the same book."""
+
+    REL = "Author/Book01"
+
+    def unit(self):
+        return types.SimpleNamespace(state_key=self.REL, rel_path=self.REL)
+
+    def fail_launch(self, token):
+        slot = mock.Mock()
+        with mock.patch.object(self.state, "unit_writer", side_effect=WriterBusy("busy")):
+            failure = web._launch_manual(self.state, self.REL, "retry", self.unit(), "", slot, token)
+        self.assertIsInstance(failure, WriterBusy)
+        slot.release.assert_called_once_with()
+
+    def test_dequeue_with_a_stale_token_leaves_the_newer_claim(self):
+        first = CONTROL.try_enqueue(self.REL)
+        self.assertTrue(first)
+        self.assertEqual(CONTROL.try_enqueue(self.REL), 0, "a duplicate is refused")
+        CONTROL.dequeue(self.REL, first)
+        second = CONTROL.try_enqueue(self.REL)
+        self.assertTrue(second)
+        self.assertNotEqual(first, second)
+        CONTROL.dequeue(self.REL, first)
+        self.assertIn(self.REL, CONTROL.queue_snapshot()["units"])
+        CONTROL.dequeue(self.REL, second)
+        self.assertNotIn(self.REL, CONTROL.queue_snapshot()["units"])
+
+    def test_a_failed_launch_after_a_newer_claim_leaves_that_claim(self):
+        a = CONTROL.try_enqueue(self.REL)
+        CONTROL.dequeue(self.REL)  # A's claim is gone (as begin_unit takes it) ...
+        b = CONTROL.try_enqueue(self.REL)  # ... and the operator retried: B holds the book now
+        self.assertTrue(a and b)
+        self.fail_launch(a)  # A's launch fails late
+        self.assertIn(self.REL, CONTROL.queue_snapshot()["units"], "B's claim survived A's failure")
+        self.assertEqual(CONTROL.try_enqueue(self.REL), 0, "the book is not actionable twice")
+        status, body = self.act("Book01")
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["error"], "this book is already waiting for an action")
+        CONTROL.dequeue(self.REL, b)
+
+    def test_a_plain_failed_launch_still_releases_its_claim(self):
+        a = CONTROL.try_enqueue(self.REL)
+        self.assertTrue(a)
+        self.fail_launch(a)
+        self.assertNotIn(self.REL, CONTROL.queue_snapshot()["units"])
+        status, body = self.act("Book01")
+        self.assertEqual(status, 200, body)
+
+    def test_a_finished_action_does_not_release_a_newer_claim(self):
+        a = CONTROL.try_enqueue(self.REL)
+        CONTROL.dequeue(self.REL)
+        b = CONTROL.try_enqueue(self.REL)
+        self.gate.set()
+        web.run_manual(self.state, self.unit(), token=a)
+        self.assertIn(self.REL, CONTROL.queue_snapshot()["units"], "B's claim survived A's finish")
+        CONTROL.dequeue(self.REL, b)
 
 
 class SettingsTests(QueueDepthCase):
