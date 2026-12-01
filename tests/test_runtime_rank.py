@@ -394,6 +394,14 @@ class TestTitleFloorEdition(Base):
         self.assertTrue(match.runtime_note)
         self.assertEqual(match.confidence, "LOW")
 
+    def test_head_without_author_can_only_suggest_an_edition(self):
+        complete = self.live_pool()[0]
+        match = run(WWZ, [complete], 12.21, Detail({}, [complete]))
+        self.assertEqual(match.asin, complete.asin)
+        self.assertFalse(match.author_known)
+        self.assertFalse(match.runtime_note)
+        self.assertEqual(match.confidence, "LOW")
+
     def test_martian_bare_title_and_close_runtimes_keep_the_closer_recording(self):
         short = product("B00B5HZGUG", "The Martian", authors=("Andy Weir",), hours=10 + 53 / 60)
         long = product("B082BHJMFF", "The Martian", authors=("Andy Weir",), hours=10 + 59 / 60)
