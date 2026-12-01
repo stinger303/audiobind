@@ -26,7 +26,7 @@ class TestC4RefusalAdvice(unittest.TestCase):
                 self.assertIn("could not measure", why)
                 self.assertIn("nothing was converted", why)
                 self.assertIn("02 Broken.mp3", why)
-                self.assertIn("Retry now", what)
+                self.assertIn("Convert", what)
                 self.assertNotIn("Encoder", advice.GROUP_REASONS[key][1])
 
     def test_the_held_note_c3_records_is_recognised(self):
@@ -48,7 +48,7 @@ class TestC4SignalAdvice(unittest.TestCase):
         self.assertIn("memory", low)
         self.assertNotIn("usual suspect", low)
         self.assertNotIn("damaged", low)
-        self.assertLess(what.lower().index("memory"), what.lower().index("retry now"))
+        self.assertLess(what.lower().index("memory"), what.lower().index("convert"))
         sentence = advice.GROUP_REASONS[key][1].lower()
         self.assertIn("open the book", sentence)
         self.assertNotIn("view conversion error", sentence)

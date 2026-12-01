@@ -69,7 +69,7 @@ _RUNTIME_HEADER = (
 GROUP_REASONS = {
     "damaged_files": (
         "Review",
-        "Some of your source files can't be read. Replace or re-rip them, then press Retry now.",
+        "Some of your source files can't be read. Replace or re-rip them, then press Convert.",
     ),
     "not_on_audible": (
         "Review",
@@ -105,7 +105,7 @@ GROUP_REASONS = {
     "runtime_gap": ("Held", _RUNTIME_HEADER),
     "encoder_error": (
         "Conversion failed",
-        "Open the book to see what Audiobind recorded. Retry now runs it again.",
+        "Open the book to see what Audiobind recorded. Convert runs it again.",
     ),
     "encoder_killed": (
         "Conversion failed",
@@ -114,7 +114,7 @@ GROUP_REASONS = {
     "unmeasured": (
         "Held",
         "Audiobind could not measure a file in these books, so nothing was converted. Replace or "
-        "re-rip that file, then press Retry now.",
+        "re-rip that file, then press Convert.",
     ),
     "stopped": (
         "Stopped",
@@ -265,7 +265,7 @@ def _explain_base(
         return (
             "The encoding was stopped partway through. The half-written file was thrown "
             "away, so nothing broken reached your library.",
-            "Press Retry now - it starts over from the beginning.",
+            "Press Convert - it starts over from the beginning.",
         )
 
     if status in ("failed", "held") and _refused_unmeasured(note):
@@ -274,7 +274,7 @@ def _explain_base(
         return (
             f"Audiobind could not measure {what_file}, so it had no length to check a converted "
             "copy against - nothing was converted.",
-            "Replace or re-rip that file, then press Retry now."
+            "Replace or re-rip that file, then press Convert."
             + (" Audiobind also checks it again on the next scan." if status == "held" else ""),
         )
 
@@ -284,20 +284,20 @@ def _explain_base(
             "ffmpeg was stopped part way by the system (SIGKILL), so nothing was converted. The "
             "system may have run out of memory.",
             "Check the server's free memory (stop other heavy jobs, or give the container more), "
-            "then press Retry now. If it stops again, check the container log.",
+            "then press Convert. If it stops again, check the container log.",
         )
     if signal_name:
         return (
             f"ffmpeg was stopped part way by {signal_name}, so nothing was converted. Something "
             "outside the conversion stopped it, such as a container restart or shutdown.",
-            "Press Retry now. If it stops again, check the container log.",
+            "Press Convert. If it stops again, check the container log.",
         )
 
     if status == "failed":
         reason = note or "the encoder returned an error"
         return (
             f"Conversion failed. Recorded error: {reason}.",
-            "Check the error, then press Retry now to try again.",
+            "Check the error, then press Convert to try again.",
         )
 
     if status == "held" and note.startswith("unsafe file name"):
@@ -312,13 +312,13 @@ def _explain_base(
         return (
             f"{note[0].upper()}{note[1:]}. Nothing in the catalog looked like this folder's title, "
             "so no other book's title was put on it.",
-            "Find the book on Audible and paste its ASIN, then press Retry now.",
+            "Find the book on Audible and paste its ASIN, then press Convert.",
         )
 
     if status == "held":
         options = (
             "Sure the files are complete? Press Convert anyway. Wrong edition in the "
-            "catalog? Paste the right ASIN and press Retry now."
+            "catalog? Paste the right ASIN, then press Convert."
         )
         bad, total = _unreadable(note, detail)
         if bad:
@@ -363,13 +363,13 @@ def _explain_base(
         if unreadable:
             return (
                 f"{unreadable.group(1)} source files are damaged or in a format we can't read.",
-                "Replace or re-rip those files, then press Retry now. Convert anyway won't "
+                "Replace or re-rip those files, then press Convert. Convert anyway won't "
                 "help - it hits the same broken file.",
             )
         if confidence == "NONE":
             return (
                 "We couldn't find this book on Audible, so there's nothing trustworthy to label it with.",
-                "Find it on Audible and paste its ASIN, then press Retry now. Or Convert "
+                "Find it on Audible and paste its ASIN, then press Convert. Or Convert "
                 "anyway to go with the folder name.",
             )
         if confidence == "COLLECTION":
@@ -381,7 +381,7 @@ def _explain_base(
         if confidence == "LOW":
             return (
                 "The match we found isn't trustworthy - the folder name and the Audible entry disagree.",
-                "Paste the correct ASIN and press Retry now. Sure the title is right? "
+                "Paste the correct ASIN, then press Convert. Sure the title is right? "
                 "Convert anyway skips the check.",
             )
         low_tier = (tier or "high").lower()

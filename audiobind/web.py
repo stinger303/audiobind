@@ -8309,7 +8309,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
                 '<div class="ab-bw-err" role="note">'
                 '<h4 class="ab-bw-err-head">What Audiobind recorded</h4>'
                 f'<p class="ab-bw-err-body">{_html(unit.note)}</p>'
-                '<p class="ab-bw-err-hint">Retry now runs the conversion again. If it ends the same '
+                '<p class="ab-bw-err-hint">Convert runs the conversion again. If it ends the same '
                 'way, the message above is what it hit.</p>'
                 "</div>"
             )
