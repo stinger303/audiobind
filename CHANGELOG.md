@@ -16,6 +16,9 @@ waiting list at all. Now it is accepted (`{"ok": true, "queued": true, "position
 its own when a slot frees, first come, first served. One drainer thread starts them; concurrency
 still defaults to 2, so a CPU-only box never runs more encodes at once than before. The list holds
 100 books by default; past that the refusal names the size and where to raise it.
+A waiting book keeps every protection a running one has: a second request for it gets the same
+per-book refusal, it cannot be deleted while it waits, and a delete or audit claim always wins over
+its start.
 
 **Audiobookshelf is told the moment a book is published.**
 

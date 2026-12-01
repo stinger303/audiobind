@@ -11143,7 +11143,17 @@ class Handler(BaseHTTPRequestHandler):
 
         def start_later(slot) -> None:
             # QUEUE-DEPTH: the drainer starts a waiting action; nobody is left to answer, so a
-            # refusal at this point is a log line and the book leaves the queue
+            # refusal at this point is a log line and the book leaves the queue. A waiting book is
+            # in CONTROL's queue, so begin_delete / begin_audit refuse it - this re-check is the
+            # backstop should a claim ever appear anyway: a delete or audit always wins over a start.
+            claims = CONTROL.claims()
+            if rel in claims["deleting"] or rel in claims["auditing"]:
+                CONTROL.dequeue(rel)
+                slot.release()
+                logging.getLogger("audiobind").warning(
+                    "manual %s for %s did not start from the waiting list: the book is being %s",
+                    started_action, rel, "deleted" if rel in claims["deleting"] else "checked")
+                return
             failure = _launch_manual(state, rel, action, unit, asin, slot)
             if failure is not None:
                 logging.getLogger("audiobind").warning(
