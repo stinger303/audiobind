@@ -2,7 +2,7 @@
 
 1. a catalogue product that fails validation is dropped from the search, never fatal to it;
 2. runtime gates the grade: a known gap outside max_runtime_delta, or an unknown runtime, is LOW;
-3. no author evidence from the folder (title-only, or an author inferred from the series) is LOW.
+3. a title-only match with conflicting evidence, or an author inferred from the series, is LOW.
 """
 
 import io
@@ -96,8 +96,8 @@ class TestRuntimeCap(unittest.TestCase):
 class TestNoAuthorEvidence(unittest.TestCase):
     """12 of 21 live matches had no author evidence, 10 of them graded MEDIUM."""
 
-    def test_a_title_only_match_is_low_with_a_note(self):
-        match = run(TITLE, [product("B0TITLE001", TITLE)])
+    def test_a_title_only_match_without_runtime_agreement_is_low_with_a_note(self):
+        match = run(TITLE, [product("B0TITLE001", TITLE, hours=7)])
         self.assertFalse(match.author_known)
         self.assertEqual(match.confidence, "LOW", vars(match))
         self.assertIn("folder named no author", match.author_note)
@@ -113,7 +113,7 @@ class TestNoAuthorEvidence(unittest.TestCase):
         self.assertIn("folder named no author", match.author_note)
 
     def test_the_pipeline_carries_one_author_note(self):
-        note, detail, _status, converted = pipeline_run(TITLE, [product("B0TITLE001", TITLE)],
+        note, detail, _status, converted = pipeline_run(TITLE, [product("B0TITLE001", TITLE, hours=7)],
                                                         auto=("HIGH", "MEDIUM"))
         self.assertEqual(detail["match"]["confidence"], "LOW")
         self.assertEqual(converted, [])
