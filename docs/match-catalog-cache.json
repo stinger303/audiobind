@@ -25699,6 +25699,35 @@
 "subtitle": "A Jack Reacher Novel",
 "title": "The Enemy"
 },
+"https://api.audnex.us/books/059333972X?region=us": {
+"asin": "059333972X",
+"authors": [
+{
+"asin": "B000APO0PQ",
+"name": "Lee Child"
+},
+{
+"asin": "B08ZL6PLM5",
+"name": "Andrew Child"
+}
+],
+"language": "english",
+"narrators": [
+{
+"name": "Scott Brick"
+}
+],
+"publisherName": "Random House Audio",
+"releaseDate": "2020-10-27T00:00:00.000Z",
+"runtimeLengthMin": 639,
+"seriesPrimary": {
+"asin": "B005NASKDG",
+"name": "Jack Reacher",
+"position": "25"
+},
+"subtitle": "Jack Reacher, Book 25",
+"title": "The Sentinel"
+},
 "https://api.audnex.us/books/0593339991?region=us": {
 "asin": "0593339991",
 "authors": [
@@ -26081,6 +26110,7 @@
 "subtitle": "Jack Reacher, Book 2",
 "title": "Die Trying"
 },
+"https://api.audnex.us/books/B00AET2P9G?region=us": null,
 "https://api.audnex.us/books/B00DUIJ8FW?region=us": {
 "asin": "B00DUIJ8FW",
 "authors": [
@@ -26291,6 +26321,7 @@
 "subtitle": "Serious Scientific Answers to Absurd Hypothetical Questions",
 "title": "What If?"
 },
+"https://api.audnex.us/books/B00MJAENDO?region=us": null,
 "https://api.audnex.us/books/B00P9U0L5K?region=us": {
 "asin": "B00P9U0L5K",
 "authors": [
@@ -26491,6 +26522,12 @@
 "subtitle": "Jack Reacher, Book 22",
 "title": "The Midnight Line"
 },
+"https://api.audnex.us/books/B08JJMRZ42?region=us": null,
+"https://api.audnex.us/books/B08JJPK4XN?region=us": null,
+"https://api.audnex.us/books/B08JJQ83D9?region=us": null,
+"https://api.audnex.us/books/B08K55PJPR?region=us": null,
+"https://api.audnex.us/books/B08K56VD93?region=us": null,
+"https://api.audnex.us/books/B08LG724D6?region=us": null,
 "https://api.audnex.us/books/B098G33RYH?region=us": {
 "asin": "B098G33RYH",
 "authors": [
@@ -26889,6 +26926,7 @@
 },
 "title": "Private Moscow"
 },
+"https://api.audnex.us/books/B0BLT47YGW?region=us": null,
 "https://api.audnex.us/books/B0BRQRHHZN?region=us": {
 "asin": "B0BRQRHHZN",
 "authors": [
@@ -26918,6 +26956,7 @@
 "subtitle": "A Jack Reacher Novel",
 "title": "The Secret"
 },
+"https://api.audnex.us/books/B0BSVFC3G7?region=us": null,
 "https://api.audnex.us/books/B0BVGTFDWN?region=us": {
 "asin": "B0BVGTFDWN",
 "authors": [
@@ -27030,6 +27069,10 @@
 "title": "Red Rising (Part 2 of 2) (Dramatized Adaptation)"
 },
 "https://api.audnex.us/books/B0CLGF5CFH?region=us": null,
+"https://api.audnex.us/books/B0CTWJGC7J?region=us": null,
+"https://api.audnex.us/books/B0CZQ52FP2?region=us": null,
+"https://api.audnex.us/books/B0DBZZ7MYF?region=us": null,
+"https://api.audnex.us/books/B0DC1ZXZ7Y?region=us": null,
 "https://api.audnex.us/books/B0DGWMX7G5?region=us": {
 "asin": "B0DGWMX7G5",
 "authors": [
@@ -27166,6 +27209,7 @@
 "subtitle": "Why We Do What We Do in Life and Business",
 "title": "The Power of Habit"
 },
+"https://api.audnex.us/books/B0FGWWTX65?region=us": null,
 "https://api.audnex.us/books/B0FH5NRBDW?region=us": {
 "asin": "B0FH5NRBDW",
 "authors": [
@@ -27198,6 +27242,8 @@
 "subtitle": "A Private Novel",
 "title": "Private Rome"
 },
+"https://api.audnex.us/books/B0FQ3RS6M2?region=us": null,
+"https://api.audnex.us/books/B0FS1R27MY?region=us": null,
 "https://api.audnex.us/books/B0FVWB1XP8?region=us": {
 "asin": "B0FVWB1XP8",
 "authors": [
@@ -27247,6 +27293,7 @@
 "subtitle": "Dungeon Crawler Carl, Book 8",
 "title": "A Parade of Horribles"
 },
+"https://api.audnex.us/books/B0GJL27JL2?region=us": null,
 "https://api.audnex.us/books/B0GL9748LQ?region=us": {
 "asin": "B0GL9748LQ",
 "authors": [
@@ -27464,5 +27511,27 @@
 "runtimeLengthMin": 1065,
 "subtitle": "A Novel",
 "title": "Carnal Innocence"
-}
+},
+"https://api.audnex.us/books/B0HNF7PY8G?region=us": null,
+"https://api.audnex.us/books/B0HNLW9BV2?region=us": null,
+"https://api.audnex.us/books/B0HNRWMCGH?region=us": null,
+"https://api.audnex.us/books/B0HQ584TCD?region=us": null,
+"https://api.audnex.us/books/B0HQD29ZFN?region=us": null,
+"https://api.audnex.us/books/B0HQDD3R2V?region=us": null,
+"https://api.audnex.us/books/B0HQDFL92X?region=us": null,
+"https://api.audnex.us/books/B0HQDHNQ17?region=us": null,
+"https://api.audnex.us/books/B0HQDL4CGB?region=us": null,
+"https://api.audnex.us/books/B0HQDPYSR1?region=us": null,
+"https://api.audnex.us/books/B0HQDT3CC9?region=us": null,
+"https://api.audnex.us/books/B0HQF6JZ5S?region=us": null,
+"https://api.audnex.us/books/B0HQFBM8XZ?region=us": null,
+"https://api.audnex.us/books/B0HQP86L5K?region=us": null,
+"https://api.audnex.us/books/B0HR47HCH7?region=us": null,
+"https://api.audnex.us/books/B0HR59W5K2?region=us": null,
+"https://api.audnex.us/books/B0HR7NMD9C?region=us": null,
+"https://api.audnex.us/books/B0HRJ1FPKZ?region=us": null,
+"https://api.audnex.us/books/B0HRL2FMML?region=us": null,
+"https://api.audnex.us/books/B0HRTZY72L?region=us": null,
+"https://api.audnex.us/books/B0HRV7C9J7?region=us": null,
+"https://api.audnex.us/books/B0HRVMMKBW?region=us": null
 }
