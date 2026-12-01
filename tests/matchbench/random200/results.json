@@ -6,6 +6,7 @@
   "HIGH"
  ],
  "catalogue": "Audible + Audnex (us), one answer per URL per run",
+ "library_language": "english",
  "rows": [
   {
    "action": "convert",
@@ -38,6 +39,7 @@
     "whole_sim": 0.769
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Snow on the Mountain",
    "author_sim": 1.0,
@@ -48,6 +50,7 @@
    "decoy_served": 1,
    "hours": 6.78,
    "id": "r001",
+   "language_substituted": false,
    "margin": 0.12,
    "notes": [],
    "pick": {
@@ -57,6 +60,7 @@
     ],
     "decoy": false,
     "hours": 6.72,
+    "language": "english",
     "title": "Snow on the Mountain"
    },
    "pick_entry": {
@@ -147,6 +151,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The House of Velvet and Glass",
    "author_sim": 1.0,
@@ -157,6 +162,7 @@
    "decoy_served": 2,
    "hours": 16.3,
    "id": "r002",
+   "language_substituted": false,
    "margin": 0.29,
    "notes": [],
    "pick": {
@@ -166,6 +172,7 @@
     ],
     "decoy": false,
     "hours": 16.43,
+    "language": "english",
     "title": "The House of Velvet and Glass"
    },
    "pick_entry": {
@@ -258,6 +265,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Our Green Heart",
    "author_sim": 1.0,
@@ -268,6 +276,7 @@
    "decoy_served": 1,
    "hours": 6.07,
    "id": "r003",
+   "language_substituted": false,
    "margin": 0.387,
    "notes": [],
    "pick": {
@@ -277,6 +286,7 @@
     ],
     "decoy": false,
     "hours": 6.07,
+    "language": "english",
     "title": "Our Green Heart"
    },
    "pick_entry": {
@@ -362,6 +372,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Broken Throne: A Red Queen Collection",
    "author_sim": 1.0,
@@ -372,6 +383,7 @@
    "decoy_served": 3,
    "hours": 14.14,
    "id": "r004",
+   "language_substituted": false,
    "margin": 0.225,
    "notes": [],
    "pick": {
@@ -381,6 +393,7 @@
     ],
     "decoy": false,
     "hours": 14.17,
+    "language": "english",
     "title": "Broken Throne: A Red Queen Collection"
    },
    "pick_entry": {
@@ -474,6 +487,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 2,
    "answer_title": "Thunder Rumbles Twice",
    "author_sim": 1.0,
@@ -484,6 +498,7 @@
    "decoy_served": 1,
    "hours": 11.15,
    "id": "r005",
+   "language_substituted": false,
    "margin": 0.164,
    "notes": [],
    "pick": {
@@ -494,6 +509,7 @@
     ],
     "decoy": false,
     "hours": 11.17,
+    "language": "english",
     "title": "Thunder Rumbles Twice"
    },
    "pick_entry": {
@@ -586,6 +602,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "Schaurige Nächte",
    "author_sim": 1.0,
@@ -596,6 +613,7 @@
    "decoy_served": 0,
    "hours": 8.06,
    "id": "r006",
+   "language_substituted": false,
    "margin": 0.179,
    "notes": [],
    "pick": {
@@ -606,6 +624,7 @@
     ],
     "decoy": false,
     "hours": 7.68,
+    "language": "german",
     "title": "Schaurige Nächte"
    },
    "pick_entry": {
@@ -701,6 +720,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "italian",
    "answer_rank": 1,
    "answer_title": "Le età di Roma - L'età barocca. Piazza Navona, giochi greci, geroglifici egiziani e potere papale",
    "author_sim": 1.0,
@@ -711,6 +731,7 @@
    "decoy_served": 3,
    "hours": 1.07,
    "id": "r007",
+   "language_substituted": false,
    "margin": 0.023,
    "notes": [],
    "pick": {
@@ -720,6 +741,7 @@
     ],
     "decoy": false,
     "hours": 1.07,
+    "language": "italian",
     "title": "Le età di Roma - L'età barocca. Piazza Navona, giochi greci, geroglifici egiziani e potere papale"
    },
    "pick_entry": {
@@ -782,6 +804,7 @@
    "answer": "B002V1A3QW",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "Emotional Freedom",
    "author_sim": 0.0,
@@ -792,6 +815,7 @@
    "decoy_served": 1,
    "hours": 3.78,
    "id": "r008",
+   "language_substituted": false,
    "margin": 0.209,
    "notes": [
     "catalog hit is a GraphicAudio production and your folder does not say so - not graded HIGH",
@@ -804,6 +828,7 @@
     ],
     "decoy": true,
     "hours": 3.38,
+    "language": "english",
     "title": "Emotional Freedom (Graphic Audio)"
    },
    "pick_entry": {
@@ -901,6 +926,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Strange Things In The Forest",
    "author_sim": 1.0,
@@ -911,6 +937,7 @@
    "decoy_served": 1,
    "hours": 3.1,
    "id": "r009",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [],
    "pick": {
@@ -920,6 +947,7 @@
     ],
     "decoy": false,
     "hours": 3.13,
+    "language": "english",
     "title": "Strange Things In The Forest"
    },
    "pick_entry": {
@@ -1012,6 +1040,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Flame of Desire",
    "author_sim": 1.0,
@@ -1022,6 +1051,7 @@
    "decoy_served": 1,
    "hours": 4.86,
    "id": "r010",
+   "language_substituted": false,
    "margin": 0.187,
    "notes": [],
    "pick": {
@@ -1031,6 +1061,7 @@
     ],
     "decoy": false,
     "hours": 4.85,
+    "language": "english",
     "title": "Flame of Desire"
    },
    "pick_entry": {
@@ -1123,6 +1154,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "What the Bible Can Do for You: Experiencing the Transforming Power of Scripture Every Day",
    "author_sim": 1.0,
@@ -1133,6 +1165,7 @@
    "decoy_served": 3,
    "hours": 5.46,
    "id": "r011",
+   "language_substituted": false,
    "margin": 0.312,
    "notes": [],
    "pick": {
@@ -1142,6 +1175,7 @@
     ],
     "decoy": false,
     "hours": 5.47,
+    "language": "english",
     "title": "What the Bible Can Do for You: Experiencing the Transforming Power of Scripture Every Day"
    },
    "pick_entry": {
@@ -1234,6 +1268,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Doctor Who: Galaxy Four",
    "author_sim": 1.0,
@@ -1244,6 +1279,7 @@
    "decoy_served": 1,
    "hours": 4.07,
    "id": "r012",
+   "language_substituted": false,
    "margin": 0.713,
    "notes": [],
    "pick": {
@@ -1253,6 +1289,7 @@
     ],
     "decoy": false,
     "hours": 4.08,
+    "language": "english",
     "title": "Doctor Who: Galaxy Four"
    },
    "pick_entry": {
@@ -1339,6 +1376,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Freeing Her",
    "author_sim": 1.0,
@@ -1349,6 +1387,7 @@
    "decoy_served": 1,
    "hours": 6.02,
    "id": "r013",
+   "language_substituted": false,
    "margin": 0.416,
    "notes": [],
    "pick": {
@@ -1358,6 +1397,7 @@
     ],
     "decoy": false,
     "hours": 6.07,
+    "language": "english",
     "title": "Freeing Her"
    },
    "pick_entry": {
@@ -1417,6 +1457,7 @@
    "answer": "B005T6Z0G4",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "The Best of Me",
    "author_sim": 1.0,
@@ -1427,6 +1468,7 @@
    "decoy_served": 1,
    "hours": 9.62,
    "id": "r014",
+   "language_substituted": false,
    "margin": 0.228,
    "notes": [
     "catalog hit is a Dramatized Adaptation and your folder does not say so - not graded HIGH"
@@ -1438,6 +1480,7 @@
     ],
     "decoy": true,
     "hours": 8.47,
+    "language": "english",
     "title": "The Best of Me [Dramatized Adaptation]"
    },
    "pick_entry": {
@@ -1534,6 +1577,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Revolutionary Summer",
    "author_sim": 1.0,
@@ -1544,6 +1588,7 @@
    "decoy_served": 0,
    "hours": 7.11,
    "id": "r015",
+   "language_substituted": false,
    "margin": 0.532,
    "notes": [],
    "pick": {
@@ -1553,6 +1598,7 @@
     ],
     "decoy": false,
     "hours": 7.08,
+    "language": "english",
     "title": "Revolutionary Summer"
    },
    "pick_entry": {
@@ -1642,6 +1688,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Greek Coffin Mystery",
    "author_sim": 0.0,
@@ -1652,6 +1699,7 @@
    "decoy_served": 0,
    "hours": 13.15,
    "id": "r016",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [
     "author taken from catalog: the folder named no author - graded LOW so a person confirms the match"
@@ -1663,6 +1711,7 @@
     ],
     "decoy": false,
     "hours": 13.03,
+    "language": "english",
     "title": "The Greek Coffin Mystery"
    },
    "pick_entry": {
@@ -1748,6 +1797,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "french",
    "answer_rank": 1,
    "answer_title": "Histoire de la psychanalyse en France",
    "author_sim": 1.0,
@@ -1758,6 +1808,7 @@
    "decoy_served": 0,
    "hours": 4.48,
    "id": "r017",
+   "language_substituted": false,
    "margin": 0.367,
    "notes": [],
    "pick": {
@@ -1767,6 +1818,7 @@
     ],
     "decoy": false,
     "hours": 4.83,
+    "language": "french",
     "title": "Histoire de la psychanalyse en France"
    },
    "pick_entry": {
@@ -1853,6 +1905,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Broken Trust",
    "author_sim": 1.0,
@@ -1863,6 +1916,7 @@
    "decoy_served": 2,
    "hours": 5.56,
    "id": "r018",
+   "language_substituted": false,
    "margin": 0.311,
    "notes": [],
    "pick": {
@@ -1872,6 +1926,7 @@
     ],
     "decoy": false,
     "hours": 5.55,
+    "language": "english",
     "title": "Broken Trust"
    },
    "pick_entry": {
@@ -1964,6 +2019,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The 48 Laws of Wisdom",
    "author_sim": 1.0,
@@ -1974,6 +2030,7 @@
    "decoy_served": 2,
    "hours": 5.91,
    "id": "r019",
+   "language_substituted": false,
    "margin": 0.554,
    "notes": [],
    "pick": {
@@ -1983,6 +2040,7 @@
     ],
     "decoy": false,
     "hours": 5.95,
+    "language": "english",
     "title": "The 48 Laws of Wisdom"
    },
    "pick_entry": {
@@ -2075,6 +2133,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Moth and the Flame",
    "author_sim": 1.0,
@@ -2085,6 +2144,7 @@
    "decoy_served": 1,
    "hours": 11.88,
    "id": "r020",
+   "language_substituted": false,
    "margin": 0.225,
    "notes": [],
    "pick": {
@@ -2094,6 +2154,7 @@
     ],
     "decoy": false,
     "hours": 11.95,
+    "language": "english",
     "title": "The Moth and the Flame"
    },
    "pick_entry": {
@@ -2186,6 +2247,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The New Bible Cure for Chronic Fatigue and Fibromyalgia",
    "author_sim": 1.0,
@@ -2196,6 +2258,7 @@
    "decoy_served": 3,
    "hours": 2.81,
    "id": "r021",
+   "language_substituted": false,
    "margin": 0.218,
    "notes": [],
    "pick": {
@@ -2205,6 +2268,7 @@
     ],
     "decoy": false,
     "hours": 2.78,
+    "language": "english",
     "title": "The New Bible Cure for Chronic Fatigue and Fibromyalgia"
    },
    "pick_entry": {
@@ -2297,6 +2361,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "spanish",
    "answer_rank": 1,
    "answer_title": "Tuya por Navidad",
    "author_sim": 1.0,
@@ -2307,6 +2372,7 @@
    "decoy_served": 3,
    "hours": 5.75,
    "id": "r022",
+   "language_substituted": false,
    "margin": 0.355,
    "notes": [],
    "pick": {
@@ -2316,6 +2382,7 @@
     ],
     "decoy": false,
     "hours": 5.75,
+    "language": "spanish",
     "title": "Tuya por Navidad"
    },
    "pick_entry": {
@@ -2383,6 +2450,7 @@
    "answer": "B0038V57HY",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "State of the Union",
    "author_sim": 1.0,
@@ -2393,6 +2461,7 @@
    "decoy_served": 0,
    "hours": 5.01,
    "id": "r023",
+   "language_substituted": false,
    "margin": 0.778,
    "notes": [
     "runtime 5.01h vs catalog 11.58h (57% apart, over the 15% tolerance) - graded LOW, not converted automatically"
@@ -2404,6 +2473,7 @@
     ],
     "decoy": false,
     "hours": 11.58,
+    "language": "english",
     "title": "State of the Union"
    },
    "pick_entry": {
@@ -2500,6 +2570,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Broken Prince",
    "author_sim": 1.0,
@@ -2510,6 +2581,7 @@
    "decoy_served": 1,
    "hours": 7.49,
    "id": "r024",
+   "language_substituted": false,
    "margin": 0.215,
    "notes": [],
    "pick": {
@@ -2519,6 +2591,7 @@
     ],
     "decoy": false,
     "hours": 7.53,
+    "language": "english",
     "title": "The Broken Prince"
    },
    "pick_entry": {
@@ -2611,6 +2684,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Cat on a Hyacinth Hunt",
    "author_sim": 0.8,
@@ -2621,6 +2695,7 @@
    "decoy_served": 0,
    "hours": 2.99,
    "id": "r025",
+   "language_substituted": false,
    "margin": 0.293,
    "notes": [],
    "pick": {
@@ -2630,6 +2705,7 @@
     ],
     "decoy": false,
     "hours": 2.98,
+    "language": "english",
     "title": "Cat on a Hyacinth Hunt"
    },
    "pick_entry": {
@@ -2725,6 +2801,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Wedding Eve Murders: A Homefront Sleuths Mystery (The Homefront Sleuths Cozy Mystery Series Book 12)",
    "author_sim": 1.0,
@@ -2735,6 +2812,7 @@
    "decoy_served": 5,
    "hours": 11.37,
    "id": "r026",
+   "language_substituted": false,
    "margin": 0.055,
    "notes": [],
    "pick": {
@@ -2745,6 +2823,7 @@
     ],
     "decoy": false,
     "hours": 11.28,
+    "language": "english",
     "title": "The Wedding Eve Murders: A Homefront Sleuths Mystery (The Homefront Sleuths Cozy Mystery Series Book 12)"
    },
    "pick_entry": {
@@ -2844,6 +2923,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Year's Top Ten Tales of Science Fiction 3",
    "author_sim": 1.0,
@@ -2854,6 +2934,7 @@
    "decoy_served": 3,
    "hours": 8.33,
    "id": "r027",
+   "language_substituted": false,
    "margin": 0.22,
    "notes": [],
    "pick": {
@@ -2869,6 +2950,7 @@
     ],
     "decoy": false,
     "hours": 8.27,
+    "language": "english",
     "title": "The Year's Top Ten Tales of Science Fiction 3"
    },
    "pick_entry": {
@@ -2937,6 +3019,7 @@
    "answer": "B002UUR25E",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "Sonnets",
    "author_sim": 1.0,
@@ -2947,6 +3030,7 @@
    "decoy_served": 0,
    "hours": 1.93,
    "id": "r028",
+   "language_substituted": false,
    "margin": 0.2,
    "notes": [
     "runtime 1.93h vs catalog 3.15h (39% apart, over the 15% tolerance) - graded LOW, not converted automatically"
@@ -2958,6 +3042,7 @@
     ],
     "decoy": false,
     "hours": 3.15,
+    "language": "english",
     "title": "The Sonnets"
    },
    "pick_entry": {
@@ -3054,6 +3139,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Pagan Stone",
    "author_sim": 1.0,
@@ -3064,6 +3150,7 @@
    "decoy_served": 3,
    "hours": 10.49,
    "id": "r029",
+   "language_substituted": false,
    "margin": 0.312,
    "notes": [],
    "pick": {
@@ -3073,6 +3160,7 @@
     ],
     "decoy": false,
     "hours": 10.5,
+    "language": "english",
     "title": "The Pagan Stone"
    },
    "pick_entry": {
@@ -3165,6 +3253,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "italian",
    "answer_rank": 1,
    "answer_title": "Segreti di mezzanotte",
    "author_sim": 1.0,
@@ -3175,6 +3264,7 @@
    "decoy_served": 3,
    "hours": 7.61,
    "id": "r030",
+   "language_substituted": false,
    "margin": 0.301,
    "notes": [],
    "pick": {
@@ -3184,6 +3274,7 @@
     ],
     "decoy": false,
     "hours": 7.57,
+    "language": "italian",
     "title": "Segreti di mezzanotte"
    },
    "pick_entry": {
@@ -3278,6 +3369,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Flight of the Dying Sun",
    "author_sim": 0.0,
@@ -3288,6 +3380,7 @@
    "decoy_served": 0,
    "hours": 10.71,
    "id": "r031",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [
     "author taken from catalog: the folder named no author - graded LOW so a person confirms the match"
@@ -3299,6 +3392,7 @@
     ],
     "decoy": false,
     "hours": 10.62,
+    "language": "english",
     "title": "Flight of the Dying Sun"
    },
    "pick_entry": {
@@ -3384,6 +3478,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Wild Storm",
    "author_sim": 1.0,
@@ -3394,6 +3489,7 @@
    "decoy_served": 0,
    "hours": 4.21,
    "id": "r032",
+   "language_substituted": false,
    "margin": 0.234,
    "notes": [],
    "pick": {
@@ -3403,6 +3499,7 @@
     ],
     "decoy": false,
     "hours": 4.03,
+    "language": "english",
     "title": "Wild Storm"
    },
    "pick_entry": {
@@ -3495,6 +3592,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Warren Buffett’s Partnership Letters",
    "author_sim": 0.0,
@@ -3505,6 +3603,7 @@
    "decoy_served": 0,
    "hours": 1.05,
    "id": "r033",
+   "language_substituted": false,
    "margin": 0.302,
    "notes": [
     "author taken from catalog: the folder named no author - graded LOW so a person confirms the match"
@@ -3516,6 +3615,7 @@
     ],
     "decoy": false,
     "hours": 1.05,
+    "language": "english",
     "title": "Warren Buffett’s Partnership Letters"
    },
    "pick_entry": {
@@ -3576,6 +3676,7 @@
    "answer": "B0036IN8ZW",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "Peter Pan",
    "author_sim": 1.0,
@@ -3586,6 +3687,7 @@
    "decoy_served": 0,
    "hours": 2.75,
    "id": "r034",
+   "language_substituted": false,
    "margin": 0.321,
    "notes": [
     "runtime 2.75h vs catalog 3.28h (16% apart, over the 15% tolerance) - graded LOW, not converted automatically"
@@ -3597,6 +3699,7 @@
     ],
     "decoy": false,
     "hours": 3.28,
+    "language": "english",
     "title": "Peter Pan"
    },
    "pick_entry": {
@@ -3667,6 +3770,7 @@
    "answer": "B005NICJS0",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "Eisenhower",
    "author_sim": 1.0,
@@ -3677,6 +3781,7 @@
    "decoy_served": 1,
    "hours": 19.16,
    "id": "r035",
+   "language_substituted": false,
    "margin": 0.587,
    "notes": [
     "catalog hit is a GraphicAudio production and your folder does not say so - not graded HIGH"
@@ -3688,6 +3793,7 @@
     ],
     "decoy": true,
     "hours": 18.33,
+    "language": "english",
     "title": "Eisenhower (Graphic Audio)"
    },
    "pick_entry": {
@@ -3784,6 +3890,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The AI Leader's Renaissance",
    "author_sim": 1.0,
@@ -3794,6 +3901,7 @@
    "decoy_served": 3,
    "hours": 7.88,
    "id": "r036",
+   "language_substituted": false,
    "margin": 0.36,
    "notes": [],
    "pick": {
@@ -3803,6 +3911,7 @@
     ],
     "decoy": false,
     "hours": 7.92,
+    "language": "english",
     "title": "The AI Leader's Renaissance"
    },
    "pick_entry": {
@@ -3895,6 +4004,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Murder in the Painted Lady",
    "author_sim": 1.0,
@@ -3905,6 +4015,7 @@
    "decoy_served": 3,
    "hours": 5.05,
    "id": "r037",
+   "language_substituted": false,
    "margin": 0.313,
    "notes": [],
    "pick": {
@@ -3914,6 +4025,7 @@
     ],
     "decoy": false,
     "hours": 5.0,
+    "language": "english",
     "title": "Murder in the Painted Lady"
    },
    "pick_entry": {
@@ -4006,6 +4118,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Teasing Flames",
    "author_sim": 0.091,
@@ -4016,6 +4129,7 @@
    "decoy_served": 1,
    "hours": 6.17,
    "id": "r038",
+   "language_substituted": false,
    "margin": 0.3,
    "notes": [],
    "pick": {
@@ -4025,6 +4139,7 @@
     ],
     "decoy": false,
     "hours": 6.18,
+    "language": "english",
     "title": "Teasing Flames"
    },
    "pick_entry": {
@@ -4111,6 +4226,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 2,
    "answer_title": "I Thought My Father Was God",
    "author_sim": 1.0,
@@ -4121,6 +4237,7 @@
    "decoy_served": 3,
    "hours": 9.15,
    "id": "r039",
+   "language_substituted": false,
    "margin": 0.332,
    "notes": [
     "runtime 9.15h vs catalog 11.78h (22% apart, over the 15% tolerance) - graded LOW, not converted automatically"
@@ -4132,6 +4249,7 @@
     ],
     "decoy": true,
     "hours": 11.78,
+    "language": "english",
     "title": "I Thought My Father Beatline God"
    },
    "pick_entry": {
@@ -4229,6 +4347,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Athena Project",
    "author_sim": 1.0,
@@ -4239,6 +4358,7 @@
    "decoy_served": 0,
    "hours": 6.5,
    "id": "r040",
+   "language_substituted": false,
    "margin": 0.343,
    "notes": [],
    "pick": {
@@ -4248,6 +4368,7 @@
     ],
     "decoy": false,
     "hours": 6.17,
+    "language": "english",
     "title": "The Athena Project"
    },
    "pick_entry": {
@@ -4333,6 +4454,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "What No One Tells You About Money",
    "author_sim": 0.706,
@@ -4343,6 +4465,7 @@
    "decoy_served": 0,
    "hours": 6.82,
    "id": "r041",
+   "language_substituted": false,
    "margin": 0.43,
    "notes": [
     "your folder says a full-cast production and the catalog hit is not one - not graded HIGH"
@@ -4354,6 +4477,7 @@
     ],
     "decoy": false,
     "hours": 6.82,
+    "language": "english",
     "title": "What No One Tells You About Money"
    },
    "pick_entry": {
@@ -4417,6 +4541,7 @@
    "answer": "B0D6H1F2VQ",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "The Last Ship",
    "author_sim": 1.0,
@@ -4427,6 +4552,7 @@
    "decoy_served": 2,
    "hours": 12.58,
    "id": "r042",
+   "language_substituted": false,
    "margin": 0.1,
    "notes": [
     "runtime 12.58h vs catalog 3.32h (279% apart, over the 15% tolerance) - graded LOW, not converted automatically"
@@ -4438,6 +4564,7 @@
     ],
     "decoy": true,
     "hours": 3.32,
+    "language": "english",
     "title": "The Last Legends"
    },
    "pick_entry": {
@@ -4536,6 +4663,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "As Far As The Heart Can See",
    "author_sim": 1.0,
@@ -4546,6 +4674,7 @@
    "decoy_served": 3,
    "hours": 4.84,
    "id": "r043",
+   "language_substituted": false,
    "margin": 0.37,
    "notes": [],
    "pick": {
@@ -4555,6 +4684,7 @@
     ],
     "decoy": false,
     "hours": 4.87,
+    "language": "english",
     "title": "As Far As The Heart Can See"
    },
    "pick_entry": {
@@ -4647,6 +4777,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "Wie man das Eis bricht",
    "author_sim": 1.0,
@@ -4657,6 +4788,7 @@
    "decoy_served": 3,
    "hours": 9.96,
    "id": "r044",
+   "language_substituted": false,
    "margin": 0.246,
    "notes": [],
    "pick": {
@@ -4666,6 +4798,7 @@
     ],
     "decoy": false,
     "hours": 10.0,
+    "language": "german",
     "title": "Wie man das Eis bricht"
    },
    "pick_entry": {
@@ -4760,6 +4893,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Lucky Shot: A Hockey Romance",
    "author_sim": 1.0,
@@ -4770,6 +4904,7 @@
    "decoy_served": 3,
    "hours": 10.68,
    "id": "r045",
+   "language_substituted": false,
    "margin": 0.102,
    "notes": [],
    "pick": {
@@ -4779,6 +4914,7 @@
     ],
     "decoy": false,
     "hours": 10.62,
+    "language": "english",
     "title": "Lucky Shot: A Hockey Romance"
    },
    "pick_entry": {
@@ -4845,6 +4981,7 @@
    "answer": "059316444X",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "The Office",
    "author_sim": 0.388,
@@ -4855,6 +4992,7 @@
    "decoy_served": 0,
    "hours": 14.21,
    "id": "r046",
+   "language_substituted": false,
    "margin": 0.156,
    "notes": [
     "runtime could not be compared (your files 14.21h, catalog unknown) - graded LOW, not converted automatically"
@@ -4866,6 +5004,7 @@
     ],
     "decoy": false,
     "hours": 0.0,
+    "language": "english",
     "title": "Office Ladies"
    },
    "pick_entry": {
@@ -4964,6 +5103,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Catching Pretty",
    "author_sim": 1.0,
@@ -4974,6 +5114,7 @@
    "decoy_served": 0,
    "hours": 11.42,
    "id": "r047",
+   "language_substituted": false,
    "margin": 0.12,
    "notes": [],
    "pick": {
@@ -4983,6 +5124,7 @@
     ],
     "decoy": false,
     "hours": 10.72,
+    "language": "english",
     "title": "Catching Pretty"
    },
    "pick_entry": {
@@ -5075,6 +5217,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "Leichtes Herz und schwere Beine",
    "author_sim": 1.0,
@@ -5085,6 +5228,7 @@
    "decoy_served": 3,
    "hours": 5.18,
    "id": "r048",
+   "language_substituted": false,
    "margin": 0.337,
    "notes": [],
    "pick": {
@@ -5094,6 +5238,7 @@
     ],
     "decoy": false,
     "hours": 5.22,
+    "language": "german",
     "title": "Leichtes Herz und schwere Beine"
    },
    "pick_entry": {
@@ -5185,6 +5330,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Evil Queen's Beautiful Principles (Light Novel), Vol. 2",
    "author_sim": 1.0,
@@ -5195,6 +5341,7 @@
    "decoy_served": 5,
    "hours": 6.58,
    "id": "r049",
+   "language_substituted": false,
    "margin": 0.011,
    "notes": [],
    "pick": {
@@ -5204,6 +5351,7 @@
     ],
     "decoy": false,
     "hours": 6.58,
+    "language": "english",
     "title": "The Evil Queen's Beautiful Principles (Light Novel), Vol. 2"
    },
    "pick_entry": {
@@ -5298,6 +5446,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Made to Crave Devotional",
    "author_sim": 1.0,
@@ -5308,6 +5457,7 @@
    "decoy_served": 3,
    "hours": 5.22,
    "id": "r050",
+   "language_substituted": false,
    "margin": 0.364,
    "notes": [],
    "pick": {
@@ -5317,6 +5467,7 @@
     ],
     "decoy": false,
     "hours": 5.2,
+    "language": "english",
     "title": "Made to Crave Devotional"
    },
    "pick_entry": {
@@ -5410,6 +5561,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "The Exes",
    "author_sim": 1.0,
@@ -5420,6 +5572,7 @@
    "decoy_served": 3,
    "hours": 12.64,
    "id": "r051",
+   "language_substituted": false,
    "margin": 0.191,
    "notes": [],
    "pick": {
@@ -5430,6 +5583,7 @@
     ],
     "decoy": false,
     "hours": 12.77,
+    "language": "german",
     "title": "The Exes"
    },
    "pick_entry": {
@@ -5525,6 +5679,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Your Next Song.",
    "author_sim": 1.0,
@@ -5535,6 +5690,7 @@
    "decoy_served": 0,
    "hours": 1.56,
    "id": "r052",
+   "language_substituted": false,
    "margin": 0.314,
    "notes": [],
    "pick": {
@@ -5544,6 +5700,7 @@
     ],
     "decoy": false,
     "hours": 1.48,
+    "language": "english",
     "title": "Your Next Song."
    },
    "pick_entry": {
@@ -5635,6 +5792,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Letters on England",
    "author_sim": 0.0,
@@ -5645,6 +5803,7 @@
    "decoy_served": 1,
    "hours": 3.99,
    "id": "r053",
+   "language_substituted": false,
    "margin": 0.307,
    "notes": [
     "author taken from catalog: the folder named no author - graded LOW so a person confirms the match"
@@ -5656,6 +5815,7 @@
     ],
     "decoy": false,
     "hours": 4.03,
+    "language": "english",
     "title": "Letters on England"
    },
    "pick_entry": {
@@ -5749,6 +5909,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Ages of Man",
    "author_sim": 1.0,
@@ -5759,6 +5920,7 @@
    "decoy_served": 2,
    "hours": 1.29,
    "id": "r054",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [],
    "pick": {
@@ -5768,6 +5930,7 @@
     ],
     "decoy": false,
     "hours": 1.3,
+    "language": "english",
     "title": "Ages of Man"
    },
    "pick_entry": {
@@ -5862,6 +6025,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Power of the Mountain Man [Dramatized Adaptation]",
    "author_sim": 1.0,
@@ -5872,6 +6036,7 @@
    "decoy_served": 3,
    "hours": 5.31,
    "id": "r055",
+   "language_substituted": false,
    "margin": 0.075,
    "notes": [],
    "pick": {
@@ -5881,6 +6046,7 @@
     ],
     "decoy": false,
     "hours": 5.28,
+    "language": "english",
     "title": "Power of the Mountain Man [Dramatized Adaptation]"
    },
    "pick_entry": {
@@ -5973,6 +6139,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "french",
    "answer_rank": 1,
    "answer_title": "La danse",
    "author_sim": 1.0,
@@ -5983,6 +6150,7 @@
    "decoy_served": 0,
    "hours": 1.39,
    "id": "r056",
+   "language_substituted": false,
    "margin": 0.265,
    "notes": [],
    "pick": {
@@ -5992,6 +6160,7 @@
     ],
     "decoy": false,
     "hours": 1.32,
+    "language": "french",
     "title": "La danse"
    },
    "pick_entry": {
@@ -6086,6 +6255,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Murder At Ashcombe Hall",
    "author_sim": 1.0,
@@ -6096,6 +6266,7 @@
    "decoy_served": 3,
    "hours": 4.94,
    "id": "r057",
+   "language_substituted": false,
    "margin": 0.107,
    "notes": [],
    "pick": {
@@ -6105,6 +6276,7 @@
     ],
     "decoy": false,
     "hours": 4.93,
+    "language": "english",
     "title": "Murder At Ashcombe Hall"
    },
    "pick_entry": {
@@ -6197,6 +6369,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "italian",
    "answer_rank": 1,
    "answer_title": "La vita oscena",
    "author_sim": 1.0,
@@ -6207,6 +6380,7 @@
    "decoy_served": 3,
    "hours": 2.56,
    "id": "r058",
+   "language_substituted": false,
    "margin": 0.334,
    "notes": [],
    "pick": {
@@ -6216,6 +6390,7 @@
     ],
     "decoy": false,
     "hours": 2.55,
+    "language": "italian",
     "title": "La vita oscena"
    },
    "pick_entry": {
@@ -6304,6 +6479,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Introvert's Survival Guide",
    "author_sim": 1.0,
@@ -6314,6 +6490,7 @@
    "decoy_served": 1,
    "hours": 4.23,
    "id": "r059",
+   "language_substituted": false,
    "margin": 0.333,
    "notes": [],
    "pick": {
@@ -6323,6 +6500,7 @@
     ],
     "decoy": false,
     "hours": 4.22,
+    "language": "english",
     "title": "The Introvert's Survival Guide"
    },
    "pick_entry": {
@@ -6415,6 +6593,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Under the Sea Wind",
    "author_sim": 1.0,
@@ -6425,6 +6604,7 @@
    "decoy_served": 1,
    "hours": 6.58,
    "id": "r060",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [],
    "pick": {
@@ -6434,6 +6614,7 @@
     ],
     "decoy": false,
     "hours": 6.63,
+    "language": "english",
     "title": "Under the Sea Wind"
    },
    "pick_entry": {
@@ -6521,6 +6702,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Pieced Together",
    "author_sim": 1.0,
@@ -6531,6 +6713,7 @@
    "decoy_served": 1,
    "hours": 2.03,
    "id": "r061",
+   "language_substituted": false,
    "margin": 0.428,
    "notes": [],
    "pick": {
@@ -6540,6 +6723,7 @@
     ],
     "decoy": false,
     "hours": 2.05,
+    "language": "english",
     "title": "Pieced Together"
    },
    "pick_entry": {
@@ -6626,6 +6810,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "When Money Destroys Nations",
    "author_sim": 1.0,
@@ -6636,6 +6821,7 @@
    "decoy_served": 0,
    "hours": 5.66,
    "id": "r062",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [],
    "pick": {
@@ -6646,6 +6832,7 @@
     ],
     "decoy": false,
     "hours": 5.25,
+    "language": "english",
     "title": "When Money Destroys Nations"
    },
    "pick_entry": {
@@ -6731,6 +6918,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "A Place at the Table",
    "author_sim": 0.605,
@@ -6741,6 +6929,7 @@
    "decoy_served": 0,
    "hours": 7.64,
    "id": "r063",
+   "language_substituted": false,
    "margin": 0.147,
    "notes": [],
    "pick": {
@@ -6751,6 +6940,7 @@
     ],
     "decoy": false,
     "hours": 7.62,
+    "language": "english",
     "title": "A Place at the Table"
    },
    "pick_entry": {
@@ -6820,6 +7010,7 @@
    "answer": "0008348898",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "Innocent",
    "author_sim": 1.0,
@@ -6830,6 +7021,7 @@
    "decoy_served": 1,
    "hours": 8.92,
    "id": "r064",
+   "language_substituted": false,
    "margin": 0.296,
    "notes": [
     "catalog hit is a Dramatized Adaptation and your folder does not say so - not graded HIGH",
@@ -6842,6 +7034,7 @@
     ],
     "decoy": true,
     "hours": 7.4,
+    "language": "english",
     "title": "Innocent [Dramatized Adaptation]"
    },
    "pick_entry": {
@@ -6939,6 +7132,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Ethiopian Bible in English Complete",
    "author_sim": 1.0,
@@ -6949,6 +7143,7 @@
    "decoy_served": 1,
    "hours": 19.84,
    "id": "r065",
+   "language_substituted": false,
    "margin": 0.337,
    "notes": [],
    "pick": {
@@ -6958,6 +7153,7 @@
     ],
     "decoy": false,
     "hours": 19.83,
+    "language": "english",
     "title": "Ethiopian Bible in English Complete"
    },
    "pick_entry": {
@@ -7048,6 +7244,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Snow Song: Hungering Saga 3",
    "author_sim": 1.0,
@@ -7058,6 +7255,7 @@
    "decoy_served": 3,
    "hours": 12.72,
    "id": "r066",
+   "language_substituted": false,
    "margin": 0.2,
    "notes": [],
    "pick": {
@@ -7067,6 +7265,7 @@
     ],
     "decoy": false,
     "hours": 12.77,
+    "language": "english",
     "title": "The Snow Song: Hungering Saga 3"
    },
    "pick_entry": {
@@ -7159,6 +7358,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Shadow & Flame",
    "author_sim": 1.0,
@@ -7169,6 +7369,7 @@
    "decoy_served": 2,
    "hours": 15.34,
    "id": "r067",
+   "language_substituted": false,
    "margin": 0.308,
    "notes": [],
    "pick": {
@@ -7178,6 +7379,7 @@
     ],
     "decoy": false,
     "hours": 15.48,
+    "language": "english",
     "title": "Shadow & Flame"
    },
    "pick_entry": {
@@ -7270,6 +7472,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Stuart Woods' Fool Proof",
    "author_sim": 0.703,
@@ -7280,6 +7483,7 @@
    "decoy_served": 0,
    "hours": 8.99,
    "id": "r068",
+   "language_substituted": false,
    "margin": 0.881,
    "notes": [],
    "pick": {
@@ -7289,6 +7493,7 @@
     ],
     "decoy": false,
     "hours": 9.0,
+    "language": "english",
     "title": "Stuart Woods' Fool Proof"
    },
    "pick_entry": {
@@ -7374,6 +7579,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "TV-Protokolle",
    "author_sim": 1.0,
@@ -7384,6 +7590,7 @@
    "decoy_served": 3,
    "hours": 1.84,
    "id": "r069",
+   "language_substituted": false,
    "margin": 0.85,
    "notes": [],
    "pick": {
@@ -7393,6 +7600,7 @@
     ],
     "decoy": false,
     "hours": 1.85,
+    "language": "german",
     "title": "TV-Protokolle"
    },
    "pick_entry": {
@@ -7480,6 +7688,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Doctor's Nanny",
    "author_sim": 1.0,
@@ -7490,6 +7699,7 @@
    "decoy_served": 1,
    "hours": 8.06,
    "id": "r070",
+   "language_substituted": false,
    "margin": 0.359,
    "notes": [],
    "pick": {
@@ -7499,6 +7709,7 @@
     ],
     "decoy": false,
     "hours": 8.12,
+    "language": "english",
     "title": "The Doctor's Nanny"
    },
    "pick_entry": {
@@ -7590,6 +7801,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Mountain Storms",
    "author_sim": 1.0,
@@ -7600,6 +7812,7 @@
    "decoy_served": 0,
    "hours": 5.23,
    "id": "r071",
+   "language_substituted": false,
    "margin": 0.507,
    "notes": [],
    "pick": {
@@ -7609,6 +7822,7 @@
     ],
     "decoy": false,
     "hours": 5.45,
+    "language": "english",
     "title": "Mountain Storms"
    },
    "pick_entry": {
@@ -7701,6 +7915,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "40 Days of Silence with God: A Guided Devotional to Quiet Your Mind, Hear His Still Small Voice, and Walk the Elijah Path from Noise to Whisper",
    "author_sim": 1.0,
@@ -7711,6 +7926,7 @@
    "decoy_served": 3,
    "hours": 5.95,
    "id": "r072",
+   "language_substituted": false,
    "margin": 0.456,
    "notes": [],
    "pick": {
@@ -7720,6 +7936,7 @@
     ],
     "decoy": false,
     "hours": 5.9,
+    "language": "english",
     "title": "40 Days of Silence with God: A Guided Devotional to Quiet Your Mind, Hear His Still Small Voice, and Walk the Elijah Path from Noise to Whisper"
    },
    "pick_entry": {
@@ -7806,6 +8023,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Storm's Fury",
    "author_sim": 1.0,
@@ -7816,6 +8034,7 @@
    "decoy_served": 1,
    "hours": 9.43,
    "id": "r073",
+   "language_substituted": false,
    "margin": 0.164,
    "notes": [],
    "pick": {
@@ -7826,6 +8045,7 @@
     ],
     "decoy": false,
     "hours": 9.52,
+    "language": "english",
     "title": "Storm's Fury"
    },
    "pick_entry": {
@@ -7919,6 +8139,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Vault",
    "author_sim": 1.0,
@@ -7929,6 +8150,7 @@
    "decoy_served": 2,
    "hours": 8.55,
    "id": "r074",
+   "language_substituted": false,
    "margin": 0.252,
    "notes": [],
    "pick": {
@@ -7938,6 +8160,7 @@
     ],
     "decoy": false,
     "hours": 8.62,
+    "language": "english",
     "title": "The Vault"
    },
    "pick_entry": {
@@ -8030,6 +8253,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Tea in the Cozy Cabin",
    "author_sim": 1.0,
@@ -8040,6 +8264,7 @@
    "decoy_served": 3,
    "hours": 4.97,
    "id": "r075",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [],
    "pick": {
@@ -8049,6 +8274,7 @@
     ],
     "decoy": false,
     "hours": 4.95,
+    "language": "english",
     "title": "Tea in the Cozy Cabin"
    },
    "pick_entry": {
@@ -8133,6 +8359,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Muted Voices",
    "author_sim": 0.0,
@@ -8143,6 +8370,7 @@
    "decoy_served": 0,
    "hours": 8.77,
    "id": "r076",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [
     "author taken from catalog: the folder named no author - graded LOW so a person confirms the match"
@@ -8154,6 +8382,7 @@
     ],
     "decoy": false,
     "hours": 8.83,
+    "language": "english",
     "title": "Muted Voices"
    },
    "pick_entry": {
@@ -8239,6 +8468,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Become an Effective Software Engineering Manager",
    "author_sim": 1.0,
@@ -8249,6 +8479,7 @@
    "decoy_served": 3,
    "hours": 12.31,
    "id": "r077",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [],
    "pick": {
@@ -8258,6 +8489,7 @@
     ],
     "decoy": false,
     "hours": 12.32,
+    "language": "english",
     "title": "Become an Effective Software Engineering Manager"
    },
    "pick_entry": {
@@ -8345,6 +8577,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Star Wars: Tatooine Ghost",
    "author_sim": 1.0,
@@ -8355,6 +8588,7 @@
    "decoy_served": 3,
    "hours": 6.28,
    "id": "r078",
+   "language_substituted": false,
    "margin": 0.257,
    "notes": [],
    "pick": {
@@ -8364,6 +8598,7 @@
     ],
     "decoy": false,
     "hours": 6.25,
+    "language": "english",
     "title": "Star Wars: Tatooine Ghost"
    },
    "pick_entry": {
@@ -8456,6 +8691,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 2,
    "answer_title": "ZeroZeroZero",
    "author_sim": 1.0,
@@ -8466,6 +8702,7 @@
    "decoy_served": 1,
    "hours": 16.13,
    "id": "r079",
+   "language_substituted": true,
    "margin": 1.0,
    "notes": [],
    "pick": {
@@ -8476,6 +8713,7 @@
     ],
     "decoy": false,
     "hours": 16.03,
+    "language": "english",
     "title": "ZeroZeroZero"
    },
    "pick_entry": {
@@ -8565,6 +8803,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Continental Risque",
    "author_sim": 1.0,
@@ -8575,6 +8814,7 @@
    "decoy_served": 3,
    "hours": 11.11,
    "id": "r080",
+   "language_substituted": false,
    "margin": 0.144,
    "notes": [],
    "pick": {
@@ -8584,6 +8824,7 @@
     ],
     "decoy": false,
     "hours": 11.17,
+    "language": "english",
     "title": "The Continental Risque"
    },
    "pick_entry": {
@@ -8676,6 +8917,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Soul of the Pack",
    "author_sim": 1.0,
@@ -8686,6 +8928,7 @@
    "decoy_served": 1,
    "hours": 7.92,
    "id": "r081",
+   "language_substituted": false,
    "margin": 0.362,
    "notes": [],
    "pick": {
@@ -8695,6 +8938,7 @@
     ],
     "decoy": false,
     "hours": 7.88,
+    "language": "english",
     "title": "Soul of the Pack"
    },
    "pick_entry": {
@@ -8785,6 +9029,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Lost in the Lake",
    "author_sim": 1.0,
@@ -8795,6 +9040,7 @@
    "decoy_served": 1,
    "hours": 10.24,
    "id": "r082",
+   "language_substituted": false,
    "margin": 0.386,
    "notes": [
     "the folder named no author ('A. J. Waines' was inferred from the series name) - graded LOW so a person confirms the match"
@@ -8806,6 +9052,7 @@
     ],
     "decoy": false,
     "hours": 10.18,
+    "language": "english",
     "title": "Lost in the Lake"
    },
    "pick_entry": {
@@ -8897,6 +9144,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Summer",
    "author_sim": 1.0,
@@ -8907,6 +9155,7 @@
    "decoy_served": 2,
    "hours": 9.4,
    "id": "r083",
+   "language_substituted": false,
    "margin": 0.44,
    "notes": [],
    "pick": {
@@ -8916,6 +9165,7 @@
     ],
     "decoy": false,
     "hours": 9.45,
+    "language": "english",
     "title": "Summer"
    },
    "pick_entry": {
@@ -9008,6 +9258,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "At Home on Ladybug Farm",
    "author_sim": 1.0,
@@ -9018,6 +9269,7 @@
    "decoy_served": 3,
    "hours": 9.29,
    "id": "r084",
+   "language_substituted": false,
    "margin": 0.125,
    "notes": [],
    "pick": {
@@ -9027,6 +9279,7 @@
     ],
     "decoy": false,
     "hours": 9.23,
+    "language": "english",
     "title": "At Home on Ladybug Farm"
    },
    "pick_entry": {
@@ -9119,6 +9372,7 @@
     "whole_sim": 0.768
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Warp Clock: A Time Travel Adventure",
    "author_sim": 1.0,
@@ -9129,6 +9383,7 @@
    "decoy_served": 0,
    "hours": 8.66,
    "id": "r085",
+   "language_substituted": false,
    "margin": 0.036,
    "notes": [],
    "pick": {
@@ -9138,6 +9393,7 @@
     ],
     "decoy": false,
     "hours": 8.6,
+    "language": "english",
     "title": "The Warp Clock: A Time Travel Adventure"
    },
    "pick_entry": {
@@ -9232,6 +9488,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Snow White and the Seven Dwarfs",
    "author_sim": 1.0,
@@ -9242,6 +9499,7 @@
    "decoy_served": 1,
    "hours": 4.15,
    "id": "r086",
+   "language_substituted": false,
    "margin": 0.244,
    "notes": [],
    "pick": {
@@ -9251,6 +9509,7 @@
     ],
     "decoy": false,
     "hours": 4.17,
+    "language": "english",
     "title": "Snow White and the Seven Dwarfs"
    },
    "pick_entry": {
@@ -9345,6 +9604,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "Die theoretische Unwahrscheinlichkeit von Liebe [The Love Hypothesis]",
    "author_sim": 1.0,
@@ -9355,6 +9615,7 @@
    "decoy_served": 3,
    "hours": 10.89,
    "id": "r087",
+   "language_substituted": false,
    "margin": 0.169,
    "notes": [],
    "pick": {
@@ -9366,6 +9627,7 @@
     ],
     "decoy": false,
     "hours": 10.97,
+    "language": "german",
     "title": "Die theoretische Unwahrscheinlichkeit von Liebe [The Love Hypothesis]"
    },
    "pick_entry": {
@@ -9436,6 +9698,7 @@
    "answer": "B0HRJPDFY6",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "The Living Fire",
    "author_sim": 0.0,
@@ -9446,6 +9709,7 @@
    "decoy_served": 1,
    "hours": 1.61,
    "id": "r088",
+   "language_substituted": false,
    "margin": 0.427,
    "notes": [
     "author taken from catalog: the folder named no author - graded LOW so a person confirms the match",
@@ -9458,6 +9722,7 @@
     ],
     "decoy": false,
     "hours": 13.92,
+    "language": "english",
     "title": "Key of Living Fire"
    },
    "pick_entry": {
@@ -9555,6 +9820,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The War for the Seas",
    "author_sim": 0.542,
@@ -9565,6 +9831,7 @@
    "decoy_served": 0,
    "hours": 28.25,
    "id": "r089",
+   "language_substituted": false,
    "margin": 0.41,
    "notes": [],
    "pick": {
@@ -9574,6 +9841,7 @@
     ],
     "decoy": false,
     "hours": 28.38,
+    "language": "english",
     "title": "The War for the Seas"
    },
    "pick_entry": {
@@ -9668,6 +9936,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Night of Flame",
    "author_sim": 1.0,
@@ -9678,6 +9947,7 @@
    "decoy_served": 1,
    "hours": 13.6,
    "id": "r090",
+   "language_substituted": false,
    "margin": 0.278,
    "notes": [],
    "pick": {
@@ -9687,6 +9957,7 @@
     ],
     "decoy": false,
     "hours": 13.58,
+    "language": "english",
     "title": "Night of Flame"
    },
    "pick_entry": {
@@ -9779,6 +10050,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "A Sea Monster Conundrum (The Misfits)",
    "author_sim": 1.0,
@@ -9789,6 +10061,7 @@
    "decoy_served": 5,
    "hours": 5.28,
    "id": "r091",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [],
    "pick": {
@@ -9798,6 +10071,7 @@
     ],
     "decoy": false,
     "hours": 5.25,
+    "language": "english",
     "title": "A Sea Monster Conundrum (The Misfits)"
    },
    "pick_entry": {
@@ -9891,6 +10165,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Trail of the Mountain Man [Dramatized Adaptation]",
    "author_sim": 1.0,
@@ -9901,6 +10176,7 @@
    "decoy_served": 1,
    "hours": 6.3,
    "id": "r092",
+   "language_substituted": false,
    "margin": 0.041,
    "notes": [],
    "pick": {
@@ -9910,6 +10186,7 @@
     ],
     "decoy": false,
     "hours": 6.3,
+    "language": "english",
     "title": "Trail of the Mountain Man [Dramatized Adaptation]"
    },
    "pick_entry": {
@@ -9998,6 +10275,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Teflon Queen",
    "author_sim": 0.571,
@@ -10008,6 +10286,7 @@
    "decoy_served": 0,
    "hours": 5.67,
    "id": "r093",
+   "language_substituted": false,
    "margin": 0.107,
    "notes": [],
    "pick": {
@@ -10017,6 +10296,7 @@
     ],
     "decoy": false,
     "hours": 5.65,
+    "language": "english",
     "title": "The Teflon Queen"
    },
    "pick_entry": {
@@ -10103,6 +10383,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Gluten Free Christmas Cookbook",
    "author_sim": 0.0,
@@ -10113,6 +10394,7 @@
    "decoy_served": 0,
    "hours": 1.16,
    "id": "r094",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [
     "author taken from catalog: the folder named no author - graded LOW so a person confirms the match"
@@ -10124,6 +10406,7 @@
     ],
     "decoy": false,
     "hours": 1.17,
+    "language": "english",
     "title": "Gluten Free Christmas Cookbook"
    },
    "pick_entry": {
@@ -10209,6 +10492,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Day the World Discovered the Sun",
    "author_sim": 1.0,
@@ -10219,6 +10503,7 @@
    "decoy_served": 3,
    "hours": 7.63,
    "id": "r095",
+   "language_substituted": false,
    "margin": 0.431,
    "notes": [],
    "pick": {
@@ -10228,6 +10513,7 @@
     ],
     "decoy": false,
     "hours": 7.57,
+    "language": "english",
     "title": "The Day the World Discovered the Sun"
    },
    "pick_entry": {
@@ -10320,6 +10606,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Retirement Hobby Book",
    "author_sim": 1.0,
@@ -10330,6 +10617,7 @@
    "decoy_served": 3,
    "hours": 9.12,
    "id": "r096",
+   "language_substituted": false,
    "margin": 0.25,
    "notes": [],
    "pick": {
@@ -10339,6 +10627,7 @@
     ],
     "decoy": false,
     "hours": 9.13,
+    "language": "english",
     "title": "The Retirement Hobby Book"
    },
    "pick_entry": {
@@ -10431,6 +10720,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "Schwarzer August. Ein Portugal-Krimi",
    "author_sim": 1.0,
@@ -10441,6 +10731,7 @@
    "decoy_served": 3,
    "hours": 9.22,
    "id": "r097",
+   "language_substituted": false,
    "margin": 0.06,
    "notes": [],
    "pick": {
@@ -10450,6 +10741,7 @@
     ],
     "decoy": false,
     "hours": 9.17,
+    "language": "german",
     "title": "Schwarzer August. Ein Portugal-Krimi"
    },
    "pick_entry": {
@@ -10544,6 +10836,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Murder and the Missing Treasure",
    "author_sim": 0.0,
@@ -10554,6 +10847,7 @@
    "decoy_served": 1,
    "hours": 7.94,
    "id": "r098",
+   "language_substituted": false,
    "margin": 0.219,
    "notes": [
     "author taken from catalog: the folder named no author - graded LOW so a person confirms the match"
@@ -10565,6 +10859,7 @@
     ],
     "decoy": false,
     "hours": 8.0,
+    "language": "english",
     "title": "Murder and the Missing Treasure"
    },
    "pick_entry": {
@@ -10653,6 +10948,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Murder at Cold Creek College",
    "author_sim": 1.0,
@@ -10663,6 +10959,7 @@
    "decoy_served": 3,
    "hours": 6.82,
    "id": "r099",
+   "language_substituted": false,
    "margin": 0.257,
    "notes": [],
    "pick": {
@@ -10672,6 +10969,7 @@
     ],
     "decoy": false,
     "hours": 6.85,
+    "language": "english",
     "title": "Murder at Cold Creek College"
    },
    "pick_entry": {
@@ -10764,6 +11062,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Beneath the Flames",
    "author_sim": 1.0,
@@ -10774,6 +11073,7 @@
    "decoy_served": 1,
    "hours": 6.14,
    "id": "r100",
+   "language_substituted": false,
    "margin": 0.15,
    "notes": [],
    "pick": {
@@ -10783,6 +11083,7 @@
     ],
     "decoy": false,
     "hours": 6.18,
+    "language": "english",
     "title": "Beneath the Flames"
    },
    "pick_entry": {
@@ -10872,6 +11173,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Dreamsongs",
    "author_sim": 0.97,
@@ -10882,6 +11184,7 @@
    "decoy_served": 0,
    "hours": 51.77,
    "id": "r101",
+   "language_substituted": false,
    "margin": 0.428,
    "notes": [],
    "pick": {
@@ -10891,6 +11194,7 @@
     ],
     "decoy": false,
     "hours": 51.9,
+    "language": "english",
     "title": "Dreamsongs"
    },
    "pick_entry": {
@@ -10983,6 +11287,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Great Demon Kings",
    "author_sim": 1.0,
@@ -10993,6 +11298,7 @@
    "decoy_served": 3,
    "hours": 11.48,
    "id": "r102",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [],
    "pick": {
@@ -11002,6 +11308,7 @@
     ],
     "decoy": false,
     "hours": 11.43,
+    "language": "english",
     "title": "Great Demon Kings"
    },
    "pick_entry": {
@@ -11086,6 +11393,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Crusoe's Daughter",
    "author_sim": 1.0,
@@ -11096,6 +11404,7 @@
    "decoy_served": 3,
    "hours": 9.06,
    "id": "r103",
+   "language_substituted": false,
    "margin": 0.424,
    "notes": [],
    "pick": {
@@ -11105,6 +11414,7 @@
     ],
     "decoy": false,
     "hours": 9.08,
+    "language": "english",
     "title": "Crusoe's Daughter"
    },
    "pick_entry": {
@@ -11197,6 +11507,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Undead and Unappreciated",
    "author_sim": 1.0,
@@ -11207,6 +11518,7 @@
    "decoy_served": 0,
    "hours": 6.32,
    "id": "r104",
+   "language_substituted": false,
    "margin": 0.161,
    "notes": [],
    "pick": {
@@ -11216,6 +11528,7 @@
     ],
     "decoy": false,
     "hours": 6.02,
+    "language": "english",
     "title": "Undead and Unappreciated"
    },
    "pick_entry": {
@@ -11308,6 +11621,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Life's Amazing Secrets",
    "author_sim": 1.0,
@@ -11318,6 +11632,7 @@
    "decoy_served": 1,
    "hours": 6.47,
    "id": "r105",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [],
    "pick": {
@@ -11327,6 +11642,7 @@
     ],
     "decoy": false,
     "hours": 6.42,
+    "language": "english",
     "title": "Life's Amazing Secrets"
    },
    "pick_entry": {
@@ -11421,6 +11737,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "True to the Game",
    "author_sim": 1.0,
@@ -11431,6 +11748,7 @@
    "decoy_served": 0,
    "hours": 8.74,
    "id": "r106",
+   "language_substituted": false,
    "margin": 0.052,
    "notes": [],
    "pick": {
@@ -11440,6 +11758,7 @@
     ],
     "decoy": false,
     "hours": 8.73,
+    "language": "english",
     "title": "True to the Game"
    },
    "pick_entry": {
@@ -11532,6 +11851,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Ember Shadows and the Lost Desert of Time",
    "author_sim": 1.0,
@@ -11542,6 +11862,7 @@
    "decoy_served": 0,
    "hours": 6.91,
    "id": "r107",
+   "language_substituted": false,
    "margin": 0.132,
    "notes": [],
    "pick": {
@@ -11551,6 +11872,7 @@
     ],
     "decoy": false,
     "hours": 6.52,
+    "language": "english",
     "title": "Ember Shadows and the Lost Desert of Time"
    },
    "pick_entry": {
@@ -11642,6 +11964,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Letters from an Unknown Woman",
    "author_sim": 1.0,
@@ -11652,6 +11975,7 @@
    "decoy_served": 1,
    "hours": 10.82,
    "id": "r108",
+   "language_substituted": false,
    "margin": 0.381,
    "notes": [],
    "pick": {
@@ -11661,6 +11985,7 @@
     ],
     "decoy": false,
     "hours": 10.9,
+    "language": "english",
     "title": "Letters from an Unknown Woman"
    },
    "pick_entry": {
@@ -11720,6 +12045,7 @@
    "answer": "B0H9NZMGCH",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "Glass Houses",
    "author_sim": 1.0,
@@ -11730,6 +12056,7 @@
    "decoy_served": 1,
    "hours": 11.95,
    "id": "r109",
+   "language_substituted": false,
    "margin": 0.341,
    "notes": [
     "runtime 11.95h vs catalog 6.78h (76% apart, over the 15% tolerance) - graded LOW, not converted automatically"
@@ -11741,6 +12068,7 @@
     ],
     "decoy": true,
     "hours": 6.78,
+    "language": "english",
     "title": "Glass Houses"
    },
    "pick_entry": {
@@ -11837,6 +12165,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Generative AI for Leaders",
    "author_sim": 1.0,
@@ -11847,6 +12176,7 @@
    "decoy_served": 1,
    "hours": 3.49,
    "id": "r110",
+   "language_substituted": false,
    "margin": 0.392,
    "notes": [],
    "pick": {
@@ -11856,6 +12186,7 @@
     ],
     "decoy": false,
     "hours": 3.47,
+    "language": "english",
     "title": "Generative AI for Leaders"
    },
    "pick_entry": {
@@ -11948,6 +12279,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Summer I Dared",
    "author_sim": 1.0,
@@ -11958,6 +12290,7 @@
    "decoy_served": 0,
    "hours": 4.53,
    "id": "r111",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [],
    "pick": {
@@ -11967,6 +12300,7 @@
     ],
     "decoy": false,
     "hours": 4.88,
+    "language": "english",
     "title": "The Summer I Dared"
    },
    "pick_entry": {
@@ -12061,6 +12395,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "Elsas Welt",
    "author_sim": 1.0,
@@ -12071,6 +12406,7 @@
    "decoy_served": 3,
    "hours": 11.84,
    "id": "r112",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [],
    "pick": {
@@ -12080,6 +12416,7 @@
     ],
     "decoy": false,
     "hours": 11.95,
+    "language": "german",
     "title": "Elsas Welt"
    },
    "pick_entry": {
@@ -12168,6 +12505,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Wanderers",
    "author_sim": 1.0,
@@ -12178,6 +12516,7 @@
    "decoy_served": 2,
    "hours": 10.75,
    "id": "r113",
+   "language_substituted": false,
    "margin": 0.359,
    "notes": [],
    "pick": {
@@ -12187,6 +12526,7 @@
     ],
     "decoy": false,
     "hours": 10.72,
+    "language": "english",
     "title": "The Wanderers"
    },
    "pick_entry": {
@@ -12253,6 +12593,7 @@
    "answer": "B00414KJUW",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "An Artificial Night",
    "author_sim": 0.0,
@@ -12263,6 +12604,7 @@
    "decoy_served": 1,
    "hours": 12.48,
    "id": "r114",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [
     "no catalog match: closest was 'Once Broken Faith' (title 0.35, needs 0.60)"
@@ -12336,6 +12678,7 @@
    "answer": "B00DL6U8XO",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "Murder as a Fine Art",
    "author_sim": 0.0,
@@ -12346,6 +12689,7 @@
    "decoy_served": 0,
    "hours": 12.65,
    "id": "r115",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [
     "no catalog match: closest was 'The Successful Novelist' (title 0.35, needs 0.60)"
@@ -12445,6 +12789,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Seven Husbands of Evelyn Hugo",
    "author_sim": 1.0,
@@ -12455,6 +12800,7 @@
    "decoy_served": 1,
    "hours": 12.18,
    "id": "r116",
+   "language_substituted": false,
    "margin": 0.414,
    "notes": [],
    "pick": {
@@ -12464,6 +12810,7 @@
     ],
     "decoy": false,
     "hours": 12.17,
+    "language": "english",
     "title": "The Seven Husbands of Evelyn Hugo"
    },
    "pick_entry": {
@@ -12551,6 +12898,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Lion Tracker's Guide To Life",
    "author_sim": 1.0,
@@ -12561,6 +12909,7 @@
    "decoy_served": 3,
    "hours": 3.01,
    "id": "r117",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [],
    "pick": {
@@ -12570,6 +12919,7 @@
     ],
     "decoy": false,
     "hours": 3.02,
+    "language": "english",
     "title": "The Lion Tracker's Guide To Life"
    },
    "pick_entry": {
@@ -12655,6 +13005,7 @@
     "whole_sim": 0.699
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Deck the Halls with Boughs of Murder",
    "author_sim": 1.0,
@@ -12665,6 +13016,7 @@
    "decoy_served": 1,
    "hours": 8.54,
    "id": "r118",
+   "language_substituted": false,
    "margin": 0.37,
    "notes": [],
    "pick": {
@@ -12674,6 +13026,7 @@
     ],
     "decoy": false,
     "hours": 8.55,
+    "language": "english",
     "title": "Deck the Halls with Boughs of Murder"
    },
    "pick_entry": {
@@ -12766,6 +13119,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "A Life Lost",
    "author_sim": 1.0,
@@ -12776,6 +13130,7 @@
    "decoy_served": 0,
    "hours": 7.8,
    "id": "r119",
+   "language_substituted": false,
    "margin": 0.732,
    "notes": [],
    "pick": {
@@ -12785,6 +13140,7 @@
     ],
     "decoy": false,
     "hours": 8.18,
+    "language": "english",
     "title": "A Life Lost"
    },
    "pick_entry": {
@@ -12877,6 +13233,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "Aufmarsch der Titanen",
    "author_sim": 0.522,
@@ -12887,6 +13244,7 @@
    "decoy_served": 0,
    "hours": 3.08,
    "id": "r120",
+   "language_substituted": false,
    "margin": 0.687,
    "notes": [],
    "pick": {
@@ -12896,6 +13254,7 @@
     ],
     "decoy": false,
     "hours": 3.08,
+    "language": "german",
     "title": "Aufmarsch der Titanen"
    },
    "pick_entry": {
@@ -12982,6 +13341,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Empire State Mind",
    "author_sim": 1.0,
@@ -12992,6 +13352,7 @@
    "decoy_served": 1,
    "hours": 5.59,
    "id": "r121",
+   "language_substituted": false,
    "margin": 0.037,
    "notes": [],
    "pick": {
@@ -13001,6 +13362,7 @@
     ],
     "decoy": false,
     "hours": 5.58,
+    "language": "english",
     "title": "Empire State Mind"
    },
    "pick_entry": {
@@ -13089,6 +13451,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Ravaged Night",
    "author_sim": 1.0,
@@ -13099,6 +13462,7 @@
    "decoy_served": 1,
    "hours": 12.04,
    "id": "r122",
+   "language_substituted": false,
    "margin": 0.567,
    "notes": [],
    "pick": {
@@ -13108,6 +13472,7 @@
     ],
     "decoy": false,
     "hours": 12.0,
+    "language": "english",
     "title": "The Ravaged Night"
    },
    "pick_entry": {
@@ -13194,6 +13559,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Winds of Vengeance",
    "author_sim": 0.633,
@@ -13204,6 +13570,7 @@
    "decoy_served": 0,
    "hours": 10.41,
    "id": "r123",
+   "language_substituted": false,
    "margin": 0.216,
    "notes": [],
    "pick": {
@@ -13213,6 +13580,7 @@
     ],
     "decoy": false,
     "hours": 10.38,
+    "language": "english",
     "title": "Winds of Vengeance"
    },
    "pick_entry": {
@@ -13300,6 +13668,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Sidney Sheldon's The Tides of Memory",
    "author_sim": 1.0,
@@ -13310,6 +13679,7 @@
    "decoy_served": 3,
    "hours": 13.91,
    "id": "r124",
+   "language_substituted": false,
    "margin": 0.351,
    "notes": [],
    "pick": {
@@ -13320,6 +13690,7 @@
     ],
     "decoy": false,
     "hours": 13.92,
+    "language": "english",
     "title": "Sidney Sheldon's The Tides of Memory"
    },
    "pick_entry": {
@@ -13415,6 +13786,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Portal",
    "author_sim": 1.0,
@@ -13425,6 +13797,7 @@
    "decoy_served": 2,
    "hours": 1.43,
    "id": "r125",
+   "language_substituted": false,
    "margin": 0.247,
    "notes": [],
    "pick": {
@@ -13436,6 +13809,7 @@
     ],
     "decoy": false,
     "hours": 1.43,
+    "language": "english",
     "title": "Portal"
    },
    "pick_entry": {
@@ -13530,6 +13904,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Lost World",
    "author_sim": 1.0,
@@ -13540,6 +13915,7 @@
    "decoy_served": 0,
    "hours": 16.1,
    "id": "r126",
+   "language_substituted": false,
    "margin": 0.282,
    "notes": [],
    "pick": {
@@ -13549,6 +13925,7 @@
     ],
     "decoy": false,
     "hours": 15.3,
+    "language": "english",
     "title": "The Lost World"
    },
    "pick_entry": {
@@ -13615,6 +13992,7 @@
    "answer": "000840335X",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "The Lake",
    "author_sim": 1.0,
@@ -13625,6 +14003,7 @@
    "decoy_served": 1,
    "hours": 10.87,
    "id": "r127",
+   "language_substituted": false,
    "margin": 0.491,
    "notes": [
     "catalog hit is a GraphicAudio production and your folder does not say so - not graded HIGH",
@@ -13637,6 +14016,7 @@
     ],
     "decoy": true,
     "hours": 9.07,
+    "language": "english",
     "title": "The Lake (Graphic Audio)"
    },
    "pick_entry": {
@@ -13734,6 +14114,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Meditation and Psychotherapy",
    "author_sim": 0.667,
@@ -13744,6 +14125,7 @@
    "decoy_served": 0,
    "hours": 8.64,
    "id": "r128",
+   "language_substituted": false,
    "margin": 0.514,
    "notes": [
     "your folder says a full-cast production and the catalog hit is not one - not graded HIGH"
@@ -13755,6 +14137,7 @@
     ],
     "decoy": false,
     "hours": 8.63,
+    "language": "english",
     "title": "Meditation and Psychotherapy"
    },
    "pick_entry": {
@@ -13845,6 +14228,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The World in a Wineglass",
    "author_sim": 1.0,
@@ -13855,6 +14239,7 @@
    "decoy_served": 3,
    "hours": 24.45,
    "id": "r129",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [],
    "pick": {
@@ -13864,6 +14249,7 @@
     ],
     "decoy": false,
     "hours": 24.25,
+    "language": "english",
     "title": "The World in a Wineglass"
    },
    "pick_entry": {
@@ -13949,6 +14335,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Code of Conduct",
    "author_sim": 1.0,
@@ -13959,6 +14346,7 @@
    "decoy_served": 1,
    "hours": 6.77,
    "id": "r130",
+   "language_substituted": false,
    "margin": 0.248,
    "notes": [],
    "pick": {
@@ -13968,6 +14356,7 @@
     ],
     "decoy": false,
     "hours": 6.78,
+    "language": "english",
     "title": "Code of Conduct"
    },
    "pick_entry": {
@@ -14060,6 +14449,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "\"American Dream\" - Industriemagnaten und Räuberbarone",
    "author_sim": 1.0,
@@ -14070,6 +14460,7 @@
    "decoy_served": 0,
    "hours": 1.99,
    "id": "r131",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [],
    "pick": {
@@ -14079,6 +14470,7 @@
     ],
     "decoy": false,
     "hours": 2.08,
+    "language": "german",
     "title": "\"American Dream\" - Industriemagnaten und Räuberbarone"
    },
    "pick_entry": {
@@ -14174,6 +14566,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Queen of New Jersey",
    "author_sim": 1.0,
@@ -14184,6 +14577,7 @@
    "decoy_served": 1,
    "hours": 9.8,
    "id": "r132",
+   "language_substituted": false,
    "margin": 0.078,
    "notes": [],
    "pick": {
@@ -14193,6 +14587,7 @@
     ],
     "decoy": false,
     "hours": 9.7,
+    "language": "english",
     "title": "The Queen of New Jersey"
    },
    "pick_entry": {
@@ -14281,6 +14676,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Becoming Your Best",
    "author_sim": 1.0,
@@ -14291,6 +14687,7 @@
    "decoy_served": 1,
    "hours": 7.21,
    "id": "r133",
+   "language_substituted": false,
    "margin": 0.609,
    "notes": [],
    "pick": {
@@ -14300,6 +14697,7 @@
     ],
     "decoy": false,
     "hours": 7.22,
+    "language": "english",
     "title": "Becoming Your Best"
    },
    "pick_entry": {
@@ -14392,6 +14790,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Promise Lodge",
    "author_sim": 0.333,
@@ -14402,6 +14801,7 @@
    "decoy_served": 0,
    "hours": 9.03,
    "id": "r134",
+   "language_substituted": false,
    "margin": 0.138,
    "notes": [],
    "pick": {
@@ -14411,6 +14811,7 @@
     ],
     "decoy": false,
     "hours": 9.1,
+    "language": "english",
     "title": "Promise Lodge"
    },
    "pick_entry": {
@@ -14503,6 +14904,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Life",
    "author_sim": 1.0,
@@ -14513,6 +14915,7 @@
    "decoy_served": 2,
    "hours": 8.67,
    "id": "r135",
+   "language_substituted": false,
    "margin": 0.515,
    "notes": [],
    "pick": {
@@ -14522,6 +14925,7 @@
     ],
     "decoy": false,
     "hours": 8.67,
+    "language": "english",
     "title": "The Life"
    },
    "pick_entry": {
@@ -14614,6 +15018,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Storms",
    "author_sim": 1.0,
@@ -14624,6 +15029,7 @@
    "decoy_served": 0,
    "hours": 16.12,
    "id": "r136",
+   "language_substituted": false,
    "margin": 0.313,
    "notes": [],
    "pick": {
@@ -14633,6 +15039,7 @@
     ],
     "decoy": false,
     "hours": 15.32,
+    "language": "english",
     "title": "Storms"
    },
    "pick_entry": {
@@ -14725,6 +15132,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Love in the Years of Lunacy",
    "author_sim": 1.0,
@@ -14735,6 +15143,7 @@
    "decoy_served": 3,
    "hours": 8.73,
    "id": "r137",
+   "language_substituted": false,
    "margin": 0.365,
    "notes": [],
    "pick": {
@@ -14744,6 +15153,7 @@
     ],
     "decoy": false,
     "hours": 8.8,
+    "language": "english",
     "title": "Love in the Years of Lunacy"
    },
    "pick_entry": {
@@ -14832,6 +15242,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Letters of Note: Dogs",
    "author_sim": 1.0,
@@ -14842,6 +15253,7 @@
    "decoy_served": 3,
    "hours": 2.81,
    "id": "r138",
+   "language_substituted": false,
    "margin": 0.09,
    "notes": [],
    "pick": {
@@ -14851,6 +15263,7 @@
     ],
     "decoy": false,
     "hours": 2.78,
+    "language": "english",
     "title": "Letters of Note: Dogs"
    },
    "pick_entry": {
@@ -14943,6 +15356,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Hello, Sunshine",
    "author_sim": 1.0,
@@ -14953,6 +15367,7 @@
    "decoy_served": 1,
    "hours": 7.71,
    "id": "r139",
+   "language_substituted": false,
    "margin": 0.306,
    "notes": [],
    "pick": {
@@ -14962,6 +15377,7 @@
     ],
     "decoy": false,
     "hours": 7.7,
+    "language": "english",
     "title": "Hello, Sunshine"
    },
    "pick_entry": {
@@ -15028,6 +15444,7 @@
    "answer": "B07L33CTGB",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "A Christmas Star",
    "author_sim": 0.143,
@@ -15038,6 +15455,7 @@
    "decoy_served": 1,
    "hours": 5.4,
    "id": "r140",
+   "language_substituted": false,
    "margin": 0.169,
    "notes": [
     "runtime 5.4h vs catalog 3.82h (41% apart, over the 15% tolerance) - graded LOW, not converted automatically"
@@ -15049,6 +15467,7 @@
     ],
     "decoy": false,
     "hours": 3.82,
+    "language": "english",
     "title": "The Christmas Star"
    },
    "pick_entry": {
@@ -15146,6 +15565,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Promised to the Alphas",
    "author_sim": 1.0,
@@ -15156,6 +15576,7 @@
    "decoy_served": 0,
    "hours": 3.77,
    "id": "r141",
+   "language_substituted": false,
    "margin": 0.146,
    "notes": [],
    "pick": {
@@ -15165,6 +15586,7 @@
     ],
     "decoy": false,
     "hours": 3.97,
+    "language": "english",
     "title": "Promised to the Alphas"
    },
    "pick_entry": {
@@ -15253,6 +15675,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Road to Canada",
    "author_sim": 1.0,
@@ -15263,6 +15686,7 @@
    "decoy_served": 1,
    "hours": 6.05,
    "id": "r142",
+   "language_substituted": false,
    "margin": 0.484,
    "notes": [],
    "pick": {
@@ -15272,6 +15696,7 @@
     ],
     "decoy": false,
     "hours": 6.03,
+    "language": "english",
     "title": "The Road to Canada"
    },
    "pick_entry": {
@@ -15362,6 +15787,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Queen of Babble Gets Hitched",
    "author_sim": 1.0,
@@ -15372,6 +15798,7 @@
    "decoy_served": 3,
    "hours": 9.33,
    "id": "r143",
+   "language_substituted": false,
    "margin": 0.181,
    "notes": [],
    "pick": {
@@ -15381,6 +15808,7 @@
     ],
     "decoy": false,
     "hours": 9.37,
+    "language": "english",
     "title": "Queen of Babble Gets Hitched"
    },
    "pick_entry": {
@@ -15473,6 +15901,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Glass Room",
    "author_sim": 1.0,
@@ -15483,6 +15912,7 @@
    "decoy_served": 1,
    "hours": 14.8,
    "id": "r144",
+   "language_substituted": false,
    "margin": 0.145,
    "notes": [],
    "pick": {
@@ -15492,6 +15922,7 @@
     ],
     "decoy": false,
     "hours": 14.87,
+    "language": "english",
     "title": "The Glass Room"
    },
    "pick_entry": {
@@ -15584,6 +16015,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "italian",
    "answer_rank": 1,
    "answer_title": "Storie di clima",
    "author_sim": 1.0,
@@ -15594,6 +16026,7 @@
    "decoy_served": 3,
    "hours": 5.1,
    "id": "r145",
+   "language_substituted": false,
    "margin": 0.306,
    "notes": [],
    "pick": {
@@ -15603,6 +16036,7 @@
     ],
     "decoy": false,
     "hours": 5.08,
+    "language": "italian",
     "title": "Storie di clima"
    },
    "pick_entry": {
@@ -15668,6 +16102,7 @@
    "answer": "B00D2ZD1PQ",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "Francesca",
    "author_sim": 0.345,
@@ -15678,6 +16113,7 @@
    "decoy_served": 1,
    "hours": 13.29,
    "id": "r146",
+   "language_substituted": false,
    "margin": 0.029,
    "notes": [
     "runtime 13.29h vs catalog 11.48h (16% apart, over the 15% tolerance) - graded LOW, not converted automatically"
@@ -15689,6 +16125,7 @@
     ],
     "decoy": false,
     "hours": 11.48,
+    "language": "english",
     "title": "The Silk Merchant's Daughter"
    },
    "pick_entry": {
@@ -15789,6 +16226,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Clock Strikes Twelve",
    "author_sim": 1.0,
@@ -15799,6 +16237,7 @@
    "decoy_served": 1,
    "hours": 7.97,
    "id": "r147",
+   "language_substituted": false,
    "margin": 0.755,
    "notes": [],
    "pick": {
@@ -15808,6 +16247,7 @@
     ],
     "decoy": false,
     "hours": 7.97,
+    "language": "english",
     "title": "The Clock Strikes Twelve"
    },
    "pick_entry": {
@@ -15893,6 +16333,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Deadly Promise",
    "author_sim": 1.0,
@@ -15903,6 +16344,7 @@
    "decoy_served": 2,
    "hours": 5.89,
    "id": "r148",
+   "language_substituted": false,
    "margin": 0.249,
    "notes": [],
    "pick": {
@@ -15912,6 +16354,7 @@
     ],
     "decoy": false,
     "hours": 5.87,
+    "language": "english",
     "title": "Deadly Promise"
    },
    "pick_entry": {
@@ -16004,6 +16447,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Queen's Flight",
    "author_sim": 1.0,
@@ -16014,6 +16458,7 @@
    "decoy_served": 1,
    "hours": 7.66,
    "id": "r149",
+   "language_substituted": false,
    "margin": 0.188,
    "notes": [],
    "pick": {
@@ -16023,6 +16468,7 @@
     ],
     "decoy": false,
     "hours": 7.7,
+    "language": "english",
     "title": "The Queen's Flight"
    },
    "pick_entry": {
@@ -16112,6 +16558,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Nixon's Promise",
    "author_sim": 1.0,
@@ -16122,6 +16569,7 @@
    "decoy_served": 3,
    "hours": 7.78,
    "id": "r150",
+   "language_substituted": false,
    "margin": 0.415,
    "notes": [],
    "pick": {
@@ -16131,6 +16579,7 @@
     ],
     "decoy": false,
     "hours": 7.83,
+    "language": "english",
     "title": "Nixon's Promise"
    },
    "pick_entry": {
@@ -16197,6 +16646,7 @@
    "answer": "B06XWYTPKM",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "16th Seduction",
    "author_sim": 0.256,
@@ -16207,6 +16657,7 @@
    "decoy_served": 0,
    "hours": 7.03,
    "id": "r151",
+   "language_substituted": false,
    "margin": 0.005,
    "notes": [],
    "pick": {
@@ -16216,6 +16667,7 @@
     ],
     "decoy": false,
     "hours": 7.38,
+    "language": "english",
     "title": "Seduction"
    },
    "pick_entry": {
@@ -16315,6 +16767,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Carrie and Me",
    "author_sim": 1.0,
@@ -16325,6 +16778,7 @@
    "decoy_served": 1,
    "hours": 5.36,
    "id": "r152",
+   "language_substituted": false,
    "margin": 0.551,
    "notes": [],
    "pick": {
@@ -16334,6 +16788,7 @@
     ],
     "decoy": false,
     "hours": 5.37,
+    "language": "english",
     "title": "Carrie and Me"
    },
    "pick_entry": {
@@ -16421,6 +16876,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Doomsday Prep Essentials",
    "author_sim": 1.0,
@@ -16431,6 +16887,7 @@
    "decoy_served": 3,
    "hours": 4.67,
    "id": "r153",
+   "language_substituted": false,
    "margin": 0.12,
    "notes": [],
    "pick": {
@@ -16440,6 +16897,7 @@
     ],
     "decoy": false,
     "hours": 4.67,
+    "language": "english",
     "title": "Doomsday Prep Essentials"
    },
    "pick_entry": {
@@ -16524,6 +16982,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Complete DI Tremayne Series: Books 1-10",
    "author_sim": 1.0,
@@ -16534,6 +16993,7 @@
    "decoy_served": 3,
    "hours": 71.38,
    "id": "r154",
+   "language_substituted": false,
    "margin": 0.227,
    "notes": [],
    "pick": {
@@ -16543,6 +17003,7 @@
     ],
     "decoy": false,
     "hours": 71.6,
+    "language": "english",
     "title": "The Complete DI Tremayne Series: Books 1-10"
    },
    "pick_entry": {
@@ -16635,6 +17096,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Life of Our Lord",
    "author_sim": 1.0,
@@ -16645,6 +17107,7 @@
    "decoy_served": 1,
    "hours": 1.51,
    "id": "r155",
+   "language_substituted": false,
    "margin": 0.358,
    "notes": [],
    "pick": {
@@ -16654,6 +17117,7 @@
     ],
     "decoy": false,
     "hours": 1.5,
+    "language": "english",
     "title": "The Life of Our Lord"
    },
    "pick_entry": {
@@ -16746,6 +17210,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "spanish",
    "answer_rank": 1,
    "answer_title": "El faro de los amores dormidos",
    "author_sim": 0.696,
@@ -16756,6 +17221,7 @@
    "decoy_served": 0,
    "hours": 13.77,
    "id": "r156",
+   "language_substituted": false,
    "margin": 0.407,
    "notes": [],
    "pick": {
@@ -16765,6 +17231,7 @@
     ],
     "decoy": false,
     "hours": 13.73,
+    "language": "spanish",
     "title": "El faro de los amores dormidos"
    },
    "pick_entry": {
@@ -16852,6 +17319,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "german",
    "answer_rank": 1,
    "answer_title": "Märchen aus den Ländern der Mitternachtssonne",
    "author_sim": 1.0,
@@ -16862,6 +17330,7 @@
    "decoy_served": 3,
    "hours": 1.34,
    "id": "r157",
+   "language_substituted": false,
    "margin": 0.053,
    "notes": [],
    "pick": {
@@ -16871,6 +17340,7 @@
     ],
     "decoy": false,
     "hours": 1.33,
+    "language": "german",
     "title": "Märchen aus den Ländern der Mitternachtssonne"
    },
    "pick_entry": {
@@ -16962,6 +17432,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "A History of Warfare",
    "author_sim": 1.0,
@@ -16972,6 +17443,7 @@
    "decoy_served": 1,
    "hours": 19.31,
    "id": "r158",
+   "language_substituted": false,
    "margin": 0.282,
    "notes": [],
    "pick": {
@@ -16981,6 +17453,7 @@
     ],
     "decoy": false,
     "hours": 19.2,
+    "language": "english",
     "title": "A History of Warfare"
    },
    "pick_entry": {
@@ -17073,6 +17546,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "french",
    "answer_rank": 1,
    "answer_title": "La maison de jade",
    "author_sim": 1.0,
@@ -17083,6 +17557,7 @@
    "decoy_served": 0,
    "hours": 1.1,
    "id": "r159",
+   "language_substituted": false,
    "margin": 0.538,
    "notes": [],
    "pick": {
@@ -17092,6 +17567,7 @@
     ],
     "decoy": false,
     "hours": 1.03,
+    "language": "french",
     "title": "La maison de jade"
    },
    "pick_entry": {
@@ -17178,6 +17654,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Nights of Villjamur",
    "author_sim": 1.0,
@@ -17188,6 +17665,7 @@
    "decoy_served": 3,
    "hours": 16.18,
    "id": "r160",
+   "language_substituted": false,
    "margin": 0.113,
    "notes": [],
    "pick": {
@@ -17197,6 +17675,7 @@
     ],
     "decoy": false,
     "hours": 16.3,
+    "language": "english",
     "title": "Nights of Villjamur"
    },
    "pick_entry": {
@@ -17281,6 +17760,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Accidental Beauty Queen",
    "author_sim": 1.0,
@@ -17291,6 +17771,7 @@
    "decoy_served": 1,
    "hours": 7.55,
    "id": "r161",
+   "language_substituted": false,
    "margin": 0.665,
    "notes": [],
    "pick": {
@@ -17300,6 +17781,7 @@
     ],
     "decoy": false,
     "hours": 7.5,
+    "language": "english",
     "title": "The Accidental Beauty Queen"
    },
    "pick_entry": {
@@ -17385,6 +17867,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "It's Good to Be Queen",
    "author_sim": 1.0,
@@ -17395,6 +17878,7 @@
    "decoy_served": 3,
    "hours": 4.99,
    "id": "r162",
+   "language_substituted": false,
    "margin": 0.343,
    "notes": [],
    "pick": {
@@ -17404,6 +17888,7 @@
     ],
     "decoy": false,
     "hours": 4.95,
+    "language": "english",
     "title": "It's Good to Be Queen"
    },
    "pick_entry": {
@@ -17496,6 +17981,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "french",
    "answer_rank": 1,
    "answer_title": "L'Encyclopédie du Savoir relatif et absolu",
    "author_sim": 0.0,
@@ -17506,6 +17992,7 @@
    "decoy_served": 0,
    "hours": 13.55,
    "id": "r163",
+   "language_substituted": false,
    "margin": 0.03,
    "notes": [
     "author taken from catalog: the folder named no author - graded LOW so a person confirms the match"
@@ -17517,6 +18004,7 @@
     ],
     "decoy": false,
     "hours": 13.55,
+    "language": "french",
     "title": "L'Encyclopédie du Savoir relatif et absolu"
    },
    "pick_entry": {
@@ -17578,6 +18066,7 @@
    "answer": "B071745FM5",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "Hannah's Mail Order Husband",
    "author_sim": 1.0,
@@ -17588,6 +18077,7 @@
    "decoy_served": 2,
    "hours": 3.24,
    "id": "r164",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [],
    "pick": {
@@ -17597,6 +18087,7 @@
     ],
     "decoy": false,
     "hours": 3.2,
+    "language": "english",
     "title": "Katie's Mail Order Husband"
    },
    "pick_entry": {
@@ -17695,6 +18186,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Scandal of the Year",
    "author_sim": 1.0,
@@ -17705,6 +18197,7 @@
    "decoy_served": 1,
    "hours": 9.03,
    "id": "r165",
+   "language_substituted": false,
    "margin": 0.407,
    "notes": [],
    "pick": {
@@ -17714,6 +18207,7 @@
     ],
     "decoy": false,
     "hours": 8.98,
+    "language": "english",
     "title": "Scandal of the Year"
    },
    "pick_entry": {
@@ -17806,6 +18300,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Microsoft AB-731: AI Transformation Leader Certification",
    "author_sim": 1.0,
@@ -17816,6 +18311,7 @@
    "decoy_served": 1,
    "hours": 12.97,
    "id": "r166",
+   "language_substituted": false,
    "margin": 0.055,
    "notes": [],
    "pick": {
@@ -17825,6 +18321,7 @@
     ],
     "decoy": false,
     "hours": 13.03,
+    "language": "english",
     "title": "Microsoft AB-731: AI Transformation Leader Certification"
    },
    "pick_entry": {
@@ -17910,6 +18407,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Doctor Who: The King's Dragon",
    "author_sim": 1.0,
@@ -17920,6 +18418,7 @@
    "decoy_served": 0,
    "hours": 5.21,
    "id": "r167",
+   "language_substituted": false,
    "margin": 0.397,
    "notes": [],
    "pick": {
@@ -17929,6 +18428,7 @@
     ],
     "decoy": false,
     "hours": 5.5,
+    "language": "english",
     "title": "Doctor Who: The King's Dragon"
    },
    "pick_entry": {
@@ -18021,6 +18521,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Murder at an Irish Castle",
    "author_sim": 1.0,
@@ -18031,6 +18532,7 @@
    "decoy_served": 3,
    "hours": 9.25,
    "id": "r168",
+   "language_substituted": false,
    "margin": 0.192,
    "notes": [],
    "pick": {
@@ -18040,6 +18542,7 @@
     ],
     "decoy": false,
     "hours": 9.28,
+    "language": "english",
     "title": "Murder at an Irish Castle"
    },
    "pick_entry": {
@@ -18126,6 +18629,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Evil Inside",
    "author_sim": 1.0,
@@ -18136,6 +18640,7 @@
    "decoy_served": 0,
    "hours": 5.46,
    "id": "r169",
+   "language_substituted": false,
    "margin": 0.361,
    "notes": [],
    "pick": {
@@ -18145,6 +18650,7 @@
     ],
     "decoy": false,
     "hours": 5.22,
+    "language": "english",
     "title": "The Evil Inside"
    },
    "pick_entry": {
@@ -18235,6 +18741,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "40 Days of Silent Journey with God for Men",
    "author_sim": 0.727,
@@ -18245,6 +18752,7 @@
    "decoy_served": 0,
    "hours": 2.04,
    "id": "r170",
+   "language_substituted": false,
    "margin": 0.228,
    "notes": [],
    "pick": {
@@ -18254,6 +18762,7 @@
     ],
     "decoy": false,
     "hours": 2.03,
+    "language": "english",
     "title": "40 Days of Silent Journey with God for Men"
    },
    "pick_entry": {
@@ -18340,6 +18849,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Antony and Cleopatra",
    "author_sim": 1.0,
@@ -18350,6 +18860,7 @@
    "decoy_served": 1,
    "hours": 2.65,
    "id": "r171",
+   "language_substituted": false,
    "margin": 0.347,
    "notes": [],
    "pick": {
@@ -18359,6 +18870,7 @@
     ],
     "decoy": false,
     "hours": 2.65,
+    "language": "english",
     "title": "Antony and Cleopatra"
    },
    "pick_entry": {
@@ -18451,6 +18963,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "spanish",
    "answer_rank": 1,
    "answer_title": "La Bailarina del Plata",
    "author_sim": 1.0,
@@ -18461,6 +18974,7 @@
    "decoy_served": 3,
    "hours": 17.35,
    "id": "r172",
+   "language_substituted": false,
    "margin": 0.335,
    "notes": [],
    "pick": {
@@ -18470,6 +18984,7 @@
     ],
     "decoy": false,
     "hours": 17.28,
+    "language": "spanish",
     "title": "La Bailarina del Plata"
    },
    "pick_entry": {
@@ -18562,6 +19077,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "New Stories From the South",
    "author_sim": 1.0,
@@ -18572,6 +19088,7 @@
    "decoy_served": 1,
    "hours": 11.72,
    "id": "r173",
+   "language_substituted": false,
    "margin": 0.311,
    "notes": [],
    "pick": {
@@ -18586,6 +19103,7 @@
     ],
     "decoy": false,
     "hours": 11.67,
+    "language": "english",
     "title": "New Stories From the South"
    },
    "pick_entry": {
@@ -18677,6 +19195,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Through Forests of Every Color",
    "author_sim": 0.75,
@@ -18687,6 +19206,7 @@
    "decoy_served": 0,
    "hours": 5.11,
    "id": "r174",
+   "language_substituted": false,
    "margin": 0.9,
    "notes": [
     "your folder says a full-cast production and the catalog hit is not one - not graded HIGH"
@@ -18698,6 +19218,7 @@
     ],
     "decoy": false,
     "hours": 5.08,
+    "language": "english",
     "title": "Through Forests of Every Color"
    },
    "pick_entry": {
@@ -18784,6 +19305,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Team-Ups & Crossovers",
    "author_sim": 1.0,
@@ -18794,6 +19316,7 @@
    "decoy_served": 3,
    "hours": 14.81,
    "id": "r175",
+   "language_substituted": false,
    "margin": 0.107,
    "notes": [],
    "pick": {
@@ -18803,6 +19326,7 @@
     ],
     "decoy": false,
     "hours": 14.73,
+    "language": "english",
     "title": "Team-Ups & Crossovers"
    },
    "pick_entry": {
@@ -18897,6 +19421,7 @@
     "whole_sim": 0.941
    },
    "answer_in_pool": true,
+   "answer_language": "italian",
    "answer_rank": 1,
    "answer_title": "10 storie della buona notte",
    "author_sim": 1.0,
@@ -18907,6 +19432,7 @@
    "decoy_served": 3,
    "hours": 2.1,
    "id": "r176",
+   "language_substituted": false,
    "margin": 0.331,
    "notes": [],
    "pick": {
@@ -18918,6 +19444,7 @@
     ],
     "decoy": false,
     "hours": 2.08,
+    "language": "italian",
     "title": "10 storie della buona notte"
    },
    "pick_entry": {
@@ -19008,6 +19535,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Outsmart Everyone",
    "author_sim": 1.0,
@@ -19018,6 +19546,7 @@
    "decoy_served": 1,
    "hours": 2.91,
    "id": "r177",
+   "language_substituted": false,
    "margin": 0.164,
    "notes": [],
    "pick": {
@@ -19027,6 +19556,7 @@
     ],
     "decoy": false,
     "hours": 2.9,
+    "language": "english",
     "title": "Outsmart Everyone"
    },
    "pick_entry": {
@@ -19114,6 +19644,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "spanish",
    "answer_rank": 1,
    "answer_title": "EL AMOR Y SUS MOVIDAS: MARGARITA",
    "author_sim": 1.0,
@@ -19124,6 +19655,7 @@
    "decoy_served": 3,
    "hours": 1.49,
    "id": "r178",
+   "language_substituted": false,
    "margin": 0.046,
    "notes": [],
    "pick": {
@@ -19133,6 +19665,7 @@
     ],
     "decoy": false,
     "hours": 1.5,
+    "language": "spanish",
     "title": "EL AMOR Y SUS MOVIDAS: MARGARITA"
    },
    "pick_entry": {
@@ -19228,6 +19761,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Seventy-Seven Clocks",
    "author_sim": 1.0,
@@ -19238,6 +19772,7 @@
    "decoy_served": 1,
    "hours": 15.5,
    "id": "r179",
+   "language_substituted": false,
    "margin": 0.818,
    "notes": [],
    "pick": {
@@ -19247,6 +19782,7 @@
     ],
     "decoy": false,
     "hours": 15.52,
+    "language": "english",
     "title": "Seventy-Seven Clocks"
    },
    "pick_entry": {
@@ -19332,6 +19868,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Donland",
    "author_sim": 1.0,
@@ -19342,6 +19879,7 @@
    "decoy_served": 0,
    "hours": 5.31,
    "id": "r180",
+   "language_substituted": false,
    "margin": 0.218,
    "notes": [],
    "pick": {
@@ -19351,6 +19889,7 @@
     ],
     "decoy": false,
     "hours": 5.03,
+    "language": "english",
     "title": "Donland"
    },
    "pick_entry": {
@@ -19444,6 +19983,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Epic Baseball Stories for Kids Ages 8-12",
    "author_sim": 1.0,
@@ -19454,6 +19994,7 @@
    "decoy_served": 3,
    "hours": 5.15,
    "id": "r181",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [],
    "pick": {
@@ -19464,6 +20005,7 @@
     ],
     "decoy": false,
     "hours": 5.15,
+    "language": "english",
     "title": "Epic Baseball Stories for Kids Ages 8-12"
    },
    "pick_entry": {
@@ -19559,6 +20101,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Soul Spill",
    "author_sim": 1.0,
@@ -19569,6 +20112,7 @@
    "decoy_served": 1,
    "hours": 1.24,
    "id": "r182",
+   "language_substituted": false,
    "margin": 0.186,
    "notes": [],
    "pick": {
@@ -19578,6 +20122,7 @@
     ],
     "decoy": false,
     "hours": 1.25,
+    "language": "english",
     "title": "The Soul Spill"
    },
    "pick_entry": {
@@ -19665,6 +20210,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "My Losing Season",
    "author_sim": 1.0,
@@ -19675,6 +20221,7 @@
    "decoy_served": 1,
    "hours": 6.01,
    "id": "r183",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [],
    "pick": {
@@ -19684,6 +20231,7 @@
     ],
     "decoy": false,
     "hours": 6.05,
+    "language": "english",
     "title": "My Losing Season"
    },
    "pick_entry": {
@@ -19769,6 +20317,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Defending Keirnan",
    "author_sim": 1.0,
@@ -19779,6 +20328,7 @@
    "decoy_served": 3,
    "hours": 5.78,
    "id": "r184",
+   "language_substituted": false,
    "margin": 0.141,
    "notes": [],
    "pick": {
@@ -19788,6 +20338,7 @@
     ],
     "decoy": false,
     "hours": 5.8,
+    "language": "english",
     "title": "Defending Keirnan"
    },
    "pick_entry": {
@@ -19854,6 +20405,7 @@
    "answer": "B0H34WNCMN",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "Clocks",
    "author_sim": 0.0,
@@ -19864,6 +20416,7 @@
    "decoy_served": 2,
    "hours": 2.33,
    "id": "r185",
+   "language_substituted": false,
    "margin": 0.0,
    "notes": [
     "no catalog match: closest was 'Off the Clock Talk' (title 0.34, needs 0.60)"
@@ -19963,6 +20516,7 @@
     "whole_sim": 0.682
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Rulebreaker",
    "author_sim": 1.0,
@@ -19973,6 +20527,7 @@
    "decoy_served": 1,
    "hours": 9.1,
    "id": "r186",
+   "language_substituted": false,
    "margin": 0.082,
    "notes": [],
    "pick": {
@@ -19982,6 +20537,7 @@
     ],
     "decoy": false,
     "hours": 9.05,
+    "language": "english",
     "title": "The Rulebreaker"
    },
    "pick_entry": {
@@ -20077,6 +20633,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Life After Death, Powerful Evidence You Will Not Die",
    "author_sim": 0.8,
@@ -20087,6 +20644,7 @@
    "decoy_served": 0,
    "hours": 5.34,
    "id": "r187",
+   "language_substituted": false,
    "margin": 0.255,
    "notes": [],
    "pick": {
@@ -20096,6 +20654,7 @@
     ],
     "decoy": false,
     "hours": 5.3,
+    "language": "english",
     "title": "Life After Death, Powerful Evidence You Will Not Die"
    },
    "pick_entry": {
@@ -20190,6 +20749,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Einstein's Dreams",
    "author_sim": 1.0,
@@ -20200,6 +20760,7 @@
    "decoy_served": 0,
    "hours": 2.7,
    "id": "r188",
+   "language_substituted": false,
    "margin": 0.366,
    "notes": [],
    "pick": {
@@ -20209,6 +20770,7 @@
     ],
     "decoy": false,
     "hours": 2.53,
+    "language": "english",
     "title": "Einstein's Dreams"
    },
    "pick_entry": {
@@ -20301,6 +20863,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Homemade Wine Cookbook",
    "author_sim": 1.0,
@@ -20311,6 +20874,7 @@
    "decoy_served": 3,
    "hours": 1.59,
    "id": "r189",
+   "language_substituted": false,
    "margin": 0.078,
    "notes": [],
    "pick": {
@@ -20320,6 +20884,7 @@
     ],
     "decoy": false,
     "hours": 1.6,
+    "language": "english",
     "title": "Homemade Wine Cookbook"
    },
    "pick_entry": {
@@ -20412,6 +20977,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Stoic Owl and the Philosopher's Stone",
    "author_sim": 0.708,
@@ -20422,6 +20988,7 @@
    "decoy_served": 0,
    "hours": 1.78,
    "id": "r190",
+   "language_substituted": false,
    "margin": 0.883,
    "notes": [],
    "pick": {
@@ -20431,6 +20998,7 @@
     ],
     "decoy": false,
     "hours": 1.77,
+    "language": "english",
     "title": "The Stoic Owl and the Philosopher's Stone"
    },
    "pick_entry": {
@@ -20516,6 +21084,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Rage of the Mountain Man [Dramatized Adaptation]",
    "author_sim": 1.0,
@@ -20526,6 +21095,7 @@
    "decoy_served": 1,
    "hours": 5.14,
    "id": "r191",
+   "language_substituted": false,
    "margin": 0.068,
    "notes": [],
    "pick": {
@@ -20535,6 +21105,7 @@
     ],
     "decoy": false,
     "hours": 5.13,
+    "language": "english",
     "title": "Rage of the Mountain Man [Dramatized Adaptation]"
    },
    "pick_entry": {
@@ -20620,6 +21191,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "spanish",
    "answer_rank": 1,
    "answer_title": "Un Cowboy por Navidad",
    "author_sim": 1.0,
@@ -20630,6 +21202,7 @@
    "decoy_served": 3,
    "hours": 2.31,
    "id": "r192",
+   "language_substituted": false,
    "margin": 0.076,
    "notes": [],
    "pick": {
@@ -20639,6 +21212,7 @@
     ],
     "decoy": false,
     "hours": 2.33,
+    "language": "spanish",
     "title": "Un Cowboy por Navidad"
    },
    "pick_entry": {
@@ -20733,6 +21307,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "A Deadly Blooming",
    "author_sim": 1.0,
@@ -20743,6 +21318,7 @@
    "decoy_served": 1,
    "hours": 10.07,
    "id": "r193",
+   "language_substituted": false,
    "margin": 0.347,
    "notes": [],
    "pick": {
@@ -20752,6 +21328,7 @@
     ],
     "decoy": false,
     "hours": 10.0,
+    "language": "english",
     "title": "A Deadly Blooming"
    },
    "pick_entry": {
@@ -20841,6 +21418,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Oxford Detective Society",
    "author_sim": 1.0,
@@ -20851,6 +21429,7 @@
    "decoy_served": 1,
    "hours": 8.22,
    "id": "r194",
+   "language_substituted": false,
    "margin": 0.079,
    "notes": [],
    "pick": {
@@ -20860,6 +21439,7 @@
     ],
     "decoy": false,
     "hours": 8.27,
+    "language": "english",
     "title": "The Oxford Detective Society"
    },
    "pick_entry": {
@@ -20945,6 +21525,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Cemetery Lake",
    "author_sim": 0.633,
@@ -20955,6 +21536,7 @@
    "decoy_served": 0,
    "hours": 11.0,
    "id": "r195",
+   "language_substituted": false,
    "margin": 0.853,
    "notes": [],
    "pick": {
@@ -20964,6 +21546,7 @@
     ],
     "decoy": false,
     "hours": 11.05,
+    "language": "english",
     "title": "Cemetery Lake"
    },
    "pick_entry": {
@@ -21023,6 +21606,7 @@
    "answer": "B0GS3MJRR4",
    "answer_entry": null,
    "answer_in_pool": false,
+   "answer_language": "english",
    "answer_rank": null,
    "answer_title": "The Spirit Woman",
    "author_sim": 1.0,
@@ -21033,6 +21617,7 @@
    "decoy_served": 1,
    "hours": 6.52,
    "id": "r196",
+   "language_substituted": false,
    "margin": 0.53,
    "notes": [
     "catalog hit is a Dramatized Adaptation and your folder does not say so - not graded HIGH"
@@ -21044,6 +21629,7 @@
     ],
     "decoy": true,
     "hours": 6.72,
+    "language": "english",
     "title": "The Spirit Woman [Dramatized Adaptation]"
    },
    "pick_entry": {
@@ -21139,6 +21725,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "Teen Villains",
    "author_sim": 1.0,
@@ -21149,6 +21736,7 @@
    "decoy_served": 0,
    "hours": 4.38,
    "id": "r197",
+   "language_substituted": false,
    "margin": 0.127,
    "notes": [],
    "pick": {
@@ -21159,6 +21747,7 @@
     ],
     "decoy": false,
     "hours": 4.37,
+    "language": "english",
     "title": "Teen Villains"
    },
    "pick_entry": {
@@ -21245,6 +21834,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "AI-Powered UX Research",
    "author_sim": 1.0,
@@ -21255,6 +21845,7 @@
    "decoy_served": 3,
    "hours": 7.24,
    "id": "r198",
+   "language_substituted": false,
    "margin": 1.0,
    "notes": [],
    "pick": {
@@ -21264,6 +21855,7 @@
     ],
     "decoy": false,
     "hours": 7.2,
+    "language": "english",
     "title": "AI-Powered UX Research"
    },
    "pick_entry": {
@@ -21348,6 +21940,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Dream",
    "author_sim": 1.0,
@@ -21358,6 +21951,7 @@
    "decoy_served": 2,
    "hours": 7.33,
    "id": "r199",
+   "language_substituted": false,
    "margin": 0.467,
    "notes": [],
    "pick": {
@@ -21367,6 +21961,7 @@
     ],
     "decoy": false,
     "hours": 7.33,
+    "language": "english",
     "title": "The Dream"
    },
    "pick_entry": {
@@ -21459,6 +22054,7 @@
     "whole_sim": 1.0
    },
    "answer_in_pool": true,
+   "answer_language": "english",
    "answer_rank": 1,
    "answer_title": "The Resilient Leader",
    "author_sim": 1.0,
@@ -21469,6 +22065,7 @@
    "decoy_served": 1,
    "hours": 3.09,
    "id": "r200",
+   "language_substituted": false,
    "margin": 0.127,
    "notes": [],
    "pick": {
@@ -21478,6 +22075,7 @@
     ],
     "decoy": false,
     "hours": 3.12,
+    "language": "english",
     "title": "The Resilient Leader"
    },
    "pick_entry": {

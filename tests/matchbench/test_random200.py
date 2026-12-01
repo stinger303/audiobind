@@ -9,6 +9,34 @@ from tests.matchbench import random200
 
 
 class TestRandom200(unittest.TestCase):
+    def test_language_substitution_requires_a_same_work_pick_in_the_library_language(self):
+        for pick_language, expected in (("english", True), ("german", False)):
+            with self.subTest(pick_language=pick_language):
+                row = {
+                    "answer": "B000000001",
+                    "answer_language": "german",
+                    "pick": {"asin": "B000000002", "language": pick_language},
+                    "verdict": "E",
+                }
+                self.assertIs(random200.is_language_substitution(row, "english"), expected)
+
+    def test_language_substitution_requires_known_languages_and_distinct_editions(self):
+        row = {
+            "answer": "B000000001",
+            "answer_language": "german",
+            "pick": {"asin": "B000000002", "language": "english"},
+            "verdict": "E",
+        }
+        for changes, language in (
+            ({"answer_language": "und"}, "english"),
+            ({"pick": {"asin": "B000000002", "language": " "}}, "english"),
+            ({"pick": {"asin": "B000000001", "language": "english"}}, "english"),
+            ({"verdict": "W"}, "english"),
+            ({}, ""),
+        ):
+            with self.subTest(changes=changes, language=language):
+                self.assertFalse(random200.is_language_substitution(row | changes, language))
+
     @unittest.skipUnless(random200.LIBRARY_BOOKS.exists() and random200.FRAME.exists(),
                          "needs the LibraForge library file and the frozen frame")
     def test_the_same_seed_redraws_the_committed_sample_byte_for_byte_offline(self):
