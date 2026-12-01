@@ -664,6 +664,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
             or collection_name(entry["product"].title) or collection_name(entry["product"].subtitle)
         )
     _rank_productions(scored.values())
+    _enrich_runtime(scored.values())
     ranked = sorted(scored.values(), key=_rank_key, reverse=True)
     best, margin = _pick_and_margin(ranked)
 
@@ -810,6 +811,9 @@ def _score_product(product: Product, title: str, author: str, local_hours: float
         "runtime_delta_pct": runtime_delta_pct(local_hours, product.hours),
         # tie-breakers only: the raw whole-string title, then the runtime gap
         "whole_sim": sim(title, product.title) if title else 0.0,
+        # the runtime ranking compares (RUNTIME-RANK): the search's own, or the product detail's
+        # when the search listed none (_enrich_runtime). Never a score, a grade or the Product's hours
+        "rank_hours": product.hours if (product.hours or 0) > 0 else 0.0,
     }
 
 
@@ -900,6 +904,51 @@ def _rank_productions(entries) -> None:
         ]
         if peers:
             entry["rank_score"] = min(entry["score"], max(peers))
+
+
+#: the most product-detail lookups one match makes to learn the runtimes the search did not list
+#: (RUNTIME-RANK). Each goes through the catalogue's URL memo, so a warm cache costs no request
+RUNTIME_ENRICH_MAX = 5
+
+
+def _detail_hours(asin: str) -> float:
+    """The runtime in hours on the catalogue's product detail for ``asin``: the memoised record
+    first (``cached_book``, never a request), then ``book``. 0.0 when it is missing or the lookup
+    failed - unknown, never an error in matching."""
+    try:
+        record = catalog.cached_book(asin)
+        if record is None:
+            record = catalog.book(asin)
+    except Exception:  # a lookup failure is "unknown", never a crash in matching
+        return 0.0
+    if not isinstance(record, dict) or not record.get("asin"):
+        return 0.0
+    # Audnex answers camelCase; an Audible-shaped record says runtime_length_min
+    minutes = record.get("runtimeLengthMin")
+    if minutes is None:
+        minutes = record.get("runtime_length_min")
+    try:
+        minutes = float(minutes or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not 0 < minutes < float("inf"):
+        return 0.0
+    return round(minutes / 60, 2)
+
+
+def _enrich_runtime(entries) -> int:
+    """Fill ``rank_hours`` from the product detail for at most RUNTIME_ENRICH_MAX candidates the
+    search listed no runtime for, best preliminary rank first. Returns how many were looked up.
+
+    Ranking evidence only: the Product (and with it the score, the runtime gate and the grade) is
+    untouched. A lone candidate has nothing to be ordered against, so it is never looked up."""
+    entries = list(entries)
+    if len(entries) < 2:
+        return 0
+    missing = [e for e in sorted(entries, key=_rank_key, reverse=True) if e.get("rank_hours", 0) <= 0]
+    for entry in missing[:RUNTIME_ENRICH_MAX]:
+        entry["rank_hours"] = _detail_hours(entry["product"].asin)
+    return min(len(missing), RUNTIME_ENRICH_MAX)
 
 
 def _conflicted(entry: dict) -> bool:
