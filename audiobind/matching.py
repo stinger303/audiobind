@@ -994,6 +994,21 @@ def runtime_conflict(local_hours, catalog_hours, tolerance: float) -> bool:
     return local > 0 and cat > 0 and not runtime_ok(local, cat, tolerance)
 
 
+def _title_head(text: str) -> str:
+    """The edition-stripped head of a catalog title: the part before the first colon, lowercased,
+    punctuation removed, whitespace collapsed. "World War Z: The Complete Edition" -> "world war z"."""
+    head = (text or "").split(":", 1)[0].lower()
+    return " ".join(re.sub(r"[^\w\s]", " ", head).split())
+
+
+def _may_lift(entry: dict, above: dict) -> bool:
+    """Same-work guard: see docs/known-issues.md."""
+    if entry["title_sim"] >= above["title_sim"]:
+        return True
+    head = _title_head(entry["product"].title)
+    return bool(head) and head == _title_head(above["product"].title)
+
+
 def _rank_runtime(entries, title: str, local_hours: float, tolerance: float) -> None:
     """RUNTIME-RANK: set each entry's ``runtime_conflict`` and, where it applies, ``runtime_over``.
 
@@ -1006,10 +1021,17 @@ def _rank_runtime(entries, title: str, local_hours: float, tolerance: float) -> 
     translation or a dramatization whose length happens to fit is another production, not a
     sibling recording. Runtime separates sibling recordings; it never stands in for a title.
 
+    RUNTIME-RANK-2, the same-work guard (_may_lift): it takes the place of a conflict candidate
+    only when its ``title_sim`` is at least that candidate's, or both catalog titles share one
+    edition-stripped head. A conflict candidate it may not take the place of is not a wall - a
+    higher conflict candidate of the same work still may be taken, but only one whose ``title_sim``
+    is at least that of every candidate it passed over on the way up: a same-author different book
+    is never lifted over a closer title, nor carried past one.
+
     Done as a tie-tier in _rank_key: such a candidate is placed directly above the highest conflict
-    candidate it may pass (walking up from its own place, never past one it may not, never across
-    the _conflicted tier). Whatever ranked above that conflict candidate still does, and with no
-    conflict anywhere the order is exactly today's.
+    candidate it may pass (walking up from its own place, never past one it may not on author,
+    language or production, never across the _conflicted tier). Whatever ranked above that
+    conflict candidate still does, and with no conflict anywhere the order is exactly today's.
     """
     entries = list(entries)
     for entry in entries:
@@ -1031,6 +1053,7 @@ def _rank_runtime(entries, title: str, local_hours: float, tolerance: float) -> 
         if not title or floor_sim(title, entry["product"]) < TITLE_FLOOR:
             continue
         over = None
+        held = None  # the closest title_sim of a conflict candidate it may not take the place of
         for above in reversed(base[:i]):
             if _conflicted(above) != _conflicted(entry):
                 break
@@ -1042,6 +1065,10 @@ def _rank_runtime(entries, title: str, local_hours: float, tolerance: float) -> 
                 break
             if entry.get("unwanted_production") and not above.get("unwanted_production"):
                 break
+            if not _may_lift(entry, above) or (held is not None and above["title_sim"] < held):
+                # RUNTIME-RANK-2: not the same work, or it would carry the entry past a closer title
+                held = above["title_sim"] if held is None else max(held, above["title_sim"])
+                continue
             over = above
         entry["runtime_over"] = over
 
