@@ -77,5 +77,34 @@ class LeavesAlone(unittest.TestCase):
         self.assertEqual(library_unit("m4b").title_guess, "m4b")
 
 
+class AccidentalTokens(unittest.TestCase):
+    """A word that is a token by accident keeps its place; ``opus`` is the one real word in the set."""
+
+    def test_a_bare_opus_is_a_title_word(self):
+        for name in ("Magnum Opus", "The Great Opus", "Opus"):
+            with self.subTest(name=name):
+                self.assertEqual(strip_format_token(name), name)
+        self.assertEqual(library_unit("Magnum Opus").title_guess, "Magnum Opus")
+        self.assertEqual(library_unit("Lee Child/Magnum Opus").title_guess, "Magnum Opus")
+
+    def test_a_bracketed_or_dotted_opus_is_a_format(self):
+        for name in ("Some Book (Opus)", "Some Book [OPUS]", "Some Book.opus"):
+            with self.subTest(name=name):
+                self.assertEqual(strip_format_token(name), "Some Book")
+
+    def test_a_token_inside_a_word_stays(self):
+        for name in ("Somemp3", "Wavm4b", "Ogg's Tale mp3x"):
+            with self.subTest(name=name):
+                self.assertEqual(strip_format_token(name), name)
+
+    def test_a_leading_token_stays(self):
+        self.assertEqual(strip_format_token("MP3: The Story of a Format"), "MP3: The Story of a Format")
+        unit = library_unit("MP3: The Story of a Format")
+        self.assertTrue(unit.title_guess.endswith("The Story of a Format"), unit.title_guess)
+
+    def test_a_year_with_a_format_suffix_loses_only_the_suffix(self):
+        self.assertEqual(strip_format_token("1999 m4b"), "1999")
+
+
 if __name__ == "__main__":
     unittest.main()
