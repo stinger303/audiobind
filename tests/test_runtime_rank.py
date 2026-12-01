@@ -121,5 +121,100 @@ class TestUnknownFilesCostNothing(Base):
         self.assertEqual(unknown.product.asin, products[0].asin)
 
 
+WWZ = "World War Z"
+BROOKS = "Max Brooks"
+WWZ_FOLDER = f"{BROOKS}/{BROOKS} - {WWZ}"
+#: the live catalogue's five answers for World War Z / Max Brooks, in its order, and the runtimes
+#: their product details list (the search lists none). The owner's files run 12.21 h
+WWZ_POOL = [
+    product("B00BIKAVHS", "World War Z: The Complete Edition", "An Oral History of the Zombie War",
+            authors=(BROOKS,)),
+    product("B002V8DH36", WWZ, "An Oral History of the Zombie War", authors=(BROOKS,)),
+    product("B00CDXKHEQ", "World War Z: The Lost Files", "A Zombie Anthology", authors=(BROOKS,)),
+    product("B00TKMM52U", WWZ, "Operation Zombie", authors=(BROOKS,), language="german"),
+    product("B0BKV7QJN8", WWZ, authors=(BROOKS,), language="french"),
+]
+WWZ_MINUTES = {"B00BIKAVHS": 725, "B002V8DH36": 359, "B00CDXKHEQ": 373, "B00TKMM52U": 843,
+               "B0BKV7QJN8": 855}
+
+
+class TestRuntimeTier(Base):
+    """Item 3: runtime agreement is a ranking tier, applied narrowly."""
+
+    def test_sibling_recordings_with_one_title_go_to_the_runtime_that_agrees(self):
+        # the World War Z shape where the title is no obstacle: the abridged recording listed first,
+        # the full one (12.09 h) beside it under the same title
+        pool = [
+            product("B002V8DH36", WWZ, "An Oral History of the Zombie War", authors=(BROOKS,)),
+            product("B00BIKAVHS", WWZ, "The Complete Edition", authors=(BROOKS,)),
+        ]
+        detail = Detail({"B002V8DH36": 359, "B00BIKAVHS": 725}, pool)
+        match = run(WWZ_FOLDER, pool, 12.21, detail)
+        self.assertEqual(match.product.asin, "B00BIKAVHS")
+        self.assertEqual([a["asin"] for a in match.alternates], ["B002V8DH36"])
+
+    def test_world_war_z_live_titles_never_turn_into_no_match_or_a_translation(self):
+        detail = Detail(WWZ_MINUTES, WWZ_POOL)
+        match = run(WWZ_FOLDER, WWZ_POOL, 12.21, detail)
+        self.assertFalse(match.rejected)
+        self.assertEqual(match.product.language, "english")
+
+    def test_unknown_runtimes_leave_the_pick_and_score_of_today(self):
+        # base (0.26.7-dev18) on this pool: B002V8DH36, score 1.0, margin 0.113, LOW, and this order
+        detail = Detail({}, WWZ_POOL)
+        match = run(WWZ_FOLDER, WWZ_POOL, 12.21, detail)
+        self.assertEqual(len(detail.calls), 5)  # the five detail lookups; nothing else asks
+        self.assertEqual((match.product.asin, match.score, match.margin, match.confidence),
+                         ("B002V8DH36", 1.0, 0.113, "LOW"))
+        self.assertEqual([a["asin"] for a in match.alternates],
+                         ["B00BIKAVHS", "B00TKMM52U", "B0BKV7QJN8", "B00CDXKHEQ"])
+
+    def entry(self, asin, title, score, title_sim, author_sim, hours, language_penalized=False):
+        return {"product": product(asin, title), "score": score, "rank_score": score,
+                "title_sim": title_sim, "author_sim": author_sim, "rank_hours": hours,
+                "language_penalized": language_penalized, "whole_sim": title_sim,
+                "runtime_delta_pct": None}
+
+    def ranked(self, entries, local_hours=12.0):
+        matching._rank_runtime(entries, TITLE, local_hours, 0.15)
+        return [e["product"].asin for e in sorted(entries, key=matching._rank_key, reverse=True)]
+
+    def test_a_title_under_the_floor_is_never_promoted_however_well_its_runtime_fits(self):
+        conflict = self.entry("B0RTCONF01", TITLE, 0.95, 1.0, 1.0, 6.0)
+        other = self.entry("B0RTOTHR01", "Ashes of a Different Kingdom", 0.90, 0.55, 1.0, 12.0)
+        self.assertEqual(self.ranked([conflict, other]), ["B0RTCONF01", "B0RTOTHR01"])
+        self.assertIsNone(other["runtime_over"])
+        # the control: the same runtime on a genuine title match is promoted
+        sibling = self.entry("B0RTSIBL01", TITLE, 0.80, 0.9, 1.0, 12.0)
+        self.assertEqual(self.ranked([conflict, other, sibling]), ["B0RTSIBL01", "B0RTCONF01", "B0RTOTHR01"])
+
+    def test_a_worse_author_is_never_promoted(self):
+        conflict = self.entry("B0RTCONF02", TITLE, 0.95, 1.0, 1.0, 6.0)
+        weaker = self.entry("B0RTWEAK02", TITLE, 0.70, 1.0, 0.4, 12.0)
+        self.assertEqual(self.ranked([conflict, weaker]), ["B0RTCONF02", "B0RTWEAK02"])
+        # both unknown counts as equal
+        conflict["author_sim"] = weaker["author_sim"] = 0.0
+        self.assertEqual(self.ranked([conflict, weaker]), ["B0RTWEAK02", "B0RTCONF02"])
+
+    def test_a_translation_is_never_promoted_over_an_unpenalised_listing(self):
+        conflict = self.entry("B0RTCONF03", TITLE, 1.0, 1.0, 1.0, 6.0)
+        foreign = self.entry("B0RTFORN03", TITLE, 0.85, 1.0, 1.0, 12.0, language_penalized=True)
+        self.assertEqual(self.ranked([conflict, foreign]), ["B0RTCONF03", "B0RTFORN03"])
+
+    def test_a_promotion_never_passes_an_agreeing_candidate_that_ranked_above_the_conflict(self):
+        # Moneyball in the frozen catalogue: the right edition and an abridged one tie at 1.0
+        right = self.entry("B0RTRGHT04", TITLE, 1.0, 1.0, 1.0, 12.1)
+        abridged = self.entry("B0RTABRG04", TITLE, 1.0, 1.0, 1.0, 5.7)
+        lower = self.entry("B0RTLOWR04", TITLE, 0.9, 1.0, 1.0, 11.5)
+        self.assertEqual(self.ranked([right, abridged, lower]), ["B0RTRGHT04", "B0RTLOWR04", "B0RTABRG04"])
+
+    def test_no_conflict_anywhere_is_exactly_the_order_of_today(self):
+        scores = (0.7, 0.9, 0.8)
+        entries = [self.entry(f"B0RTSAME{i}", TITLE, s, 1.0, 1.0, 12.0) for i, s in enumerate(scores)]
+        before = [e["product"].asin for e in sorted(entries, key=matching._base_rank_key, reverse=True)]
+        self.assertEqual(self.ranked(entries), before)
+        self.assertTrue(all(e["runtime_over"] is None for e in entries))
+
+
 if __name__ == "__main__":
     unittest.main()
