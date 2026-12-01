@@ -7,6 +7,7 @@ conflicts with the files ranks below a title-matching candidate whose runtime do
 """
 
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from audiobind import catalog, matching
@@ -368,6 +369,44 @@ class TestExplainThePick(Base):
         detail = Detail({"B0RTABRG05": 605, "B0RTFULL05": 605}, self.POOL)
         match = run(f"{AUTHOR}/{AUTHOR} - {TITLE}", self.POOL, 10.0, detail)
         self.assertEqual(match.runtime_rank_note, "")
+
+
+class TestTitleFloorEdition(Base):
+    def live_pool(self):
+        minutes = {**WWZ_MINUTES, "B00BIKAVHS": 729}
+        return [replace(p, hours=round(minutes[p.asin] / 60, 2)) for p in WWZ_POOL]
+
+    def test_lost_files_cannot_beat_the_complete_edition(self):
+        complete, _, lost, *_ = self.live_pool()
+        self.assertEqual(matching.floor_sim(WWZ, lost), 1.0)
+        pool = [lost, complete]
+        match = run(WWZ_FOLDER, pool, 12.21, Detail({}, pool))
+        self.assertEqual(match.asin, complete.asin)
+        self.assertEqual([a["asin"] for a in match.alternates], [lost.asin])
+
+    def test_star_wars_head_with_wrong_author_and_runtime_stays_low(self):
+        heir = product("B00TESTHEIR", "Star Wars: Heir to the Empire", authors=("Timothy Zahn",), hours=13.2)
+        match = run("James Luceno/Star Wars", [heir], 8.0, Detail({}, [heir]))
+        self.assertEqual(matching.floor_sim("Star Wars", heir), 1.0)
+        self.assertEqual(match.asin, heir.asin)
+        self.assertTrue(match.author_known)
+        self.assertLess(match.author_sim, 0.60)
+        self.assertTrue(match.runtime_note)
+        self.assertEqual(match.confidence, "LOW")
+
+    def test_martian_bare_title_and_close_runtimes_keep_the_closer_recording(self):
+        short = product("B00B5HZGUG", "The Martian", authors=("Andy Weir",), hours=10 + 53 / 60)
+        long = product("B082BHJMFF", "The Martian", authors=("Andy Weir",), hours=10 + 59 / 60)
+        for pool in ([short, long], [long, short]):
+            with self.subTest(first=pool[0].asin):
+                match = run("Andy Weir/The Martian", pool, short.hours, Detail({}, pool))
+                self.assertEqual((match.asin, match.confidence), (short.asin, "HIGH"))
+                self.assertEqual([a["asin"] for a in match.alternates], [long.asin])
+
+    def test_spaced_dash_head_counts_only_for_a_strong_whole_title_match(self):
+        edition = product("B00TESTDASH", "Dune - The Complete Edition")
+        self.assertEqual(matching.floor_sim("Dune", edition), 1.0)
+        self.assertLess(matching.floor_sim("Dune Messiah", edition), matching.TITLE_FLOOR)
 
 
 if __name__ == "__main__":
