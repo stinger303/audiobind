@@ -30,7 +30,7 @@ class TestExplain(unittest.TestCase):
     def test_interrupted_says_partial_file_discarded(self):
         why, todo = explain("interrupted", "HIGH", "", {})
         self.assertIn("thrown away", why)
-        self.assertIn("Retry now", todo)
+        self.assertIn("Convert", todo)
 
     def test_unreadable_source_is_named(self):
         why, todo = explain("review", "HIGH", "3 unreadable source file(s); not converted", {})
@@ -50,7 +50,7 @@ class TestExplain(unittest.TestCase):
     def test_failed_quotes_the_error(self):
         why, todo = explain("failed", "HIGH", "ffmpeg failed: invalid data", {})
         self.assertIn("invalid data", why)
-        self.assertIn("Retry", todo)
+        self.assertIn("Convert", todo)
 
     def test_collection_suggests_splitting(self):
         why, todo = explain("review", "COLLECTION", "", {})

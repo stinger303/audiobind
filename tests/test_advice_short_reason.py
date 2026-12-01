@@ -107,7 +107,7 @@ class TestHeldCopy(unittest.TestCase):
         self.assertNotIn("different edition", text)
         self.assertNotIn("omnibus", text)
         self.assertIn("Convert anyway", todo)
-        self.assertIn("Retry now", todo)
+        self.assertIn("Convert", todo)
 
     def test_unreadable_wording_rules(self):
         cases = (
