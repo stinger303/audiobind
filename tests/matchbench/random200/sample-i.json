@@ -1,0 +1,974 @@
+{
+ "_doc": "AB-RANDOM200 class I: English unabridged standalones with trailing library title format tokens.",
+ "buckets": {
+  "standalone": 24
+ },
+ "classes": {
+  "I": 24
+ },
+ "drawn": 25,
+ "frame": {
+  "eligible": 2457,
+  "file": "tests/matchbench/random200/frame.json",
+  "frame_products": 3387,
+  "not a legal book": 896,
+  "owned (asin)": 19,
+  "owned (series+position)": 4,
+  "owned (title+author)": 11,
+  "probe_seed": "ab200",
+  "probes": 74,
+  "responses": 165
+ },
+ "library": {
+  "corpus": "tests/matchbench/corpus.csv",
+  "corpus_sha256": "f661c3f8322e012aee19fc78d36de50e03d3ef4e0224b5d0a74781d07ad598ea",
+  "excluded_asins": 3709,
+  "excluded_series_position_keys": 3236,
+  "excluded_title_author_keys": 6240,
+  "library": "/opt/data/ab-bench/libraforge/benchmark-books.json",
+  "library_books": 4044,
+  "library_sha256": "513f0bcccd30bd7088df500b9cdf57c2b4ab965f453f0ca63d51cdf01cdc3e98"
+ },
+ "rows": [
+  {
+   "answer": {
+    "asin": "B009ZJ3U5E",
+    "author": "Peter Guralnick",
+    "authors": [
+     "Peter Guralnick"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 1353.0,
+    "narrators": [
+     "Kevin Stillwell"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "The Rise of Elvis Presley",
+    "title": "Last Train to Memphis"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i001",
+   "query": {
+    "files": [
+     {
+      "name": "Last Train to Memphis.alac by Peter Guralnick.mp3",
+      "seconds": 81180.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".alac",
+    "minutes": 1353.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "170525280X",
+    "author": "Bari Tessler",
+    "authors": [
+     "Bari Tessler"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 593.0,
+    "narrators": [
+     "Emily Durante"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "A Life-Changing Guide to Financial Happiness",
+    "title": "The Art of Money"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i002",
+   "query": {
+    "files": [
+     {
+      "name": "The Art of Money.alac by Bari Tessler.mp3",
+      "seconds": 35580.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".alac",
+    "minutes": 593.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0FRG64MY9",
+    "author": "Renita D'Silva",
+    "authors": [
+     "Renita D'Silva"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 478.0,
+    "narrators": [
+     "Natalie Dew",
+     "Jess Nesling"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "",
+    "title": "The Dream Wedding"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i003",
+   "query": {
+    "files": [
+     {
+      "name": "The Dream Wedding [M4B] by Renita D'Silva.mp3",
+      "seconds": 28680.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "bracketed",
+    "format_suffix": " [M4B]",
+    "minutes": 478.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B005TKKI9E",
+    "author": "Ann Spangler",
+    "authors": [
+     "Ann Spangler",
+     "Robert Wolgemuth"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 870.0,
+    "narrators": [
+     "Maurice England"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "A One-Year Devotional Study of Men in Scripture",
+    "title": "Men of the Bible"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i005",
+   "query": {
+    "files": [
+     {
+      "name": "Men of the Bible.aiff by Ann Spangler.mp3",
+      "seconds": 52200.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".aiff",
+    "minutes": 870.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "1639296530",
+    "author": "Ryan Hawk",
+    "authors": [
+     "Ryan Hawk",
+     "General Stanley McChrystal - foreword"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 456.0,
+    "narrators": [
+     "Ryan Hawk"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "How to Grow From Top Performer to Excellent Leader",
+    "title": "Welcome to Management"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i006",
+   "query": {
+    "files": [
+     {
+      "name": "Welcome to Management [AAC] by Ryan Hawk.mp3",
+      "seconds": 27360.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "bracketed",
+    "format_suffix": " [AAC]",
+    "minutes": 456.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B00OKRAQWG",
+    "author": "R. C. Lewis",
+    "authors": [
+     "R. C. Lewis"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 572.0,
+    "narrators": [
+     "Mia Barron"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "",
+    "title": "Stitching Snow"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i007",
+   "query": {
+    "files": [
+     {
+      "name": "Stitching Snow [M4B] by R. C. Lewis.mp3",
+      "seconds": 34320.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "bracketed",
+    "format_suffix": " [M4B]",
+    "minutes": 572.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0GVP68NF7",
+    "author": "Eric Ives",
+    "authors": [
+     "Eric Ives"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 1114.0,
+    "narrators": [
+     "David Pickering"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "The Most Happy",
+    "title": "The Life and Death of Anne Boleyn"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i008",
+   "query": {
+    "files": [
+     {
+      "name": "The Life and Death of Anne Boleyn [FLAC] by Eric Ives.mp3",
+      "seconds": 66840.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "bracketed",
+    "format_suffix": " [FLAC]",
+    "minutes": 1114.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0CXJ7J9F6",
+    "author": "Anna Sugg",
+    "authors": [
+     "Anna Sugg"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 313.0,
+    "narrators": [
+     "Virtual Voice"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "",
+    "title": "Ghost Thunder"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i009",
+   "query": {
+    "files": [
+     {
+      "name": "Ghost Thunder [AAC] by Anna Sugg.mp3",
+      "seconds": 18780.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "bracketed",
+    "format_suffix": " [AAC]",
+    "minutes": 313.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0H6RQRYBQ",
+    "author": "Julia Guilardi",
+    "authors": [
+     "Julia Guilardi"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 660.0,
+    "narrators": [
+     "Mia Hutchinson-Shaw"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "A Novel",
+    "title": "Let's Take It from the Top"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i010",
+   "query": {
+    "files": [
+     {
+      "name": "Let's Take It from the Top.flac by Julia Guilardi.mp3",
+      "seconds": 39600.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".flac",
+    "minutes": 660.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "0358308976",
+    "author": "Deborah Reed",
+    "authors": [
+     "Deborah Reed"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 533.0,
+    "narrators": [
+     "Andi Arndt"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "A Novel of a Life in Art",
+    "title": "Pale Morning Light With Violet Swan"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i011",
+   "query": {
+    "files": [
+     {
+      "name": "Pale Morning Light With Violet Swan.wav by Deborah Reed.mp3",
+      "seconds": 31980.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".wav",
+    "minutes": 533.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0B3QWD4PQ",
+    "author": "Joan Sutherland",
+    "authors": [
+     "Joan Sutherland"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 305.0,
+    "narrators": [
+     "Joan Sutherland"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "Awakening with Koans",
+    "title": "Through Forests of Every Color"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i012",
+   "query": {
+    "files": [
+     {
+      "name": "Through Forests of Every Color.alac by Joan Sutherland.mp3",
+      "seconds": 18300.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".alac",
+    "minutes": 305.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0063IYQ76",
+    "author": "Steve Lyons",
+    "authors": [
+     "Steve Lyons"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 309.0,
+    "narrators": [
+     "Camille Coduri"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "",
+    "title": "Doctor Who: The Stealers Of Dreams"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i013",
+   "query": {
+    "files": [
+     {
+      "name": "Doctor Who: The Stealers Of Dreams.m4a by Steve Lyons.mp3",
+      "seconds": 18540.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".m4a",
+    "minutes": 309.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0GYK12T8T",
+    "author": "Donnie Stevens",
+    "authors": [
+     "Donnie Stevens"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 502.0,
+    "narrators": [
+     "Virtual Voice"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "A Novel",
+    "title": "The Lost Letter"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i014",
+   "query": {
+    "files": [
+     {
+      "name": "The Lost Letter [OGG] by Donnie Stevens.mp3",
+      "seconds": 30120.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "bracketed",
+    "format_suffix": " [OGG]",
+    "minutes": 502.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0H4PRSFSR",
+    "author": "Kazuo Ishiguro",
+    "authors": [
+     "Kazuo Ishiguro"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 420.0,
+    "narrators": [],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "A Novel",
+    "title": "Miss Lambert Steps Aboard Danger"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i015",
+   "query": {
+    "files": [
+     {
+      "name": "Miss Lambert Steps Aboard Danger [M4B] by Kazuo Ishiguro.mp3",
+      "seconds": 25200.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "bracketed",
+    "format_suffix": " [M4B]",
+    "minutes": 420.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B002UUG0PM",
+    "author": "Robert Silverberg",
+    "authors": [
+     "Robert Silverberg"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 179.0,
+    "narrators": [
+     "Tom Parker"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "",
+    "title": "Letters from Atlantis"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i016",
+   "query": {
+    "files": [
+     {
+      "name": "Letters from Atlantis.m4b by Robert Silverberg.mp3",
+      "seconds": 10740.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".m4b",
+    "minutes": 179.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B002VA94YK",
+    "author": "Ruth Graham",
+    "authors": [
+     "Ruth Graham"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 491.0,
+    "narrators": [
+     "Ruth Graham"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "Trusting Him in Uncertain Times",
+    "title": "Fear Not Tomorrow, God is Already There"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i017",
+   "query": {
+    "files": [
+     {
+      "name": "Fear Not Tomorrow, God is Already There aiff by Ruth Graham.mp3",
+      "seconds": 29460.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "space-separated",
+    "format_suffix": " aiff",
+    "minutes": 491.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B012BZ2N06",
+    "author": "Peter Scazzero",
+    "authors": [
+     "Peter Scazzero"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 654.0,
+    "narrators": [
+     "Peter Scazzero"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "How Transforming Your Inner Life Will Deeply Transform Your Church, Team, and the World",
+    "title": "The Emotionally Healthy Leader"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i018",
+   "query": {
+    "files": [
+     {
+      "name": "The Emotionally Healthy Leader wav by Peter Scazzero.mp3",
+      "seconds": 39240.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "space-separated",
+    "format_suffix": " wav",
+    "minutes": 654.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0CLK3VZ5S",
+    "author": "Jordan Silver",
+    "authors": [
+     "Jordan Silver"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 520.0,
+    "narrators": [
+     "Virtual Voice"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "The Beginning",
+    "title": "The Life"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i019",
+   "query": {
+    "files": [
+     {
+      "name": "The Life ogg by Jordan Silver.mp3",
+      "seconds": 31200.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "space-separated",
+    "format_suffix": " ogg",
+    "minutes": 520.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B008L4839W",
+    "author": "Arthur Schlesinger",
+    "authors": [
+     "Arthur Schlesinger"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 1677.0,
+    "narrators": [
+     "Nelson Runger"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "Innocent Beginnings, 1917-1950",
+    "title": "A Life in the Twentieth Century"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i020",
+   "query": {
+    "files": [
+     {
+      "name": "A Life in the Twentieth Century.aac by Arthur Schlesinger.mp3",
+      "seconds": 100620.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".aac",
+    "minutes": 1677.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B00C5JRGGK",
+    "author": "Anne Forsyth",
+    "authors": [
+     "Anne Forsyth"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 288.0,
+    "narrators": [
+     "Lesley Mackie"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "",
+    "title": "The Baker's Daughter"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i021",
+   "query": {
+    "files": [
+     {
+      "name": "The Baker's Daughter [FLAC] by Anne Forsyth.mp3",
+      "seconds": 17280.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "bracketed",
+    "format_suffix": " [FLAC]",
+    "minutes": 288.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B07FQW3X6C",
+    "author": "John Maynard Keynes",
+    "authors": [
+     "John Maynard Keynes"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 877.0,
+    "narrators": [
+     "Jonathan Keeble"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "",
+    "title": "The General Theory of Employment, Interest, and Money"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i022",
+   "query": {
+    "files": [
+     {
+      "name": "The General Theory of Employment, Interest, and Money.flac by John Maynard Keynes.mp3",
+      "seconds": 52620.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".flac",
+    "minutes": 877.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0HLVLNDQN",
+    "author": "Dean Kuipers",
+    "authors": [
+     "Dean Kuipers"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 840.0,
+    "narrators": [
+     "Dean Kuipers"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "How a Stoner Utopia Went Up in Smoke",
+    "title": "Burning Rainbow Farm"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i023",
+   "query": {
+    "files": [
+     {
+      "name": "Burning Rainbow Farm.flac by Dean Kuipers.mp3",
+      "seconds": 50400.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".flac",
+    "minutes": 840.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0F7V6SC55",
+    "author": "Nick Russell",
+    "authors": [
+     "Nick Russell"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 435.0,
+    "narrators": [
+     "Virtual Voice"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "",
+    "title": "Big Lake Tragedy"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i024",
+   "query": {
+    "files": [
+     {
+      "name": "Big Lake Tragedy alac by Nick Russell.mp3",
+      "seconds": 26100.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "space-separated",
+    "format_suffix": " alac",
+    "minutes": 435.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  },
+  {
+   "answer": {
+    "asin": "B0044UGHAO",
+    "author": "Rick Springfield",
+    "authors": [
+     "Rick Springfield"
+    ],
+    "format": "unabridged",
+    "language": "english",
+    "minutes": 733.0,
+    "narrators": [
+     "Rick Springfield"
+    ],
+    "position": "",
+    "series": "",
+    "series_volumes_found": null,
+    "subtitle": "",
+    "title": "Late, Late at Night"
+   },
+   "bucket": "standalone",
+   "class": "I",
+   "class_name": "library_format_token",
+   "decoy": null,
+   "id": "i025",
+   "query": {
+    "files": [
+     {
+      "name": "Late, Late at Night.aac by Rick Springfield.mp3",
+      "seconds": 43980.0
+     }
+    ],
+    "folder": "",
+    "format_shape": "dot-attached",
+    "format_suffix": ".aac",
+    "minutes": 733.0,
+    "runtime_factor": 1,
+    "shape": "title by author"
+   }
+  }
+ ],
+ "rows_dropped_name_collision": 1,
+ "schema": 1,
+ "seed": "ab200-title-fmt"
+}
