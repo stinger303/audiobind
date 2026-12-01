@@ -233,6 +233,33 @@ def norm_pos(pos) -> str:
         return norm(str(pos))
 
 
+LANGUAGE_ALIASES = {
+    "en": "english", "eng": "english",
+    "de": "german", "deu": "german", "ger": "german",
+    "es": "spanish", "spa": "spanish",
+    "fr": "french", "fra": "french", "fre": "french",
+    "it": "italian", "ita": "italian",
+}
+
+
+def normalized_language(value: str | None) -> str:
+    language = (value or "").strip().casefold()
+    if language in {"und", "undetermined", "unknown", "mul", "zxx"}:
+        return ""
+    return LANGUAGE_ALIASES.get(language, language)
+
+
+def library_language() -> str:
+    """Use the sole known language in the same LibraForge export used for exclusions."""
+    try:
+        books = json.loads(LIBRARY_BOOKS.read_bytes())["books"]
+    except FileNotFoundError:
+        return ""
+    languages = {normalized_language((book.get("tags") or {}).get("language")) for book in books}
+    languages.discard("")
+    return languages.pop() if len(languages) == 1 else ""
+
+
 def owned_library() -> tuple[dict, dict]:
     """(exclusion keys, provenance) from the LibraForge library and corpus.csv."""
     asins: set[str] = set()
@@ -888,7 +915,18 @@ def lay_out(row: dict, root: Path, durations: dict) -> Path:
     return base
 
 
-def run_row(row: dict, base: Path) -> dict:
+def is_language_substitution(row: dict, language: str) -> bool:
+    """Identify a same-work edition in the library's language from the scored row."""
+    pick = row.get("pick") or {}
+    answer_asin, pick_asin = row.get("answer"), pick.get("asin")
+    if row.get("verdict") != "E" or not answer_asin or not pick_asin or answer_asin == pick_asin:
+        return False
+    answer_language = normalized_language(row.get("answer_language"))
+    return bool(language and answer_language and answer_language != language
+                and normalized_language(pick.get("language")) == language)
+
+
+def run_row(row: dict, base: Path, language: str) -> dict:
     ctx = RowContext(row)
     CTX.row = ctx
     try:
@@ -929,13 +967,15 @@ def run_row(row: dict, base: Path) -> dict:
     out = {
         "id": row["id"], "class": row["class"], "bucket": row["bucket"],
         "answer": answer["asin"], "answer_title": answer["title"],
+        "answer_language": answer.get("language", ""),
         "scan": {"author": unit.author_guess, "title": unit.title_guess, "series": unit.series_guess,
                  "alt_author": unit.alt_author_guess, "alt_title": unit.alt_title_guess},
         "hours": audit.hours, "verdict": verdict, "verdict_lf": verdict_lf, "verdict_guard": guard,
         "tier": audit.confidence, "action": audit.action,
         "decision": decide(audit),
         "pick": None if not p else {"asin": p.asin, "title": p.title, "authors": list(p.authors or []),
-                                    "hours": p.hours, "decoy": p.asin == decoy.get("asin")},
+                                    "hours": p.hours, "language": p.language,
+                                    "decoy": p.asin == decoy.get("asin")},
         "score": match.score, "margin": match.margin, "title_sim": match.title_sim,
         "author_sim": match.author_sim,
         "runtime_delta_pct": match.runtime_delta_pct, "reasons": bench.limiting_reasons(match),
@@ -949,6 +989,7 @@ def run_row(row: dict, base: Path) -> dict:
                              None),
         "pick_entry": entry_fields(ctx.best) if ctx.best is not None else None,
     }
+    out["language_substituted"] = is_language_substitution(out, language)
     if verdict != "C":
         out["signal"], out["signal_detail"] = deciding_signal(ctx, match, answer["asin"])
     return out
@@ -969,6 +1010,7 @@ def run(seed: str, limit: int, classes: str, out: Path, jobs: int, replay: Path 
         rows = [r for r in rows if r["class"] in wanted]
     if limit:
         rows = rows[:limit]
+    language = library_language()
     synthetic = {r["decoy"]["asin"]: r["decoy"]["raw"] for r in rows
                  if r.get("decoy") and r["decoy"]["synthetic"]}
     replay_bytes = replay.read_bytes() if replay else None
@@ -1039,7 +1081,7 @@ def run(seed: str, limit: int, classes: str, out: Path, jobs: int, replay: Path 
 
             def work(row):
                 nonlocal done
-                result = run_row(row, bases[row["id"]])
+                result = run_row(row, bases[row["id"]], language)
                 with lock:
                     done += 1
                     if done % 20 == 0 or done == len(rows):
@@ -1069,6 +1111,7 @@ def run(seed: str, limit: int, classes: str, out: Path, jobs: int, replay: Path 
         "catalogue": f"Audible + Audnex ({REGION}), one answer per URL per run",
         "runtime_tolerance": float(config.effective_val("max_runtime_delta")),
         "auto_tiers": sorted(config.effective_auto_tiers()),
+        "library_language": language,
         "selection": {"limit": limit, "classes": classes.upper()},
         "rows": results,
     }
@@ -1242,6 +1285,8 @@ def _publish(rows: list[dict]) -> list[str]:
     c_rows = [r for r in rows if r["verdict"] == "C"]
     c_held = [r for r in c_rows if r["decision"] not in WRITES]
     reasons = Counter(x for r in c_held for x in (r["reasons"] or ["(none: decision " + r["decision"] + ")"]))
+    substitutions = [f"`{r['id']}`" for r in rows if r.get("language_substituted")]
+    substitution_ids = ", ".join(substitutions) or "none"
     return [
         "## 2. The publish question", "",
         f"**{len(conv)} of {len(rows)} rows would be written into the library unseen (convert/remux). "
@@ -1257,6 +1302,9 @@ def _publish(rows: list[dict]) -> list[str]:
         f"The other side of the ledger: {len(c_held)} of {len(c_rows)} exact picks (C) were **not** "
         "written unseen. What held them (a row can carry several reasons):", "",
         table(["limiting reason", "C rows held"], [[k, n] for k, n in reasons.most_common()]), "",
+        "### Acceptable language substitutions", "",
+        f"**{len(substitutions)}** in the sample ({substitution_ids}). Each pick is the right work "
+        "in the library's language and counts as an acceptable edition.", "",
     ]
 
 

@@ -444,7 +444,7 @@ the same seed draws the same works, mutations, decoys and file durations in ever
 | --- | --- |
 | `frame.json` | the sampling frame: the live Audible answers for the seeded probes and series lookups, trimmed |
 | `sample.json` | the 200 works (answer ASIN, title, author, series, position, minutes, bucket), each with its scan and decoy |
-| `results.json` | live run 1: per row the scanner's reading, pick, tier, decision, verdict, pool, deciding signal |
+| `results.json` | live run 1: per row the scanner's reading, pick, tier, decision, verdict, language substitution, pool, deciding signal |
 | `results-rerun.json` | live run 2, the same session, a fresh process: the drift check |
 | `report.md` | the generated tables, then the hand-written defect analysis (`report` keeps that part) |
 
@@ -513,3 +513,10 @@ row keeps the unguarded `verdict_lf` and the `verdict_guard` that moved it. Each
 first live answer is reused) and can be written to `--snapshot`. `--replay` re-decides offline from
 that record and must write the same bytes as the live run, which separates harness nondeterminism
 from catalogue drift. Keep snapshots outside the repo: they are several MB.
+
+`language_substituted` marks an E row when the sampled edition and the pick have known, different
+languages, the pick has a different ASIN, and its language matches the library's. The harness
+derives the library's language from the language tags in the same LibraForge export used for
+exclusions. If the available tags do not identify a single language, the flag stays false.
+The publish section lists these acceptable substitutions alongside the existing counts. Each
+such row remains E and is excluded from the defect tally.

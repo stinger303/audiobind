@@ -82,6 +82,10 @@ The other side of the ledger: 60 of 177 exact picks (C) were **not** written uns
 | window-only | 1 |
 | title | 1 |
 
+### Acceptable language substitutions
+
+**1** in the sample (`r079`). Each pick is the right work in the library's language and counts as an acceptable edition.
+
 ## 3. Top ten wrong picks
 
 9 wrong picks in all. Ordered by damage: written unseen first, then tier, then score.
@@ -172,11 +176,11 @@ No row moved: every pick, verdict, tier and decision is identical row by row.
 
 ## Defects the sample exposed, ranked by rows cost
 
-No fix is applied in this pass; `audiobind/` is unchanged. "Rows cost" counts both kinds of damage, kept
-apart: **lost** = the row is not C (a wrong or missing answer, or another edition), **held** = the exact
-answer was picked but kept from being written unseen. Every row is named so the claim can be checked
-in `results.json`. The evidence for each was re-derived by hand from the rows, the run-1 snapshot,
-and (where marked) a live counterfactual query made in the same session.
+"Rows cost" counts **lost** rows (a wrong or missing answer or another edition outside the acceptable
+substitution rule) and **held** rows (an exact pick kept from being written unseen). An acceptable
+language substitution is the right work in the library's language. Every row is named so the claim can
+be checked in `results.json`. The evidence for each was re-derived by hand from the rows, the run-1
+snapshot, and (where marked) a live counterfactual query made in the same session.
 
 | # | defect | where | lost | held | total |
 |---|---|---|---|---|---|
@@ -187,7 +191,7 @@ and (where marked) a live counterfactual query made in the same session.
 | 5 | `Series NN - Title` with an unrelated series name yields no title-only reading | `matching.title_variants` (d) | 5 | 1 | 6 |
 | 6 | the same work listed with/without `The` or its subtitle counts as a rival | `matching._same_work` | 0 | 3 | 3 |
 | 7 | many-edition classics: no query the matcher makes returns the abridged answer | retrieval (10 results) | 2 | 0 | 2 |
-| 8 | a non-English scan is written unseen as the English translation | language penalty + ranking | 1 | 0 | 1 (**published**) |
+| 8 | acceptable language substitution (resolved by option A) | report labelling | 0 | 0 | 0 |
 | 9 | an Audnex role prefix (`Edited by …`) contradicts the right answer | `matching.corroborated` | 1 | 0 | 1 |
 | 10 | a leading ordinal is stripped from the title (`16th Seduction` → `th Seduction`) | `units` naming | 1 | 0 | 1 |
 
@@ -251,12 +255,14 @@ held LOW on window-only title evidence for the same reason. Only 4 of 9 B rows i
 abridged answers: no query the matcher sends returns them in its 10 results (checked live). The
 runtime check held the wrong edition at LOW both times.
 
-**8. Wrong language published (1 row, written unseen).** r079: an Italian `Roberto Saviano -
-ZeroZeroZero` (16.2 h) is converted at HIGH as the English translation B00XZ4RTLQ (16.03 h). The
-×0.85 language penalty drops the exact Italian edition to 0.85; the English one scores 1.0 and runtime
-agrees. This is the known gap `adv:foreign_library_german_title`, but here it **writes**: it is the
-only row in the sample where the tags written unseen are not the book's own edition. lf_bench counts
-it E (same work).
+**8. Acceptable language substitution (resolved by option A).** The catalogue check on 2026-12-01
+confirmed that r079's sample answer for Roberto Saviano's *ZeroZeroZero*, `B00TIOLLAC`, is the
+German Hörbuch Hamburg edition, *Wie Kokain die Welt beherrscht* (973 min). The HIGH pick written
+unseen was `B00XZ4RTLQ`, the English Penguin Audio edition translated by Virginia Jewiss (962 min).
+English is the library's language. Its 119 matched rows had 56 English language values and 63 blanks.
+The `foreign` cap correctly stayed inactive. Option A accepts this same-work pick in the library's
+language, and the verdict stays E. This item is hand-written prose. Report regeneration preserves
+the existing prose and cannot recreate the item if it is removed.
 
 **9. Audnex role prefix (1 row lost).** r039: Audnex lists the author as `Edited by Paul Auster`;
 `corroborated()` needs author similarity ≥ 0.85, so it *contradicts* the exact answer (title 1.0,
