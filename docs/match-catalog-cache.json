@@ -25824,6 +25824,26 @@
 "subtitle": "A Novel",
 "title": "The Brass Verdict"
 },
+"https://api.audnex.us/books/B002V8DH36?region=us": {
+"asin": "B002V8DH36",
+"authors": [
+{
+"asin": "B001IGLRRU",
+"name": "Max Brooks"
+}
+],
+"language": "english",
+"narrators": [
+{
+"name": "Various"
+}
+],
+"publisherName": "Random House Audio",
+"releaseDate": "2006-09-12T00:00:00.000Z",
+"runtimeLengthMin": 359,
+"subtitle": "An Oral History of the Zombie War",
+"title": "World War Z"
+},
 "https://api.audnex.us/books/B0036MX44S?region=us": {
 "asin": "B0036MX44S",
 "authors": [
@@ -26111,6 +26131,26 @@
 "title": "Die Trying"
 },
 "https://api.audnex.us/books/B00AET2P9G?region=us": null,
+"https://api.audnex.us/books/B00BIKAVHS?region=us": {
+"asin": "B00BIKAVHS",
+"authors": [
+{
+"asin": "B001IGLRRU",
+"name": "Max Brooks"
+}
+],
+"language": "english",
+"narrators": [
+{
+"name": "Various"
+}
+],
+"publisherName": "Random House Audio",
+"releaseDate": "2013-05-14T00:00:00.000Z",
+"runtimeLengthMin": 729,
+"subtitle": "An Oral History of the Zombie War",
+"title": "World War Z: The Complete Edition"
+},
 "https://api.audnex.us/books/B00DUIJ8FW?region=us": {
 "asin": "B00DUIJ8FW",
 "authors": [
@@ -26341,6 +26381,29 @@
 "releaseDate": "2013-12-29T00:00:00.000Z",
 "runtimeLengthMin": 359,
 "title": "The Easy Way to Stop Smoking"
+},
+"https://api.audnex.us/books/B00TKMM52U?region=us": {
+"asin": "B00TKMM52U",
+"authors": [
+{
+"asin": "B001IGLRRU",
+"name": "Max Brooks"
+}
+],
+"language": "german",
+"narrators": [
+{
+"name": "David Nathan"
+},
+{
+"name": "Michael Pan"
+}
+],
+"publisherName": "Random House Audio, Deutschland",
+"releaseDate": "2011-12-08T00:00:00.000Z",
+"runtimeLengthMin": 843,
+"subtitle": "Operation Zombie",
+"title": "World War Z"
 },
 "https://api.audnex.us/books/B00UK4A1NC?region=us": {
 "asin": "B00UK4A1NC",
@@ -26925,6 +26988,38 @@
 "position": "15"
 },
 "title": "Private Moscow"
+},
+"https://api.audnex.us/books/B0BKV7QJN8?region=us": {
+"asin": "B0BKV7QJN8",
+"authors": [
+{
+"asin": "B005LIBZ4G",
+"name": "Max Brooks"
+},
+{
+"name": "Patrick Imbert - traducteur"
+}
+],
+"language": "french",
+"narrators": [
+{
+"name": "Jérémy Bardeau"
+},
+{
+"name": "Marie Bouvier"
+},
+{
+"name": "François Montagut"
+},
+{
+"name": "Philippe Sollier"
+}
+],
+"publisherName": "Audiolib",
+"releaseDate": "2022-10-31T00:00:00.000Z",
+"runtimeLengthMin": 855,
+"subtitle": "Une histoire orale de la Guerre des Zombies",
+"title": "World War Z"
 },
 "https://api.audnex.us/books/B0BLT47YGW?region=us": null,
 "https://api.audnex.us/books/B0BRQRHHZN?region=us": {
