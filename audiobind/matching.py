@@ -98,9 +98,13 @@ class Match:
         return self.product.asin if self.product else ""
 
 
-#: the best candidate's title must resemble the best token window of the wanted title at least this much (the same
-#: ``floor_sim`` the scorer uses for title_sim) or the unit is no match at all - never a LOW match with another book's title
+#: The best candidate must clear this admission score to be suggested.
 TITLE_FLOOR = 0.60
+
+#: A separated catalogue head must resemble the whole folder title this closely to count.
+TITLE_HEAD_FLOOR = 0.85
+_TITLE_HEAD_SEPARATOR = re.compile(r":|\s+-\s+")
+
 
 def window_sim(wanted: str, candidate: str) -> float:
     """Best ``sim`` of ``candidate`` against any run of consecutive tokens of ``wanted``.
@@ -154,7 +158,7 @@ def catalog_full_titles(product: Product) -> list[str]:
 
 
 def floor_candidates(wanted: str, product: Product) -> list[str]:
-    """The catalog strings ``floor_sim`` scores: the title (and each "aka" side of it), then
+    """The catalogue strings used for the window comparison: the title (and each "aka" side of it), then
     title + subtitle only when the title alone already scored SUBTITLE_GATE. ``window_coverage``
     walks this same list, so it can never describe a subtitle the floor score did not see."""
     candidates = catalog_titles(product.title)
@@ -163,14 +167,23 @@ def floor_candidates(wanted: str, product: Product) -> list[str]:
     return candidates
 
 
-def floor_sim(wanted: str, product: Product) -> float:
-    """The title score TITLE_FLOOR is applied to: the best window of ``wanted`` against any of
-    ``floor_candidates``.
-
-    Only the floor gate uses this. It is never the title score: a catalog title equal to one
-    window of the folder name ("Dune" inside "Dune Messiah") would score 1.0 and beat the real book.
-    """
+def _floor_window_sim(wanted: str, product: Product) -> float:
+    """Best window score against the catalogue title readings used for coverage."""
     return max((window_sim(wanted, c) for c in floor_candidates(wanted, product)), default=0.0)
+
+
+def _floor_head_sim(wanted: str, product: Product) -> float:
+    parts = _TITLE_HEAD_SEPARATOR.split(product.title or "", maxsplit=1)
+    if len(parts) == 2 and parts[1].strip():
+        score = sim(wanted, strip_brackets(parts[0]))
+        if score >= TITLE_HEAD_FLOOR:
+            return score
+    return 0.0
+
+
+def floor_sim(wanted: str, product: Product) -> float:
+    """Admission score only. The head must match the whole wanted title to contribute."""
+    return max(_floor_window_sim(wanted, product), _floor_head_sim(wanted, product))
 
 
 def title_alone(wanted: str, product: Product) -> float:
@@ -184,9 +197,9 @@ def title_alone(wanted: str, product: Product) -> float:
 
 
 def window_coverage(wanted: str, product: Product) -> float:
-    """Share of ``wanted``'s tokens covered by the window that gives ``floor_sim`` (1.0 = whole string).
+    """Share of ``wanted``'s tokens covered by the window that gives the window score (1.0 = whole string).
 
-    Same windows, same candidates (``floor_candidates``) as ``floor_sim``: a subtitle behind
+    Same windows, same candidates (``floor_candidates``) as ``_floor_window_sim``: a subtitle behind
     SUBTITLE_GATE that the floor score never saw cannot widen the window either.
     """
     tokens = (wanted or "").split()
@@ -680,11 +693,12 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
     ranked = sorted(scored.values(), key=_rank_key, reverse=True)
     best, margin = _pick_and_margin(ranked)
 
-    floor_score = floor_sim(title, best["product"])
-    # defensive: when a window of the folder title matched better than any whole-string reading,
+    window_score = _floor_window_sim(title, best["product"])
+    floor_score = max(window_score, _floor_head_sim(title, best["product"]))
+    # Use the original window evidence for grading. When a window beat the whole-string score,
     # record how much of the title that window covers; grade() refuses HIGH below 60%
     coverage = 1.0
-    if best["title_sim"] < round(floor_score, 3):
+    if best["title_sim"] < round(window_score, 3):
         coverage = window_coverage(title, best["product"])
     if floor_score < TITLE_FLOOR:
         return Match(
