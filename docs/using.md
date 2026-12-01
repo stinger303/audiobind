@@ -62,6 +62,11 @@ missing, or one check finds it missing at startup, a row with no output on disk 
 is still available under **Source gone**, and a source that returns gets its previous status
 back. Ingest entries with work in progress are checked once that work is idle.
 
+A folder with only a title can grade High when its normalized title matches exactly, its
+runtime is within tolerance, and the only catalog candidate above the title floor lists an
+author. Language, production and collection safeguards still apply. Use **Check match** to
+apply the rule to a book already waiting in Review.
+
 The status page is also the control panel:
 
 | Button | What it does |
