@@ -202,6 +202,44 @@ class GuaranteeTests(QueueDepthCase):
         self.assertTrue(wait_for(lambda: "Author/Book02" in self.started))
 
 
+class _DeadDrainer:
+    """Stands in for "no drainer yet", so the next admission must start one."""
+
+    def is_alive(self):
+        return False
+
+
+class DrainerStartFailureTests(QueueDepthCase):
+    """QD-FIX F1: a drainer that fails to start must not wedge the waiting list."""
+
+    def test_a_failed_drainer_start_answers_503_and_leaves_no_entry_or_claim(self):
+        self.assertEqual(self.act("Book00")[0], 200)  # holds the one slot
+        self.assertTrue(wait_for(lambda: self.started == ["Author/Book00"]))
+        waiting_before = len(web.MANUAL_QUEUE.waiting())
+        running_before = web.MANUAL_QUEUE.running()
+        real_start = threading.Thread.start
+
+        def start(thread):
+            if thread.name == "audiobind-manual-drainer":
+                raise RuntimeError("can't start new thread")
+            return real_start(thread)
+
+        with mock.patch.object(web.MANUAL_QUEUE, "_drainer", _DeadDrainer()), \
+                mock.patch.object(threading.Thread, "start", start):
+            status, body = self.act("Book01")
+        self.assertEqual(status, 503, body)
+        self.assertIn("could not start a worker", body["error"])
+        self.assertIn("Try again", body["error"])
+        self.assertEqual(len(web.MANUAL_QUEUE.waiting()), waiting_before, "the entry was taken back")
+        self.assertEqual(web.MANUAL_QUEUE.running(), running_before, "the slot count is unchanged")
+        self.assertNotIn("Author/Book01", CONTROL.queue_snapshot()["units"], "the claim was released")
+        # the next request queues normally and starts in its turn - the list is not wedged
+        status, body = self.act("Book01")
+        self.assertEqual((status, body.get("queued"), body.get("position")), (200, True, 1), body)
+        self.gate.set()
+        self.assertTrue(wait_for(lambda: self.started == ["Author/Book00", "Author/Book01"]), self.started)
+
+
 class SettingsTests(QueueDepthCase):
     """Item 3: "Books converting at once" and "Waiting list size" on the Settings page, live."""
 
