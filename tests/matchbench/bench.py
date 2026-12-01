@@ -2373,11 +2373,21 @@ def _live_get(url: str):
     """The real catalog fetch, bypassing the bench's seal (refresh and drift only)."""
     import urllib.request
 
-    with patched(urllib.request, urlopen=_REAL_URLOPEN):
-        return _REAL_GET_JSON(url)
+    # sealed() closes catalog._json_opener too (the opener _get_json actually reads through), so
+    # reopening urlopen alone made every refresh fetch raise "the match bench is offline"
+    with patched(urllib.request, urlopen=_REAL_URLOPEN), \
+            patched(catalog._json_opener, open=_REAL_OPENER_OPEN):
+        try:
+            return _REAL_GET_JSON(url)
+        except catalog.InvalidProduct:
+            # the catalogue's validation refused the answer (an Audnex record with runtimeLengthMin
+            # 0): the app reads that as no answer at all - corroborated() and the runtime lookup both
+            # catch it as unknown - so it is frozen as one, not left a miss on every run
+            return None
 
 
 _REAL_GET_JSON = catalog._get_json
+_REAL_OPENER_OPEN = catalog._json_opener.open
 import urllib.request as _ur  # noqa: E402
 
 _REAL_URLOPEN = _ur.urlopen

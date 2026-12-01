@@ -683,8 +683,13 @@ class TestCaseMutation(unittest.TestCase):
         """A gap only had to "still fail", so its other expectations could break unseen (15 of them
         did not register a flip). gap_fails pins how it fails; now every one does."""
         gaps = [r for r in self.rows if r["gap"]]
-        # MATCH-HOLES: 12 -> 11, boxset_named_for_series left known_gap (the runtime gate fixed it)
-        self.assertGreaterEqual(len({r["case"] for r in gaps}), 11)
+        # FLOOR-EDITION moved World War Z from a known gap to a passing, load-bearing pick.
+        wwz = [r for r in self.rows if r["case"] == "edition_runtime_names_the_complete_edition"
+               and r["key"] == "must_pick"]
+        self.assertEqual(len(wwz), 1)
+        self.assertFalse(wwz[0]["gap"])
+        self.assertEqual(wwz[0]["verdict"], bench.LOAD_BEARING)
+        self.assertGreaterEqual(len({r["case"] for r in gaps + wwz}), 11)
         self.assertEqual([(r["case"], r["key"], r["verdict"]) for r in gaps if r["verdict"] != bench.LOAD_BEARING], [])
 
     def test_what_is_not_load_bearing_is_only_a_label_under_a_tier_ceiling(self):

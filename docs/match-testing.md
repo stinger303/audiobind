@@ -409,3 +409,10 @@ retrieval; real retrieval evidence comes only from the frozen corpus.
 added. `drift` re-fetches every frozen answer into memory (or `--out` a scratch file) and reports
 which answers changed and which outcomes would move. Run it before trusting a refresh, and on a
 schedule if you want to see Audible add a Dramatized Adaptation before a user does.
+
+Until 0.26.7-dev19 `refresh` could not fetch anything: `sealed()` closes `catalog._json_opener` as
+well as `urlopen`, and only `urlopen` was reopened. A stored `null` from a refresh is either Audnex
+answering 400/404 (it answers 400 `CONTENT_TYPE_MISMATCH` for podcasts and series pages) or an
+answer the catalogue's own validation refuses (an Audnex record with `runtimeLengthMin` 0). The app
+reads both as no answer. Check a batch of new nulls live before committing them: a fetch that fails
+for any other reason is frozen as `null` too, and from then on it reads as "no record".

@@ -324,6 +324,9 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
         audit.notes.append(f"runtime {audit.hours}h vs catalog {audit.match.product.hours}h")
     elif unit.multi_part and audit.match.product:
         audit.notes.append("parts verified complete")
+    if audit.match.product and audit.match.runtime_rank_note:
+        # RUNTIME-RANK: why this candidate came first, when the files' length decided it
+        audit.notes.append(audit.match.runtime_rank_note)
 
     if audit.pin_source:
         _provenance_notes(audit, asin_override)

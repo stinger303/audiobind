@@ -9,6 +9,34 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**Catalogue title heads can clear the title floor (FLOOR-EDITION).**
+A whole folder title that scores at least 0.85 against the head before a colon or spaced dash
+can admit the candidate. With World War Z (12.21 h), the live plain-title query now selects
+the 12.15 h Complete Edition (B00BIKAVHS, LOW) instead of the 5.98 h B002V8DH36 (LOW).
+The Complete Edition's floor score rose from 0.512 to 1.000. The floor cutoff is still 0.60,
+and the grade and runtime rules are unchanged. On the full frozen bench, correct picks
+rose from 133 to 135, and the real corpus had zero wrong would-be publications on both trees.
+The live source replay already found the Complete Edition via embedded tags on both trees
+when unpinned. The saved download pin still holds on runtime.
+
+**Candidates are ranked on runtime agreement, not on title alone (0.26.7-dev19, RUNTIME-RANK).**
+A candidate whose runtime is further from your files than the wrong-edition tolerance now ranks
+below a genuine title match whose runtime is not: its title clears the title floor, its author
+match is no worse, and it is no translation of an English listing. Runtime separates sibling
+recordings; it never stands in for a title. When the search lists no runtime, up to five
+candidates' runtimes are read from the product detail (memoised, so a warm cache costs nothing;
+nothing at all when your files' length is unknown). Grades do not move: the runtime gate still
+reads the search's runtime for the pick. When the files' length decided the order, the match panel
+says so in one line ("ranked first on length: 10:05 matches your 10:00 files ...").
+
+Measured on World War Z (Max Brooks, files 12.21 h), live catalogue, 2026-12-01: **no change** —
+before and after both pick B002V8DH36 (5.98 h, LOW, margin 0.113); after costs one extra Audnex
+request. Two reasons, both in docs/known-issues.md: the live search does list runtimes today, and
+the 12.15 h Complete Edition's title floor score is 0.512, under 0.60, so ranking it first would
+have the unchanged floor gate reject the whole match. On the match bench: The Sentinel moves from
+wrong to right (owner label 059333972X), Private Moscow from one wrong pick to another (still LOW),
+no regressions. `matchbench refresh` can reach the network again (41 Audnex answers frozen).
+
 **Queued conversions wait their turn instead of being refused (QUEUE-DEPTH).** With two manual
 actions already running, a third Convert, Retry, Re-check or Choose the exact Audible edition used to
 fail with "another action is already running - try again when it finishes", because there was no
