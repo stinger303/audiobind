@@ -458,13 +458,13 @@ plus `corpus.csv`. Only real audiobook products count: no podcasts, 1-100 h, wit
 70 works in a series of 3+ volumes (verified by a series lookup, also frozen), 20 non-English, 20
 abridged, and 90 standalones and series of two.
 
-**The mutations.** Each work gets exactly one class, 25 per class, and becomes a *legal input*: a
+**The mutations.** Each work gets exactly one class, 25 per class in A–H, and becomes a *legal input*: a
 folder path, file names and file durations, laid out as real empty files and named by
 `units.discover_units`.
 
 | class | what changes |
 | --- | --- |
-| A `runtime_off` | file durations sum to the true runtime ±4-8 % (every other class: ±1 %) |
+| A `runtime_off` | file durations sum to the true runtime ±4-8 % (classes B–H use ±1 %) |
 | B `sibling_volume` | a **real** sibling 1-3 volumes away is in the pool; the scan is `Author/Series/NN - Title`, `Author - Series NN - Title` or `Author - Title` |
 | C `edition_decoy` | `Title: The Complete Edition` (×1.3-1.8 runtime), `<foreign title> [Title]`, or `Title (Unabridged)` |
 | D `abridged_present` | the same title, abridged, 40-60 % of the runtime |
@@ -472,6 +472,28 @@ folder path, file names and file durations, laid out as real empty files and nam
 | F `author_noise` | initials (un)dotted, middle name dropped, or the narrator appended to the author |
 | G `production_mismatch` | `Title [Dramatized Adaptation]`, `Title (Full Cast)` or `Title (Graphic Audio)`, ×0.6-1.1 runtime |
 | H `near_duplicate_title` | a different work one word away (half by the same author) |
+| I `library_format_token` | `Title m4b`, `Title.flac` or `Title [AAC]` in the library scan title, with the true author and runtime |
+
+`sample.json` holds A–H and `sample-i.json` holds I. Class I draws 25 English unabridged standalones
+from the frozen probes with seed `ab200-title-fmt`. It retained 24 after excluding a title that
+conflicted with the `Title by Author` filename layout. Each row's RNG chooses the suffix shape and
+a token from `units._AUDIO_FORMATS` that survives the scanner's earlier cleanup. The suffix goes
+before the real audio extension in a loose file, where it reaches `units.strip_format_token`.
+One live snapshot covers both stripper paths. The two offline scores use that snapshot, and the
+class I report names every verdict or decision change.
+
+```bash
+ab_class_i=$(mktemp -d)
+python3 -m tests.matchbench.random200 sample --classes I --offline
+python3 -m tests.matchbench.random200 run --classes I --jobs 1 \
+    --snapshot "$ab_class_i/snapshot.json" --out "$ab_class_i/live.json"
+python3 -m tests.matchbench.random200 run --classes I \
+    --replay "$ab_class_i/snapshot.json" --out "$ab_class_i/normal.json"
+python3 -m tests.matchbench.random200 run --classes I --identity-format-token \
+    --replay "$ab_class_i/snapshot.json" --out "$ab_class_i/identity.json"
+python3 -m tests.matchbench.random200 report "$ab_class_i/normal.json" --classes I \
+    --rerun "$ab_class_i/identity.json" --out "$ab_class_i/report-i.md"
+```
 
 The C/D/E/G/H decoys are derived from real products and marked `synthetic`, with an ASIN starting
 `ZR` that no real product has. A decoy rides along with every **non-empty** live search answer, so the
