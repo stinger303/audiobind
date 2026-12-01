@@ -9,6 +9,14 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**The container-token strip also runs on ingest names (0.26.7-dev22, TITLE-FMT-2).**
+TITLE-FMT stripped a trailing `m4b`-style token only from library names, but the owner's World War Z
+book is an ingest unit, whose `World War Z m4b` kept the token (`clean_torrent_name` does not remove
+it). `strip_format_token` now runs once at the end of `_guess` for both paths, so an ingest folder
+`World War Z m4b` at 12.21 h matches the 12.15 h Complete Edition. `clean_torrent_name`, author
+parsing (`alt_author_guess` / `alt_title_guess`), the title floor, the runtime ranking and every
+threshold are unchanged.
+
 **A container token on a folder name no longer ends up in the title (0.26.7-dev21, TITLE-FMT).**
 A library folder named `World War Z m4b` was searched as "World War Z m4b", which kept the
 deployed matcher on the 5.98 h plain recording instead of the 12.15 h Complete Edition. The title
