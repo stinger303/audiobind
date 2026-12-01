@@ -776,6 +776,39 @@ def author_like(text: str | None) -> float:
     return round(score, 2)
 
 
+_AUTHOR_SUFFIX_RE = re.compile(r"(?:\s*,\s*|\s+)(?:m\.?d|ph\.?d|jr|sr|ii|iii)\.?$", re.I)
+_DOTTED_INITIALS_RE = re.compile(r"^(?:[A-Z]\.[ \t]*)+(?=\s+\S)")
+
+
+def _author_name(text: str | None) -> str:
+    name = clean(text)
+    raw = (text or "").rstrip()
+    return name + "." if raw.endswith(".") and _AUTHOR_SUFFIX_RE.search(raw) else name
+
+
+def _author_score(text: str | None, *, folder: bool = False) -> float:
+    """Score author candidates without changing the spelling used in the guess."""
+    if not text:
+        return 0.0
+    names = _AUTHOR_SUFFIX_RE.sub("", text).split(",")
+    scores = []
+    for name in names:
+        name = _AUTHOR_SUFFIX_RE.sub("", name.strip())
+        initials = _DOTTED_INITIALS_RE.match(name)
+        if initials:
+            name = name[initials.end():].lstrip()
+        words = name.split()
+        score = author_like(name)
+        if initials and score == 0.35:
+            score = 0.85
+        if len(names) > 1 and score < 0.6:
+            return 0.0
+        if folder and (len(words) > 3 or (len(words) == 1 and not name.isalpha())):
+            return 0.0
+        scores.append(score)
+    return min(scores)
+
+
 #: "(Read by Jeff Hays)" / "(Narrated by ...)": a narrator, not an author
 _NARRATOR_RE = re.compile(r"\((?:read|narrated)\s+by\s+([^)]+)\)", re.I)
 #: "Dungeon Crawler Carl - 04 - The Gate of the Feral Gods": series, sequence, title
@@ -829,8 +862,12 @@ class _Split:
     sides: tuple[str, str] | None = None
 
 
+def _short_title_on_right(left: str, right: str) -> bool:
+    return len(left.split()) >= 2 and right.isalpha() and len(right) <= 12
+
+
 def _split(name: str) -> _Split:
-    text = clean(name)
+    text = _author_name(name)
     text = re.sub(r"^\s*\d{1,3}\s*(?:[-–—]\s*|\.(?!\d)\s*)", "", text)
     if not text:
         return _Split(None, None)
@@ -852,7 +889,8 @@ def _split(name: str) -> _Split:
             left, right = left.strip(" -;"), right.strip(" -;")
             if not left or not right:
                 continue
-            if author_like(right) - author_like(left) >= ORIENTATION_AMBIGUITY:
+            if (not _short_title_on_right(left, right)
+                    and _author_score(right) - _author_score(left) >= ORIENTATION_AMBIGUITY):
                 return _Split(right, left, narrator, (left, right))
             return _Split(left, right, narrator, (left, right))
     return _Split(None, text, narrator)
@@ -892,12 +930,10 @@ def split_author_title(name: str) -> tuple[str | None, str | None]:
 
 
 def _volume_author(grandparent: str) -> str:
-    # Score compact initials and handles such as "A.S. Tamaki" and "Extra26" as names
-    # in this author position, while keeping the original spelling in the guess.
-    name = clean(grandparent)
-    scored = re.sub(r"^(?:[A-Za-z]\.){2,}\s+", "", name)
-    scored = re.sub(r"^([^\W\d_]+)\d+$", r"\1", scored)
-    return name if author_like(scored) >= 0.3 else ""
+    # Volume layouts can also name a handle such as "Extra26" in the author position.
+    name = _author_name(grandparent)
+    scored = re.sub(r"^([^\W\d_]+)\d+$", r"\1", name)
+    return name if _author_score(scored) >= 0.3 else ""
 
 
 def _guess(unit: BookUnit, guess_path: str = "", ingest: bool = False) -> None:
@@ -934,21 +970,46 @@ def _guess(unit: BookUnit, guess_path: str = "", ingest: bool = False) -> None:
     author_stem, title_stem = stem_split.author, stem_split.title
     author_parent, title_parent = split_author_title(parent) if parent else (None, None)
     author_grandparent, _ = split_author_title(grandparent) if grandparent else (None, None)
+    folder = not is_single_file(unit)
+    series = series_stem
+    split_left, split_right = stem_split.sides or ("", "")
+    short_title = _short_title_on_right(split_left, split_right)
 
-    def not_series(candidate: str | None) -> bool:
-        return not (series_stem and norm(candidate) == norm(series_stem))
+    def usable_author(candidate: str) -> bool:
+        return norm(candidate) not in {norm(series_stem), norm(stem_split.narrator)}
 
+    # Capitalization alone cannot disqualify the left side of "JIM STOVALL - Clocks".
+    stem_author_score = _author_score(
+        split_left.title() if short_title and split_left.isupper() else author_stem
+    )
+    if not folder and len((author_stem or "").split()) == 1:
+        stem_author_score = 0.0
     author = ""
-    for candidate in (author_stem, author_parent, author_grandparent):
-        if candidate and author_like(candidate) >= 0.3 and not_series(candidate):
+    for candidate, score in (
+        (author_stem, stem_author_score),
+        (author_parent, _author_score(author_parent)),
+        (author_grandparent, _author_score(author_grandparent)),
+    ):
+        if candidate and score >= 0.3 and usable_author(candidate):
             author = candidate
             break
     if not author:
-        for candidate in (parent, grandparent):
-            if (candidate and author_like(clean(candidate)) >= 0.6 and len(clean(candidate).split()) <= 3
-                    and not_series(clean(candidate))):
-                author = clean(candidate)
-                break
+        parent_name, grandparent_name = _author_name(parent), _author_name(grandparent)
+        parent_score = _author_score(parent_name, folder=True) if usable_author(parent_name) else 0.0
+        grandparent_score = (
+            _author_score(grandparent_name, folder=True) if usable_author(grandparent_name) else 0.0
+        )
+        numbered = SEQ_RE.match(clean(stem)) is not None
+        # A sequence can distinguish a series from a two-word name when both score equally.
+        if grandparent_score >= 0.6 and (numbered or grandparent_score > parent_score):
+            author = grandparent_name
+            series = series or parent_name
+        elif parent_score >= 0.6:
+            author = parent_name
+        elif (parent_score >= 0.3 and parent_name.isalpha() and not grandparent and not numbered
+                and not SERIES_DIR_RE.search(parent_name) and norm(parent_name) != norm(title_stem)
+                and not _VOLUME_MARKER_RE.fullmatch(clean(stem))):
+            author = parent_name
 
     title = title_stem or ""
     if author and title and norm(title) == norm(author) and title_parent:
@@ -958,7 +1019,6 @@ def _guess(unit: BookUnit, guess_path: str = "", ingest: bool = False) -> None:
     if not title:
         title = clean(title_parent or parent or stem)
 
-    series = series_stem
     for candidate in (parent, grandparent):
         if series:
             break
@@ -968,7 +1028,6 @@ def _guess(unit: BookUnit, guess_path: str = "", ingest: bool = False) -> None:
     # Give explicit volume layouts precedence over the generic author/title split.
     left, dash, right = stem.partition(" - ")
     fields = [field.strip() for field in stem.split(";")]
-    folder = not is_single_file(unit)
     marker_layout = False
     if (folder and len(fields) in (3, 4) and all(fields) and _VOLUME_MARKER_RE.fullmatch(fields[-2])
             and not _VOLUME_MARKER_RE.fullmatch(fields[-1])):
@@ -996,17 +1055,16 @@ def _guess(unit: BookUnit, guess_path: str = "", ingest: bool = False) -> None:
             if norm(title) == norm(author) or _VOLUME_MARKER_RE.fullmatch(title):
                 title = ""
 
-    unit.author_guess = clean(author)
+    unit.author_guess = _author_name(author)
     unit.title_guess = title
     unit.series_guess = series
     unit.narrator_guess = clean(stem_split.narrator)
 
     # "Past Tense - Lee Child": both sides look about as much like a name, so the left-is-author
     # default is a coin toss; keep the swapped reading for the matcher to put to the catalog
-    if (not marker_layout and stem_split.sides and author == author_stem and title_stem
-            and unit.title_guess == clean(title_stem)):
-        left, right = stem_split.sides
-        if (abs(author_like(left) - author_like(right)) < ORIENTATION_AMBIGUITY
+    if (not marker_layout and not short_title and stem_split.sides and author == author_stem and title_stem
+            and (folder or len(title_stem.split()) > 1) and unit.title_guess == clean(title_stem)):
+        if (abs(_author_score(split_left) - _author_score(split_right)) < ORIENTATION_AMBIGUITY
                 and not (folder and _VOLUME_MARKER_RE.fullmatch(clean(author_stem)))):
             unit.alt_author_guess = clean(title_stem)
             unit.alt_title_guess = clean(author_stem)
