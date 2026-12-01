@@ -216,6 +216,82 @@ class TestRuntimeTier(Base):
         self.assertTrue(all(e["runtime_over"] is None for e in entries))
 
 
+SENTINEL = "The Sentinel A Jack Reacher Novel"
+
+
+class TestSameWorkGuard(Base):
+    """RUNTIME-RANK-2: a runtime that fits never lifts a different book over a closer title."""
+
+    entry = TestRuntimeTier.entry
+
+    def ranked(self, entries, folder_title, local_hours):
+        matching._rank_runtime(entries, folder_title, local_hours, 0.15)
+        return [e["product"].asin for e in sorted(entries, key=matching._rank_key, reverse=True)]
+
+    def test_title_head_is_the_edition_stripped_part_before_the_colon(self):
+        self.assertEqual(matching._title_head("World War Z: The Complete Edition"), "world war z")
+        self.assertEqual(matching._title_head("World War Z"), "world war z")
+        self.assertEqual(matching._title_head("The Secret"), "the secret")
+        self.assertEqual(matching._title_head("Mr. Mercedes!"), "mr mercedes")
+
+    def test_a_same_author_different_work_inside_tolerance_is_never_lifted_over_a_closer_title(self):
+        # The Sentinel / The Secret at 30 %: same author, 9.23 h fits, title 0.875 under 1.000
+        sentinel = self.entry("0593339991", "The Sentinel", 0.882, 1.0, 0.71, 6.05)
+        secret = self.entry("B0BRQRHHZN", "The Secret", 0.807, 0.875, 0.71, 9.23)
+        self.assertFalse(matching._may_lift(secret, sentinel))
+        self.assertEqual(self.ranked([sentinel, secret], SENTINEL, 10.66),
+                         ["0593339991", "B0BRQRHHZN"])
+        self.assertIsNone(secret["runtime_over"])
+
+    def test_the_wwz_shape_passes_the_guard(self):
+        # asserted on the guard, not the pick: the floor question (known-issues) decides the pick
+        complete = self.entry("B00BIKAVHS", "World War Z: The Complete Edition", 0.85, 0.811, 1.0, 12.09)
+        abridged = self.entry("B002V8DH36", "World War Z", 1.0, 1.0, 1.0, 5.98)
+        self.assertTrue(matching._may_lift(complete, abridged))
+        lost = self.entry("B00CDXKHEQ", "Lost Files", 0.7, 0.7, 1.0, 12.0)
+        self.assertFalse(matching._may_lift(lost, abridged))
+
+    def test_a_skipped_closer_title_is_never_carried_past(self):
+        # a same-work conflict higher up may be taken only when it is at least as close a title as
+        # every conflict skipped on the way: here the skipped one (1.00) is closer than the top (0.90)
+        top = self.entry("B0RTTOPP05", "Ashes Rising", 1.0, 0.90, 1.0, 6.0)
+        closer = self.entry("B0RTCLOS05", "Embers Rising", 0.97, 1.0, 1.0, 6.0)
+        mover = self.entry("B0RTMOVR05", "Ashes Rising: Unabridged", 0.95, 0.85, 1.0, 12.0)
+        self.assertEqual(self.ranked([top, closer, mover], "Ashes Rising", 12.0),
+                         ["B0RTTOPP05", "B0RTCLOS05", "B0RTMOVR05"])
+        self.assertIsNone(mover["runtime_over"])
+        self.assertTrue(matching._may_lift(mover, top))  # the same work: only the skipped one holds it
+        # the control: with nothing closer in between it takes the top one's place
+        top2 = self.entry("B0RTTOPP06", "Ashes Rising", 1.0, 0.90, 1.0, 6.0)
+        mover2 = self.entry("B0RTMOVR06", "Ashes Rising: Unabridged", 0.95, 0.85, 1.0, 12.0)
+        self.assertEqual(self.ranked([top2, mover2], "Ashes Rising", 12.0), ["B0RTMOVR06", "B0RTTOPP06"])
+
+    def test_the_sentinel_at_the_default_tolerance_still_reaches_its_own_edition(self):
+        # the right edition (0.818) passes The Secret (0.875, conflict) only because the edition it
+        # takes the place of - The Sentinel, 1.000 - is the closer title of the two
+        sentinel = self.entry("0593339991", "The Sentinel", 0.882, 1.0, 0.71, 6.05)
+        secret = self.entry("B0BRQRHHZN", "The Secret", 0.807, 0.875, 0.71, 9.23)
+        right = self.entry("059333972X", "The Sentinel", 0.773, 0.818, 0.71, 10.65)
+        self.assertEqual(self.ranked([sentinel, secret, right], SENTINEL, 10.66),
+                         ["059333972X", "0593339991", "B0BRQRHHZN"])
+
+    def test_private_moscow_is_never_promoted_to_private_rome(self):
+        # the frozen catalogue's pool at 15 % (all one _conflicted tier): Rome 8.62 h fits 9.02 h but
+        # is another book (0.655 under Monaco's 0.733); the label is Private Moscow, B0BK2QTNK9
+        def conflicted(*args):
+            e = self.entry(*args)
+            e["veto"] = "series"
+            return e
+        pool = [conflicted("B0GX7MH2TQ", "Private Monaco", 0.733, 0.733, 0.73, 7.00),
+                conflicted("B0FH5NRBDW", "Private Rome", 0.686, 0.655, 0.73, 8.62),
+                conflicted("B0BK2QTNK9", "Private Moscow", 0.680, 0.645, 0.73, 9.03),
+                conflicted("B0H7RGY4GG", "Private Dublin", 0.653, 0.600, 0.73, 12.00)]
+        order = self.ranked(pool, "Private Moscow Private, Book 15", 9.02)
+        self.assertIn(order[0], ("B0BK2QTNK9", "B0GX7MH2TQ"))  # the label, or where it stood
+        self.assertNotEqual(order[0], "B0FH5NRBDW")
+        self.assertIsNone(pool[1]["runtime_over"])
+
+
 class TestPublishGateDoesNotMove(Base):
     """Item 4: the order changes, the grade rules do not."""
 
