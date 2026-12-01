@@ -88,6 +88,21 @@ semaphore. Re-creating one while actions run lets the old permits and the new on
 breaks the CPU limit the setting exists for. A waiting book has to stay in `CONTROL._queue` the
 whole time it waits, because that membership is what makes delete and audit refuse it.
 
+**Accepted: a restart drops the waiting list.** The waiting list and its `CONTROL._queue` claims are
+process memory only. A restart or a container recreate forgets every request that was accepted but
+not yet started, with no message. Nothing is lost on disk: those books were never touched, so they
+are still listed in the library as unconverted, and the person presses Convert / Retry again. We are
+leaving this as it is. Persisting the list would mean replaying requests whose pages and choices may
+be stale by the time the service comes back.
+
+**Accepted: two settings saves racing can leave a stale live limit.** Each save and each reset ends
+in `apply_manual_limits()`, which reads the effective "Books converting at once" and "Waiting list
+size" and passes them to `MANUAL_QUEUE.configure()`. If two saves overlap, the one that read first
+can configure last, and then the live limit does not match the stored setting. The page and the
+database show the right value, and the next save or the next start puts it in force. We are leaving
+this as it is because only one person edits the settings, and a lock around save-and-apply is not
+worth the extra coupling.
+
 ## Setting validators must be defined above the settings table
 
 **Fixed.** A new `abs_url` validator raised `NameError: name '_abs_url' is not defined` at import:
