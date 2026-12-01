@@ -416,3 +416,78 @@ answering 400/404 (it answers 400 `CONTENT_TYPE_MISMATCH` for podcasts and serie
 answer the catalogue's own validation refuses (an Audnex record with `runtimeLengthMin` 0). The app
 reads both as no answer. Check a batch of new nulls live before committing them: a fetch that fails
 for any other reason is frozen as `null` too, and from then on it reads as "no record".
+
+## AB-RANDOM200: books nobody has looked at
+
+Every number above comes from the owner's library, so the matcher is measured on the books it already
+fails on. `tests/matchbench/random200.py` asks the opposite question: on 200 catalogue books we do
+**not** own, broken the way real rips are broken, how often does the production path get it right,
+and which kind of noise breaks it? It is a measurement, not a gate. It never edits the corpus, the
+baseline or `audiobind/`.
+
+```bash
+python3 -m tests.matchbench.random200 sample            # draw the 200 (live once, then from frame.json)
+python3 -m tests.matchbench.random200 sample --offline  # redraw from the frozen frame: same bytes
+python3 -m tests.matchbench.random200 run --snapshot /tmp/r200-run1.json   # live -> random200/results.json
+python3 -m tests.matchbench.random200 run --out tests/matchbench/random200/results-rerun.json   # drift run
+python3 -m tests.matchbench.random200 run --replay /tmp/r200-run1.json --out /tmp/x.json  # offline replay
+python3 -m tests.matchbench.random200 drift tests/matchbench/random200/results.json \
+    tests/matchbench/random200/results-rerun.json      # row-by-row pick comparison; exit 1 if any moved
+python3 -m tests.matchbench.random200 report            # random200/report.md
+python3 -m tests.matchbench.random200 run --limit 5 --classes A,B --out /tmp/x.json   # sanity run
+```
+
+`--seed ab200` is the default. Everything random comes from `random.Random("<seed>:<purpose>")`, so
+the same seed draws the same works, mutations, decoys and file durations in every process.
+
+| file in `tests/matchbench/random200/` | what it is |
+| --- | --- |
+| `frame.json` | the sampling frame: the live Audible answers for the seeded probes and series lookups, trimmed |
+| `sample.json` | the 200 works (answer ASIN, title, author, series, position, minutes, bucket), each with its scan and decoy |
+| `results.json` | live run 1: per row the scanner's reading, pick, tier, decision, verdict, pool, deciding signal |
+| `results-rerun.json` | live run 2, the same session, a fresh process: the drift check |
+| `report.md` | the generated tables, then the hand-written defect analysis (`report` keeps that part) |
+
+**The sample.** Seeded keyword probes (English words, foreign words, `abridged <word>`) go to the live
+catalogue through `catalog._get_json`, and each answer is frozen into `frame.json`. The sample is
+then a pure function of the seed, the frame and the library, so `sample --offline` writes the same
+bytes even though the live catalogue drifts. Works we already have are excluded by ASIN, by
+normalized title+author and by normalized series+position. The library is the one the capture
+harness reads (`/opt/data/ab-bench/libraforge/benchmark-books.json`, sha256 recorded in the sample)
+plus `corpus.csv`. Only real audiobook products count: no podcasts, 1-100 h, with an author. Quotas:
+70 works in a series of 3+ volumes (verified by a series lookup, also frozen), 20 non-English, 20
+abridged, and 90 standalones and series of two.
+
+**The mutations.** Each work gets exactly one class, 25 per class, and becomes a *legal input*: a
+folder path, file names and file durations, laid out as real empty files and named by
+`units.discover_units`.
+
+| class | what changes |
+| --- | --- |
+| A `runtime_off` | file durations sum to the true runtime ±4-8 % (every other class: ±1 %) |
+| B `sibling_volume` | a **real** sibling 1-3 volumes away is in the pool; the scan is `Author/Series/NN - Title`, `Author - Series NN - Title` or `Author - Title` |
+| C `edition_decoy` | `Title: The Complete Edition` (×1.3-1.8 runtime), `<foreign title> [Title]`, or `Title (Unabridged)` |
+| D `abridged_present` | the same title, abridged, 40-60 % of the runtime |
+| E `exact_subtitle_decoy` | a different real work whose subtitle is set to the answer's title |
+| F `author_noise` | initials (un)dotted, middle name dropped, or the narrator appended to the author |
+| G `production_mismatch` | `Title [Dramatized Adaptation]`, `Title (Full Cast)` or `Title (Graphic Audio)`, ×0.6-1.1 runtime |
+| H `near_duplicate_title` | a different work one word away (half by the same author) |
+
+The C/D/E/G/H decoys are derived from real products and marked `synthetic`, with an ASIN starting
+`ZR` that no real product has. A decoy rides along with every **non-empty** live search answer, so the
+matcher's keyword fallback still runs exactly when it would. Audnex lookups of a synthetic ASIN get
+a record derived the same way, so corroboration treats a decoy like a real product. Each row records
+whether its decoy actually reached the pool (`decoy_in_pool`).
+
+**The run.** `pipeline.audit_unit` decides each row. Only ffprobe (the synthesized durations), the
+Hardcover evidence and the chapter count are stood in for. The last two are panel evidence, read
+after the grade and the action are final. The decision is `process_unit`'s rule, as
+`docs/match-replay.py` restates it. Verdicts are C (exact ASIN), E (same work, another edition,
+`lf_bench.same_book`), W (wrong book) and N (nothing chosen). same_book's word overlap reads `I
+Thought My Father Beatline God` (same author) and `Katie's Mail Order Husband` for `Hannah's ...` as
+the same work, so two guards turn such an E into W: the pick is the planted B/E/H decoy (a different
+work by construction), or the pick is another volume of the answer's series with another title. Each
+row keeps the unguarded `verdict_lf` and the `verdict_guard` that moved it. Each URL is answered once per run (the
+first live answer is reused) and can be written to `--snapshot`. `--replay` re-decides offline from
+that record and must write the same bytes as the live run, which separates harness nondeterminism
+from catalogue drift. Keep snapshots outside the repo: they are several MB.
