@@ -9043,8 +9043,9 @@ class ManualQueue:
         self._capacity = max(0, int(capacity))
         self._running = 0
         self._generation = 0
-        #: (rel, action, start) - ``start(slot)`` launches the action and owns the slot from then on
-        self._waiting: list[tuple[str, str, object]] = []
+        #: (rel, action, start, token) - ``start(slot)`` launches the action and owns the slot from then
+        #: on; ``token`` is the book's CONTROL claim (QD-FIX F2), released only under that token
+        self._waiting: list[tuple[str, str, object, int | None]] = []
         self._drainer: threading.Thread | None = None
 
     # ------------------------------------------------------------------ settings
@@ -9065,7 +9066,7 @@ class ManualQueue:
             self._cond.notify_all()  # a raised limit starts waiting actions now, not at the next finish
 
     # ------------------------------------------------------------------ admission
-    def admit(self, rel: str, action: str, start) -> tuple[str, object]:
+    def admit(self, rel: str, action: str, start, token: int | None = None) -> tuple[str, object]:
         """("run", slot): a slot is free and nobody is waiting - the caller starts the action itself.
         ("queued", position): placed on the waiting list, 1-based. ("full", capacity): refused.
         ("no_worker", None): the drainer thread could not start (QD-FIX F1), so the entry is taken
@@ -9076,7 +9077,7 @@ class ManualQueue:
                 return "run", _ManualSlot(self, self._generation)
             if len(self._waiting) >= self._capacity:
                 return "full", self._capacity
-            entry = (rel, action, start)
+            entry = (rel, action, start, token)
             self._waiting.append(entry)
             try:
                 self._ensure_drainer()
@@ -9091,7 +9092,7 @@ class ManualQueue:
         """The waiting list in start order: [{"unit", "action", "position"}], position 1-based."""
         with self._cond:
             return [{"unit": rel, "action": action, "position": i}
-                    for i, (rel, action, _start) in enumerate(self._waiting, 1)]
+                    for i, (rel, action, _start, _token) in enumerate(self._waiting, 1)]
 
     def running(self) -> int:
         with self._cond:
@@ -9116,21 +9117,21 @@ class ManualQueue:
             with self._cond:
                 while not (self._waiting and self._running < self._limit):
                     self._cond.wait()
-                rel, action, start = self._waiting.pop(0)
+                rel, action, start, token = self._waiting.pop(0)
                 self._running += 1
                 slot = _ManualSlot(self, self._generation)
             try:
                 start(slot)
             except Exception:  # noqa: BLE001 - the drainer must outlive any one action
                 log.exception("manual %s for %s could not start from the waiting list", action, rel)
-                CONTROL.dequeue(rel)
+                CONTROL.dequeue(rel, token)
                 slot.release()
 
     def reset(self) -> None:
         """Forget every waiting action and running count. Test isolation only."""
         with self._cond:
-            for rel, _action, _start in self._waiting:
-                CONTROL.dequeue(rel)
+            for rel, _action, _start, token in self._waiting:
+                CONTROL.dequeue(rel, token)
             self._waiting.clear()
             self._running = 0
             self._generation += 1
@@ -9154,7 +9155,7 @@ def apply_manual_limits() -> None:
 
 
 def run_manual(state, unit, force: bool = False, slot=None, reencode: bool = False,
-               replace: bool = False) -> None:
+               replace: bool = False, token: int | None = None) -> None:
     """A Retry / Choose the exact Audible edition / Convert anyway request, run off the request thread.
 
     The book leaves the queue however it ends - converted, still in review, held, a dry
@@ -9168,7 +9169,7 @@ def run_manual(state, unit, force: bool = False, slot=None, reencode: bool = Fal
     except Exception:  # noqa: BLE001 - a background thread has nobody to raise to
         logging.getLogger("audiobind").exception("manual action for %s failed", unit.state_key)
     finally:
-        CONTROL.dequeue(unit.state_key)
+        CONTROL.dequeue(unit.state_key, token)  # QD-FIX F2: only this request's own claim
         if slot is not None:
             slot.release()
 
@@ -9192,12 +9193,14 @@ MANUAL_NO_WORKER_MESSAGE = ("The service could not start a worker to run the wai
                             "book was not queued. Try again in a moment.")
 
 
-def _launch_manual(state, rel: str, action: str, unit, asin: str, slot):
+def _launch_manual(state, rel: str, action: str, unit, asin: str, slot, token: int | None = None):
     """Start one admitted manual action on its own thread, holding ``slot``.
 
     Returns None once the action has started (the thread then owns the slot and the queue entry), or
     the WriterBusy that stopped it - in which case the slot is released and the book has left the
-    queue. Any other start-up failure is re-raised the same way, with the slot already released."""
+    queue. Any other start-up failure is re-raised the same way, with the slot already released.
+    ``token`` is the claim ``CONTROL.try_enqueue`` gave this request: every release here names it, so
+    a failure can never remove a newer request's claim on the same book (QD-FIX F2)."""
     started = threading.Event()
     failure = []
     started_action = "retry" if action == "set_asin" else action
@@ -9214,19 +9217,19 @@ def _launch_manual(state, rel: str, action: str, unit, asin: str, slot):
                 started.set()
                 force = action in ("force", "replace")
                 run_manual(state, unit, force=force, reencode=force, slot=slot,
-                           replace=action == "replace")
+                           replace=action == "replace", token=token)
         except Exception as exc:
             if started.is_set():
                 raise
             failure.append(exc)
-            CONTROL.dequeue(rel)
+            CONTROL.dequeue(rel, token)
             slot.release()
             started.set()
 
     try:
         threading.Thread(target=worker, daemon=True, name="manual-" + started_action).start()
     except BaseException:
-        CONTROL.dequeue(rel)
+        CONTROL.dequeue(rel, token)
         slot.release()
         raise
     started.wait()
@@ -11224,7 +11227,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         unit, asin = prepared
         # atomic: two requests for one book can't both get past this
-        if not CONTROL.try_enqueue(rel):
+        token = CONTROL.try_enqueue(rel)
+        if not token:
             self._send(409, b'{"error":"This book is busy with another action. Wait for it to finish, then try again."}', "application/json")
             return
         started_action = "retry" if action == "set_asin" else action
@@ -11237,29 +11241,29 @@ class Handler(BaseHTTPRequestHandler):
             # backstop should a claim ever appear anyway: a delete or audit always wins over a start.
             claims = CONTROL.claims()
             if rel in claims["deleting"] or rel in claims["auditing"]:
-                CONTROL.dequeue(rel)
+                CONTROL.dequeue(rel, token)
                 slot.release()
                 logging.getLogger("audiobind").warning(
                     "manual %s for %s did not start from the waiting list: the book is being %s",
                     started_action, rel, "deleted" if rel in claims["deleting"] else "checked")
                 return
-            failure = _launch_manual(state, rel, action, unit, asin, slot)
+            failure = _launch_manual(state, rel, action, unit, asin, slot, token)
             if failure is not None:
                 logging.getLogger("audiobind").warning(
                     "manual %s for %s did not start from the waiting list: %s", started_action, rel, failure)
 
         try:
-            verdict, value = MANUAL_QUEUE.admit(rel, started_action, start_later)
+            verdict, value = MANUAL_QUEUE.admit(rel, started_action, start_later, token)
         except BaseException:
-            CONTROL.dequeue(rel)
+            CONTROL.dequeue(rel, token)
             raise
         if verdict == "full":
-            CONTROL.dequeue(rel)
+            CONTROL.dequeue(rel, token)
             self._send(429, json.dumps({"error": manual_queue_full_message(value)}).encode(),
                        "application/json")
             return
         if verdict == "no_worker":
-            CONTROL.dequeue(rel)
+            CONTROL.dequeue(rel, token)
             self._send(503, json.dumps({"error": MANUAL_NO_WORKER_MESSAGE}).encode(), "application/json")
             return
         if verdict == "queued":
@@ -11270,7 +11274,7 @@ class Handler(BaseHTTPRequestHandler):
                        "application/json")
             return
         # a free slot and nobody waiting: start now, so a busy book is still refused in this answer
-        failure = _launch_manual(state, rel, action, unit, asin, value)
+        failure = _launch_manual(state, rel, action, unit, asin, value, token)
         if failure is not None:
             self._send(409, json.dumps({"error": str(failure)}).encode(), "application/json")
             return

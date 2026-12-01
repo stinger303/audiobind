@@ -53,6 +53,9 @@ class Control:
         self._scan_force = False
         #: manually requested conversions waiting for the one-at-a-time encoder
         self._queue: list[str] = []
+        #: QD-FIX F2: the token of the claim each queued book holds, so a release names its own claim
+        self._queue_tokens: dict[str, int] = {}
+        self._next_token = 0
         self._deleting: set[str] = set()
         self._auditing: set[str] = set()
         #: called (throttled) from encode progress so a long encode keeps the healthcheck fresh
@@ -149,24 +152,39 @@ class Control:
             self._auditing.remove(rel)
 
     # ---------------------------------------------------------------- queue
+    def _claim(self, rel: str) -> int:
+        """Append ``rel`` under a fresh token (caller holds the lock). Tokens start at 1, so truthy."""
+        self._next_token += 1
+        self._queue.append(rel)
+        self._queue_tokens[rel] = self._next_token
+        return self._next_token
+
     def enqueue(self, rel: str) -> None:
         """Mark a manually requested conversion as waiting for the encoder."""
         with self._lock:
             if rel not in self._queue:
-                self._queue.append(rel)
+                self._claim(rel)
 
-    def try_enqueue(self, rel: str) -> bool:
-        """Queue ``rel`` unless it is already waiting (atomic check-and-add)."""
+    def try_enqueue(self, rel: str) -> int:
+        """Queue ``rel`` unless it is already waiting (atomic check-and-add).
+
+        Returns the claim's token (a positive int), or 0 when refused. QD-FIX F2: hand the token
+        back to ``dequeue`` so a release can only ever remove the claim it took."""
         with self._lock:
             if rel in self._queue or rel in self._deleting or rel in self._auditing:
-                return False
-            self._queue.append(rel)
-            return True
+                return 0
+            return self._claim(rel)
 
-    def dequeue(self, rel: str) -> None:
+    def dequeue(self, rel: str, token: int | None = None) -> None:
+        """Take ``rel`` off the queue. With ``token``, only if the claim there is still that one:
+        a late release for an earlier request must not remove a newer request's claim."""
         with self._lock:
-            if rel in self._queue:
-                self._queue.remove(rel)
+            if rel not in self._queue:
+                return
+            if token is not None and self._queue_tokens.get(rel) != token:
+                return
+            self._queue.remove(rel)
+            self._queue_tokens.pop(rel, None)
 
     def queue_snapshot(self) -> dict:
         with self._lock:
