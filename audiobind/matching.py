@@ -580,6 +580,11 @@ def match_unit(
     a searched match whose runtime is outside ``max_runtime_delta`` of the catalog's, or unknown on
     either side, is held at LOW (see runtime_gate). A pin is not graded.
 
+    It also orders the candidates (RUNTIME-RANK, see _rank_runtime): a candidate whose runtime
+    conflicts with the files ranks below a genuine title match whose runtime does not. That moves
+    which candidate comes first, never how it is graded: the gate above reads the search's own
+    runtime for the pick, exactly as before.
+
     ``pin_failures`` is how many checks in a row before this one found no catalog data for
     ``asin_override``. The pin is always tried first; a live pin always wins.
     """
