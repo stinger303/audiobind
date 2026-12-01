@@ -55,6 +55,13 @@ series, average bitrate, source path). Escape, the close button or a click outsi
 returns you to the row. The same four actions sit in each row's **⋮** menu, which appears when you
 hover over or tab to the row.
 
+**Needs your review** checks saved source paths at startup and on every scan, including
+**Check for missing sources** on the queue page. After two consecutive checks find the source
+missing, or one check finds it missing at startup, a row with no output on disk moves to
+**Source gone**. The count stays visible until you click **Clear them**. The original reason
+is still available under **Source gone**, and a source that returns gets its previous status
+back. Ingest entries with work in progress are checked once that work is idle.
+
 The status page is also the control panel:
 
 | Button | What it does |
