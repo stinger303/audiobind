@@ -125,6 +125,18 @@ class Control:
         with self._lock:
             return rel in self._deleting
 
+    def claims(self) -> dict:
+        """Snapshot of the per-unit delete and audit claims (AB-TEST-CLAIM-LEAK: the test harness
+        proves on teardown that a test released every claim it took)."""
+        with self._lock:
+            return {"deleting": sorted(self._deleting), "auditing": sorted(self._auditing)}
+
+    def reset_claims(self) -> None:
+        """Drop every delete and audit claim. Test isolation only: the daemon never calls this."""
+        with self._lock:
+            self._deleting.clear()
+            self._auditing.clear()
+
     def begin_audit(self, rel: str, *, manual: bool = False) -> bool:
         with self._lock:
             if rel in self._deleting or rel in self._auditing or (not manual and rel in self._queue):
