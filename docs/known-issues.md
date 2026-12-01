@@ -30,13 +30,21 @@ The rules that keep it narrow, each learned from the frozen bench:
 - Product-detail runtimes are ranking evidence only. They are never written to the Product, so
   the runtime gate and the grade read exactly what they read before.
 
-**Standing:** World War Z (files 12.21 h) still picks the 5.98 h B002V8DH36. The 12.15 h
-"World War Z: The Complete Edition" has `title_sim` 0.811 but `floor_sim` 0.512 against "World War
-Z", so it may not be promoted. Fixing it needs an owner decision on how `floor_sim` reads a
-`Title: Edition` catalogue title, which is a floor change, not a ranking one. `tests/test_runtime_rank.py`
-holds it as an expected failure. Note also that on 2026-12-01 the live search did list
-`runtime_length_min` for all five World War Z answers, so the product-detail lookup only fires for
-the listings without one (podcasts, series pages, a few real books).
+**World War Z edition selection.** With the 12.21 h source and the plain title query, the
+12.15 h Complete Edition (B00BIKAVHS) now clears the title floor. Its floor score went from
+0.512 to 1.000, and it replaces the 5.98 h B002V8DH36 in review. The folder title must score
+at least 0.85 against the whole catalogue head before a colon or spaced dash. The main floor
+is still 0.60. The original title score, window coverage and runtime tolerance still govern
+confidence. `grade()` caps a suggestion at LOW when the folder supplies no author.
+
+In the full frozen bench, correct picks grew from 133 to 135. Both changes were World War Z
+at LOW, one library row and one adversarial case. The real corpus had zero wrong would-be
+publications on both trees. The synthetic regional-edition known gap still reproduced on both.
+
+The 66-unit live replay had no pick, grade or review changes. The live ingest copy already
+matched B00BIKAVHS on both trees when replayed without pins because its embedded tags name
+the Complete Edition and Max Brooks. Its saved download pin points to B002V8DH36. A pinned audit still holds it on runtime. The fix affects catalogue
+searches for the plain title and leaves saved pins in place.
 
 ## Audiobookshelf cannot be reached from the container
 
