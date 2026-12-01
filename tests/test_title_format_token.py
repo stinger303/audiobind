@@ -121,11 +121,69 @@ class AccidentalTokens(unittest.TestCase):
         self.assertEqual(strip_format_token("1999 m4b"), "1999")
 
 
+class IngestPath(unittest.TestCase):
+    """TITLE-FMT-2: the same strip on an ingest unit, through ``discover_ingest_units``."""
+
+    def title_of(self, name: str) -> str:
+        with tempfile.TemporaryDirectory(prefix="title-fmt-ingest-") as tmp:
+            folder = Path(tmp) / name
+            folder.mkdir()
+            (folder / "track-01.mp3").touch()
+            (unit,) = units.discover_ingest_units(tmp, [])
+            return unit.title_guess
+
+    def test_the_token_goes(self):
+        for name, expected in (
+            ("World War Z m4b", "World War Z"),
+            ("Exit Strategy (M4b)", "Exit Strategy"),
+            # the "Reacher 31 -" series prefix was already dropped from an ingest guess, as in a library one
+            ("Reacher 31 - Chain Reaction (M4B)", "Chain Reaction"),
+            ("Golden Son Book II of the Red Rising Trilogy (Unabridged) m4b",
+             "Golden Son Book II of the Red Rising Trilogy"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.title_of(name), expected)
+
+    def test_names_that_were_already_right_stay(self):
+        """Each guess is what it was before the strip existed (the literal, and the strip-off result)."""
+        for name, expected in (
+            # clean_torrent_name keeps "(2016)"; the guess has always dropped the year and the tags
+            ("Morning Star (Unabridged) (2016) [M4B - 64 Kbps]", "Morning Star"),
+            # clean() has always removed a mid-name "mp3" (known-issues.md); not this strip's doing
+            ("Some Book MP3 2020", "Some Book 2020"),
+            ("Somemp3", "Somemp3"),
+            ("Magnum Opus", "Magnum Opus"),
+            ("The m4b Conspiracy", "The m4b Conspiracy"),
+            ("m4b", "m4b"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.title_of(name), expected)
+                with mock.patch.object(units, "strip_format_token", lambda title: title):
+                    self.assertEqual(self.title_of(name), expected)
+
+    def test_a_bare_file_in_the_ingest_root(self):
+        with tempfile.TemporaryDirectory(prefix="title-fmt-ingest-") as tmp:
+            (Path(tmp) / "World War Z m4b.m4b").touch()
+            (unit,) = units.discover_ingest_units(tmp, [])
+            self.assertEqual(unit.title_guess, "World War Z")
+
+    def test_the_strip_runs_once(self):
+        calls = []
+        real = units.strip_format_token
+        with mock.patch.object(units, "strip_format_token", lambda t: calls.append(t) or real(t)):
+            library_unit("World War Z m4b", ingest=True)
+            self.assertEqual(len(calls), 1)
+            library_unit("World War Z m4b")
+            self.assertEqual(len(calls), 2)
+
+
 class AcceptanceWorldWarZ(unittest.TestCase):
     """The owner's folder: ``World War Z m4b``, 12.21 h, audited the way the page audits a unit."""
 
-    def audit(self, folder: str):
-        """pipeline.audit_unit on a real (temporary) tree, the frozen catalogue, and no network."""
+    def audit(self, folder: str, *, ingest_unit: bool = False):
+        """pipeline.audit_unit on a real (temporary) tree, the frozen catalogue, and no network.
+
+        ``ingest_unit``: the folder sits in the ingest root and is found by ``discover_ingest_units``."""
         data = json.loads((REPO / "docs" / "match-catalog-cache.json").read_text(encoding="utf-8"))
         frozen = replay_mod.Frozen(data)
         real_effective = catalog.effective_val
@@ -134,9 +192,13 @@ class AcceptanceWorldWarZ(unittest.TestCase):
             library, ingest_root = Path(tmp) / "library", Path(tmp) / "ingest"
             library.mkdir()
             ingest_root.mkdir()
-            row = {"key": folder, "shape": "folder", "files": 61, "parts": 1, "hours": 12.21}
+            key = units.RESERVED_KEY_PREFIX + folder if ingest_unit else folder
+            row = {"key": key, "shape": "folder", "files": 61, "parts": 1, "hours": 12.21}
             self.assertEqual(replay_mod.lay_out(row, library, ingest_root, durations), "")
-            (unit,) = units.discover_units(library, [])
+            if ingest_unit:
+                (unit,) = units.discover_ingest_units(ingest_root, [])
+            else:
+                (unit,) = units.discover_units(library, [])
 
             def fake_probe(path, timeout: int = 60, raise_on_timeout: bool = False) -> Probe:
                 return Probe(duration=durations.get(str(path), 0.0), codec="mp3", channels="2",
@@ -170,6 +232,25 @@ class AcceptanceWorldWarZ(unittest.TestCase):
         # the test is sensitive: with the strip off the title keeps "m4b" and the query differs
         with mock.patch.object(units, "strip_format_token", lambda title: title):
             unit, _audit, misses = self.audit("World War Z m4b")
+        self.assertEqual(unit.title_guess, "World War Z m4b")
+        self.assertNotEqual(misses, [])  # a query the frozen catalogue has never seen
+
+
+    def test_the_ingest_folder_matches_the_complete_edition(self):
+        unit, audit, misses = self.audit("World War Z m4b", ingest_unit=True)
+        self.assertEqual(unit.source, units.SOURCE_INGEST)
+        self.assertEqual(unit.title_guess, "World War Z")
+        self.assertEqual(misses, [])
+        self.assertEqual(audit.match.asin, "B00BIKAVHS")
+
+    def test_the_ingest_folder_is_the_same_answer_as_without_the_token(self):
+        _, plain, _ = self.audit("World War Z", ingest_unit=True)
+        _, tagged, _ = self.audit("World War Z m4b", ingest_unit=True)
+        self.assertEqual((tagged.match.asin, tagged.confidence), (plain.match.asin, plain.confidence))
+
+    def test_without_the_strip_the_ingest_title_keeps_the_token(self):
+        with mock.patch.object(units, "strip_format_token", lambda title: title):
+            unit, _audit, misses = self.audit("World War Z m4b", ingest_unit=True)
         self.assertEqual(unit.title_guess, "World War Z m4b")
         self.assertNotEqual(misses, [])  # a query the frozen catalogue has never seen
 
