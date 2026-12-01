@@ -26,6 +26,13 @@ waiting books at once, lowering it starts nothing new until the running ones are
 `MANUAL_WORKERS` is now only the startup default. A value outside the range is pulled back in, and
 the save says which value was stored instead of doing it silently.
 
+The waiting list is visible: the queue strip on the library page gives each waiting book a row
+saying where it stands ("Waiting to convert · 2 ahead", "next in line" for the first). A started
+action that is still checking its book reads "Getting ready to convert" instead of "Waiting". The
+state endpoint carries `waiting` (unit, action, 1-based position) and `manual_limits`, and the
+page's change signature includes the waiting list, so the page reloads when the order moves and
+not only when the counts change.
+
 **Audiobookshelf is told the moment a book is published.**
 
 Settings > Library now has a fourth tile for Audiobookshelf: its address and an API token, with a

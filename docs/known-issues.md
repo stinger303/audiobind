@@ -74,6 +74,20 @@ click on the one that isn't wired to the state you think.
 **Rule:** one control per state. The test asserts the page contains exactly one dry-run entry point,
 so a second one fails CI rather than shipping.
 
+## Manual conversions were refused, not queued
+
+**Fixed in 0.26.7-dev19 (QUEUE-DEPTH).** Manual actions used to be refused rather than queued. With
+`MANUAL_WORKERS` (2) actions running, the next Convert / Retry got HTTP 429 "another action is already
+running - try again when it finishes": `MANUAL_SLOTS` was a bare semaphore, and `CONTROL._queue`
+only marked a book as claimed. Nothing ever waited for a slot. Now `web.MANUAL_QUEUE` holds a FIFO
+waiting list (Settings > Library > Scanning, "Waiting list size", default 100) and one drainer thread
+starts each action when a slot frees.
+
+**Rule:** change the concurrency limit with `MANUAL_QUEUE.configure()` and never re-create a
+semaphore. Re-creating one while actions run lets the old permits and the new ones overlap, which
+breaks the CPU limit the setting exists for. A waiting book has to stay in `CONTROL._queue` the
+whole time it waits, because that membership is what makes delete and audit refuse it.
+
 ## Setting validators must be defined above the settings table
 
 **Fixed.** A new `abs_url` validator raised `NameError: name '_abs_url' is not defined` at import:
