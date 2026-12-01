@@ -46,6 +46,16 @@ matched B00BIKAVHS on both trees when replayed without pins because its embedded
 the Complete Edition and Max Brooks. Its saved download pin points to B002V8DH36. A pinned audit still holds it on runtime. The fix affects catalogue
 searches for the plain title and leaves saved pins in place.
 
+## A format token in a folder name used to poison the title
+
+**Fixed in 0.26.7-dev21 (TITLE-FMT).** A library folder named `World War Z m4b` was searched as
+"World War Z m4b", so the head-aware title floor never saw a clean title and the 5.98 h plain
+recording won over the 12.15 h Complete Edition. `units.strip_format_token` now drops a trailing
+`m4b m4a mp3 aac flac ogg opus wav aiff alac` from a library title (not from an ingest one); its
+docstring holds the rule. Still open: a token on the *author* side of `Title - Author m4b` goes
+to the author guess, and `clean()` still removes `mp3` from anywhere in a name ("MP3: The Story"
+reads ": The Story"). Both predate this fix and are outside it.
+
 ## Audiobookshelf cannot be reached from the container
 
 **Standing.** The container shares the VPN's network namespace. That namespace's firewall drops
