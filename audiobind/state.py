@@ -231,6 +231,8 @@ class UnitState:
     #: re-save of the same output keeps the folder it was written to; a non-empty value given
     #: here (a fresh publish) wins
     output_root: str = ""
+    source_missed: int = 0
+    gone_from: str = ""
 
 
 _UNIT_FIELDS = frozenset(UnitState.__annotations__)
@@ -372,6 +374,9 @@ class State:
             # PROVENANCE: who set asin_override - '' the owner, "download" the app itself (it fetched
             # this ASIN for the wishlist). A marker only: the pin is still asin_override
             ("pin_source", "TEXT DEFAULT ''"),
+            ("source_missed", "INTEGER NOT NULL DEFAULT 0"),
+            ("gone_from", "TEXT NOT NULL DEFAULT ''"),
+            ("gone_notice", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if name not in existing:
                 self.connection.execute(f"ALTER TABLE units ADD COLUMN {name} {ddl}")
@@ -509,6 +514,13 @@ class State:
         return [(row["attempt"], json.loads(row["plan"]),
                  UnitState(**json.loads(row["outcome"])) if row["outcome"] else None) for row in rows]
 
+    def unsettled_publication_keys(self) -> set[str]:
+        with self._lock:
+            rows = self.connection.execute(
+                "SELECT unit FROM publications UNION SELECT unit FROM quarantined_publications"
+            ).fetchall()
+        return {row["unit"] for row in rows}
+
     def quarantine_publication(self, attempt: int, reason: str) -> str:
         with self._durable_publication():
             intent = self.connection.execute(
@@ -594,6 +606,9 @@ class State:
                  detail=CASE WHEN excluded.detail IS NULL OR excluded.detail = ''
                              THEN units.detail ELSE excluded.detail END,
                  alternates=excluded.alternates, source=excluded.source,
+                 source_missed=0,
+                 gone_from=CASE WHEN excluded.status='gone' THEN units.gone_from ELSE '' END,
+                 gone_notice=CASE WHEN excluded.status='gone' THEN units.gone_notice ELSE 0 END,
                  output_root=CASE WHEN ? = 0 AND excluded.output IS units.output
                                   THEN units.output_root ELSE excluded.output_root END""",
             (
@@ -672,6 +687,48 @@ class State:
         with self._lock:
             rows = self.connection.execute(query, (status,) if status else ()).fetchall()
         return [_unit_from_row(r) for r in rows]
+
+    def queue_reconcile_keys(self) -> list[str]:
+        with self._lock:
+            rows = self.connection.execute("SELECT path FROM units WHERE status != 'converted'").fetchall()
+        return [row["path"] for row in rows]
+
+    def observe_source(self, row: UnitState, missing: bool | None, startup: bool = False) -> str:
+        """Record one source observation. None means the source could not be assessed."""
+        status, gone_from = row.status, row.gone_from
+        missed = notice = 0
+        if status == "converted":
+            return ""
+        if status == "gone":
+            if missing is not False or not gone_from:
+                return ""
+            status, gone_from = gone_from, ""
+        elif missing:
+            if startup or row.source_missed:
+                status, gone_from, notice = "gone", status, 1
+            else:
+                missed = 1
+        if status == row.status and missed == row.source_missed:
+            return ""
+        with self._lock:
+            changed = self.connection.execute(
+                "UPDATE units SET status=?, source_missed=?, gone_from=?, gone_notice=?,"
+                " updated_at=CASE WHEN status != ? THEN ? ELSE updated_at END"
+                " WHERE path=? AND status=? AND updated_at IS ? AND output IS ? AND output_root IS ?",
+                (status, missed, gone_from, notice, status, time.time(),
+                 row.path, row.status, row.updated_at, row.output, row.output_root),
+            ).rowcount
+        return status if changed and status != row.status else ""
+
+    def gone_notices(self, *, clear: bool = False) -> int:
+        with self._lock:
+            if clear:
+                return self.connection.execute(
+                    "UPDATE units SET gone_notice=0 WHERE status='gone' AND gone_notice=1"
+                ).rowcount
+            return self.connection.execute(
+                "SELECT COUNT(*) FROM units WHERE status='gone' AND gone_notice=1"
+            ).fetchone()[0]
 
     def statuses_of(self, paths) -> dict[str, str]:
         """{path: status} for just these rows (primary-key lookups, not a table scan)."""

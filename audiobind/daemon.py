@@ -8,7 +8,7 @@ import os
 import sqlite3
 import time
 
-from . import abs_layout, drift, ingest, provenance, web
+from . import abs_layout, drift, ingest, provenance, queue_reconcile, web
 from . import series as series_mod
 from . import watcher as watcher_mod
 from .config import CONFIG, deprecated_env_lines, effective_val, rejected_env_lines, set_effective
@@ -132,6 +132,7 @@ def scan_once(state: State, force: bool = False) -> dict:
         log.info("layout recovery deferred: %s", exc)
     recover_publications(state)
     set_effective(state)
+    queue_reconcile.reconcile(state)
     run_id = state.start_run()
     state.heartbeat()  # "last scan" should read fresh the moment a pass begins
     units = discover_units(CONFIG.library_root, CONFIG.ignore_globs)
@@ -154,7 +155,7 @@ def scan_once(state: State, force: bool = False) -> dict:
                 log.info("paused - stopping before the next book")
                 break
             previous = state.get(unit.state_key)
-            if previous and not force and already_decided(previous):
+            if previous and (previous.status == "gone" or (not force and already_decided(previous))):
                 CONTROL.scan_tick(index + 1)
                 continue
             if unit.source == SOURCE_INGEST and _ingest_source_gone(unit):
@@ -293,6 +294,7 @@ def run() -> None:
     set_effective(state)
     # a set-but-missing INGEST_DIR is a warning, not a crash: the library keeps converting
     ingest.check_at_start()
+    queue_reconcile.reconcile(state, startup=True)
     if CONFIG.web_enabled:
         web.serve(state)
         log.info("status page on http://0.0.0.0:%d", CONFIG.web_port)

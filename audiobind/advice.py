@@ -255,6 +255,12 @@ def _explain_base(
             "Turn off Preview library conversions in Library, then press Scan now or choose Convert anyway.",
         )
 
+    if status == "gone":
+        return (
+            "The saved source path is missing.",
+            "A scan restores the previous status when the source returns.",
+        )
+
     if status == "interrupted" and provenance.is_unreachable_note(note):
         return (
             "The catalogue could not be reached, so this book's edition could not be looked up. "
