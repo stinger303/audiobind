@@ -667,6 +667,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
     if local_hours and local_hours > 0:
         # never pay for runtime the match cannot use: unknown files compare with nothing
         _enrich_runtime(scored.values())
+    _rank_runtime(scored.values(), title, local_hours, effective_val("max_runtime_delta"))
     ranked = sorted(scored.values(), key=_rank_key, reverse=True)
     best, margin = _pick_and_margin(ranked)
 
@@ -958,11 +959,63 @@ def _conflicted(entry: dict) -> bool:
     return bool(entry.get("edition_conflict") or entry.get("veto") or entry.get("collection_conflict"))
 
 
-def _rank_key(entry: dict) -> tuple:
-    """A candidate of another edition (``edition_conflict``), another series volume (``veto``) or
-    one book of a collection folder (``collection_conflict``) below every other; then rank score
-    (see _rank_productions); equal scores go to the production the folder asked for, then the
-    closer raw title, then the closer runtime."""
+def runtime_conflict(local_hours, catalog_hours, tolerance: float) -> bool:
+    """Both runtimes known and further apart than ``tolerance`` (max_runtime_delta) - the same test
+    as runtime_ok. Unknown on either side is no conflict: it ranks nothing down."""
+    try:
+        local, cat = float(local_hours or 0), float(catalog_hours or 0)
+    except (TypeError, ValueError):
+        return False
+    return local > 0 and cat > 0 and not runtime_ok(local, cat, tolerance)
+
+
+def _rank_runtime(entries, title: str, local_hours: float, tolerance: float) -> None:
+    """RUNTIME-RANK: set each entry's ``runtime_conflict`` and, where it applies, ``runtime_over``.
+
+    A candidate whose runtime conflicts with the files ranks below a candidate without that
+    conflict - but only below one that is a genuine title match for the same reading:
+    its ``title_sim`` clears TITLE_FLOOR, and so does the ``floor_sim`` the pick itself is held to
+    (a promotion must never turn into "no catalog match"); its ``author_sim`` is no worse than the
+    conflict candidate's (both unknown is equal); and it carries no language penalty the conflict
+    candidate does not (a translation whose length happens to fit is another production, not a
+    sibling recording). Runtime separates sibling recordings; it never stands in for a title.
+
+    Done as a tie-tier in _rank_key: such a candidate is placed directly above the highest conflict
+    candidate it may pass (walking up from its own place, never past one it may not, never across
+    the _conflicted tier). Whatever ranked above that conflict candidate still does, and with no
+    conflict anywhere the order is exactly today's.
+    """
+    entries = list(entries)
+    for entry in entries:
+        entry["runtime_conflict"] = runtime_conflict(local_hours, entry.get("rank_hours"), tolerance)
+        entry["runtime_over"] = None
+        entry["runtime_pos"] = None
+    if not any(e["runtime_conflict"] for e in entries):
+        return
+    base = sorted(entries, key=_rank_key, reverse=True)
+    for i, entry in enumerate(base):
+        # the place today's order gives it: breaks the exact ties the lifted key must slot between
+        entry["runtime_pos"] = i
+    for i, entry in enumerate(base):
+        if entry["runtime_conflict"] or entry["title_sim"] < TITLE_FLOOR:
+            continue
+        if not title or floor_sim(title, entry["product"]) < TITLE_FLOOR:
+            continue
+        over = None
+        for above in reversed(base[:i]):
+            if _conflicted(above) != _conflicted(entry):
+                break
+            if not above["runtime_conflict"]:
+                continue
+            if entry["author_sim"] < above["author_sim"]:
+                break
+            if entry["language_penalized"] and not above["language_penalized"]:
+                break
+            over = above
+        entry["runtime_over"] = over
+
+
+def _base_rank_key(entry: dict) -> tuple:
     delta = entry.get("runtime_delta_pct")
     return (
         not _conflicted(entry),
@@ -970,6 +1023,27 @@ def _rank_key(entry: dict) -> tuple:
         not entry.get("unwanted_production", False),
         entry.get("whole_sim", 0.0),
         -abs(delta) if delta is not None else float("-inf"),
+    )
+
+
+def _rank_key(entry: dict) -> tuple:
+    """A candidate of another edition (``edition_conflict``), another series volume (``veto``) or
+    one book of a collection folder (``collection_conflict``) below every other; then rank score
+    (see _rank_productions); equal scores go to the production the folder asked for, then the
+    closer raw title, then the closer runtime.
+
+    The runtime tie-tier (RUNTIME-RANK, see _rank_runtime): a candidate lifted over a runtime
+    conflict (``runtime_over``) takes that candidate's key and sorts directly above it; several
+    lifted over the same one keep their own order. Ties are broken by the place today's order
+    gave each (``runtime_pos``), so nothing that ranked above the conflict candidate - even at an
+    exactly equal key - is passed. Without a conflict there is no place and the order is the one
+    above."""
+    over = entry.get("runtime_over")
+    anchor = over if over is not None else entry
+    return _base_rank_key(anchor) + (
+        -(anchor.get("runtime_pos") or 0),
+        over is not None,
+        -(entry.get("runtime_pos") or 0),
     )
 
 
