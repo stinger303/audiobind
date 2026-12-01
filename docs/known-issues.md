@@ -18,6 +18,10 @@ The rules that keep it narrow, each learned from the frozen bench:
 
 - The promoter must clear `TITLE_FLOOR` on `title_sim` **and** on `floor_sim`. Otherwise the
   promoted pick fails the unchanged floor gate and the match becomes "no catalog match".
+- The promoter's runtime must be known and agree, and it must not be a knockoff. An unknown runtime
+  is no agreement: with every known runtime in conflict, a zero-runtime "Workbook" used to win.
+- No unwanted production (an unasked Dramatized Adaptation) over a wanted one; _rank_productions
+  already says so, and the runtime tier must not undo it.
 - Author no worse than the demoted candidate's, and no language penalty the demoted one lacks:
   translations with a length that happens to fit used to jump the English listing (World War Z,
   Moneyball).
