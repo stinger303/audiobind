@@ -9,6 +9,14 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**Queued conversions wait their turn instead of being refused (QUEUE-DEPTH).** With two manual
+actions already running, a third Convert, Retry, Re-check or Choose the exact Audible edition used to
+fail with "another action is already running - try again when it finishes", because there was no
+waiting list at all. Now it is accepted (`{"ok": true, "queued": true, "position": N}`) and starts on
+its own when a slot frees, first come, first served. One drainer thread starts them; concurrency
+still defaults to 2, so a CPU-only box never runs more encodes at once than before. The list holds
+100 books by default; past that the refusal names the size and where to raise it.
+
 **Audiobookshelf is told the moment a book is published.**
 
 Settings > Library now has a fourth tile for Audiobookshelf: its address and an API token, with a

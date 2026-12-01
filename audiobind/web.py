@@ -8939,14 +8939,134 @@ def snapshot(state) -> dict:
     }
 
 
+#: QUEUE-DEPTH: the waiting list's default size - "no practical limit" for one person, never unbounded
+MANUAL_QUEUE_DEFAULT = 100
+
+
+class _ManualSlot:
+    """One running manual action's claim on a slot. ``release`` frees it exactly once; a slot taken
+    before ``ManualQueue.reset`` (tests) frees nothing, so a stale thread cannot open an extra slot."""
+
+    def __init__(self, owner: "ManualQueue", generation: int) -> None:
+        self._owner = owner
+        self._generation = generation
+        self._released = False
+
+    def release(self) -> None:
+        if not self._released:
+            self._released = True
+            self._owner._release(self._generation)
+
+
+class ManualQueue:
+    """QUEUE-DEPTH: at most ``limit`` manual actions run at once; the rest wait in FIFO order on a
+    bounded list (``capacity``) and one drainer thread starts each as a slot frees.
+
+    A counter rather than a semaphore, so changing the limit while actions run is exact: lowering it
+    never lets a new action start until the running ones are under the new limit, and raising it
+    starts waiting ones at once. A waiting book stays in CONTROL's queue the whole time, so the
+    per-book check-and-add, the delete claim and the audit claim all keep refusing it."""
+
+    def __init__(self, limit: int, capacity: int) -> None:
+        self._cond = threading.Condition()
+        self._limit = max(1, int(limit))
+        self._capacity = max(0, int(capacity))
+        self._running = 0
+        self._generation = 0
+        #: (rel, action, start) - ``start(slot)`` launches the action and owns the slot from then on
+        self._waiting: list[tuple[str, str, object]] = []
+        self._drainer: threading.Thread | None = None
+
+    # ------------------------------------------------------------------ settings
+    @property
+    def limit(self) -> int:
+        return self._limit
+
+    @property
+    def capacity(self) -> int:
+        return self._capacity
+
+    def configure(self, limit: int | None = None, capacity: int | None = None) -> None:
+        with self._cond:
+            if limit is not None:
+                self._limit = max(1, int(limit))
+            if capacity is not None:
+                self._capacity = max(0, int(capacity))
+            self._cond.notify_all()  # a raised limit starts waiting actions now, not at the next finish
+
+    # ------------------------------------------------------------------ admission
+    def admit(self, rel: str, action: str, start) -> tuple[str, object]:
+        """("run", slot): a slot is free and nobody is waiting - the caller starts the action itself.
+        ("queued", position): placed on the waiting list, 1-based. ("full", capacity): refused."""
+        with self._cond:
+            if not self._waiting and self._running < self._limit:
+                self._running += 1
+                return "run", _ManualSlot(self, self._generation)
+            if len(self._waiting) >= self._capacity:
+                return "full", self._capacity
+            self._waiting.append((rel, action, start))
+            self._ensure_drainer()
+            self._cond.notify_all()
+            return "queued", len(self._waiting)
+
+    def waiting(self) -> list[dict]:
+        """The waiting list in start order: [{"unit", "action", "position"}], position 1-based."""
+        with self._cond:
+            return [{"unit": rel, "action": action, "position": i}
+                    for i, (rel, action, _start) in enumerate(self._waiting, 1)]
+
+    def running(self) -> int:
+        with self._cond:
+            return self._running
+
+    # ------------------------------------------------------------------ draining
+    def _release(self, generation: int) -> None:
+        with self._cond:
+            if generation == self._generation and self._running > 0:
+                self._running -= 1
+            self._cond.notify_all()
+
+    def _ensure_drainer(self) -> None:
+        if self._drainer is None or not self._drainer.is_alive():
+            # not "manual-...": tests wait for the manual-* action threads to end, never for this one
+            self._drainer = threading.Thread(target=self._drain, daemon=True, name="audiobind-manual-drainer")
+            self._drainer.start()
+
+    def _drain(self) -> None:
+        log = logging.getLogger("audiobind")
+        while True:
+            with self._cond:
+                while not (self._waiting and self._running < self._limit):
+                    self._cond.wait()
+                rel, action, start = self._waiting.pop(0)
+                self._running += 1
+                slot = _ManualSlot(self, self._generation)
+            try:
+                start(slot)
+            except Exception:  # noqa: BLE001 - the drainer must outlive any one action
+                log.exception("manual %s for %s could not start from the waiting list", action, rel)
+                CONTROL.dequeue(rel)
+                slot.release()
+
+    def reset(self) -> None:
+        """Forget every waiting action and running count. Test isolation only."""
+        with self._cond:
+            for rel, _action, _start in self._waiting:
+                CONTROL.dequeue(rel)
+            self._waiting.clear()
+            self._running = 0
+            self._generation += 1
+            self._cond.notify_all()
+
+
 #: caps the manual-action threads (each runs ffprobe over the book plus catalog calls)
-MANUAL_SLOTS = threading.BoundedSemaphore(max(1, CONFIG.manual_workers))
+MANUAL_QUEUE = ManualQueue(CONFIG.manual_workers, MANUAL_QUEUE_DEFAULT)
 
 
 def reset_manual_slots(n: int | None = None) -> None:
-    """Re-size the manual-action cap (tests, or after CONFIG.manual_workers changes)."""
-    global MANUAL_SLOTS
-    MANUAL_SLOTS = threading.BoundedSemaphore(max(1, n if n is not None else CONFIG.manual_workers))
+    """Re-size the manual-action cap (tests, or after CONFIG.manual_workers changes). Waiting actions
+    are kept: a raised cap starts them at once."""
+    MANUAL_QUEUE.configure(limit=n if n is not None else CONFIG.manual_workers)
 
 
 def run_manual(state, unit, force: bool = False, slot=None, reencode: bool = False,
@@ -8967,6 +9087,66 @@ def run_manual(state, unit, force: bool = False, slot=None, reencode: bool = Fal
         CONTROL.dequeue(unit.state_key)
         if slot is not None:
             slot.release()
+
+
+#: QUEUE-DEPTH: where the waiting list's size is raised; named in the refusal so a person can act on it
+MANUAL_QUEUE_SETTING_PATH = 'Settings › Library › Scanning › "Waiting list size"'
+
+
+def manual_queue_full_message(capacity: int) -> str:
+    """The over-capacity refusal: what the cap is and where to raise it."""
+    if capacity <= 0:
+        return ("The waiting list is turned off (size 0), and every conversion slot is busy. Wait for one to "
+                f"finish, or set {MANUAL_QUEUE_SETTING_PATH} above 0.")
+    books = "book" if capacity == 1 else "books"
+    return (f"The waiting list is full ({capacity} {books}). Wait for one to start, or raise "
+            f"{MANUAL_QUEUE_SETTING_PATH}.")
+
+
+def _launch_manual(state, rel: str, action: str, unit, asin: str, slot):
+    """Start one admitted manual action on its own thread, holding ``slot``.
+
+    Returns None once the action has started (the thread then owns the slot and the queue entry), or
+    the WriterBusy that stopped it - in which case the slot is released and the book has left the
+    queue. Any other start-up failure is re-raised the same way, with the slot already released."""
+    started = threading.Event()
+    failure = []
+    started_action = "retry" if action == "set_asin" else action
+
+    def worker():
+        try:
+            with state.unit_writer(rel):
+                if state.undismiss(rel):
+                    logging.getLogger("audiobind").info("%s: removal undone by a manual %s", rel, action)
+                if action == "set_asin":
+                    state.set_asin_override(rel, asin)
+                    state.lock_fields(rel, {"asin"})
+                logging.getLogger("audiobind").info("manual %s requested for %s", started_action, rel)
+                started.set()
+                force = action in ("force", "replace")
+                run_manual(state, unit, force=force, reencode=force, slot=slot,
+                           replace=action == "replace")
+        except Exception as exc:
+            if started.is_set():
+                raise
+            failure.append(exc)
+            CONTROL.dequeue(rel)
+            slot.release()
+            started.set()
+
+    try:
+        threading.Thread(target=worker, daemon=True, name="manual-" + started_action).start()
+    except BaseException:
+        CONTROL.dequeue(rel)
+        slot.release()
+        raise
+    started.wait()
+    if failure:
+        exc = failure[0]
+        if not isinstance(exc, WriterBusy):
+            raise exc
+        return exc
+    return None
 
 
 OUTPUT_CHANGED = (b'{"error":"The published folder changed on disk. '
@@ -10938,7 +11118,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, b'{"error":"unknown action"}', "application/json")
             return
         # every manual action re-audits the book off the request thread: never stack one on a
-        # book that is already encoding or waiting, and never run more than MANUAL_WORKERS
+        # book that is already encoding or waiting, and never run more than MANUAL_WORKERS at once:
+        # past that the action waits its turn on MANUAL_QUEUE (QUEUE-DEPTH), up to its size
         if CONTROL.current_unit == rel:
             self._send(
                 409,
@@ -10949,28 +11130,54 @@ class Handler(BaseHTTPRequestHandler):
         if rel in CONTROL.queue_snapshot()["units"]:
             self._send(409, b'{"error":"this book is already waiting for an action"}', "application/json")
             return
-        slot = MANUAL_SLOTS
-        if not slot.acquire(blocking=False):
-            self._send(
-                429,
-                b'{"error":"another action is already running - try again when it finishes"}',
-                "application/json",
-            )
+        prepared = self._prepare_manual(rel, action, payload)
+        if prepared is None:
             return
-        started = ""
-        try:
-            started = self._start_manual(rel, action, payload, slot)
-        finally:
-            if not started:  # a started thread releases the slot when it ends
-                slot.release()
-        if started:
-            self._send(
-                200, json.dumps({"ok": True, "action": started, "unit": rel}).encode(), "application/json"
-            )
+        unit, asin = prepared
+        # atomic: two requests for one book can't both get past this
+        if not CONTROL.try_enqueue(rel):
+            self._send(409, b'{"error":"This book is busy with another action. Wait for it to finish, then try again."}', "application/json")
+            return
+        started_action = "retry" if action == "set_asin" else action
+        state = self.state
 
-    def _start_manual(self, rel: str, action: str, payload: dict, slot) -> str:
-        """Validate and start one manual action; returns the action started, or '' after
-        sending the refusal. The started thread owns ``slot`` from then on."""
+        def start_later(slot) -> None:
+            # QUEUE-DEPTH: the drainer starts a waiting action; nobody is left to answer, so a
+            # refusal at this point is a log line and the book leaves the queue
+            failure = _launch_manual(state, rel, action, unit, asin, slot)
+            if failure is not None:
+                logging.getLogger("audiobind").warning(
+                    "manual %s for %s did not start from the waiting list: %s", started_action, rel, failure)
+
+        try:
+            verdict, value = MANUAL_QUEUE.admit(rel, started_action, start_later)
+        except BaseException:
+            CONTROL.dequeue(rel)
+            raise
+        if verdict == "full":
+            CONTROL.dequeue(rel)
+            self._send(429, json.dumps({"error": manual_queue_full_message(value)}).encode(),
+                       "application/json")
+            return
+        if verdict == "queued":
+            logging.getLogger("audiobind").info("manual %s for %s is waiting (position %d)",
+                                                started_action, rel, value)
+            self._send(200, json.dumps({"ok": True, "queued": True, "position": value,
+                                        "action": started_action, "unit": rel}).encode(),
+                       "application/json")
+            return
+        # a free slot and nobody waiting: start now, so a busy book is still refused in this answer
+        failure = _launch_manual(state, rel, action, unit, asin, value)
+        if failure is not None:
+            self._send(409, json.dumps({"error": str(failure)}).encode(), "application/json")
+            return
+        self._send(
+            200, json.dumps({"ok": True, "action": started_action, "unit": rel}).encode(), "application/json"
+        )
+
+    def _prepare_manual(self, rel: str, action: str, payload: dict):
+        """Validate one manual action before it is admitted: (unit, asin), or None after sending the
+        refusal. Runs on the request thread, so a waiting action is refused now, not when it starts."""
         unit = ingest_mod.find_any_unit(rel)
         if unit is None and not ingest_mod.is_ingest(rel) and self.state.get(rel) is not None:
             unit = pipeline_mod.find_source_alias(rel)
@@ -10981,10 +11188,11 @@ class Handler(BaseHTTPRequestHandler):
                     b'{"error":"this torrent folder is no longer in the ingest folder - nothing to re-check"}',
                     "application/json",
                 )
-                return ""
+                return None
             self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
-            return ""
+            return None
 
+        asin = ""
         if action == "set_asin":
             asin = str(payload.get("asin", "")).strip().upper()
             if not valid_asin(asin):
@@ -10993,48 +11201,8 @@ class Handler(BaseHTTPRequestHandler):
                     b'{"error":"That is not an ASIN. Copy one from the Audible page - it is 8-14 letters and digits, like B005EHN61O."}',
                     "application/json",
                 )
-                return ""
-        # atomic: two requests for one book can't both get past this
-        if not CONTROL.try_enqueue(rel):
-            self._send(409, b'{"error":"This book is busy with another action. Wait for it to finish, then try again."}', "application/json")
-            return ""
-        started = threading.Event()
-        failure = []
-        started_action = "retry" if action == "set_asin" else action
-
-        def worker():
-            try:
-                with self.state.unit_writer(rel):
-                    if self.state.undismiss(rel):
-                        logging.getLogger("audiobind").info("%s: removal undone by a manual %s", rel, action)
-                    if action == "set_asin":
-                        self.state.set_asin_override(rel, asin)
-                        self.state.lock_fields(rel, {"asin"})
-                    logging.getLogger("audiobind").info("manual %s requested for %s", started_action, rel)
-                    started.set()
-                    force = action in ("force", "replace")
-                    run_manual(self.state, unit, force=force, reencode=force, slot=slot,
-                               replace=action == "replace")
-            except Exception as exc:
-                if started.is_set():
-                    raise
-                failure.append(exc)
-                CONTROL.dequeue(rel)
-                started.set()
-
-        try:
-            threading.Thread(target=worker, daemon=True, name="manual-" + started_action).start()
-        except BaseException:
-            CONTROL.dequeue(rel)
-            raise
-        started.wait()
-        if failure:
-            exc = failure[0]
-            if not isinstance(exc, WriterBusy):
-                raise exc
-            self._send(409, json.dumps({"error": str(exc)}).encode(), "application/json")
-            return ""
-        return started_action
+                return None
+        return unit, asin
 
     def _handle_settings(self) -> None:
         payload = self._read_json()
