@@ -6,6 +6,7 @@
     python3 -m tests.matchbench.random200 run --replay SNAPSHOT --out X   # offline, from a recorded run
     python3 -m tests.matchbench.random200 drift A B         # row-by-row pick comparison of two runs
     python3 -m tests.matchbench.random200 report            # random200/report.md from results + rerun
+    python3 -m tests.matchbench.random200 sample --classes I   # separate format-token draw from frame.json
 
 Common flags: ``--seed ab200`` (default), ``--limit N`` (first N rows), ``--classes A,B,...``.
 
@@ -75,11 +76,16 @@ SAMPLE = DATA / "sample.json"
 RESULTS = DATA / "results.json"
 RERUN = DATA / "results-rerun.json"
 REPORT = DATA / "report.md"
+FORMAT_SAMPLE = DATA / "sample-i.json"
+FORMAT_RESULTS = DATA / "results-i.json"
+FORMAT_IDENTITY = DATA / "results-i-identity.json"
+FORMAT_REPORT = DATA / "report-i.md"
 #: the library the capture harness reads (/opt/data/ab-bench/capture_misses.py: BOOKS)
 LIBRARY_BOOKS = Path("/opt/data/ab-bench/libraforge/benchmark-books.json")
 CORPUS = HERE / "corpus.csv"
 REGION = "us"
 DEFAULT_SEED = "ab200"
+FORMAT_SEED = "ab200-title-fmt"
 SCHEMA = 1
 
 CLASSES = {
@@ -91,7 +97,9 @@ CLASSES = {
     "F": "author_noise",
     "G": "production_mismatch",
     "H": "near_duplicate_title",
+    "I": "library_format_token",
 }
+FORMAT_SUFFIXES = {"space-separated": " {}", "dot-attached": ".{}", "bracketed": " [{}]"}
 PER_CLASS = 25
 #: bucket quotas; the brief's minimums are series3 >= 60, non-english >= 15, abridged >= 15
 QUOTAS = {"abridged": 20, "non-english": 20, "series3": 70, "rest": 90}
@@ -335,8 +343,7 @@ def work_keys(raw: dict) -> set:
     return keys
 
 
-def draw(seed: str, frame: Frame, keys: dict) -> tuple[list[dict], dict]:
-    """The sampled works, bucketed, and the counts behind them."""
+def eligible_products(seed: str, frame: Frame, keys: dict) -> tuple[list[dict], dict, Counter]:
     products: dict[str, dict] = {}
     for probe in probe_plan(seed):
         for p in frame.get(search_url(**probe)) or []:
@@ -354,6 +361,12 @@ def draw(seed: str, frame: Frame, keys: dict) -> tuple[list[dict], dict]:
             continue
         eligible.append(raw)
     stats["eligible"] = len(eligible)
+    return eligible, products, stats
+
+
+def draw(seed: str, frame: Frame, keys: dict) -> tuple[list[dict], dict]:
+    """The sampled works, bucketed, and the counts behind them."""
+    eligible, products, stats = eligible_products(seed, frame, keys)
     order = list(eligible)
     rng(seed, "draw").shuffle(order)
     left = dict(QUOTAS)
@@ -635,6 +648,63 @@ def build_sample(seed: str, offline: bool = False) -> tuple[dict, Frame]:
     return sample, frame
 
 
+def build_format_sample(seed: str) -> dict:
+    """Draw class I independently from the existing frozen catalogue probes."""
+    frame = Frame(offline=True)
+    keys, library = owned_library()
+    eligible, _, stats = eligible_products(DEFAULT_SEED, frame, keys)
+    pool = [p for p in eligible if p["language"] == "english" and not p.get("series")
+            and p.get("format_type") == "unabridged"
+            and units.author_like(units.clean(fs_name(p["authors"][0]["name"]))) >= 0.3]
+    rng(seed, "draw").shuffle(pool)
+    # Generic cleanup already drops MP3, so it cannot exercise TITLE-FMT.
+    tokens = [t for t in units._AUDIO_FORMATS.split("|") if units.clean(t) == t]
+    taken, seen = [], set()
+    for raw in pool:
+        work = work_keys(raw)
+        if seen & work:
+            continue
+        seen |= work
+        taken.append(raw)
+        if len(taken) == PER_CLASS:
+            break
+    if len(taken) != PER_CLASS:
+        raise ValueError(f"class I needs {PER_CLASS} distinct works, found {len(taken)}")
+
+    rows = []
+    for i, raw in enumerate(taken, 1):
+        title = fs_name(raw["title"])
+        author = fs_name(raw["authors"][0]["name"])
+        # The scanner uses the first ' by ' as the separator and requires a hyphen-free author.
+        if re.search(r"\s+by\s+", title, re.I) or "-" in author:
+            continue
+        r = rng(seed, "row", raw["asin"])
+        shape = r.choice(tuple(FORMAT_SUFFIXES))
+        token = r.choice(tokens)
+        suffix = FORMAT_SUFFIXES[shape].format(token.upper() if shape == "bracketed" else token)
+        # A loose file gives the scanner a real extension to remove before it sees the title token.
+        name = f"{title}{suffix} by {author}.mp3"
+        minutes = float(raw["runtime_length_min"])
+        rows.append({
+            "id": f"i{i:03d}", "bucket": "standalone", "class": "I", "class_name": CLASSES["I"],
+            "answer": answer_fields({"raw": raw, "volumes": []}), "decoy": None,
+            "query": {"shape": "title by author", "folder": "",
+                      "files": [{"name": name, "seconds": minutes * 60}],
+                      "minutes": minutes, "runtime_factor": 1,
+                      "format_shape": shape, "format_suffix": suffix},
+        })
+    return {
+        "_doc": ("AB-RANDOM200 class I: English unabridged standalones with trailing library title "
+                 "format tokens."),
+        "schema": SCHEMA, "seed": seed, "library": library,
+        "frame": {"file": "tests/matchbench/random200/frame.json", "probe_seed": DEFAULT_SEED,
+                  "probes": len(probe_plan(DEFAULT_SEED)), "responses": len(frame.data["responses"]),
+                  **stats},
+        "drawn": len(taken), "rows_dropped_name_collision": len(taken) - len(rows),
+        "buckets": {"standalone": len(rows)}, "classes": {"I": len(rows)}, "rows": rows,
+    }
+
+
 def dump(obj) -> str:
     return json.dumps(obj, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
 
@@ -885,10 +955,13 @@ def run_row(row: dict, base: Path) -> dict:
 
 
 def run(seed: str, limit: int, classes: str, out: Path, jobs: int, replay: Path | None,
-        snapshot: Path | None) -> int:
-    sample = json.loads(SAMPLE.read_text(encoding="utf-8"))
+        snapshot: Path | None, *, identity_format_token: bool = False) -> int:
+    class_i = classes.upper() == "I"
+    sample_path = FORMAT_SAMPLE if class_i else SAMPLE
+    sample_bytes = sample_path.read_bytes()
+    sample = json.loads(sample_bytes)
     if sample["seed"] != seed:
-        raise SystemExit(f"sample.json was drawn with seed {sample['seed']!r}, not {seed!r}: "
+        raise SystemExit(f"{sample_path.name} was drawn with seed {sample['seed']!r}, not {seed!r}: "
                          "run `sample` first")
     rows = sample["rows"]
     if classes:
@@ -898,7 +971,8 @@ def run(seed: str, limit: int, classes: str, out: Path, jobs: int, replay: Path 
         rows = rows[:limit]
     synthetic = {r["decoy"]["asin"]: r["decoy"]["raw"] for r in rows
                  if r.get("decoy") and r["decoy"]["synthetic"]}
-    replay_data = json.loads(replay.read_text(encoding="utf-8")) if replay else None
+    replay_bytes = replay.read_bytes() if replay else None
+    replay_data = json.loads(replay_bytes) if replay_bytes is not None else None
     run_catalog = RunCatalog(catalog._get_json, synthetic, replay_data)
     real_effective = catalog.effective_val
     real_search, real_score, real_pick = catalog.search, matching._score_reading, matching._pick_and_margin
@@ -928,7 +1002,6 @@ def run(seed: str, limit: int, classes: str, out: Path, jobs: int, replay: Path 
         CTX.row.ranked, CTX.row.best = list(ranked), best
         return best, margin
 
-    results: dict[str, dict] = {}
     with tempfile.TemporaryDirectory(prefix="random200-") as tmp, ExitStack() as stack:
         library = Path(tmp) / "library"
         library.mkdir()
@@ -959,41 +1032,61 @@ def run(seed: str, limit: int, classes: str, out: Path, jobs: int, replay: Path 
             stack.enter_context(mock.patch.object(catalog._json_opener, "open", _offline))
         catalog.cache_clear()
         stack.callback(catalog.cache_clear)
-        done = [0]
-        lock = threading.Lock()
 
-        def work(row):
-            result = run_row(row, bases[row["id"]])
-            with lock:
-                results[row["id"]] = result
-                done[0] += 1
-                if done[0] % 20 == 0 or done[0] == len(rows):
-                    print(f"  {done[0]}/{len(rows)} rows", file=sys.stderr, flush=True)
-            return result
+        def score_rows(identity: bool) -> list[dict]:
+            done = 0
+            lock = threading.Lock()
 
-        with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-            list(pool.map(work, rows))
+            def work(row):
+                nonlocal done
+                result = run_row(row, bases[row["id"]])
+                with lock:
+                    done += 1
+                    if done % 20 == 0 or done == len(rows):
+                        print(f"  {done}/{len(rows)} rows", file=sys.stderr, flush=True)
+                return result
+
+            with ExitStack() as scoring:
+                if identity:
+                    scoring.enter_context(mock.patch.object(units, "strip_format_token", lambda title: title))
+                with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+                    return list(pool.map(work, rows))
+
+        results = score_rows(identity_format_token)
+        capture_errors = []
+        if class_i and snapshot is not None and replay is None:
+            # TITLE-FMT changes search URLs. Capture the identity path's extra answers in the
+            # same run and memo so neither offline score needs a live lookup.
+            print("  capturing identity-path queries", file=sys.stderr, flush=True)
+            catalog.cache_clear()
+            capture_errors = [r for r in score_rows(True) if "error" in r]
     tree = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD:audiobind"], capture_output=True,
                           text=True).stdout.strip()
     doc = {
         "_doc": "AB-RANDOM200 results: one row per sampled work, decided by pipeline.audit_unit.",
         "schema": SCHEMA, "seed": seed, "audiobind": __version__, "audiobind_tree": tree,
-        "sample_sha256": hashlib.sha256(SAMPLE.read_bytes()).hexdigest(),
+        "sample_sha256": hashlib.sha256(sample_bytes).hexdigest(),
         "catalogue": f"Audible + Audnex ({REGION}), one answer per URL per run",
         "runtime_tolerance": float(config.effective_val("max_runtime_delta")),
         "auto_tiers": sorted(config.effective_auto_tiers()),
         "selection": {"limit": limit, "classes": classes.upper()},
-        "rows": [results[r["id"]] for r in rows],
+        "rows": results,
     }
+    if snapshot is not None and replay_data is None:
+        snapshot_json = json.dumps(run_catalog.memo, sort_keys=True, ensure_ascii=False)
+        replay_bytes = (snapshot_json + "\n").encode("utf-8")
+        snapshot.write_bytes(replay_bytes)
+    if class_i:
+        doc.update(identity_format_token=identity_format_token, replay_misses=len(run_catalog.misses),
+                   snapshot_sha256=hashlib.sha256(replay_bytes).hexdigest() if replay_bytes else None)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(dump(doc), encoding="utf-8")
-    if snapshot is not None and replay_data is None:
-        snapshot.write_text(json.dumps(run_catalog.memo, sort_keys=True, ensure_ascii=False) + "\n",
-                            encoding="utf-8")
     counts = Counter(r.get("verdict", "X") for r in doc["rows"])
     print(f"{len(doc['rows'])} rows -> {out}  verdicts {dict(sorted(counts.items()))}  "
           f"urls {len(run_catalog.memo)}  replay misses {len(run_catalog.misses)}")
-    return 1 if run_catalog.misses or any("error" in r for r in doc["rows"]) else 0
+    if capture_errors:
+        print(f"identity capture errors: {capture_errors}", file=sys.stderr)
+    return 1 if run_catalog.misses or capture_errors or any("error" in r for r in results) else 0
 
 
 # ---------------------------------------------------------------------------- drift / report
@@ -1067,16 +1160,21 @@ def _counts(rs) -> str:
     return " ".join(f"{v} {c[v]}" for v in "CEWN" if c[v]) or "-"
 
 
-def _header(doc: dict, sample: dict, results: Path, rerun: Path | None, errors: int) -> list[str]:
+def _header(doc: dict, sample: dict, results: Path, rerun: Path | None, errors: int,
+            sample_path: Path = SAMPLE) -> list[str]:
     fr = sample["frame"]
     owned_by = ", ".join(f"{fr[k]} by {k[7:-1]}" for k in sorted(fr) if k.startswith("owned ("))
     src = f"`{results.name}`" + (f" and `{rerun.name}`" if rerun else "")
+    class_i = sample_path == FORMAT_SAMPLE
+    title = ("# AB-RANDOM200 class I: library title format tokens" if class_i else
+             "# AB-RANDOM200: 200 catalogue books we do not own, broken the way rips break")
+    command = "report --classes I" if class_i else "report"
     return [
-        "# AB-RANDOM200: 200 catalogue books we do not own, broken the way rips break", "",
-        f"Generated by `python3 -m tests.matchbench.random200 report` from {src}. Seed `{doc['seed']}`, "
+        title, "",
+        f"Generated by `python3 -m tests.matchbench.random200 {command}` from {src}. Seed `{doc['seed']}`, "
         f"audiobind {doc['audiobind']} (tree `{doc['audiobind_tree'][:12]}`), runtime tolerance "
         f"{doc['runtime_tolerance']:.0%}, auto-convert tiers {', '.join(doc['auto_tiers'])}, catalogue: "
-        f"{doc['catalogue']}. `sample.json` sha256 `{doc['sample_sha256'][:16]}`.", "",
+        f"{doc['catalogue']}. `{sample_path.name}` sha256 `{doc['sample_sha256'][:16]}`.", "",
         "## The sample", "",
         f"{len(sample['rows'])} works drawn from a frame of {fr['frame_products']} catalogue products "
         f"({fr['probes']} seeded probes plus series lookups, {fr['responses']} frozen answers). "
@@ -1088,10 +1186,10 @@ def _header(doc: dict, sample: dict, results: Path, rerun: Path | None, errors: 
     ]
 
 
-def _headline(rows: list[dict]) -> list[str]:
+def _headline(rows: list[dict], classes: str = "ABCDEFGH") -> list[str]:
     hdr = ["class", "n", "C", "E", "W", "N", "C+E", "convert", "wrong converted"]
     body = [_vrow("**all**", rows)]
-    body += [_vrow(f"{c} {n}", [r for r in rows if r["class"] == c]) for c, n in CLASSES.items()]
+    body += [_vrow(f"{c} {CLASSES[c]}", [r for r in rows if r["class"] == c]) for c in classes]
     buckets = [_vrow(b, [r for r in rows if r["bucket"] == b]) for b in BUCKET_ORDER]
     tiers = Counter(r["tier"] for r in rows)
     decisions = Counter(r["decision"] for r in rows)
@@ -1183,7 +1281,7 @@ def _wrong_picks(rows: list[dict]) -> list[str]:
 def _pool(rows: list[dict], srows: dict) -> list[str]:
     missed = [r for r in rows if r["verdict"] != "C"]
     body = []
-    for name, rs in [*((c, [r for r in missed if r["class"] == c]) for c in CLASSES), ("**all**", missed)]:
+    for name, rs in [*((c, [r for r in missed if r["class"] == c]) for c in "ABCDEFGH"), ("**all**", missed)]:
         inp = [r for r in rs if r["answer_in_pool"]]
         out = [r for r in rs if not r["answer_in_pool"]]
         body.append([name, len(rs), len(inp), _counts(inp), len(out), _counts(out)])
@@ -1260,14 +1358,72 @@ def _quiet_drift(doc: dict, other: dict) -> list[str]:
             table(["row", "class", "what changed", "top 3 identical"], body), ""]
 
 
-def report(results: Path, rerun: Path | None, out: Path) -> str:
+def _format_comparison(normal: dict, identity: dict, srows: dict) -> list[str]:
+    keys = ("audiobind_tree", "seed", "sample_sha256", "runtime_tolerance", "auto_tiers", "selection",
+            "snapshot_sha256")
+    if (not normal.get("snapshot_sha256") or normal.get("identity_format_token") is not False
+            or identity.get("identity_format_token") is not True
+            or any(normal[k] != identity.get(k) for k in keys)
+            or any(run.get("replay_misses") != 0 for run in (normal, identity))):
+        raise SystemExit("class I comparison needs both scores from the same complete snapshot")
+    without = {r["id"]: r for r in identity["rows"]}
+    if ({r["id"] for r in normal["rows"]} != without.keys()
+            or any("verdict" not in r for run in (normal, identity) for r in run["rows"])):
+        raise SystemExit("class I comparison needs matching row ids and a verdict on every row")
+
+    verdicts, decisions, body = [], [], []
+    for row in normal["rows"]:
+        row_id = row["id"]
+        control = without[row_id]
+        if row["verdict"] != control["verdict"]:
+            verdicts.append(f"`{row_id}`")
+        if row["decision"] != control["decision"]:
+            decisions.append(f"`{row_id}`")
+        query = srows[row_id]["query"]
+        title = short(srows[row_id]["answer"]["title"] + query["format_suffix"], 255)
+        body.append([f"`{row_id}`", title, query["format_shape"], control["verdict"], row["verdict"],
+                     control["decision"], row["decision"]])
+
+    lines = ["## TITLE-FMT comparison", "",
+             "Both scores replayed one catalogue snapshot. The identity run replaced "
+             "`units.strip_format_token` with `lambda title: title` during scoring.", "",
+             f"Snapshot SHA-256 `{normal['snapshot_sha256']}`. Both replays had zero misses.", "",
+             f"- Verdict changes (**{len(verdicts)}**) — {', '.join(verdicts) or 'none'}.",
+             f"- Decision changes (**{len(decisions)}**) — {', '.join(decisions) or 'none'}.", ""]
+    if not verdicts and not decisions:
+        lines += ["Class I did not exercise TITLE-FMT at the verdict or decision level.", ""]
+    wrong = [f"`{r['id']}`" for r in identity["rows"] if r["verdict"] == "W" and r["decision"] in WRITES]
+    lines += [f"Wrong-book auto-conversions with the stripper disabled — {', '.join(wrong) or 'none'}.", ""]
+    header = ["row", "library title", "suffix shape", "identity verdict", "normal verdict",
+              "identity decision", "normal decision"]
+    return lines + [table(header, body), ""]
+
+
+def report(results: Path, rerun: Path | None, out: Path, *, class_i: bool = False) -> str:
     doc = json.loads(results.read_text(encoding="utf-8"))
-    sample = json.loads(SAMPLE.read_text(encoding="utf-8"))
+    sample_path = FORMAT_SAMPLE if class_i else SAMPLE
+    sample_bytes = sample_path.read_bytes()
+    sample = json.loads(sample_bytes)
     srows = {r["id"]: r for r in sample["rows"]}
     rows = [r for r in doc["rows"] if "verdict" in r]
-    lines = _header(doc, sample, results, rerun, len(doc["rows"]) - len(rows))
-    lines += _headline(rows) + _shapes(rows, srows) + _publish(rows) + _wrong_picks(rows) + _pool(rows, srows)
-    lines += _drift(doc, results, rerun)
+    lines = _header(doc, sample, results, rerun, len(doc["rows"]) - len(rows), sample_path)
+    if class_i:
+        if not rerun or not rerun.exists():
+            raise SystemExit("class I report needs the identity replay results via --rerun")
+        if doc["sample_sha256"] != hashlib.sha256(sample_bytes).hexdigest():
+            raise SystemExit(f"class I results do not match {sample_path.name}")
+        identity = json.loads(rerun.read_text(encoding="utf-8"))
+        wrong = [f"`{r['id']}`" for r in rows if r["verdict"] == "W" and r["decision"] in WRITES]
+        if wrong:
+            lines[2:2] = [f"**Wrong-book auto-conversions — {', '.join(wrong)}.**", ""]
+        lines += [f"The draw excluded {sample['rows_dropped_name_collision']} of {sample['drawn']} works "
+                  "because their names conflict with the `Title by Author` layout.", ""]
+        lines += _headline(rows, "I") + _format_comparison(doc, identity, srows)
+        lines += _wrong_picks(rows)
+    else:
+        lines += _headline(rows) + _shapes(rows, srows) + _publish(rows)
+        lines += _wrong_picks(rows) + _pool(rows, srows)
+        lines += _drift(doc, results, rerun)
     text = "\n".join(lines).rstrip() + "\n"
     if out.exists() and HAND_WRITTEN in out.read_text(encoding="utf-8"):
         text += "\n" + HAND_WRITTEN + out.read_text(encoding="utf-8").split(HAND_WRITTEN, 1)[1]
@@ -1283,7 +1439,7 @@ def main(argv=None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=("sample", "run", "drift", "report"))
     ap.add_argument("files", nargs="*", help="drift: two results files")
-    ap.add_argument("--seed", default=DEFAULT_SEED)
+    ap.add_argument("--seed", help=f"draw seed (default {DEFAULT_SEED}, class I {FORMAT_SEED})")
     ap.add_argument("--limit", type=int, default=0, help="only the first N sample rows (0 = all)")
     ap.add_argument("--classes", default="", help="only these mutation classes, e.g. A,B")
     ap.add_argument("--out", default="", help="sample/run/report output (defaults under random200/)")
@@ -1293,25 +1449,41 @@ def main(argv=None) -> int:
     ap.add_argument("--replay", default="", help="run: answer every URL from this snapshot, offline")
     ap.add_argument("--snapshot", default="",
                     help="run: write every catalogue answer here (outside the repo)")
-    ap.add_argument("--rerun", default=str(RERUN), help="report: the second run for the drift check")
+    ap.add_argument("--identity-format-token", action="store_true",
+                    help="run --classes I --replay: score with strip_format_token replaced by identity")
+    ap.add_argument("--rerun", help="report: the second run for comparison")
     args = ap.parse_args(argv)
     if args.limit < 0:
         ap.error("--limit must be nonnegative")
+    class_i = args.classes.upper() == "I"
+    if "I" in args.classes.upper() and not class_i:
+        ap.error("class I uses a separate sample; select it with --classes I")
+    seed = args.seed or (FORMAT_SEED if class_i else DEFAULT_SEED)
+    if args.identity_format_token and not (args.cmd == "run" and class_i and args.replay):
+        ap.error("--identity-format-token requires run --classes I --replay")
     if args.cmd == "sample":
-        sample, frame = build_sample(args.seed, offline=args.offline)
-        if frame.fetched:
-            frame.save(args.seed)
+        if class_i:
+            sample, fetched = build_format_sample(seed), 0
+        else:
+            sample, frame = build_sample(seed, offline=args.offline)
+            if frame.fetched:
+                frame.save(seed)
+            fetched = len(frame.fetched)
         if args.limit:
             sample["rows"] = sample["rows"][: args.limit]
-        out = Path(args.out) if args.out else SAMPLE
+        out = Path(args.out) if args.out else (FORMAT_SAMPLE if class_i else SAMPLE)
         out.write_text(dump(sample), encoding="utf-8")
         print(f"{len(sample['rows'])} rows -> {out}; buckets {sample['buckets']}; "
-              f"classes {sample['classes']}; frame fetched {len(frame.fetched)} new answer(s)")
+              f"classes {sample['classes']}; frame fetched {fetched} new answer(s)")
         print(json.dumps(sample["frame"], sort_keys=True))
         return 0
     if args.cmd == "run":
-        return run(args.seed, args.limit, args.classes, Path(args.out) if args.out else RESULTS, args.jobs,
-                   Path(args.replay) if args.replay else None, Path(args.snapshot) if args.snapshot else None)
+        default_out = RESULTS
+        if class_i:
+            default_out = FORMAT_IDENTITY if args.identity_format_token else FORMAT_RESULTS
+        return run(seed, args.limit, args.classes, Path(args.out) if args.out else default_out, args.jobs,
+                   Path(args.replay) if args.replay else None, Path(args.snapshot) if args.snapshot else None,
+                   identity_format_token=args.identity_format_token)
     if args.cmd == "drift":
         if len(args.files) != 2:
             ap.error("drift needs two results files")
@@ -1321,9 +1493,13 @@ def main(argv=None) -> int:
             print(json.dumps(m, sort_keys=True))
         print(f"{len(moved)} of {len(a['rows'])} rows moved")
         return 1 if moved else 0
-    report(RESULTS if not args.files else Path(args.files[0]), Path(args.rerun) if args.rerun else None,
-           Path(args.out) if args.out else REPORT)
-    print(f"report -> {args.out or REPORT}")
+    results = Path(args.files[0]) if args.files else (FORMAT_RESULTS if class_i else RESULTS)
+    rerun = FORMAT_IDENTITY if class_i else RERUN
+    if args.rerun is not None:
+        rerun = Path(args.rerun) if args.rerun else None
+    out = Path(args.out) if args.out else (FORMAT_REPORT if class_i else REPORT)
+    report(results, rerun, out, class_i=class_i)
+    print(f"report -> {out}")
     return 0
 
 
