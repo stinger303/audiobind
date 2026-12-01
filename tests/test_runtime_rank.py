@@ -216,5 +216,38 @@ class TestRuntimeTier(Base):
         self.assertTrue(all(e["runtime_over"] is None for e in entries))
 
 
+class TestPublishGateDoesNotMove(Base):
+    """Item 4: the order changes, the grade rules do not."""
+
+    def test_a_runtime_conflict_that_still_wins_is_graded_as_today(self):
+        # the abridged recording conflicts (5.98 h vs 12.21 h) and nothing may pass it: the only
+        # other listing is a translation. Base (0.26.7-dev18) answers exactly this
+        pool = [
+            product("B002V8DH36", WWZ, "An Oral History of the Zombie War", authors=(BROOKS,)),
+            product("B0BKV7QJN8", WWZ, authors=(BROOKS,), language="french"),
+        ]
+        detail = Detail({"B002V8DH36": 359, "B0BKV7QJN8": 855}, pool)
+        match = run(WWZ_FOLDER, pool, 12.21, detail)
+        self.assertEqual((match.product.asin, match.score, match.margin, match.confidence),
+                         ("B002V8DH36", 1.0, 1.0, "LOW"))
+        self.assertEqual(match.runtime_note,
+                         "runtime could not be compared (your files 12.21h, catalog unknown) - "
+                         "graded LOW, not converted automatically")
+        self.assertIsNone(match.runtime_delta_pct)
+
+    def test_a_detail_runtime_that_agrees_never_clears_the_runtime_gate(self):
+        # the search listed no runtime for the pick; the detail lookup's agreeing 12.09 h orders the
+        # candidates but the gate still reads the search's answer, as it always has
+        pool = [
+            product("B002V8DH36", WWZ, "An Oral History of the Zombie War", authors=(BROOKS,)),
+            product("B00BIKAVHS", WWZ, "The Complete Edition", authors=(BROOKS,)),
+        ]
+        detail = Detail({"B002V8DH36": 359, "B00BIKAVHS": 725}, pool)
+        match = run(WWZ_FOLDER, pool, 12.21, detail)
+        self.assertEqual(match.product.hours, 0.0)
+        self.assertTrue(match.runtime_note.startswith("runtime could not be compared"))
+        self.assertEqual(match.confidence, "LOW")
+
+
 if __name__ == "__main__":
     unittest.main()
