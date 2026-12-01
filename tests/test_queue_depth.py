@@ -391,7 +391,10 @@ class SettingsTests(QueueDepthCase):
         self.assertEqual(status, 200, body)
         self.assertNotIn("clamped", body)
         self.assertTrue(wait_for(lambda: len(self.started) == 3), self.started)
-        self.assertEqual(self.started, ["Author/Book00", "Author/Book01", "Author/Book02"])
+        # two workers start at once here, so which of Book01/Book02 begins first is thread
+        # scheduling, not the FIFO contract; the queue's own order is asserted on the waiting list
+        self.assertEqual(self.started[0], "Author/Book00")
+        self.assertEqual(sorted(self.started[1:]), ["Author/Book01", "Author/Book02"])
         self.assertEqual([w["unit"] for w in web.MANUAL_QUEUE.waiting()], ["Author/Book03"])
         self.assertEqual(web.MANUAL_QUEUE.limit, 3)
 
