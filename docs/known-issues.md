@@ -159,6 +159,13 @@ judges the collision again before encoding. If a new file lands, the `.bak-` cop
 for the operator to remove; if nothing lands, they are renamed back under their own names, so a book is
 never left with only a backup.
 
+**Never move a file out of the way before the replacement exists.** Renaming the blocking file to
+`.bak-` before the encode is not safe on this host: Gluetun is recreated by a user script on the Tower
+(`gluetun-netns-guard`), Audiobind shares that network namespace, and the encode is killed with it -
+leaving the book with only a `.bak-` copy and no audio under its own name. The approval now clears the
+ownership refusal and lets publication back the old file up and swap the new one in at once, under the
+sealed plan that already recovers from an interrupted publish.
+
 **Stage inside the pipeline, never in the request handler.** The first attempt staged from the row's
 `output` field, which is empty for a book that never published - so the action silently staged nothing
 and the same collision came back. The pipeline computes the destinations (`library.m4b_path`, or a saved

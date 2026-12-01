@@ -1,14 +1,17 @@
-"""Replace and convert: the files in the way are renamed aside, then the collision is judged again.
+"""Replace and convert: approve the file in the way, never move it before the new one exists.
 
-A book whose output path already holds a file Audiobind cannot prove it wrote is refused - that guard
-is the reason a carried-over library never gets silently destroyed. Two things had to be true for the
-escape hatch to be honest:
+The first two attempts renamed the blocking file aside before encoding. That looked safe - the bytes
+were still there - but it opened a window: while the encode ran, the book had no audio under its own
+name, and anything that killed the process (the VPN guard recreates Gluetun, and this container shares
+its netns, so an encode dies with it) left the book looking broken.
 
-- the staging happens where the destinations are actually known (the pipeline's own paths), because a
-  review row that never published records no output path at all - the first attempt read the row's
-  ``output`` field and silently staged nothing;
-- nothing is deleted up front. Each blocking file keeps its bytes under ``.bak-<stamp>``, the same
-  convention Convert anyway already uses, so a failed encode leaves the library recoverable.
+So the approval does not touch the filesystem. Publication already backs every existing destination up
+to ``<name>.bak-<stamp>`` and swaps the new file in under a sealed plan with recovery, so an approved
+replace simply stops the ownership refusal from stopping that step. The old file is in place until the
+new one is ready, in one motion.
+
+What must never be approved away: a quarantined folder, which is Audiobind's own interrupted write, not
+a stranger's file.
 """
 
 import pathlib
@@ -16,7 +19,7 @@ import tempfile
 import unittest
 
 from audiobind import pipeline, web
-from audiobind.state import UnitState
+from audiobind.state import UnitState, State
 
 
 def book(note: str = "", output: str = "") -> UnitState:
@@ -29,93 +32,67 @@ COLLISION = ("Output collision: Better Off Dead.m4b already exists, but Audiobin
              "it belongs to this book and edition (0593452747). Review the existing file before trying "
              "again.")
 
+SOURCE = pathlib.Path(pipeline.__file__).read_text()
 
-class StagingTests(unittest.TestCase):
-    def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        self.folder = pathlib.Path(self.dir.name) / "Lee Child" / "26 - Better Off Dead"
-        self.folder.mkdir(parents=True)
-        self.m4b = self.folder / "Better Off Dead.m4b"
-        self.m4b.write_bytes(b"x" * 512)
-        self.cover = self.folder / "cover.jpg"
-        self.cover.write_bytes(b"c")
 
-    def tearDown(self):
-        self.dir.cleanup()
+class NoEarlyMoveTests(unittest.TestCase):
+    def test_nothing_is_renamed_before_the_encode(self):
+        """The staging helpers are gone; a rename before publication is the defect this replaces."""
+        self.assertNotIn("_stage_collisions", SOURCE)
+        self.assertNotIn("settle_replacement", SOURCE)
+        self.assertNotIn("audit.replaced", SOURCE)
 
-    def stage(self):
-        return pipeline._stage_collisions([self.m4b], self.m4b)
+    def test_the_approval_is_a_flag_not_a_move(self):
+        self.assertIn("audit.replace_approved = True", SOURCE)
+        line = next(l for l in SOURCE.splitlines() if "audit.replace_approved = True" in l)
+        self.assertNotIn("rename", line)
 
-    def test_the_file_in_the_way_is_moved_aside_with_its_bytes_intact(self):
-        moved = self.stage()
-        originals = [original for original, _aside in moved]
-        self.assertIn(self.m4b, originals)
-        self.assertFalse(self.m4b.exists())
-        aside = dict(moved)[self.m4b]
-        self.assertTrue(aside.exists())
-        self.assertIn(".bak-", aside.name)
-        self.assertEqual(aside.read_bytes(), b"x" * 512)
+    def test_the_backup_still_happens_at_publication(self):
+        self.assertIn("backups = {str(path): str(_backup_path(path, stamp))", SOURCE)
+        # and the swap back into place is what makes an approved replace reversible
+        self.assertIn("os.rename(name, backup)", SOURCE)
 
-    def test_the_sidecars_go_too(self):
-        moved = self.stage()
-        self.assertEqual(sorted(original.name for original, _aside in moved),
-                         ["Better Off Dead.m4b", "cover.jpg"])
 
-    def test_nothing_to_move_is_not_an_error(self):
-        self.m4b.unlink()
-        self.cover.unlink()
-        self.assertEqual(self.stage(), [])
+class GateTests(unittest.TestCase):
+    def test_an_unapproved_collision_still_refuses(self):
+        self.assertIn("        if audit.output_collision and not audit.replace_approved:\n            return None",
+                      SOURCE)
 
-    def test_a_second_attempt_does_not_overwrite_the_first_backup(self):
-        self.stage()
-        self.m4b.write_bytes(b"y")
-        self.assertTrue(self.stage())
-        backups = [p.name for p in self.folder.iterdir() if ".bak-" in p.name]
-        self.assertGreaterEqual(len(backups), 2, backups)
-        self.assertEqual(len(set(backups)), len(backups), "a backup name must never be reused")
+    def test_the_second_look_before_publishing_honours_the_approval(self):
+        block = SOURCE.split("audit.output_collision = _output_collision(state, audit, destinations.values(), before)", 1)[1]
+        self.assertIn("if audit.output_collision and not audit.replace_approved", block[:200])
+
+    def test_a_quarantine_cannot_be_approved_away(self):
+        self.assertIn("def _quarantined(audit: Audit) -> bool:", SOURCE)
+        self.assertIn("and not _quarantined(audit)", SOURCE)
+
+    def test_the_approved_replace_clears_the_message_so_the_run_continues(self):
+        self.assertIn('audit.output_collision = ""', SOURCE)
 
 
 class WiringTests(unittest.TestCase):
-    def test_replace_travels_from_the_request_to_the_collision_gate(self):
+    def test_replace_travels_from_the_request_to_the_gate(self):
         web_source = (pathlib.Path(web.__file__).parent / "web.py").read_text()
-        self.assertIn('"set_asin", "replace"', web_source)
-        self.assertIn('replace=action == "replace"', web_source)
-        pipeline_source = pathlib.Path(pipeline.__file__).read_text()
+        for needle in ('"set_asin", "replace"', 'replace=action == "replace"',
+                       "reencode=reencode, replace=replace)"):
+            self.assertIn(needle, web_source)
         for needle in ("replace: bool = False",
                        "state: State, replace: bool = False",
-                       "_convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace)"):
-            self.assertIn(needle, pipeline_source)
+                       "claims: provenance.Claims | None = None, replace: bool = False) -> Audit:",
+                       "_process_unit(state, unit, log, force, manual, reencode, claims, replace)",
+                       "_convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace)",
+                       "replace=replace)"):
+            self.assertIn(needle, SOURCE)
 
-    def test_every_hop_of_the_chain_forwards_the_flag(self):
-        """The first attempt threaded the flag through three signatures and stopped one call short:
-        process_unit called convert_unit without it, so the gate never saw it and the action was a
-        no-op that still reported a collision. Check the CALL, not just the signatures."""
-        source = pathlib.Path(pipeline.__file__).read_text()
-        after_call = source.split("result = convert_unit(", 1)[1]
-        call = after_call.split("if result is None", 1)[0]
-        self.assertIn("replace=replace", call, "the audit step must pass the flag to convert_unit")
-        # process_unit is a thin wrapper around _process_unit, and the nested convert() lives in the
-        # inner one: a flag that stops at the wrapper is a NameError at the first real click
-        self.assertIn("replace: bool = False) -> Audit:", source)
-        self.assertIn("_process_unit(state, unit, log, force, manual, reencode, claims, replace)", source)
-
-    def test_the_gate_stages_only_when_asked_then_judges_again(self):
-        source = pathlib.Path(pipeline.__file__).read_text()
-        self.assertIn("if audit.output_collision and replace:", source)
-        after = source.split("if audit.output_collision and replace:", 1)[1][:900]
-        self.assertIn("_stage_collisions(", after)
-        self.assertIn("_output_collision(", after)
-
-    def test_a_refusal_without_replace_still_refuses(self):
-        source = pathlib.Path(pipeline.__file__).read_text()
-        self.assertIn("        if audit.output_collision:\n            return None", source)
+    def test_the_audit_step_passes_it_to_convert_unit(self):
+        after_call = SOURCE.split("result = convert_unit(", 1)[1]
+        self.assertIn("replace=replace", after_call.split("if result is None", 1)[0])
 
 
 class ButtonTests(unittest.TestCase):
     def page(self, note: str) -> str:
         state_dir = tempfile.TemporaryDirectory()
         self.addCleanup(state_dir.cleanup)
-        from audiobind.state import State
         state = State(pathlib.Path(state_dir.name))
         self.addCleanup(state.close)
         state.save(book(note=note))
@@ -125,17 +102,18 @@ class ButtonTests(unittest.TestCase):
         self.assertIn("Replace and convert", self.page(COLLISION))
         self.assertNotIn("Replace and convert", self.page("matched on title alone"))
 
-    def test_the_confirm_says_what_happens_to_the_old_file(self):
-        block = web.SCRIPT.split("action === 'replace'", 1)[1].split("action === 'recheck'", 1)[0]
-        self.assertIn("nothing is deleted", block)
-        self.assertIn(".bak-", block)
-        self.assertIn("put back under its own name", block)
+    def test_the_confirm_names_the_file_never_a_bare_dot(self):
+        page = self.page(COLLISION)
+        self.assertIn('data-replace-file="Better Off Dead.m4b"', page)
+        self.assertIn('data-replace-folder=""', page, "a review row has no output path to show")
+        self.assertNotIn('data-replace-folder="."', page)
 
-    def test_the_run_puts_the_old_file_back_when_nothing_was_published(self):
-        source = (pathlib.Path(web.__file__).parent / "web.py").read_text()
-        self.assertIn("pipeline_mod.settle_replacement(audit, _log)", source)
-        pipeline_source = pathlib.Path(pipeline.__file__).read_text()
-        self.assertIn("aside.rename(original)", pipeline_source)
+    def test_the_confirm_promises_the_swap_at_publication(self):
+        block = web.SCRIPT.split("action === 'replace'", 1)[1].split("action === 'recheck'", 1)[0]
+        self.assertIn("is replaced only once the new file is finished", block)
+        self.assertIn("stays exactly where", block)
+        self.assertIn("nothing is moved before the encode", block)
+        self.assertNotIn("is renamed beside itself", block)
 
 
 if __name__ == "__main__":

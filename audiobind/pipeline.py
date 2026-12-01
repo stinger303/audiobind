@@ -170,8 +170,8 @@ class Audit:
     #: where convert_unit would file the book, and whether it was already there
     out_path: str = ""
     already_published: bool = False
-    #: (original, aside) pairs moved aside by an explicit Replace and convert, settled after the run
-    replaced: list = field(default_factory=list)
+    #: the operator approved replacing files Audiobind cannot prove it wrote at these destinations
+    replace_approved: bool = False
     output_collision: str = ""
     #: which names the catalog match was searched with: "folder" (the folder/file name, as
     #: always) or "embedded" (an ingest unit's own audio tags, after the folder found nothing)
@@ -539,35 +539,6 @@ def convert_unit(audit: Audit, log=print, cancelled=None, heartbeat=None, reenco
         return _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace)
 
 
-def _stage_collisions(destinations, primary: Path) -> list[tuple[Path, Path]]:
-    """Rename whatever already sits at the destinations aside, for an explicit Replace and convert.
-
-    Never deletes: each file keeps its bytes under ``<name>.bak-<stamp>`` beside itself, the same
-    convention Convert anyway already uses, so a failed encode leaves the library recoverable and a
-    successful one leaves the old copy for the operator to remove when he is happy.
-    """
-    stamp = time.strftime("%Y%m%dT%H%M%S")
-    moved: list[tuple[Path, Path]] = []
-    for path in [*destinations, primary.with_name("cover.jpg"), primary.with_name("metadata.json")]:
-        try:
-            if not path.is_file():
-                continue
-        except OSError:
-            continue
-        target = _backup_path(path, stamp)
-        try:
-            path.rename(target)
-        except OSError:
-            for original, aside in moved:  # nothing half-moved
-                try:
-                    aside.rename(original)
-                except OSError:
-                    pass
-            raise
-        moved.append((path, target))
-    return moved
-
-
 def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace: bool = False):
     unit, match = audit.unit, audit.match
     if not match.product:
@@ -604,18 +575,15 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace
                 return None
             existing = _publication_snapshot(out_path)
             audit.output_collision = _output_collision(state, audit, paths.values(), existing)
-        if audit.output_collision and replace:
-            # The operator said "replace it" for this book: the files in the way are renamed aside,
-            # never deleted, and the collision is judged again against what is left.
-            moved = _stage_collisions(paths.values(), out_path)
-            audit.replaced = list(moved)
-            if moved:
-                for original, aside in moved:
-                    log(f"  replace: {original.name} -> {aside.name}")
-                with state.publication_lock():
-                    existing = _publication_snapshot(out_path)
-                    audit.output_collision = _output_collision(state, audit, paths.values(), existing)
-        if audit.output_collision:
+        if audit.output_collision and replace and not _quarantined(audit):
+            # The operator said "replace it". Nothing is moved here: the old file stays exactly where
+            # it is until the new one is encoded, and publication backs it up and swaps it in one step
+            # under its own recovery plan. Moving it earlier left a window where a restart (the VPN
+            # guard recreates Gluetun, and this container shares its netns) could leave the book with
+            # no audio under its own name.
+            audit.replace_approved = True
+            log("  replace: approved by the operator - the existing file is swapped at publication")
+        if audit.output_collision and not audit.replace_approved:
             return None
         if CONTROL.deleting(unit.state_key):
             return None
@@ -694,33 +662,6 @@ def _write_sidecar(out_path: Path, book: dict, match, chapters: list[dict], dura
         return False
     encode.write_abs_metadata(sidecar, book, match, chapters, duration)
     return True
-
-
-def settle_replacement(audit: Audit, log=print) -> str:
-    """After a Replace and convert: "kept" (a new file is there), "restored" (nothing landed).
-
-    The encoding half is what can fail, so this is the promise that makes the action safe - the book
-    is never left with only a ``.bak-`` copy and no audio under its own name.
-    """
-    moved = getattr(audit, "replaced", None) or []
-    if not moved:
-        return ""
-    folder = moved[0][0].parent
-    try:
-        landed = any(path.is_file() and ".bak-" not in path.name
-                     and path.suffix.lower() in AUDIO_EXT for path in folder.iterdir())
-    except OSError:
-        landed = False
-    if landed:
-        log(f"  replace: kept {len(moved)} backup(s) beside the new file")
-        return "kept"
-    for original, aside in moved:
-        try:
-            aside.rename(original)
-        except OSError:
-            log(f"  replace: could not put {original.name} back")
-    log(f"  replace: nothing was published, {len(moved)} file(s) put back")
-    return "restored"
 
 
 def _backup_path(path: Path, stamp: str) -> Path:
@@ -854,6 +795,15 @@ def publication_folder_quarantined(state: State, folder: Path) -> bool:
                for held in state.quarantined_publication_folders())
 
 
+def _quarantined(audit: Audit) -> bool:
+    """True when the refusal is about a half-finished publication, not a file in the way.
+
+    A quarantine is Audiobind's own interrupted write: replacing it would bury an unresolved state,
+    so Replace and convert does not apply to it.
+    """
+    return str(getattr(audit, "output_collision", "")).startswith("The output folder has a quarantined")
+
+
 def _publish_recorded(state: State, audit: Audit, formats: list[str], results: dict, paths: dict,
                       book: dict, chapters: list[dict], duration: float, log):
     primary = next(iter(paths.values()))
@@ -872,8 +822,11 @@ def _publish_recorded(state: State, audit: Audit, formats: list[str], results: d
     before = _publication_snapshot(folder / primary.name)
     # Recheck after encoding, before creating an intent or touching a destination.
     audit.output_collision = _output_collision(state, audit, destinations.values(), before)
-    if audit.output_collision:
+    if audit.output_collision and not audit.replace_approved:
         return None
+    if audit.replace_approved:
+        # an approved replace still refuses a quarantined folder, and still backs the old file up
+        audit.output_collision = ""
     stamp = time.strftime("%Y%m%dT%H%M%S")
     backups = {str(path): str(_backup_path(path, stamp)) for path in writes if before[str(path)] is not None}
     new_dirs = []

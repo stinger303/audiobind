@@ -1363,14 +1363,16 @@ function abUnitAction(btn, action) {
                  'Encoding can take a long time.')) return;
     note = 'queued - converting…';
   } else if (action === 'replace') {
-    const folder = (btn && btn.dataset.replaceFolder) || 'its output folder';
+    const folder = (btn && btn.dataset.replaceFolder) || '';
+    const inTheWay = (btn && btn.dataset.replaceFile) || 'the file already there';
+    const where = folder ? ` in ${folder}` : '';
     if (!confirm(`Replace the file and convert again?
 
-The file already there is renamed beside itself with a .bak- timestamp - nothing is deleted:
-${folder}
+${inTheWay}${where} is replaced only once the new file is finished - until then it stays exactly where
+it is. The old file is kept beside it as a .bak- copy; delete that once you are happy with the new one.
 
-If the new conversion fails, the old file is put back under its own name. If it succeeds, delete the
-.bak- copy once you are happy with the new one.`)) return;
+Nothing is deleted and nothing is moved before the encode, so a restart cannot leave the book without
+its audio.`)) return;
     note = 'moving the existing file aside, then converting…';
   } else if (action === 'recheck') {
     note = 're-checking against Audible…';
@@ -8499,10 +8501,14 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
         # confirm, and only discarded once a fresh encode has landed.
         replace_button = ""
         if str(unit.note or "").startswith("Output collision:"):
+            # The file named in the refusal is what the operator has to judge; the folder is only
+            # known once the book has published, so never print a bare "." when it is not.
+            in_the_way = str(unit.note or "").split("Output collision:", 1)[1].split(" already exists", 1)[0]
+            folder = str(Path(str(unit.output)).parent) if str(unit.output or "").strip() else ""
             replace_button = (
                 '<button type="button" class="warn" title="Move the existing file aside and encode '
-                'this book again" data-replace-folder="'
-                + _attr(str(Path(str(unit.output or "")).parent))
+                'this book again" data-replace-file="' + _attr(in_the_way.strip())
+                + '" data-replace-folder="' + _attr("" if folder in ("", ".") else folder)
                 + '" onclick="abUnitAction(this,\'replace\')">Replace and convert</button>'
             )
         actions_row = (
@@ -8951,17 +8957,13 @@ def run_manual(state, unit, force: bool = False, slot=None, reencode: bool = Fal
     run, already published or an exception - or it would vanish from every list until a
     restart (render() hides queued books and shows them in the queue strip instead).
     """
-    audit = None
     try:
         # reencode: only Convert anyway may encode a book that is already converted again
-        audit = process_unit(state=state, unit=unit, log=_log, force=force, manual=True,
-                             reencode=reencode, replace=replace)
+        process_unit(state=state, unit=unit, log=_log, force=force, manual=True,
+                     reencode=reencode, replace=replace)
     except Exception:  # noqa: BLE001 - a background thread has nobody to raise to
         logging.getLogger("audiobind").exception("manual action for %s failed", unit.state_key)
     finally:
-        if audit is not None and getattr(audit, "replaced", None):
-            # Replace and convert: keep the backup when a new file landed, put it back when none did
-            pipeline_mod.settle_replacement(audit, _log)
         CONTROL.dequeue(unit.state_key)
         if slot is not None:
             slot.release()

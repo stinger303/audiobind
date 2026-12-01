@@ -42,6 +42,14 @@ runs. If a new file lands the backups stay for you to remove; if nothing lands t
 under their own names, so a book is never left with only a backup. The staging happens in the pipeline,
 where the destinations are actually known - a review row records no output path.
 
+**Replace and convert never moves your file first.** Two earlier attempts renamed the blocking file
+aside before encoding and put it back if the encode failed - which is fine until the process is killed
+rather than failing: the VPN guard recreates Gluetun, this container shares its netns, and the encode
+stops with the book sitting under a `.bak-` name. The approval no longer touches the filesystem. It
+clears the ownership refusal and lets publication do what it already does safely - back the old file
+up to `.bak-<stamp>` and swap the new one in under a sealed, recoverable plan. A quarantined folder is
+never approved away.
+
 **Replace and convert actually replaces.** The flag reached the audit and the conversion function but
 not the call between them, so the action staged nothing and reported the same collision - the failure
 looked identical to the bug it was meant to fix. Every hop is now covered by a test that reads the CALL,
