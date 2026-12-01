@@ -1,9 +1,24 @@
 """TITLE-FMT: a trailing container/format token in a library name never survives into the title."""
 
+import importlib.util
+import json
+import sys
+import tempfile
 import unittest
+import urllib.request
+from contextlib import ExitStack
 from pathlib import Path
+from unittest import mock
 
+from audiobind import catalog, config, ingest, pipeline, units
+from audiobind.probe import Probe
 from audiobind.units import BookUnit, Part, _name_units, strip_format_token
+
+REPO = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("match_replay", REPO / "docs" / "match-replay.py")
+replay_mod = importlib.util.module_from_spec(_spec)
+sys.modules["match_replay"] = replay_mod  # dataclasses resolve their module by name
+_spec.loader.exec_module(replay_mod)
 
 
 def library_unit(relative: str, *, ingest: bool = False) -> BookUnit:
@@ -104,6 +119,59 @@ class AccidentalTokens(unittest.TestCase):
 
     def test_a_year_with_a_format_suffix_loses_only_the_suffix(self):
         self.assertEqual(strip_format_token("1999 m4b"), "1999")
+
+
+class AcceptanceWorldWarZ(unittest.TestCase):
+    """The owner's folder: ``World War Z m4b``, 12.21 h, audited the way the page audits a unit."""
+
+    def audit(self, folder: str):
+        """pipeline.audit_unit on a real (temporary) tree, the frozen catalogue, and no network."""
+        data = json.loads((REPO / "docs" / "match-catalog-cache.json").read_text(encoding="utf-8"))
+        frozen = replay_mod.Frozen(data)
+        real_effective = catalog.effective_val
+        durations: dict[str, float] = {}
+        with tempfile.TemporaryDirectory(prefix="title-fmt-") as tmp, ExitStack() as stack:
+            library, ingest_root = Path(tmp) / "library", Path(tmp) / "ingest"
+            library.mkdir()
+            ingest_root.mkdir()
+            row = {"key": folder, "shape": "folder", "files": 61, "parts": 1, "hours": 12.21}
+            self.assertEqual(replay_mod.lay_out(row, library, ingest_root, durations), "")
+            (unit,) = units.discover_units(library, [])
+
+            def fake_probe(path, timeout: int = 60, raise_on_timeout: bool = False) -> Probe:
+                return Probe(duration=durations.get(str(path), 0.0), codec="mp3", channels="2",
+                             sample_rate="44100")
+
+            stack.enter_context(mock.patch.object(config.CONFIG, "library_root", library))
+            stack.enter_context(mock.patch.object(ingest, "configured_dir", return_value=str(ingest_root)))
+            stack.enter_context(mock.patch.object(pipeline, "probe", fake_probe))
+            stack.enter_context(mock.patch.object(ingest, "embedded_names", lambda _unit: ("", "")))
+            stack.enter_context(mock.patch.object(catalog, "_get_json", frozen))
+            stack.enter_context(mock.patch.object(
+                catalog, "effective_val", lambda name: "us" if name == "region" else real_effective(name)))
+            stack.enter_context(mock.patch.object(urllib.request, "urlopen", replay_mod._offline))
+            catalog.cache_clear()
+            stack.callback(catalog.cache_clear)
+            audit = pipeline.audit_unit(unit)
+        return unit, audit, frozen.misses
+
+    def test_the_folder_matches_the_complete_edition(self):
+        unit, audit, misses = self.audit("World War Z m4b")
+        self.assertEqual(unit.title_guess, "World War Z")
+        self.assertEqual(misses, [])
+        self.assertEqual(audit.match.asin, "B00BIKAVHS")
+
+    def test_it_is_the_same_answer_as_the_folder_without_the_token(self):
+        _, plain, _ = self.audit("World War Z")
+        _, tagged, _ = self.audit("World War Z m4b")
+        self.assertEqual((tagged.match.asin, tagged.confidence), (plain.match.asin, plain.confidence))
+
+    def test_without_the_strip_the_token_changes_the_search(self):
+        # the test is sensitive: with the strip off the title keeps "m4b" and the query differs
+        with mock.patch.object(units, "strip_format_token", lambda title: title):
+            unit, _audit, misses = self.audit("World War Z m4b")
+        self.assertEqual(unit.title_guess, "World War Z m4b")
+        self.assertNotEqual(misses, [])  # a query the frozen catalogue has never seen
 
 
 if __name__ == "__main__":
