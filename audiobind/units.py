@@ -533,6 +533,27 @@ def _split(name: str) -> _Split:
     return _Split(None, text, narrator)
 
 
+_FORMAT_TOKENS = "m4b|m4a|mp3|aac|flac|ogg|opus|wav|aiff|alac"
+#: a container/format token that ends the name: bracketed, dot-attached, or after a space
+_FORMAT_SUFFIX_RE = re.compile(
+    rf"(?:\s*[(\[{{]\s*(?:{_FORMAT_TOKENS})\s*[)\]}}]|\.(?:{_FORMAT_TOKENS})|\s+(?:{_FORMAT_TOKENS}))\s*$",
+    re.I,
+)
+
+
+def strip_format_token(title: str) -> str:
+    """``title`` without a container/format token that ends it ("World War Z m4b").
+
+    Only the last word goes, and only when something is left: ``m4b`` alone stays ``m4b``.
+    The separators it leaves behind are trimmed the way ``_guess`` trims a title.
+    """
+    found = _FORMAT_SUFFIX_RE.search(title or "")
+    if not found:
+        return title
+    rest = clean(title[: found.start()]).strip(" -_,")
+    return rest or title
+
+
 def split_author_title(name: str) -> tuple[str | None, str | None]:
     """Best (author, title) guess from one path segment, correcting 'Title - Author'."""
     split = _split(name)
@@ -658,6 +679,10 @@ def _guess(unit: BookUnit, guess_path: str = "", ingest: bool = False) -> None:
                 and not (folder and _VOLUME_MARKER_RE.fullmatch(clean(author_stem)))):
             unit.alt_author_guess = clean(title_stem)
             unit.alt_title_guess = clean(author_stem)
+
+    if not ingest:
+        # "World War Z m4b": the folder's container is not part of the book's title
+        unit.title_guess = strip_format_token(unit.title_guess)
 
 
 #: a flat folder is several whole books when every file in it is at least this long

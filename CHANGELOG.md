@@ -9,6 +9,14 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**A container token on a folder name no longer ends up in the title (0.26.7-dev21, TITLE-FMT).**
+A library folder named `World War Z m4b` was searched as "World War Z m4b", which kept the
+deployed matcher on the 5.98 h plain recording instead of the 12.15 h Complete Edition. The title
+read from a library folder or file name now drops a trailing `m4b m4a mp3 aac flac ogg opus wav
+aiff alac` (bare, bracketed or parenthesised, or dot-attached). Only the last word goes, and only
+when something is left. Ingest names, author parsing, the title floor, the runtime ranking and
+every threshold are unchanged.
+
 **Catalogue title heads can clear the title floor (FLOOR-EDITION).**
 A whole folder title that scores at least 0.85 against the head before a colon or spaced dash
 can admit the candidate. With World War Z (12.21 h), the live plain-title query now selects
