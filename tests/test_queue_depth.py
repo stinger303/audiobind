@@ -4,6 +4,7 @@ Before, the third Convert / Retry with two already running got HTTP 429 "another
 running - try again when it finishes": there was no waiting list at all.
 """
 
+import contextlib
 import os
 import threading
 import time
@@ -298,6 +299,61 @@ class ClaimTokenTests(QueueDepthCase):
         web.run_manual(self.state, self.unit(), token=a)
         self.assertIn(self.REL, CONTROL.queue_snapshot()["units"], "B's claim survived A's finish")
         CONTROL.dequeue(self.REL, b)
+
+
+class DrainerNoWaitTests(QueueDepthCase):
+    """QD-FIX F3: the drainer does not block on one start while other slots sit free."""
+
+    def test_two_waiting_actions_both_start_while_the_first_stalls_before_started(self):
+        web.reset_manual_slots(2)
+        for name in self.BOOKS[:4]:  # Book00 and Book01 run; Book02 and Book03 wait
+            self.assertEqual(self.act(name)[0], 200)
+        self.assertTrue(wait_for(lambda: len(self.started) == 2))
+        stall = threading.Event()
+        entered = []
+        real_writer = self.state.unit_writer
+
+        @contextlib.contextmanager
+        def stalled_writer(rel):
+            entered.append(rel)
+            stall.wait(10)  # stalls before the worker can set ``started``
+            with real_writer(rel):
+                yield
+
+        with mock.patch.object(self.state, "unit_writer", stalled_writer):
+            try:
+                self.gate.set()  # both running ones finish: two slots free for the two waiting
+                self.assertTrue(wait_for(lambda: len(entered) == 2), entered)
+                self.assertEqual(sorted(entered), ["Author/Book02", "Author/Book03"])
+                self.assertTrue(wait_for(lambda: sum(t.name.startswith("manual-") and t.is_alive()
+                                                     for t in threading.enumerate()) == 2))
+                self.assertEqual(web.MANUAL_QUEUE.waiting(), [])
+                self.assertEqual(web.MANUAL_QUEUE.running(), 2)
+            finally:
+                stall.set()
+            self.assertTrue(wait_for(lambda: len(self.started) == 4), self.started)
+
+    def test_the_http_path_still_waits_and_answers_writer_busy(self):
+        with mock.patch.object(self.state, "unit_writer", side_effect=WriterBusy("another writer holds it")):
+            status, body = self.act("Book00")
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["error"], "another writer holds it")
+        self.assertEqual(web.MANUAL_QUEUE.running(), 0, "the slot was given back")
+        self.assertNotIn("Author/Book00", CONTROL.queue_snapshot()["units"], "and the claim")
+
+    def test_a_drainer_start_refused_by_a_busy_writer_releases_slot_and_claim(self):
+        self.assertEqual(self.act("Book00")[0], 200)
+        self.assertTrue(wait_for(lambda: self.started == ["Author/Book00"]))
+        self.assertEqual(self.act("Book01")[1].get("queued"), True)
+        with mock.patch.object(self.state, "unit_writer", side_effect=WriterBusy("busy")), \
+                self.assertLogs("audiobind", "WARNING") as logs:
+            self.gate.set()
+            self.assertTrue(wait_for(lambda: web.MANUAL_QUEUE.running() == 0
+                                     and CONTROL.queue_snapshot()["count"] == 0))
+            # the worker logs after it gives the slot and claim back: wait for the line, too
+            self.assertTrue(wait_for(lambda: any("did not start from the waiting list" in line
+                                                 for line in logs.output)), logs.output)
+        self.assertEqual(self.started, ["Author/Book00"])
 
 
 class SettingsTests(QueueDepthCase):

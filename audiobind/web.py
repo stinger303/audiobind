@@ -9193,14 +9193,19 @@ MANUAL_NO_WORKER_MESSAGE = ("The service could not start a worker to run the wai
                             "book was not queued. Try again in a moment.")
 
 
-def _launch_manual(state, rel: str, action: str, unit, asin: str, slot, token: int | None = None):
+def _launch_manual(state, rel: str, action: str, unit, asin: str, slot, token: int | None = None,
+                   wait: bool = True):
     """Start one admitted manual action on its own thread, holding ``slot``.
 
     Returns None once the action has started (the thread then owns the slot and the queue entry), or
     the WriterBusy that stopped it - in which case the slot is released and the book has left the
     queue. Any other start-up failure is re-raised the same way, with the slot already released.
     ``token`` is the claim ``CONTROL.try_enqueue`` gave this request: every release here names it, so
-    a failure can never remove a newer request's claim on the same book (QD-FIX F2)."""
+    a failure can never remove a newer request's claim on the same book (QD-FIX F2).
+
+    ``wait=False`` (the drainer, QD-FIX F3) returns as soon as the thread is running instead of
+    waiting for it to take the writer: nobody is left to answer, the worker already releases the slot
+    and the claim on a failed start, and it logs that failure itself - so other free slots fill now."""
     started = threading.Event()
     failure = []
     started_action = "retry" if action == "set_asin" else action
@@ -9225,6 +9230,10 @@ def _launch_manual(state, rel: str, action: str, unit, asin: str, slot, token: i
             CONTROL.dequeue(rel, token)
             slot.release()
             started.set()
+            if not wait:
+                logging.getLogger("audiobind").warning(
+                    "manual %s for %s did not start from the waiting list: %s", started_action, rel, exc,
+                    exc_info=not isinstance(exc, WriterBusy))
 
     try:
         threading.Thread(target=worker, daemon=True, name="manual-" + started_action).start()
@@ -9232,6 +9241,8 @@ def _launch_manual(state, rel: str, action: str, unit, asin: str, slot, token: i
         CONTROL.dequeue(rel, token)
         slot.release()
         raise
+    if not wait:
+        return None
     started.wait()
     if failure:
         exc = failure[0]
@@ -11247,10 +11258,9 @@ class Handler(BaseHTTPRequestHandler):
                     "manual %s for %s did not start from the waiting list: the book is being %s",
                     started_action, rel, "deleted" if rel in claims["deleting"] else "checked")
                 return
-            failure = _launch_manual(state, rel, action, unit, asin, slot, token)
-            if failure is not None:
-                logging.getLogger("audiobind").warning(
-                    "manual %s for %s did not start from the waiting list: %s", started_action, rel, failure)
+            # QD-FIX F3: no wait for the writer - the drainer moves on and fills the next free slot;
+            # a failed start is logged by the worker, which also gives back the slot and the claim
+            _launch_manual(state, rel, action, unit, asin, slot, token, wait=False)
 
         try:
             verdict, value = MANUAL_QUEUE.admit(rel, started_action, start_later, token)
