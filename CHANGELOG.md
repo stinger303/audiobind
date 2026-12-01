@@ -20,6 +20,12 @@ A waiting book keeps every protection a running one has: a second request for it
 per-book refusal, it cannot be deleted while it waits, and a delete or audit claim always wins over
 its start.
 
+Both limits are on Settings > Library > Scanning: **Books converting at once** (1-6, default 2) and
+**Waiting list size** (0-500, default 100). They apply the moment you save - raising the first starts
+waiting books at once, lowering it starts nothing new until the running ones are under it - and
+`MANUAL_WORKERS` is now only the startup default. A value outside the range is pulled back in, and
+the save says which value was stored instead of doing it silently.
+
 **Audiobookshelf is told the moment a book is published.**
 
 Settings > Library now has a fourth tile for Audiobookshelf: its address and an API token, with a

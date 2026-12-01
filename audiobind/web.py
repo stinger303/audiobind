@@ -2993,11 +2993,19 @@ function abSaveSettings(fbId, quiet, only) {
       }
       fb.className = 'ab-fb ab-good';
       fb.textContent = 'saved';
+      // QUEUE-DEPTH: a value pulled back into its bounds is said, and the box shows what was saved
+      const clamped = res.body.clamped || {};
+      const notes = Object.keys(clamped).map(k => clamped[k].message);
+      if (notes.length) fb.textContent = 'saved - ' + notes.join('; ');
       let reload = clear.length > 0;
       document.querySelectorAll('[data-setting]').forEach(wrap => {
         const key = wrap.dataset.setting;
         const el = abSettingControl(wrap);
         if (!el || !Object.prototype.hasOwnProperty.call(settings, key)) return;
+        if (Object.prototype.hasOwnProperty.call(clamped, key)) {
+          el.value = String(clamped[key].saved);
+          if (el.type === 'number') abUnitShow(el);
+        }
         if (wrap.hasAttribute('data-secret')) {
           el.value = '';  // the page never keeps a secret, not even the one just typed
           el.placeholder = 'set - leave blank to keep it';
@@ -3013,7 +3021,8 @@ function abSaveSettings(fbId, quiet, only) {
         const key = mark.dataset.field;
         mark.hidden = res.body.custom.indexOf(key) === -1;
       });
-      setTimeout(() => { fb.textContent = ''; fb.className = 'ab-fb'; }, 6000);
+      // a clamp note stays until the next save: it says a value other than the typed one is in force
+      if (!notes.length) setTimeout(() => { fb.textContent = ''; fb.className = 'ab-fb'; }, 6000);
       return true;
     })
     .catch(() => {
@@ -6690,7 +6699,8 @@ def _library_tab(state, books: int, fields: dict[str, str]) -> str:
             + render_library_section(hardcover=False)
         ),
         "scanning": (
-            fields["scan_interval"] + fields["nice"] + _tile_save("ab-tile-scanning-body")
+            fields["scan_interval"] + fields["nice"] + fields["manual_workers"] + fields["manual_queue_max"]
+            + _tile_save("ab-tile-scanning-body")
             + _scan_dry_switch(CONTROL.dry_run)
         ),
         "audiobookshelf": (
@@ -7607,6 +7617,12 @@ def render_settings(state, tab: str = "") -> str:
             hint="Higher values give other apps more time to use the CPU.",
         )
     )
+    # QUEUE-DEPTH: the manual-action limits; both apply at once on Save, no restart
+    for key, suffix, hint in (("manual_workers", "books", MANUAL_WORKERS_HINT),
+                              ("manual_queue_max", "books", MANUAL_QUEUE_HINT)):
+        lo, hi = setting_bounds(key)
+        fields[key] = _setting_number(key, SETTING_LABELS[key], setting_effective(key), lo, hi, suffix,
+                                      custom(key), setting_env(key), hint=hint)
     # Advanced: the Audible store (what only the container can set is added by _advanced_tab)
     region = (
         _setting_select(
@@ -7762,7 +7778,15 @@ SETTING_LABELS = {
     "wedge_per_day": "Freeleech credits per day",
     "watch_max_unsatisfied": "Unsatisfied snatches allowed",
     "watch_max_incomplete": "Downloads in progress allowed",
+    "manual_workers": "Books converting at once",
+    "manual_queue_max": "Waiting list size",
 }
+
+#: QUEUE-DEPTH: the two manual-action limits on Settings > Library > Scanning
+MANUAL_WORKERS_HINT = ("How many books you asked to convert run at the same time. Encoding is heavy on the "
+                       "CPU, so more at once is rarely faster; the rest wait their turn.")
+MANUAL_QUEUE_HINT = ("How many more of your conversion requests may wait for a free slot, first come, first "
+                     "served. Past this a request is refused. 0 = no waiting list.")
 
 WEDGE_HINTS = {
     "wedge_per_cycle": "Most freeleech credits one cycle may spend. 0 = no limit.",
@@ -9064,9 +9088,15 @@ MANUAL_QUEUE = ManualQueue(CONFIG.manual_workers, MANUAL_QUEUE_DEFAULT)
 
 
 def reset_manual_slots(n: int | None = None) -> None:
-    """Re-size the manual-action cap (tests, or after CONFIG.manual_workers changes). Waiting actions
-    are kept: a raised cap starts them at once."""
-    MANUAL_QUEUE.configure(limit=n if n is not None else CONFIG.manual_workers)
+    """Re-size the manual-action cap: ``n``, else the effective "Books converting at once" (the page
+    value, else MANUAL_WORKERS). Waiting actions are kept: a raised cap starts them at once."""
+    MANUAL_QUEUE.configure(limit=n if n is not None else effective_val("manual_workers"))
+
+
+def apply_manual_limits() -> None:
+    """QUEUE-DEPTH: put the effective "Books converting at once" and "Waiting list size" into force -
+    at start and after every settings save or reset, so neither needs a restart."""
+    MANUAL_QUEUE.configure(limit=effective_val("manual_workers"), capacity=effective_val("manual_queue_max"))
 
 
 def run_manual(state, unit, force: bool = False, slot=None, reencode: bool = False,
@@ -11226,6 +11256,7 @@ class Handler(BaseHTTPRequestHandler):
             for key in GENERAL_SETTING_KEYS:
                 self.state.set_meta(f"setting_{key}", None)
             set_effective(self.state)
+            apply_manual_limits()
             env = setting_env_defaults()
             env_defaults = {key: env[key] for key in GENERAL_SETTING_KEYS if key in env}
             self._send(
@@ -11244,6 +11275,7 @@ class Handler(BaseHTTPRequestHandler):
             for key in reset_keys:
                 self.state.set_meta(f"setting_{key}", None)
             set_effective(self.state)
+            apply_manual_limits()
             # going back to the container's tracker value can fix what the backoff waited on, as a save can
             # (AB-AUTH-6)
             if any(key in watcher_mod.TRACKER_CLIENT_SETTINGS for key in reset_keys):
@@ -11267,6 +11299,8 @@ class Handler(BaseHTTPRequestHandler):
 
         errors = []
         validated = {}
+        #: QUEUE-DEPTH: a value pulled back into its bounds is said, never silent: {key: message}
+        clamped = {}
 
         # selects: one of the offered choices (which include an unusual env value)
         for key, fold in (("auto_convert", str.upper), ("output_format", str.upper), ("audio_bitrate", str.lower),
@@ -11286,14 +11320,18 @@ class Handler(BaseHTTPRequestHandler):
         # numbers: whole numbers inside the bounds (widened to fit the env value)
         for key in ("runtime_delta", "scan_interval", "nice", "watch_interval", "watch_per_cycle",
                     "wedge_reserve", "wedge_per_cycle", "wedge_per_day", "watch_max_unsatisfied",
-                    "watch_max_incomplete"):
+                    "watch_max_incomplete", "manual_workers", "manual_queue_max"):
             if key not in settings:
                 continue
             lo, hi = setting_bounds(key)
             try:
                 v = int(settings[key])
                 if key in FIXED_BOUNDS:
-                    v = max(lo, min(hi, v))  # politeness limits: pulled back, never stored raw
+                    asked, v = v, max(lo, min(hi, v))  # politeness limits: pulled back, never stored raw
+                    if v != asked:
+                        side = "most" if asked > hi else "fewest"
+                        clamped[key] = (f"{SETTING_LABELS.get(key, key)}: {asked} is outside {lo}-{hi}, "
+                                        f"so the {side} allowed, {v}, was saved")
                 elif v < lo or v > hi:
                     raise ValueError
                 validated[key] = v
@@ -11342,6 +11380,7 @@ class Handler(BaseHTTPRequestHandler):
             self.state.set_meta(f"setting_{key}", value)
 
         set_effective(self.state)
+        apply_manual_limits()  # QUEUE-DEPTH: a new limit or list size applies now, not after a restart
         # a save that touches the tracker may have fixed what the backoff was waiting on (AB-AUTH-4)
         if any(key in watcher_mod.TRACKER_CLIENT_SETTINGS for key in validated):
             watcher_mod.tracker_settings_changed(self.state)
@@ -11350,7 +11389,11 @@ class Handler(BaseHTTPRequestHandler):
         # every setting with a saved override, not just the ones in this request: the page
         # posts only the fields you changed
         custom = [key for key in SETTING_KEYS if is_custom(SETTING_MAP[key])]
-        self._send(200, json.dumps({"ok": True, "custom": custom}).encode(), "application/json")
+        answer = {"ok": True, "custom": custom}
+        if clamped:
+            answer["clamped"] = {key: {"saved": validated[key], "message": message}
+                                 for key, message in clamped.items()}
+        self._send(200, json.dumps(answer).encode(), "application/json")
 
     def _handle_series(self) -> None:
         """I have this / Undo: the per-ASIN "owned without a rip" marker; and "refresh",
@@ -11911,6 +11954,8 @@ def serve(state):
     warn_default_hosts()
     if not CONFIG.auth_token and not state.has_credentials():
         auth_mod.announce_setup_code(state)  # SEC-01: the code /setup asks for
+    set_effective(state)
+    apply_manual_limits()  # QUEUE-DEPTH: a saved "Books converting at once" holds across a restart
     server = BoundedServer(("0.0.0.0", CONFIG.web_port), Handler, CONFIG.max_connections)
     if CONFIG.web_port == 0:
         CONFIG.web_port = server.server_address[1]

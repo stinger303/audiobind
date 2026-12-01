@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from audiobind import web
+from audiobind.config import Config
 from audiobind.control import CONTROL
 from audiobind.state import UnitState
 
@@ -199,6 +200,105 @@ class GuaranteeTests(QueueDepthCase):
         # and the slot it would have used is free again
         self.assertEqual(self.act("Book02")[0], 200)
         self.assertTrue(wait_for(lambda: "Author/Book02" in self.started))
+
+
+class SettingsTests(QueueDepthCase):
+    """Item 3: "Books converting at once" and "Waiting list size" on the Settings page, live."""
+
+    def save(self, **values):
+        return self.post({"settings": values}, path="/api/settings")
+
+    def tearDown(self):
+        try:
+            for key in ("manual_workers", "manual_queue_max"):
+                self.state.set_meta(f"setting_{key}", None)
+            web.set_effective(self.state)
+        finally:
+            super().tearDown()
+
+    def test_both_settings_are_on_the_library_tab_scanning_tile(self):
+        html = web.render_settings(self.state, "library")
+        scanning = html[html.index('id="ab-tile-scanning-body"'):]
+        for key, label, lo, hi, value in (("manual_workers", "Books converting at once", 1, 6, 2),
+                                          ("manual_queue_max", "Waiting list size", 0, 500, 100)):
+            with self.subTest(key=key):
+                self.assertIn(f'data-setting="{key}"', scanning)
+                block = scanning[scanning.index(f'data-setting="{key}"'):]
+                block = block[:block.index("</div></div>")]
+                self.assertIn(label, block)
+                self.assertIn(f'min="{lo}" max="{hi}" value="{value}"', block)
+
+    def test_raising_books_converting_at_once_starts_waiting_books_without_a_restart(self):
+        for name in self.BOOKS[:4]:
+            self.assertEqual(self.act(name)[0], 200)
+        self.assertTrue(wait_for(lambda: len(self.started) == 1))
+        self.assertEqual(len(web.MANUAL_QUEUE.waiting()), 3)
+        status, body = self.save(manual_workers=3)
+        self.assertEqual(status, 200, body)
+        self.assertNotIn("clamped", body)
+        self.assertTrue(wait_for(lambda: len(self.started) == 3), self.started)
+        self.assertEqual(self.started, ["Author/Book00", "Author/Book01", "Author/Book02"])
+        self.assertEqual([w["unit"] for w in web.MANUAL_QUEUE.waiting()], ["Author/Book03"])
+        self.assertEqual(web.MANUAL_QUEUE.limit, 3)
+
+    def test_lowering_it_lets_nothing_new_start_until_running_ones_are_under_it(self):
+        self.save(manual_workers=2)
+        for name in self.BOOKS[:3]:
+            self.assertEqual(self.act(name)[0], 200)
+        self.assertTrue(wait_for(lambda: len(self.started) == 2))
+        self.save(manual_workers=1)
+        time.sleep(0.2)
+        self.assertEqual(len(self.started), 2, "two still run; the third waits for both to drop under 1")
+
+    def test_waiting_list_size_from_the_page_is_honoured(self):
+        self.assertEqual(self.save(manual_workers=1, manual_queue_max=1)[0], 200)
+        self.assertEqual(self.act("Book00")[0], 200)
+        self.assertEqual(self.act("Book01")[1].get("position"), 1)
+        status, body = self.act("Book02")
+        self.assertEqual(status, 429, body)
+        self.assertIn("(1 book)", body["error"])
+        self.assertIn('"Waiting list size"', body["error"])
+        self.assertEqual(self.save(manual_queue_max=0)[0], 200)
+        status, body = self.act("Book03")
+        self.assertEqual(status, 429, body)
+        self.assertIn("size 0", body["error"])
+
+    def test_99_books_at_once_lands_at_6_and_the_answer_says_so(self):
+        status, body = self.save(manual_workers=99)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.state.get_meta("setting_manual_workers"), 6)
+        self.assertEqual(web.MANUAL_QUEUE.limit, 6)
+        note = body["clamped"]["manual_workers"]
+        self.assertEqual(note["saved"], 6)
+        self.assertEqual(note["message"],
+                         "Books converting at once: 99 is outside 1-6, so the most allowed, 6, was saved")
+        html = web.render_settings(self.state, "library")
+        block = html[html.index('data-setting="manual_workers"'):]
+        self.assertIn('value="6"', block[:block.index("</div></div>")])
+        self.assertIn("custom (was 2 from env)", block[:block.index("</div></div>")])
+        # the page shows the note and puts the saved value in the box
+        self.assertIn("res.body.clamped", web.SETTINGS_SCRIPT)
+
+    def test_minus_one_waiting_list_lands_at_0_and_says_so(self):
+        status, body = self.save(manual_queue_max=-1)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.state.get_meta("setting_manual_queue_max"), 0)
+        self.assertEqual(web.MANUAL_QUEUE.capacity, 0)
+        self.assertEqual(body["clamped"]["manual_queue_max"]["message"],
+                         "Waiting list size: -1 is outside 0-500, so the fewest allowed, 0, was saved")
+
+    def test_reset_to_defaults_puts_the_env_values_back_live(self):
+        self.save(manual_workers=5, manual_queue_max=7)
+        self.assertEqual((web.MANUAL_QUEUE.limit, web.MANUAL_QUEUE.capacity), (5, 7))
+        status, body = self.post({"reset": True}, path="/api/settings")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["env_defaults"]["manual_workers"], web.CONFIG.manual_workers)
+        self.assertEqual((web.MANUAL_QUEUE.limit, web.MANUAL_QUEUE.capacity),
+                         (web.CONFIG.manual_workers, web.MANUAL_QUEUE_DEFAULT))
+
+    def test_default_concurrency_stays_two(self):
+        self.assertEqual(Config().manual_workers, 2)
+        self.assertEqual(Config().manual_queue_max, 100)
 
 
 if __name__ == "__main__":

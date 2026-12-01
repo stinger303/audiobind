@@ -397,8 +397,12 @@ class Config:
     trusted_proxy_ips: list[str] = field(default_factory=list)
     #: concurrent web connections served at once; more get a 503 and are closed
     max_connections: int = 64
-    #: number of manual book actions allowed at once
+    #: number of manual book actions allowed at once (MANUAL_WORKERS: the startup default; a value saved
+    #: on the Settings page, "Books converting at once", wins)
     manual_workers: int = 2
+    #: QUEUE-DEPTH: manual actions that may wait for a free slot; more are refused. No env variable: the
+    #: Settings page's "Waiting list size" is the one place it is changed
+    manual_queue_max: int = 100
     #: deprecated shared secret for the web UI and API: only signs in while no account exists
     #: in the state DB (and skips first-run /setup); the account takes precedence once created
     auth_token: str = ""
@@ -617,7 +621,8 @@ _EFFECTIVE: dict[str, object] = {}
 #: typed into the page. Each of those has its own "Reset to container value".
 GENERAL_SETTING_KEYS = ("auto_convert", "audio_bitrate", "runtime_delta", "scan_interval", "nice", "region",
                         "expected_egress", "vip", "watch_interval", "watch_per_cycle", "output_format",
-                        "wedge_reserve", "wedge_per_cycle", "wedge_per_day", "watch_max_unsatisfied")
+                        "wedge_reserve", "wedge_per_cycle", "wedge_per_day", "watch_max_unsatisfied",
+                        "manual_workers", "manual_queue_max")
 
 #: 0.21.0-dev5: the watcher's connection settings, editable on the Settings page (Watcher section).
 #: TRACKER_PROXY and TRACKER_HOME_IP stay container-only.
@@ -668,6 +673,8 @@ SETTING_MAP: dict[str, str] = {
     "wedge_per_day": "wedge_per_day",
     "watch_max_unsatisfied": "watch_max_unsatisfied",
     "output_format": "output_format",
+    "manual_workers": "manual_workers",
+    "manual_queue_max": "manual_queue_max",
     # the watcher's connection settings: the key is the Config attribute's own name
     **{key: key for key in WATCHER_SETTING_KEYS},
     **{key: key for key in CLIENT_SETTING_KEYS},
@@ -693,6 +700,8 @@ SETTING_TYPES: dict[str, type] = {
     "wedge_per_cycle": int,  # 0 = no limit
     "wedge_per_day": int,  # 0 = no limit
     "watch_max_unsatisfied": int,  # 0 = no limit
+    "manual_workers": int,  # books converting at once, clamped to SETTING_BOUNDS
+    "manual_queue_max": int,  # manual actions that may wait for a slot; 0 = no waiting list
     # the watcher's connection settings: text (validated on save), except the one number
     **{key: str for key in WATCHER_SETTING_KEYS if key != "watch_max_incomplete"},
     "watch_max_incomplete": int,  # torrents still downloading at which a cycle adds none; 0 = off
@@ -731,11 +740,14 @@ SETTING_BOUNDS: dict[str, tuple[int, int]] = {
     "wedge_per_day": (0, 50),
     "watch_max_unsatisfied": (0, 500),
     "watch_max_incomplete": (0, 500),
+    # QUEUE-DEPTH: encoding is CPU-heavy, so the page never offers more than 6 at once
+    "manual_workers": (1, 6),
+    "manual_queue_max": (0, 500),
 }
 
 #: settings whose bounds are politeness limits: never widened to fit an env value
 FIXED_BOUNDS = frozenset({"watch_interval", "watch_per_cycle", "wedge_reserve", "wedge_per_cycle", "wedge_per_day",
-                          "watch_max_unsatisfied"})
+                          "watch_max_unsatisfied", "manual_workers", "manual_queue_max"})
 
 
 def setting_env_defaults() -> dict[str, object]:
@@ -760,6 +772,8 @@ def setting_env_defaults() -> dict[str, object]:
         "wedge_per_cycle": _budget_env("wedge_per_cycle"),
         "wedge_per_day": _budget_env("wedge_per_day"),
         "watch_max_unsatisfied": _budget_env("watch_max_unsatisfied"),
+        "manual_workers": max(1, int(CONFIG.manual_workers)),
+        "manual_queue_max": max(0, int(CONFIG.manual_queue_max)),
         # the watcher's connection settings, as the container set them (secrets included: this is
         # the server's own view - web.public_settings() strips them before anything is sent)
         **{key: str(getattr(CONFIG, key) or "") for key in WATCHER_SETTING_KEYS if key != "watch_max_incomplete"},

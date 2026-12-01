@@ -64,6 +64,9 @@ class TestEnvDefaultsAreLive(EnvCase):
                 "wedge_per_cycle": 1,
                 "wedge_per_day": 3,
                 "watch_max_unsatisfied": 0,
+                # QUEUE-DEPTH: the manual-action limits, straight from the container
+                "manual_workers": CONFIG.manual_workers,
+                "manual_queue_max": CONFIG.manual_queue_max,
                 # 0.21.0-dev5: the watcher's connection settings, straight from the container
                 **{key: str(getattr(CONFIG, key) or "") for key in config.WATCHER_SETTING_KEYS
                    if key != "watch_max_incomplete"},
