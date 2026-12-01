@@ -533,10 +533,11 @@ def _split(name: str) -> _Split:
     return _Split(None, text, narrator)
 
 
-_AUDIO_FORMATS = "m4b|m4a|mp3|aac|flac|ogg|opus|wav|aiff|alac"
-#: a container/format token that ends the name: bracketed, dot-attached, or after a space
+_AUDIO_FORMATS = "m4b|m4a|mp3|aac|flac|ogg|wav|aiff|alac"
+#: bracketed or dot-attached, a token is a format even when it is also a word ("opus")
 _FORMAT_SUFFIX_RE = re.compile(
-    rf"(?:\s*[(\[{{]\s*(?:{_AUDIO_FORMATS})\s*[)\]}}]|\.(?:{_AUDIO_FORMATS})|\s+(?:{_AUDIO_FORMATS}))\s*$",
+    rf"(?:\s*[(\[{{]\s*(?:{_AUDIO_FORMATS}|opus)\s*[)\]}}]|\.(?:{_AUDIO_FORMATS}|opus)"
+    rf"|\s+(?:{_AUDIO_FORMATS}))\s*$",
     re.I,
 )
 
@@ -544,8 +545,13 @@ _FORMAT_SUFFIX_RE = re.compile(
 def strip_format_token(title: str) -> str:
     """``title`` without a container/format token that ends it ("World War Z m4b").
 
-    Only the last word goes, and only when something is left: ``m4b`` alone stays ``m4b``.
-    The separators it leaves behind are trimmed the way ``_guess`` trims a title.
+    The rule: strip only the LAST word, only when it is one of m4b m4a mp3 aac flac ogg opus wav
+    aiff alac (any case), only when something is left, and only when it stands apart from the
+    title - in brackets or parentheses ("Exit Strategy (M4b)"), dot-attached ("Day 1.M4B"), or
+    after a space ("World War Z m4b"). So ``m4b`` alone stays ``m4b``, "MP3: The Story of a
+    Format" and "Somemp3" keep theirs, and a token in the middle of a title stays. ``opus`` is the
+    one token that is also a plain word ("Magnum Opus"): bare it stays, and it goes only when
+    bracketed or dot-attached. The separators the removal leaves are trimmed as ``_guess`` trims.
     """
     found = _FORMAT_SUFFIX_RE.search(title or "")
     if not found:
