@@ -56,12 +56,12 @@ def published_units(state: State) -> list[UnitState]:
     )
 
 
-def _source_exists(root: Path, key: str) -> bool:
+def source_exists(root: Path, key: str, *, exists=Path.exists) -> bool:
     # Prefer literal paths, which may themselves contain '#'. Grouped keys append
     # one or more suffixes to the directory (or to the name used for the root).
     root_key = library_path_key(root, root)
     while True:
-        if (root / key).exists() or (key == root_key and audio_files(str(root))):
+        if exists(root / key) or (key == root_key and audio_files(str(root))):
             return True
         key, marker, _ = key.rpartition("#")
         if not marker:
@@ -85,7 +85,7 @@ def missing_sources(state: State) -> list[PathEntry]:
             root, relative = Path(ingest_root), rel_of(key)
         else:
             root, relative = Path(CONFIG.library_root), key
-        if not _source_exists(root, relative):
+        if not source_exists(root, relative):
             found.append(PathEntry(key))
     return sorted(found)
 
@@ -95,7 +95,7 @@ def missing_sources(state: State) -> list[PathEntry]:
 OUTPUT_MOUNT = "/output/"
 
 
-def _candidates(row: UnitState) -> list[tuple[Path, Path]]:
+def output_candidates(row: UnitState, *, include_fallbacks: bool = False) -> list[tuple[Path, Path]]:
     """(folder, file) pairs a stored output may be at, most specific first.
 
     The folder is the output root the file was joined to, or the file's own directory for an
@@ -106,6 +106,8 @@ def _candidates(row: UnitState) -> list[tuple[Path, Path]]:
         return []
     today = Path(CONFIG.output_root)
     roots = [Path(row.output_root), today] if row.output_root else [today]
+    if include_fallbacks and not row.output_root:
+        roots.extend(_fallback_roots(today))
     if output.startswith(OUTPUT_MOUNT):
         relative = output[len(OUTPUT_MOUNT):]
         # last, the stored path as it is: what the check read before roots were recorded
@@ -123,7 +125,7 @@ def _candidates(row: UnitState) -> list[tuple[Path, Path]]:
 
 
 def _found(row: UnitState) -> list[tuple[Path, Path]]:
-    return [(folder, path) for folder, path in _candidates(row) if path.is_file()]
+    return [(folder, path) for folder, path in output_candidates(row) if path.is_file()]
 
 
 def resolve_output(row: UnitState) -> list[Path]:

@@ -24,7 +24,7 @@ from . import abs_layout, catalog
 from . import ingest as ingest_mod
 from . import auth as auth_mod
 from . import discover as discover_mod
-from . import drift
+from . import drift, queue_reconcile
 from . import hardcover as hardcover_mod
 from . import ipupdate as ipupdate_mod
 from . import overrides as overrides_mod
@@ -2581,6 +2581,7 @@ PAGE = """<!doctype html>
   </section>
 
 {allclear}
+{queue_reconcile_control}
   <div class="ab-tablewrap ab-books" id="ab-books" data-view="{view_mode}">
     <table class="ab-tbl">
     <colgroup>{colgroup}<col class="ab-actcol" style="width:48px"></colgroup>
@@ -3492,6 +3493,7 @@ STATUS_DOTS = {
     "failed": ("Failed", "err", False),
     "ready": ("Ready", "enc", False),
     "interrupted": ("Interrupted", "rev", False),
+    "gone": ("Source gone", "idle", False),
 }
 #: states that wait on the operator read "waiting 3h" instead of "3h ago"
 WAITING_STATUSES = {"review"}
@@ -3724,7 +3726,7 @@ def kebab_menu(unit) -> str:
     )
 
 
-STATUS_ORDER =("converted", "ready", "review", "held", "failed", "interrupted")
+STATUS_ORDER =("converted", "ready", "review", "held", "failed", "interrupted", "gone")
 MAX_ROWS = 400
 #: rows shown per "Needs you" group before its "Show N more" button
 GROUP_PAGE = 12
@@ -8051,6 +8053,7 @@ STATUS_CHIP_LABELS = {
     "held": "Held",
     "failed": "Conversion failed",
     "interrupted": "Stopped",
+    "gone": "Source gone",
 }
 
 #: Settings > Watcher connection tests (POST only): path -> what is tested
@@ -8117,6 +8120,19 @@ def waiting_rows(state, waiting: list[dict]) -> str:
     return f'<ol class="ab-qwait" aria-label="Waiting list">{"".join(rows)}</ol>'
 
 
+def queue_reconcile_control(count: int) -> str:
+    if count:
+        label = f"{count} {'row whose source is' if count == 1 else 'rows whose sources are'} gone"
+        text = f'<span>{label} &mdash; </span>'
+        button = "Clear them"
+    else:
+        text, button = "", "Check for missing sources"
+    return (
+        f'<p class="ab-note">{text}<button type="button" class="btn" '
+        f'onclick="act(\'reconcile_queue\')">{button}</button></p>'
+    )
+
+
 def render(state, status: str = "", query: str = "", view_mode: str = "") -> str:
     """The library page. ``view_mode`` is ?view= (grid / list / table); anything else is grid, and the
     page script then applies the mode remembered in localStorage unless the address names one."""
@@ -8136,11 +8152,12 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
     visible_total = total - sum(queued_by_status.values())
     visible_counts = {name: count - queued_by_status[name] for name, count in counts.items()}
     attention_count = sum(max(0, visible_counts.get(name, 0)) for name in ATTENTION_STATUSES)
+    gone_notices = state.gone_notices()
 
     # 0.21.0: "Needs you" is the default view whenever something needs you; with nothing
     # to do the default is All plus a one-line all-clear. ?status=all is the old All view.
     # A server-side search (?q=) with no status looks through the whole library.
-    if status in ATTENTION_ALIASES or (not status and not query and attention_count > 0):
+    if status in ATTENTION_ALIASES or (not status and not query and (attention_count or gone_notices)):
         view = "attention"
     elif status in counts:
         view = status
@@ -8931,6 +8948,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
         overview=render_setup_line(stats["converted"]) if (status in ("", "all") and not query) else "",
         feed_line=feed_line,
         allclear=allclear,
+        queue_reconcile_control=(
+            queue_reconcile_control(gone_notices) if view in ("attention", "review", "held") else ""
+        ),
         stat_hours="{}".format(stats["hours"]),
         stat_gb="{}".format(stats["gb"]),
         stat_pct_width=max(0.0, min(100.0, stats["progress"])),
@@ -11996,6 +12016,10 @@ class Handler(BaseHTTPRequestHandler):
             CONTROL.request_scan()
         elif action == "recheck":
             CONTROL.request_scan(force=True)
+        elif action == "reconcile_queue":
+            counts = queue_reconcile.reconcile(self.state, clear_notice=True)
+            self._send(200, json.dumps({"ok": True, **counts}).encode(), "application/json")
+            return
         elif action == "stop":
             CONTROL.stop()
             self.state.set_meta("paused", True)

@@ -29,7 +29,7 @@ from .units import BookUnit
 log = logging.getLogger("audiobind")
 
 #: statuses that mean "already decided" - the daemon skips these, so prefetching them is waste
-DECIDED = ("converted", "held", "failed", "review")
+DECIDED = ("converted", "held", "failed", "review", "gone")
 
 
 def refused_unmeasured(previous) -> bool:

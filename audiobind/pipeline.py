@@ -1313,6 +1313,8 @@ def _record_row(
         # C3: held because B2 refused to verify an unmeasurable book - the next ordinary scan checks
         # it again (prefetch.already_decided), so a replaced file is picked up on its own
         detail_data["unmeasured"] = True
+    if audit.output_collision and audit.out_path:
+        detail_data["collision_path"] = audit.out_path
     if audit.hardcover is not None:
         # only while Hardcover evidence is on: with it off the stored detail is byte-identical
         detail_data["hardcover"] = audit.hardcover
