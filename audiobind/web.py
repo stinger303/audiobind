@@ -287,6 +287,11 @@ button.dry.on .ab-switch::after{left:12px}
 .ab-queue .ab-qbar{flex:1;height:6px;border-radius:4px;background:var(--ab-veil-06);overflow:hidden}
 .ab-queue .ab-qbar i{display:block;height:100%;
   background:linear-gradient(90deg,var(--ab-accent),var(--ab-accent-bright));border-radius:4px}
+.ab-queue .ab-qwait{grid-column:1/-1;list-style:none;margin:6px 0 0;padding:6px 0 0;
+  border-top:1px solid var(--ab-border);display:flex;flex-direction:column;gap:3px}
+.ab-queue .ab-qwait li{display:flex;justify-content:space-between;gap:16px;font-size:13px}
+.ab-queue .ab-qwait-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ab-queue .ab-qwait-pos{flex:none;font-family:var(--ab-mono);font-size:12px;color:var(--ab-text3)}
 .ab-queue .ab-qpct{font-family:var(--ab-mono);font-size:12.5px;
   color:var(--ab-accent-bright);font-weight:500;min-width:36px}
 
@@ -2287,7 +2292,8 @@ function watch() {
   fetch('/api/state').then(abAuthed).then(d => {
     // rev moves even when a re-check ends in the same status, so a manual
     // Retry now / Choose the exact Audible edition always gets its fresh detail rendered
-    const sig = JSON.stringify(d.counts) + '|' + d.running + '|' + (d.rev || '') + '|' + (d.scan && d.scan.scanning ? 'S' : '');
+    const sig = JSON.stringify(d.counts) + '|' + d.running + '|' + (d.rev || '') + '|' + (d.scan && d.scan.scanning ? 'S' : '')
+      + '|' + JSON.stringify(d.waiting || []);
     if (lastCounts === null) { lastCounts = sig; return; }
     if (sig !== lastCounts && !abBusy() && !(d.scan && d.scan.scanning)) { location.reload(); }
   }).catch(() => {});
@@ -8081,6 +8087,36 @@ POST_ONLY_ROUTES = {
 ATTENTION_ALIASES = ("attention", "needs-you")
 
 
+#: QUEUE-DEPTH: rows shown in the strip; the rest are summed in one line
+WAITING_ROWS_SHOWN = 20
+
+
+def waiting_position_label(position: int) -> str:
+    """"Waiting to convert · 2 ahead" for a 1-based place on the waiting list; first in line says so."""
+    ahead = position - 1
+    return "Waiting to convert \u00b7 " + ("next in line" if ahead == 0 else f"{ahead} ahead")
+
+
+def waiting_rows(state, waiting: list[dict]) -> str:
+    """The waiting list as rows in the queue strip: each book's title and where it stands."""
+    if not waiting:
+        return ""
+    rows = []
+    for entry in waiting[:WAITING_ROWS_SHOWN]:
+        row = state.get(entry["unit"])
+        title = row.title if row is not None and row.title else entry["unit"]
+        rows.append(
+            f'<li data-path="{_attr(entry["unit"])}" data-position="{entry["position"]}">'
+            f'<span class="ab-qwait-title">{_html(title)}</span>'
+            f'<span class="ab-qwait-pos">{_html(waiting_position_label(entry["position"]))}</span></li>'
+        )
+    more = len(waiting) - WAITING_ROWS_SHOWN
+    if more > 0:
+        rows.append(f'<li class="ab-qwait-more"><span class="ab-qwait-pos">and {more} more waiting'
+                    "</span></li>")
+    return f'<ol class="ab-qwait" aria-label="Waiting list">{"".join(rows)}</ol>'
+
+
 def render(state, status: str = "", query: str = "", view_mode: str = "") -> str:
     """The library page. ``view_mode`` is ?view= (grid / list / table); anything else is grid, and the
     page script then applies the mode remembered in localStorage unless the address names one."""
@@ -8808,6 +8844,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
     # encode strip
     queue_strip = ""
     qsnap = CONTROL.queue_snapshot()
+    waiting = MANUAL_QUEUE.waiting()
+    waiting_html = waiting_rows(state, waiting)
     if CONTROL.running:
         prog = CONTROL.progress or {}
         percent = float(prog.get("percent") or 0)
@@ -8835,17 +8873,22 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
             '<div class="ab-qbarwrap">'
             '<div class="ab-qbar"><i id="ab-qfill" style="width:{pc:.1f}%"></i></div>'
             '<span class="ab-qpct" id="ab-qpct">{pc:.1f}%</span>'
-            "</div></section>"
-        ).format(ti=title_html, mp=" &middot; ".join(meta_parts), mq=queue_meta, pc=percent)
+            "</div>{wr}</section>"
+        ).format(ti=title_html, mp=" &middot; ".join(meta_parts), mq=queue_meta, pc=percent, wr=waiting_html)
     elif qsnap["count"]:
-        nxt = state.get(qsnap["units"][0])
+        # QUEUE-DEPTH: the head is a started action still checking the book unless it is itself waiting
+        waiting_units = {entry["unit"] for entry in waiting}
+        head = next((u for u in qsnap["units"] if u not in waiting_units), qsnap["units"][0])
+        label = "Waiting to convert" if head in waiting_units else "Getting ready to convert"
+        nxt = state.get(head)
         queue_strip = (
             '<section class="ab-queue" aria-label="Conversion queue">'
-            '<div class="ab-label"><span class="ab-pulse"></span> Waiting to convert</div>'
+            '<div class="ab-label"><span class="ab-pulse"></span> {lb}</div>'
             '<div class="ab-qtitle">{ti}</div>'
             '<div class="ab-qmeta"><b>{n}</b> in queue</div>'
-            "</section>"
-        ).format(ti=_html(nxt.title if nxt and nxt.title else qsnap["units"][0]), n=qsnap["count"])
+            "{wr}</section>"
+        ).format(lb=label, ti=_html(nxt.title if nxt and nxt.title else head), n=qsnap["count"],
+                 wr=waiting_html)
 
     # service check-in
     set_effective(state)
@@ -8960,6 +9003,9 @@ def snapshot(state) -> dict:
         "dry_run": CONTROL.dry_run,
         "settings": public_settings({sk: setting_effective(sk) for sk in SETTING_KEYS}),
         **CONTROL.describe(),
+        # QUEUE-DEPTH: the manual waiting list in start order, and the limits in force
+        "waiting": MANUAL_QUEUE.waiting(),
+        "manual_limits": {"at_once": MANUAL_QUEUE.limit, "list_size": MANUAL_QUEUE.capacity},
     }
 
 

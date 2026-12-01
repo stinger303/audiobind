@@ -301,5 +301,53 @@ class SettingsTests(QueueDepthCase):
         self.assertEqual(Config().manual_queue_max, 100)
 
 
+class VisibilityTests(QueueDepthCase):
+    """Item 4: the waiting list is in the page and in the state endpoint."""
+
+    def queue_four(self):
+        for name in self.BOOKS[:4]:
+            self.assertEqual(self.act(name)[0], 200)
+        self.assertTrue(wait_for(lambda: self.started == ["Author/Book00"]))
+
+    def test_each_waiting_book_has_a_row_saying_where_it_is(self):
+        self.queue_four()
+        page = web.render(self.state)
+        strip = page[page.index('class="ab-queue"'):]
+        strip = strip[:strip.index("</section>")]
+        self.assertIn('aria-label="Waiting list"', strip)
+        for name, where in (("Book01", "Waiting to convert · next in line"),
+                            ("Book02", "Waiting to convert · 1 ahead"),
+                            ("Book03", "Waiting to convert · 2 ahead")):
+            with self.subTest(name=name):
+                row = strip[strip.index(f'data-path="Author/{name}"'):]
+                row = row[:row.index("</li>")]
+                self.assertIn(f"Title {name}", row)
+                self.assertIn(where, row)
+        # the running one is named as started, not as waiting
+        self.assertIn("Getting ready to convert", strip)
+        self.assertIn("Title Book00", strip)
+        self.assertNotIn('data-path="Author/Book00"', strip)
+
+    def test_the_state_endpoint_lists_the_waiting_books_and_positions(self):
+        self.queue_four()
+        status, body = self.request("/api/state")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["waiting"], [
+            {"unit": "Author/Book01", "action": "retry", "position": 1},
+            {"unit": "Author/Book02", "action": "retry", "position": 2},
+            {"unit": "Author/Book03", "action": "retry", "position": 3},
+        ])
+        self.assertEqual(body["manual_limits"], {"at_once": 1, "list_size": 100})
+
+    def test_the_page_change_signature_includes_the_waiting_list(self):
+        self.assertIn("JSON.stringify(d.waiting || [])", web.SCRIPT)
+
+    def test_more_rows_than_shown_are_summed(self):
+        with mock.patch.object(web, "WAITING_ROWS_SHOWN", 2):
+            self.queue_four()
+            strip = web.render(self.state)
+        self.assertIn("and 1 more waiting", strip)
+
+
 if __name__ == "__main__":
     unittest.main()
