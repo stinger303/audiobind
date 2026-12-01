@@ -376,6 +376,10 @@ class TestTitleFloorEdition(Base):
         minutes = {**WWZ_MINUTES, "B00BIKAVHS": 729}
         return [replace(p, hours=round(minutes[p.asin] / 60, 2)) for p in WWZ_POOL]
 
+    def test_world_war_z_live_titles_choose_the_complete_edition(self):
+        match = run(WWZ_FOLDER, self.live_pool(), 12.21, Detail({}, WWZ_POOL))
+        self.assertEqual(match.asin, "B00BIKAVHS")
+
     def test_lost_files_cannot_beat_the_complete_edition(self):
         complete, _, lost, *_ = self.live_pool()
         self.assertEqual(matching.floor_sim(WWZ, lost), 1.0)
