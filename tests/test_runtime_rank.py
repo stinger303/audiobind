@@ -249,5 +249,50 @@ class TestPublishGateDoesNotMove(Base):
         self.assertEqual(match.confidence, "LOW")
 
 
+class TestExplainThePick(Base):
+    """Item 5: the panel names the runtime agreement that decided the order."""
+
+    # no edition words: "Abridged" would demote the short one on its own (edition_conflict)
+    POOL = [product("B0RTABRG05", TITLE), product("B0RTFULL05", TITLE)]
+    #: Audnex-shaped detail records: the abridged 5:00, the full 10:05 (the files run 10:00)
+    AUDNEX = {
+        "B0RTABRG05": {"asin": "B0RTABRG05", "title": TITLE, "authors": [{"name": AUTHOR}],
+                       "runtimeLengthMin": 300},
+        "B0RTFULL05": {"asin": "B0RTFULL05", "title": TITLE, "authors": [{"name": AUTHOR}],
+                       "runtimeLengthMin": 605},
+    }
+    LINE = f"ranked first on length: 10:05 matches your 10:00 files ('{TITLE}' runs 5:00)"
+
+    def test_the_match_names_both_runtimes(self):
+        detail = Detail({"B0RTABRG05": 300, "B0RTFULL05": 605}, self.POOL)
+        match = run(f"{AUTHOR}/{AUTHOR} - {TITLE}", self.POOL, 10.0, detail)
+        self.assertEqual(match.product.asin, "B0RTFULL05")
+        self.assertEqual(match.runtime_rank_note, self.LINE)
+
+    def test_the_line_reaches_the_note_and_the_evidence_panel_once(self):
+        from audiobind import web
+        from tests.test_match_gates import pipeline_run
+
+        from pathlib import Path
+
+        from audiobind.config import CONFIG
+
+        # pipeline_run's units live under /library; an earlier test in the full run can leave the
+        # library root elsewhere, and the pipeline then refuses the source as outside it
+        with mock.patch.object(CONFIG, "library_root", Path("/library")):
+            note, detail, status, _converted = pipeline_run(f"{AUTHOR}/{AUTHOR} - {TITLE}", self.POOL,
+                                                            audnex=self.AUDNEX)
+        self.assertEqual(detail["match"]["asin"], "B0RTFULL05", (status, note))
+        self.assertEqual(note.count(self.LINE), 1, note)
+        row = mock.Mock(asin="B0RTFULL05", path=f"/library/{TITLE}", output="", title=TITLE, note=note)
+        html = web.evidence_html(row, detail, [])
+        self.assertIn(web._html(self.LINE), html)
+
+    def test_no_line_when_runtime_decided_nothing(self):
+        detail = Detail({"B0RTABRG05": 605, "B0RTFULL05": 605}, self.POOL)
+        match = run(f"{AUTHOR}/{AUTHOR} - {TITLE}", self.POOL, 10.0, detail)
+        self.assertEqual(match.runtime_rank_note, "")
+
+
 if __name__ == "__main__":
     unittest.main()

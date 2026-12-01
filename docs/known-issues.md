@@ -8,6 +8,32 @@ where nothing is broken but the obvious approach will not work.
 
 Read the standing ones before touching the area they name.
 
+## Candidate ranking used to be runtime-blind
+
+**Fixed in 0.26.7-dev19 (RUNTIME-RANK), with a standing remainder.** The rank key saw scores and
+titles only; the files' runtime could hold a pick at LOW but never move it, so a bare-title abridged
+recording outranked the full one. Now a candidate whose runtime conflicts with the files (outside
+`max_runtime_delta`) ranks below a genuine title match whose runtime does not (`_rank_runtime`).
+The rules that keep it narrow, each learned from the frozen bench:
+
+- The promoter must clear `TITLE_FLOOR` on `title_sim` **and** on `floor_sim`. Otherwise the
+  promoted pick fails the unchanged floor gate and the match becomes "no catalog match".
+- Author no worse than the demoted candidate's, and no language penalty the demoted one lacks:
+  translations with a length that happens to fit used to jump the English listing (World War Z,
+  Moneyball).
+- A lifted candidate slots directly under whatever ranked above the conflict candidate, ties
+  included (Moneyball: two editions tie at 1.0 and the right one must stay first).
+- Product-detail runtimes are ranking evidence only. They are never written to the Product, so
+  the runtime gate and the grade read exactly what they read before.
+
+**Standing:** World War Z (files 12.21 h) still picks the 5.98 h B002V8DH36. The 12.15 h
+"World War Z: The Complete Edition" has `title_sim` 0.811 but `floor_sim` 0.512 against "World War
+Z", so it may not be promoted. Fixing it needs an owner decision on how `floor_sim` reads a
+`Title: Edition` catalogue title, which is a floor change, not a ranking one. `tests/test_runtime_rank.py`
+holds it as an expected failure. Note also that on 2026-12-01 the live search did list
+`runtime_length_min` for all five World War Z answers, so the product-detail lookup only fires for
+the listings without one (podcasts, series pages, a few real books).
+
 ## Audiobookshelf cannot be reached from the container
 
 **Standing.** The container shares the VPN's network namespace. That namespace's firewall drops
