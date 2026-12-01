@@ -9067,15 +9067,23 @@ class ManualQueue:
     # ------------------------------------------------------------------ admission
     def admit(self, rel: str, action: str, start) -> tuple[str, object]:
         """("run", slot): a slot is free and nobody is waiting - the caller starts the action itself.
-        ("queued", position): placed on the waiting list, 1-based. ("full", capacity): refused."""
+        ("queued", position): placed on the waiting list, 1-based. ("full", capacity): refused.
+        ("no_worker", None): the drainer thread could not start (QD-FIX F1), so the entry is taken
+        back off the list - left there, it would make every later request wait behind it forever."""
         with self._cond:
             if not self._waiting and self._running < self._limit:
                 self._running += 1
                 return "run", _ManualSlot(self, self._generation)
             if len(self._waiting) >= self._capacity:
                 return "full", self._capacity
-            self._waiting.append((rel, action, start))
-            self._ensure_drainer()
+            entry = (rel, action, start)
+            self._waiting.append(entry)
+            try:
+                self._ensure_drainer()
+            except Exception:  # noqa: BLE001 - e.g. RuntimeError "can't start new thread"
+                logging.getLogger("audiobind").exception("the waiting list's worker thread could not start")
+                self._waiting.remove(entry)
+                return "no_worker", None
             self._cond.notify_all()
             return "queued", len(self._waiting)
 
@@ -9177,6 +9185,11 @@ def manual_queue_full_message(capacity: int) -> str:
     books = "book" if capacity == 1 else "books"
     return (f"The waiting list is full ({capacity} {books}). Wait for one to start, or raise "
             f"{MANUAL_QUEUE_SETTING_PATH}.")
+
+
+#: QD-FIX F1: the answer when the waiting list's worker thread could not be started
+MANUAL_NO_WORKER_MESSAGE = ("The service could not start a worker to run the waiting list, so this "
+                            "book was not queued. Try again in a moment.")
 
 
 def _launch_manual(state, rel: str, action: str, unit, asin: str, slot):
@@ -11244,6 +11257,10 @@ class Handler(BaseHTTPRequestHandler):
             CONTROL.dequeue(rel)
             self._send(429, json.dumps({"error": manual_queue_full_message(value)}).encode(),
                        "application/json")
+            return
+        if verdict == "no_worker":
+            CONTROL.dequeue(rel)
+            self._send(503, json.dumps({"error": MANUAL_NO_WORKER_MESSAGE}).encode(), "application/json")
             return
         if verdict == "queued":
             logging.getLogger("audiobind").info("manual %s for %s is waiting (position %d)",
