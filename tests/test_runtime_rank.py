@@ -106,5 +106,20 @@ class TestEnrichment(Base):
         self.assertIsNone(match.runtime_delta_pct)
 
 
+class TestUnknownFilesCostNothing(Base):
+    """Item 2: no runtime for the files, no detail lookups - and the order of today."""
+
+    def test_local_hours_zero_makes_no_enrichment_request(self):
+        products = [product(f"B0RTZERO{i:02d}") for i in range(4)]
+        detail = Detail({p.asin: 600 for p in products}, products)
+        unknown = run(f"{AUTHOR}/{AUTHOR} - {TITLE}", products, 0.0, detail)
+        self.assertEqual(detail.calls, [])
+        # the control: the same pool with known files does look the runtimes up
+        catalog.cache_clear()
+        run(f"{AUTHOR}/{AUTHOR} - {TITLE}", products, 10.0, detail)
+        self.assertEqual(len(detail.calls), 4)
+        self.assertEqual(unknown.product.asin, products[0].asin)
+
+
 if __name__ == "__main__":
     unittest.main()

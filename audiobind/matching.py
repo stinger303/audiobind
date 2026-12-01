@@ -664,7 +664,9 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
             or collection_name(entry["product"].title) or collection_name(entry["product"].subtitle)
         )
     _rank_productions(scored.values())
-    _enrich_runtime(scored.values())
+    if local_hours and local_hours > 0:
+        # never pay for runtime the match cannot use: unknown files compare with nothing
+        _enrich_runtime(scored.values())
     ranked = sorted(scored.values(), key=_rank_key, reverse=True)
     best, margin = _pick_and_margin(ranked)
 
