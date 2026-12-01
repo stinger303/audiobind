@@ -8,6 +8,44 @@ where nothing is broken but the obvious approach will not work.
 
 Read the standing ones before touching the area they name.
 
+## Candidate ranking used to be runtime-blind
+
+**Fixed in 0.26.7-dev19 (RUNTIME-RANK), with a standing remainder.** The rank key saw scores and
+titles only; the files' runtime could hold a pick at LOW but never move it, so a bare-title abridged
+recording outranked the full one. Now a candidate whose runtime conflicts with the files (outside
+`max_runtime_delta`) ranks below a genuine title match whose runtime does not (`_rank_runtime`).
+The rules that keep it narrow, each learned from the frozen bench:
+
+- The promoter must clear `TITLE_FLOOR` on `title_sim` **and** on `floor_sim`. Otherwise the
+  promoted pick fails the unchanged floor gate and the match becomes "no catalog match".
+- The promoter's runtime must be known and agree, and it must not be a knockoff. An unknown runtime
+  is no agreement: with every known runtime in conflict, a zero-runtime "Workbook" used to win.
+- No unwanted production (an unasked Dramatized Adaptation) over a wanted one; _rank_productions
+  already says so, and the runtime tier must not undo it.
+- Author no worse than the demoted candidate's, and no language penalty the demoted one lacks:
+  translations with a length that happens to fit used to jump the English listing (World War Z,
+  Moneyball).
+- A lifted candidate slots directly under whatever ranked above the conflict candidate, ties
+  included (Moneyball: two editions tie at 1.0 and the right one must stay first).
+- Product-detail runtimes are ranking evidence only. They are never written to the Product, so
+  the runtime gate and the grade read exactly what they read before.
+
+**World War Z edition selection.** With the 12.21 h source and the plain title query, the
+12.15 h Complete Edition (B00BIKAVHS) now clears the title floor. Its floor score went from
+0.512 to 1.000, and it replaces the 5.98 h B002V8DH36 in review. The folder title must score
+at least 0.85 against the whole catalogue head before a colon or spaced dash. The main floor
+is still 0.60. The original title score, window coverage and runtime tolerance still govern
+confidence. `grade()` caps a suggestion at LOW when the folder supplies no author.
+
+In the full frozen bench, correct picks grew from 133 to 135. Both changes were World War Z
+at LOW, one library row and one adversarial case. The real corpus had zero wrong would-be
+publications on both trees. The synthetic regional-edition known gap still reproduced on both.
+
+The 66-unit live replay had no pick, grade or review changes. The live ingest copy already
+matched B00BIKAVHS on both trees when replayed without pins because its embedded tags name
+the Complete Edition and Max Brooks. Its saved download pin points to B002V8DH36. A pinned audit still holds it on runtime. The fix affects catalogue
+searches for the plain title and leaves saved pins in place.
+
 ## Audiobookshelf cannot be reached from the container
 
 **Standing.** The container shares the VPN's network namespace. That namespace's firewall drops

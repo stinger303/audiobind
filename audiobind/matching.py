@@ -88,15 +88,23 @@ class Match:
     #: util.collection_name) and the chosen product is one book, not that collection: the note names
     #: the book picked. grade() holds it at LOW - one member is never published as the folder
     collection_note: str = ""
+    #: RUNTIME-RANK: set when runtime agreement decided the order - the pick was ranked above a
+    #: candidate whose runtime conflicts with the files. Names both runtimes ("ranked first on
+    #: length: 12:05 matches your 12:13 files ..."); evidence for the panel, never a grade input
+    runtime_rank_note: str = ""
 
     @property
     def asin(self) -> str:
         return self.product.asin if self.product else ""
 
 
-#: the best candidate's title must resemble the best token window of the wanted title at least this much (the same
-#: ``floor_sim`` the scorer uses for title_sim) or the unit is no match at all - never a LOW match with another book's title
+#: The best candidate must clear this admission score to be suggested.
 TITLE_FLOOR = 0.60
+
+#: A separated catalogue head must resemble the whole folder title this closely to count.
+TITLE_HEAD_FLOOR = 0.85
+_TITLE_HEAD_SEPARATOR = re.compile(r":|\s+-\s+")
+
 
 def window_sim(wanted: str, candidate: str) -> float:
     """Best ``sim`` of ``candidate`` against any run of consecutive tokens of ``wanted``.
@@ -150,7 +158,7 @@ def catalog_full_titles(product: Product) -> list[str]:
 
 
 def floor_candidates(wanted: str, product: Product) -> list[str]:
-    """The catalog strings ``floor_sim`` scores: the title (and each "aka" side of it), then
+    """The catalogue strings used for the window comparison: the title (and each "aka" side of it), then
     title + subtitle only when the title alone already scored SUBTITLE_GATE. ``window_coverage``
     walks this same list, so it can never describe a subtitle the floor score did not see."""
     candidates = catalog_titles(product.title)
@@ -159,14 +167,23 @@ def floor_candidates(wanted: str, product: Product) -> list[str]:
     return candidates
 
 
-def floor_sim(wanted: str, product: Product) -> float:
-    """The title score TITLE_FLOOR is applied to: the best window of ``wanted`` against any of
-    ``floor_candidates``.
-
-    Only the floor gate uses this. It is never the title score: a catalog title equal to one
-    window of the folder name ("Dune" inside "Dune Messiah") would score 1.0 and beat the real book.
-    """
+def _floor_window_sim(wanted: str, product: Product) -> float:
+    """Best window score against the catalogue title readings used for coverage."""
     return max((window_sim(wanted, c) for c in floor_candidates(wanted, product)), default=0.0)
+
+
+def _floor_head_sim(wanted: str, product: Product) -> float:
+    parts = _TITLE_HEAD_SEPARATOR.split(product.title or "", maxsplit=1)
+    if len(parts) == 2 and parts[1].strip():
+        score = sim(wanted, strip_brackets(parts[0]))
+        if score >= TITLE_HEAD_FLOOR:
+            return score
+    return 0.0
+
+
+def floor_sim(wanted: str, product: Product) -> float:
+    """Admission score only. The head must match the whole wanted title to contribute."""
+    return max(_floor_window_sim(wanted, product), _floor_head_sim(wanted, product))
 
 
 def title_alone(wanted: str, product: Product) -> float:
@@ -180,9 +197,9 @@ def title_alone(wanted: str, product: Product) -> float:
 
 
 def window_coverage(wanted: str, product: Product) -> float:
-    """Share of ``wanted``'s tokens covered by the window that gives ``floor_sim`` (1.0 = whole string).
+    """Share of ``wanted``'s tokens covered by the window that gives the window score (1.0 = whole string).
 
-    Same windows, same candidates (``floor_candidates``) as ``floor_sim``: a subtitle behind
+    Same windows, same candidates (``floor_candidates``) as ``_floor_window_sim``: a subtitle behind
     SUBTITLE_GATE that the floor score never saw cannot widen the window either.
     """
     tokens = (wanted or "").split()
@@ -580,6 +597,11 @@ def match_unit(
     a searched match whose runtime is outside ``max_runtime_delta`` of the catalog's, or unknown on
     either side, is held at LOW (see runtime_gate). A pin is not graded.
 
+    It also orders the candidates (RUNTIME-RANK, see _rank_runtime): a candidate whose runtime
+    conflicts with the files ranks below a genuine title match whose runtime does not. That moves
+    which candidate comes first, never how it is graded: the gate above reads the search's own
+    runtime for the pick, exactly as before.
+
     ``pin_failures`` is how many checks in a row before this one found no catalog data for
     ``asin_override``. The pin is always tried first; a live pin always wins.
     """
@@ -664,14 +686,19 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
             or collection_name(entry["product"].title) or collection_name(entry["product"].subtitle)
         )
     _rank_productions(scored.values())
+    if local_hours and local_hours > 0:
+        # never pay for runtime the match cannot use: unknown files compare with nothing
+        _enrich_runtime(scored.values())
+    _rank_runtime(scored.values(), title, local_hours, effective_val("max_runtime_delta"))
     ranked = sorted(scored.values(), key=_rank_key, reverse=True)
     best, margin = _pick_and_margin(ranked)
 
-    floor_score = floor_sim(title, best["product"])
-    # defensive: when a window of the folder title matched better than any whole-string reading,
+    window_score = _floor_window_sim(title, best["product"])
+    floor_score = max(window_score, _floor_head_sim(title, best["product"]))
+    # Use the original window evidence for grading. When a window beat the whole-string score,
     # record how much of the title that window covers; grade() refuses HIGH below 60%
     coverage = 1.0
-    if best["title_sim"] < round(floor_score, 3):
+    if best["title_sim"] < round(window_score, 3):
         coverage = window_coverage(title, best["product"])
     if floor_score < TITLE_FLOOR:
         return Match(
@@ -704,6 +731,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         runtime_note=runtime_gate(local_hours, best["product"].hours, effective_val("max_runtime_delta")),
         author_note=author_gate(author, author_from_series),
         collection_note=_collection_note(best),
+        runtime_rank_note=_runtime_rank_note(best, local_hours),
     )
     match.confidence = grade(match)
     # keep the runners-up (other editions of the same work, near misses) so the
@@ -728,6 +756,21 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         for s in [s for s in ranked if s is not best][:4]
     ]
     return match
+
+
+def _clock(hours: float) -> str:
+    """12.21 -> "12:13": hours and minutes, the way a player shows a length."""
+    minutes = int(round(float(hours or 0) * 60))
+    return f"{minutes // 60}:{minutes % 60:02d}"
+
+
+def _runtime_rank_note(entry: dict, local_hours: float) -> str:
+    """The evidence line when runtime agreement put ``entry`` first, or "" (see _rank_runtime)."""
+    over = entry.get("runtime_over")
+    if over is None:
+        return ""
+    return (f"ranked first on length: {_clock(entry['rank_hours'])} matches your {_clock(local_hours)} "
+            f"files ('{over['product'].title}' runs {_clock(over['rank_hours'])})")
 
 
 def _collection_note(entry: dict) -> str:
@@ -810,6 +853,9 @@ def _score_product(product: Product, title: str, author: str, local_hours: float
         "runtime_delta_pct": runtime_delta_pct(local_hours, product.hours),
         # tie-breakers only: the raw whole-string title, then the runtime gap
         "whole_sim": sim(title, product.title) if title else 0.0,
+        # the runtime ranking compares (RUNTIME-RANK): the search's own, or the product detail's
+        # when the search listed none (_enrich_runtime). Never a score, a grade or the Product's hours
+        "rank_hours": product.hours if (product.hours or 0) > 0 else 0.0,
     }
 
 
@@ -902,16 +948,146 @@ def _rank_productions(entries) -> None:
             entry["rank_score"] = min(entry["score"], max(peers))
 
 
+#: the most product-detail lookups one match makes to learn the runtimes the search did not list
+#: (RUNTIME-RANK). Each goes through the catalogue's URL memo, so a warm cache costs no request
+RUNTIME_ENRICH_MAX = 5
+
+
+def _detail_hours(asin: str) -> float:
+    """The runtime in hours on the catalogue's product detail for ``asin``: the memoised record
+    first (``cached_book``, never a request), then ``book``. 0.0 when it is missing or the lookup
+    failed - unknown, never an error in matching."""
+    try:
+        record = catalog.cached_book(asin)
+        if record is None:
+            record = catalog.book(asin)
+    except Exception:  # a lookup failure is "unknown", never a crash in matching
+        return 0.0
+    if not isinstance(record, dict) or not record.get("asin"):
+        return 0.0
+    # Audnex answers camelCase; an Audible-shaped record says runtime_length_min
+    minutes = record.get("runtimeLengthMin")
+    if minutes is None:
+        minutes = record.get("runtime_length_min")
+    try:
+        minutes = float(minutes or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not 0 < minutes < float("inf"):
+        return 0.0
+    return round(minutes / 60, 2)
+
+
+def _enrich_runtime(entries) -> int:
+    """Fill ``rank_hours`` from the product detail for at most RUNTIME_ENRICH_MAX candidates the
+    search listed no runtime for, best preliminary rank first. Returns how many were looked up.
+
+    Ranking evidence only: the Product (and with it the score, the runtime gate and the grade) is
+    untouched. A lone candidate has nothing to be ordered against, so it is never looked up."""
+    entries = list(entries)
+    if len(entries) < 2:
+        return 0
+    missing = [e for e in sorted(entries, key=_rank_key, reverse=True) if e.get("rank_hours", 0) <= 0]
+    for entry in missing[:RUNTIME_ENRICH_MAX]:
+        entry["rank_hours"] = _detail_hours(entry["product"].asin)
+    return min(len(missing), RUNTIME_ENRICH_MAX)
+
+
 def _conflicted(entry: dict) -> bool:
     """Another edition, another series volume, or one book of a collection folder."""
     return bool(entry.get("edition_conflict") or entry.get("veto") or entry.get("collection_conflict"))
 
 
-def _rank_key(entry: dict) -> tuple:
-    """A candidate of another edition (``edition_conflict``), another series volume (``veto``) or
-    one book of a collection folder (``collection_conflict``) below every other; then rank score
-    (see _rank_productions); equal scores go to the production the folder asked for, then the
-    closer raw title, then the closer runtime."""
+def runtime_conflict(local_hours, catalog_hours, tolerance: float) -> bool:
+    """Both runtimes known and further apart than ``tolerance`` (max_runtime_delta) - the same test
+    as runtime_ok. Unknown on either side is no conflict: it ranks nothing down."""
+    try:
+        local, cat = float(local_hours or 0), float(catalog_hours or 0)
+    except (TypeError, ValueError):
+        return False
+    return local > 0 and cat > 0 and not runtime_ok(local, cat, tolerance)
+
+
+def _title_head(text: str) -> str:
+    """The edition-stripped head of a catalog title: the part before the first colon, lowercased,
+    punctuation removed, whitespace collapsed. "World War Z: The Complete Edition" -> "world war z"."""
+    head = (text or "").split(":", 1)[0].lower()
+    return " ".join(re.sub(r"[^\w\s]", " ", head).split())
+
+
+def _may_lift(entry: dict, above: dict) -> bool:
+    """Same-work guard: see docs/known-issues.md."""
+    if entry["title_sim"] >= above["title_sim"]:
+        return True
+    head = _title_head(entry["product"].title)
+    return bool(head) and head == _title_head(above["product"].title)
+
+
+def _rank_runtime(entries, title: str, local_hours: float, tolerance: float) -> None:
+    """RUNTIME-RANK: set each entry's ``runtime_conflict`` and, where it applies, ``runtime_over``.
+
+    A candidate whose runtime conflicts with the files ranks below a candidate whose runtime is
+    known and agrees - but only below one that is a genuine title match for the same reading and
+    no knockoff: its ``title_sim`` clears TITLE_FLOOR, and so does the ``floor_sim`` the pick itself
+    is held to (a promotion must never turn into "no catalog match"); its ``author_sim`` is no worse
+    than the conflict candidate's (both unknown is equal); and it carries no language penalty and
+    is no unwanted production (_rank_productions) where the conflict candidate is not - a
+    translation or a dramatization whose length happens to fit is another production, not a
+    sibling recording. Runtime separates sibling recordings; it never stands in for a title.
+
+    RUNTIME-RANK-2, the same-work guard (_may_lift): it takes the place of a conflict candidate
+    only when its ``title_sim`` is at least that candidate's, or both catalog titles share one
+    edition-stripped head. A conflict candidate it may not take the place of is not a wall - a
+    higher conflict candidate of the same work still may be taken, but only one whose ``title_sim``
+    is at least that of every candidate it passed over on the way up: a same-author different book
+    is never lifted over a closer title, nor carried past one.
+
+    Done as a tie-tier in _rank_key: such a candidate is placed directly above the highest conflict
+    candidate it may pass (walking up from its own place, never past one it may not on author,
+    language or production, never across the _conflicted tier). Whatever ranked above that
+    conflict candidate still does, and with no conflict anywhere the order is exactly today's.
+    """
+    entries = list(entries)
+    for entry in entries:
+        entry["runtime_conflict"] = runtime_conflict(local_hours, entry.get("rank_hours"), tolerance)
+        entry["runtime_over"] = None
+        entry["runtime_pos"] = None
+    if not any(e["runtime_conflict"] for e in entries):
+        return
+    base = sorted(entries, key=_rank_key, reverse=True)
+    for i, entry in enumerate(base):
+        # the place today's order gives it: breaks the exact ties the lifted key must slot between
+        entry["runtime_pos"] = i
+    for i, entry in enumerate(base):
+        # agreement, not absence: an unknown runtime, or catalog junk, promotes nothing
+        if entry["runtime_conflict"] or entry.get("rank_hours", 0) <= 0 or entry.get("knockoff"):
+            continue
+        if entry["title_sim"] < TITLE_FLOOR:
+            continue
+        if not title or floor_sim(title, entry["product"]) < TITLE_FLOOR:
+            continue
+        over = None
+        held = None  # the closest title_sim of a conflict candidate it may not take the place of
+        for above in reversed(base[:i]):
+            if _conflicted(above) != _conflicted(entry):
+                break
+            if not above["runtime_conflict"]:
+                continue
+            if entry["author_sim"] < above["author_sim"]:
+                break
+            if entry["language_penalized"] and not above["language_penalized"]:
+                break
+            if entry.get("unwanted_production") and not above.get("unwanted_production"):
+                break
+            if not _may_lift(entry, above) or (held is not None and above["title_sim"] < held):
+                # RUNTIME-RANK-2: not the same work, or it would carry the entry past a closer title
+                held = above["title_sim"] if held is None else max(held, above["title_sim"])
+                continue
+            over = above
+        entry["runtime_over"] = over
+
+
+def _base_rank_key(entry: dict) -> tuple:
     delta = entry.get("runtime_delta_pct")
     return (
         not _conflicted(entry),
@@ -919,6 +1095,27 @@ def _rank_key(entry: dict) -> tuple:
         not entry.get("unwanted_production", False),
         entry.get("whole_sim", 0.0),
         -abs(delta) if delta is not None else float("-inf"),
+    )
+
+
+def _rank_key(entry: dict) -> tuple:
+    """A candidate of another edition (``edition_conflict``), another series volume (``veto``) or
+    one book of a collection folder (``collection_conflict``) below every other; then rank score
+    (see _rank_productions); equal scores go to the production the folder asked for, then the
+    closer raw title, then the closer runtime.
+
+    The runtime tie-tier (RUNTIME-RANK, see _rank_runtime): a candidate lifted over a runtime
+    conflict (``runtime_over``) takes that candidate's key and sorts directly above it; several
+    lifted over the same one keep their own order. Ties are broken by the place today's order
+    gave each (``runtime_pos``), so nothing that ranked above the conflict candidate - even at an
+    exactly equal key - is passed. Without a conflict there is no place and the order is the one
+    above."""
+    over = entry.get("runtime_over")
+    anchor = over if over is not None else entry
+    return _base_rank_key(anchor) + (
+        -(anchor.get("runtime_pos") or 0),
+        over is not None,
+        -(entry.get("runtime_pos") or 0),
     )
 
 
