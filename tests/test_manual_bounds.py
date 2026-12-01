@@ -61,8 +61,10 @@ class ManualBoundsLive(LiveServerCase):
 
     def tearDown(self):
         self.gate.set()
-        self._wait(lambda: not any(t.name.startswith("manual-") for t in threading.enumerate()))
+        self._wait(lambda: not web.MANUAL_QUEUE.waiting() and web.MANUAL_QUEUE.running() == 0
+                   and not any(t.name.startswith("manual-") for t in threading.enumerate()))
         self.patcher.stop()
+        web.MANUAL_QUEUE.reset()
         CONTROL._queue.clear()
         CONTROL.current_unit = ""
         web.reset_manual_slots()
@@ -111,16 +113,18 @@ class ManualBoundsLive(LiveServerCase):
         self.assertEqual(self.act("retry")[0], 200)
         self.assertEqual(self.act("force")[0], 409)
 
-    def test_concurrency_cap_returns_429(self):
+    def test_concurrency_cap_queues_the_third(self):
+        # QUEUE-DEPTH: the third action past the cap waits its turn instead of a 429
         self.assertEqual(self.act("retry", "One")[0], 200)
         self.assertEqual(self.act("retry", "Two")[0], 200)
         status, body = self.act("retry", "Three")
-        self.assertEqual(status, 429)
-        self.assertEqual(body["error"], "another action is already running - try again when it finishes")
-        self.assertNotIn("Author/Three", CONTROL.queue_snapshot()["units"])
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["queued"], body["position"]), (True, 1))
+        self.assertIn("Author/Three", CONTROL.queue_snapshot()["units"])
+        self.assertTrue(self._wait(lambda: sorted(self.running) == ["Author/One", "Author/Two"]))
         self.gate.set()
         self.assertTrue(self._wait(lambda: CONTROL.queue_snapshot()["count"] == 0))
-        self.assertTrue(self._wait(lambda: self.act("recheck", "Three")[0] == 200, timeout=2))
+        self.assertIn("Author/Three", self.running)
 
     def test_refusals_do_not_leak_slots(self):
         web.reset_manual_slots(1)
@@ -128,7 +132,9 @@ class ManualBoundsLive(LiveServerCase):
             self.assertEqual(self.post({"action": "retry", "path": "Nobody/Here"})[0], 404)
             self.assertEqual(self.act("set_asin", asin="nope")[0], 400)
         self.assertEqual(self.act("retry")[0], 200)
-        self.assertEqual(self.act("retry", "Two")[0], 429)
+        self.assertTrue(self._wait(lambda: self.running == ["Author/One"]))
+        status, body = self.act("retry", "Two")
+        self.assertEqual((status, body.get("queued")), (200, True), "the one slot is held, so Two waits")
 
     def test_unknown_action_needs_no_slot(self):
         web.reset_manual_slots(1)

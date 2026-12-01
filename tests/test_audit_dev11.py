@@ -119,7 +119,10 @@ class TestStartManualReturnsString(unittest.TestCase):
     def test_every_return_in_start_manual_has_a_value(self):
         import inspect
 
-        self.assertNotRegex(inspect.getsource(web.Handler._start_manual), r"\n\s+return\n")
+        # QUEUE-DEPTH: _start_manual became _prepare_manual (validation) + _launch_manual (the thread);
+        # the caller tells "refused" from "go" by the return value, so neither may return bare
+        self.assertNotRegex(inspect.getsource(web.Handler._prepare_manual), r"\n\s+return\n")
+        self.assertNotRegex(inspect.getsource(web._launch_manual), r"\n\s+return\n")
 
 
 if __name__ == "__main__":
