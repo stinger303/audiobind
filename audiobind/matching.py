@@ -88,6 +88,10 @@ class Match:
     #: util.collection_name) and the chosen product is one book, not that collection: the note names
     #: the book picked. grade() holds it at LOW - one member is never published as the folder
     collection_note: str = ""
+    #: RUNTIME-RANK: set when runtime agreement decided the order - the pick was ranked above a
+    #: candidate whose runtime conflicts with the files. Names both runtimes ("ranked first on
+    #: length: 12:05 matches your 12:13 files ..."); evidence for the panel, never a grade input
+    runtime_rank_note: str = ""
 
     @property
     def asin(self) -> str:
@@ -713,6 +717,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         runtime_note=runtime_gate(local_hours, best["product"].hours, effective_val("max_runtime_delta")),
         author_note=author_gate(author, author_from_series),
         collection_note=_collection_note(best),
+        runtime_rank_note=_runtime_rank_note(best, local_hours),
     )
     match.confidence = grade(match)
     # keep the runners-up (other editions of the same work, near misses) so the
@@ -737,6 +742,21 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         for s in [s for s in ranked if s is not best][:4]
     ]
     return match
+
+
+def _clock(hours: float) -> str:
+    """12.21 -> "12:13": hours and minutes, the way a player shows a length."""
+    minutes = int(round(float(hours or 0) * 60))
+    return f"{minutes // 60}:{minutes % 60:02d}"
+
+
+def _runtime_rank_note(entry: dict, local_hours: float) -> str:
+    """The evidence line when runtime agreement put ``entry`` first, or "" (see _rank_runtime)."""
+    over = entry.get("runtime_over")
+    if over is None:
+        return ""
+    return (f"ranked first on length: {_clock(entry['rank_hours'])} matches your {_clock(local_hours)} "
+            f"files ('{over['product'].title}' runs {_clock(over['rank_hours'])})")
 
 
 def _collection_note(entry: dict) -> str:
@@ -977,13 +997,14 @@ def runtime_conflict(local_hours, catalog_hours, tolerance: float) -> bool:
 def _rank_runtime(entries, title: str, local_hours: float, tolerance: float) -> None:
     """RUNTIME-RANK: set each entry's ``runtime_conflict`` and, where it applies, ``runtime_over``.
 
-    A candidate whose runtime conflicts with the files ranks below a candidate without that
-    conflict - but only below one that is a genuine title match for the same reading:
-    its ``title_sim`` clears TITLE_FLOOR, and so does the ``floor_sim`` the pick itself is held to
-    (a promotion must never turn into "no catalog match"); its ``author_sim`` is no worse than the
-    conflict candidate's (both unknown is equal); and it carries no language penalty the conflict
-    candidate does not (a translation whose length happens to fit is another production, not a
-    sibling recording). Runtime separates sibling recordings; it never stands in for a title.
+    A candidate whose runtime conflicts with the files ranks below a candidate whose runtime is
+    known and agrees - but only below one that is a genuine title match for the same reading and
+    no knockoff: its ``title_sim`` clears TITLE_FLOOR, and so does the ``floor_sim`` the pick itself
+    is held to (a promotion must never turn into "no catalog match"); its ``author_sim`` is no worse
+    than the conflict candidate's (both unknown is equal); and it carries no language penalty and
+    is no unwanted production (_rank_productions) where the conflict candidate is not - a
+    translation or a dramatization whose length happens to fit is another production, not a
+    sibling recording. Runtime separates sibling recordings; it never stands in for a title.
 
     Done as a tie-tier in _rank_key: such a candidate is placed directly above the highest conflict
     candidate it may pass (walking up from its own place, never past one it may not, never across
@@ -1002,7 +1023,10 @@ def _rank_runtime(entries, title: str, local_hours: float, tolerance: float) -> 
         # the place today's order gives it: breaks the exact ties the lifted key must slot between
         entry["runtime_pos"] = i
     for i, entry in enumerate(base):
-        if entry["runtime_conflict"] or entry["title_sim"] < TITLE_FLOOR:
+        # agreement, not absence: an unknown runtime, or catalog junk, promotes nothing
+        if entry["runtime_conflict"] or entry.get("rank_hours", 0) <= 0 or entry.get("knockoff"):
+            continue
+        if entry["title_sim"] < TITLE_FLOOR:
             continue
         if not title or floor_sim(title, entry["product"]) < TITLE_FLOOR:
             continue
@@ -1015,6 +1039,8 @@ def _rank_runtime(entries, title: str, local_hours: float, tolerance: float) -> 
             if entry["author_sim"] < above["author_sim"]:
                 break
             if entry["language_penalized"] and not above["language_penalized"]:
+                break
+            if entry.get("unwanted_production") and not above.get("unwanted_production"):
                 break
             over = above
         entry["runtime_over"] = over
