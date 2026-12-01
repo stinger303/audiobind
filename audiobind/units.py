@@ -686,9 +686,9 @@ def _guess(unit: BookUnit, guess_path: str = "", ingest: bool = False) -> None:
             unit.alt_author_guess = clean(title_stem)
             unit.alt_title_guess = clean(author_stem)
 
-    if not ingest:
-        # "World War Z m4b": the folder's container is not part of the book's title
-        unit.title_guess = strip_format_token(unit.title_guess)
+    # "World War Z m4b": the folder's container is not part of the book's title, on the library
+    # and the ingest path alike (clean_torrent_name leaves a trailing token in place)
+    unit.title_guess = strip_format_token(unit.title_guess)
 
 
 #: a flat folder is several whole books when every file in it is at least this long

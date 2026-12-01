@@ -48,11 +48,12 @@ searches for the plain title and leaves saved pins in place.
 
 ## A format token in a folder name used to poison the title
 
-**Fixed in 0.26.7-dev21 (TITLE-FMT).** A library folder named `World War Z m4b` was searched as
-"World War Z m4b", so the head-aware title floor never saw a clean title and the 5.98 h plain
-recording won over the 12.15 h Complete Edition. `units.strip_format_token` now drops a trailing
-`m4b m4a mp3 aac flac ogg opus wav aiff alac` from a library title (not from an ingest one); its
-docstring holds the rule. Still open: a token on the *author* side of `Title - Author m4b` goes
+**Fixed in 0.26.7-dev21 (TITLE-FMT) for library names and 0.26.7-dev22 (TITLE-FMT-2) for ingest
+names.** A folder named `World War Z m4b` was searched as "World War Z m4b", so the head-aware
+title floor never saw a clean title and the 5.98 h plain recording won over the 12.15 h Complete
+Edition. dev21 stripped the token on the library path only, and the owner's book is an ingest
+unit, so it kept the token. `units.strip_format_token` now runs once at the end of `_guess` on both
+paths and drops a trailing `m4b m4a mp3 aac flac ogg opus wav aiff alac`; its docstring holds the rule. Still open: a token on the *author* side of `Title - Author m4b` goes
 to the author guess, and `clean()` still removes `mp3` from anywhere in a name ("MP3: The Story"
 reads ": The Story"). Both predate this fix and are outside it.
 
