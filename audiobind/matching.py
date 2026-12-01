@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 from . import catalog, markers
 from .catalog import Product
 from .config import effective_val
-from .units import BookUnit
+from .state import SOURCE_LIBRARY
+from .units import BookUnit, is_single_file
 from .util import collection_name, norm, sim, title_sim
 
 
@@ -81,9 +82,12 @@ class Match:
     #: figures (and the gap); grade() holds the match at LOW. Never set on a pin (never graded)
     runtime_note: str = ""
     #: MATCH-HOLES: set when the folder named no author - the search was title-only, or its author
-    #: was inferred from the series name (author_from_series), which is circular evidence. grade()
-    #: holds the match at LOW so a person confirms it
+    #: was inferred from the series name (author_from_series), which is circular evidence.
+    #: A promoted title-only match uses the note to explain which checks passed.
     author_note: str = ""
+    #: the bare folder named the exact title, runtime agrees, and the catalog supplied an
+    #: author for the only candidate above the title floor
+    title_only: bool = False
     #: MATCH-COLLECTION: set when the folder's own name says it holds several books (see
     #: util.collection_name) and the chosen product is one book, not that collection: the note names
     #: the book picked. grade() holds it at LOW - one member is never published as the folder
@@ -733,7 +737,29 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         collection_note=_collection_note(best),
         runtime_rank_note=_runtime_rank_note(best, local_hours),
     )
+    if (
+        unit.source == SOURCE_LIBRARY
+        and not (author or unit.author_guess or unit.key or hint or is_single_file(unit))
+        and not collection_folder
+        and not match.runtime_note
+        and any(name.strip() for name in match.product.authors)
+        and norm(unit.name) == norm(title) == norm(match.product.title) != ""
+    ):
+        survivors = 1 + sum(
+            floor_sim(title, product) >= TITLE_FLOOR for product in products if product is not match.product
+        )
+        match.title_only = survivors == 1
+        if survivors > 1:
+            match.author_note = (
+                f"author taken from catalog: the folder named no author and {survivors} candidates "
+                "cleared the title floor - graded LOW so a person confirms the match"
+            )
     match.confidence = grade(match)
+    if match.title_only and match.confidence == "HIGH":
+        match.author_note = (
+            "author taken from catalog: exact normalized folder title, runtime within tolerance, "
+            "and one candidate above the title floor"
+        )
     # keep the runners-up (other editions of the same work, near misses) so the
     # detail panel can offer one-click "use this edition" ASIN pins
     match.alternates = [
@@ -1208,7 +1234,7 @@ def author_gate(author: str, author_from_series: bool) -> str:
 
 
 def grade(match: Match) -> str:
-    """HIGH needs title *and* author corroborated plus a clear win over other works."""
+    """Grade corroborating title and author evidence, or a unique exact title with agreeing runtime."""
     if not match.product:
         return "NONE"
     if (match.knockoff or match.edition_conflict or match.veto or match.hint_conflict
@@ -1223,8 +1249,9 @@ def grade(match: Match) -> str:
         # MATCH-HOLES: the runtime is outside the tolerance, or could not be compared: LOW
         return "LOW"
     if not match.author_known or match.author_from_series:
-        # MATCH-HOLES: the folder named no author. A title alone, or an author inferred from the
-        # series and then "confirmed" by that series' own books, is a suggestion for a person
+        if (match.title_only and not match.author_from_series and not language_penalized(match.language)
+                and not (match.unasked_adaptation or match.missing_adaptation)):
+            return "HIGH"
         return "LOW"
     # a foreign-language hit must never auto-convert at HIGH confidence: it still has to clear
     # the normal title / author / margin gates, and is then capped at MEDIUM. The scorer's rule,

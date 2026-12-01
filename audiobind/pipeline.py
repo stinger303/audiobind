@@ -295,7 +295,8 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
 
     # each file's own length; nothing when one went unmeasured (the total is unknown then too)
     file_hours = [] if timed_out else [audit.durations[f] / 3600 for f in unit.files if f in audit.durations]
-    if looks_like_collection(unit, file_hours) and audit.confidence in ("LOW", "NONE"):
+    collection_possible = audit.match.title_only or audit.confidence in ("LOW", "NONE")
+    if collection_possible and looks_like_collection(unit, file_hours):
         audit.confidence = "COLLECTION"
 
     if audit.confidence in ("HIGH", "MEDIUM"):

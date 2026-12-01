@@ -810,14 +810,16 @@ def grade_with(match: matching.Match, gates: dict) -> str:
     if (match.knockoff or match.edition_conflict or match.veto or match.hint_conflict
             or match.collection_note):
         return "LOW"
-    # MATCH-HOLES: a runtime that disagrees or could not be compared, and a folder that named no
-    # author (title-only, or inferred from the series), are LOW
-    if match.runtime_note or not match.author_known or match.author_from_series:
+    if match.runtime_note:
         return "LOW"
     foreign = matching.language_penalized(match.language)  # blank is not English (F1)
+    adaptation = bool(match.unasked_adaptation or match.missing_adaptation)
+    if not match.author_known or match.author_from_series:
+        if match.title_only and not match.author_from_series and not foreign and not adaptation:
+            return "HIGH"
+        return "LOW"
     title, author = match.title_sim, match.author_sim
     window_only = match.title_window_coverage < matching.MIN_HIGH_WINDOW_COVERAGE
-    adaptation = bool(match.unasked_adaptation or match.missing_adaptation)
     if (title >= gates["high_title"] and author >= gates["high_author"] and match.margin >= gates["high_margin"]
             and not window_only and not foreign and not adaptation):
         return "HIGH"
@@ -853,7 +855,8 @@ def limiting_reasons(match: matching.Match) -> list[str]:
     if match.runtime_note:
         reasons.append("runtime")
     if not match.author_known or match.author_from_series:
-        reasons.append("no-author")
+        if not match.title_only or match.author_from_series:
+            reasons.append("no-author")
     else:
         if match.title_sim < g["high_title"]:
             reasons.append("title")
@@ -1051,7 +1054,7 @@ def _finish(out: Outcome, unit: BookUnit, match: matching.Match, cap: Capture, h
     tier = match.confidence
     # the corpus records only the total, so each file is taken as an even share of it
     file_hours = [hours / len(unit.files)] * len(unit.files) if unit.files else []
-    if tier in ("LOW", "NONE") and looks_like_collection(unit, file_hours):
+    if (match.title_only or tier in ("LOW", "NONE")) and looks_like_collection(unit, file_hours):
         tier = "COLLECTION"
     out.tier = tier
     out.reasons = limiting_reasons(match)
