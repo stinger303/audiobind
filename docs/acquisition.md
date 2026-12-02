@@ -156,10 +156,22 @@ cycle with no restart):
    search, if `WATCH_MAX_INCOMPLETE` (default 10) torrents in your qBittorrent category are still
    downloading, the cycle holds: nothing is searched or added, and one line says so. `0` turns this
    off. It never delays the **downloaded** flip or the library match.
+   A row is searched with up to three queries, stopping at the first that yields a match: (1) its
+   search title and first author; (2) the title alone, no author (for an author the tracker spells
+   differently); (3) the first author and the first three title words (for a title the tracker words
+   differently). A query that would repeat an earlier one is skipped, so a row with no author sends
+   two. Each is an ordinary request through the same spacing and backoff.
 3. No good match (title similarity 0.90+, an author match, audio files, not already snatched):
    the book stays **wanted** with a "not found on the tracker (checked ...)" note and is searched
    again later; after 3 misses in a row it becomes **not found** until you press **Retry**. A poor
-   match is never forced. A result whose title matches but which is another product is
+   match is never forced - with one exception: a title of 0.78-0.89 is taken when it is corroborated, that is
+   when the row has an author and the torrent credits one at 0.90, the torrent states a runtime and it
+   is within `MAX_RUNTIME_DELTA` of the row's runtime, and it passes every other check. The note then
+   names the evidence (`title 0.78 + author exact + runtime 12.1h vs 12.2h`). Without all three it is
+   still "closest was ...". (Most trackers' search answers carry no runtime, so this applies only where
+   the answer has a `runtime` / `duration` / `playtime` / `length` field.) A row every query missed gets
+   one note naming the queries (`3 queries (1. ...; 2. ...; 3. ...): closest was ...`). A result whose
+   title matches but which is another product is
    **rejected** outright, and the note names it and why: a summary / synopsis / study guide, a box
    set, an abridgment or an adaptation (full cast, GraphicAudio) the wishlist title does not name -
    or the reverse - or another volume (`(Book 1)` for a book that is number 2 in its series).
