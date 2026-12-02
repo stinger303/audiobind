@@ -74,6 +74,10 @@ log = logging.getLogger("audiobind")
 
 #: consecutive "not found" searches before a row stops being searched (Retry resets it)
 MISS_LIMIT = 3
+#: a row without an author the catalogue could not answer is asked about again after this long
+AUTHOR_RETRY_S = 6 * 3600.0
+#: at most this many catalogue lookups per cycle for rows without an author
+AUTHOR_REPAIR_MAX = 25
 #: the first timed cycle after a start with no cycle on record waits this long
 FIRST_CYCLE_DELAY = 120.0
 #: a torrent at or above this progress counts as finished
@@ -760,6 +764,10 @@ class Watcher:
         self._paused: bool | None = None
         self.busy = False
         self.next_at = 0.0
+        #: ASIN -> when the catalogue last failed to give a row without an author one (SEARCH-STRATEGY):
+        #: the repair does not ask again for AUTHOR_RETRY_S, so a book the catalogue cannot answer does
+        #: not cost a lookup every cycle
+        self._author_asked: dict[str, float] = {}
         #: set by the daemon only: a settings save that completes the configuration may start the
         #: timed loop (the web page never restarts the daemon, and tests never start a thread this way)
         self.autostart = False
@@ -984,6 +992,7 @@ class Watcher:
             if wait > 0:
                 summary["error"] = f"tracker backoff - next request allowed in {int(wait) + 1}s; nothing searched"
             else:
+                self._repair_authors(state)
                 rows = [] if self._holding(summary) or self._unsatisfied_hold(summary, budget) \
                     else state.wishlist_due(watch_max_per_cycle())
                 for row in rows:
@@ -1030,6 +1039,24 @@ class Watcher:
             ", %d skipped for the wedge budget" % skipped if skipped else "", summary["errors"], summary["resolved"],
         )
         return summary
+
+    def _repair_authors(self, state) -> int:
+        """Rows stored without an author get the catalogue's before they are searched (a query with no
+        author is the weak one). Catalogue only - never the tracker; a book the catalogue cannot answer is
+        left as it is and not asked about again for AUTHOR_RETRY_S. Returns how many rows were filled."""
+        from . import discover
+
+        now = time.time()
+        skip = {a for a, at in self._author_asked.items() if now - at < AUTHOR_RETRY_S}
+        asked: list[str] = []
+        try:
+            filled = discover.repair_authors(state, limit=AUTHOR_REPAIR_MAX, skip=skip, asked=asked)
+        except Exception:  # noqa: BLE001 - a repair problem must never stop the search
+            log.exception("wishlist watcher: author repair failed")
+            return 0
+        for asin in asked:
+            self._author_asked[asin] = now  # a row that was filled has an author and is never asked again
+        return len(filled)
 
     def _holding(self, summary: dict) -> bool:
         """True when WATCH_MAX_INCOMPLETE torrents of the category are still below DONE_PROGRESS: the
