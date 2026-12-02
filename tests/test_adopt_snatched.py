@@ -10,13 +10,14 @@ nothing here can reach the network.
 
 import json
 import unittest
+from unittest import mock
 
-from audiobind import tracker
+from audiobind import qbit, tracker, watcher
 
 try:
-    from test_watcher import entry
+    from test_watcher import TORRENT, FakeQbit, WatcherCase, answer, entry
 except ImportError:  # run from the repo root
-    from tests.test_watcher import entry
+    from tests.test_watcher import TORRENT, FakeQbit, WatcherCase, answer, entry
 
 #: the live shape (2026-12-01). The tracker lists the plain title; the series is in series_info. (The
 #: download client's folder, "... Dungeon Crawler Carl, Book 5", is the torrent's own name, not this.)
@@ -101,6 +102,141 @@ class TestSelectAdoptsSnatched(unittest.TestCase):
         pick, why = tracker.select_candidate(ROW, other, adopt_snatched=True)
         self.assertIsNone(pick)
         self.assertNotIn("snatched", why)
+
+
+ASIN = "B09ZJ82C7Y"
+DIGEST = qbit.info_hash(TORRENT)
+DOWNLOAD_URL = "https://tracker.example/download.php?tid=1001"
+
+
+class TestWatcherAdopts(WatcherCase):
+    """The watcher path, through a real TrackerClient on a fake transport and a fake download client."""
+
+    def setUp(self):
+        super().setUp()
+        FakeQbit.progress_map = {}
+        self.addCleanup(lambda: setattr(FakeQbit, "progress_map", {}))
+        self.want(ASIN, title=TITLE, authors=("Matt Dinniman",), series="Dungeon Crawler Carl", sequence="5")
+        self.add_calls = []
+        patch = mock.patch.object(FakeQbit, "add_torrent", autospec=True,
+                                  side_effect=lambda *a, **k: self.add_calls.append(a) or "f" * 40)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def snatched_cycle(self, progress):
+        FakeQbit.progress_map = {DIGEST: progress} if progress is not None else {}
+        self.fake_tracker(answer(butcher(snatched=1)), (200, {}, TORRENT))
+        return self.cycle()
+
+    def row(self, asin=ASIN):
+        return super().row(asin)
+
+    def test_complete_in_the_client_becomes_downloaded_with_its_hash_and_nothing_is_added(self):
+        summary = self.snatched_cycle(1.0)
+        row = self.row()
+        self.assertEqual(row["status"], "downloaded")
+        self.assertEqual((row["torrent_hash"], row["tracker_tid"]), (DIGEST, "1001"))
+        self.assertIn("already downloaded in", row["note"])
+        self.assertEqual(self.add_calls, [], "add_torrent was never called")
+        self.assertEqual(self.state.wedges_spent_since(0), 0)
+        self.assertEqual(self.transport.calls[1], ("GET", DOWNLOAD_URL), "plain download, no freeleech")
+        self.assertEqual((summary.get("adopted", 0), summary["sent"], summary["not_found"]), (1, 0, 0))
+
+    def test_the_live_note_does_not_survive_a_cycle_for_a_snatch_that_is_complete(self):
+        self.snatched_cycle(1.0)
+        note = self.row()["note"]
+        self.assertNotIn("not found on the tracker", note)
+        self.assertNotIn(OLD_NOTE, note)
+        self.assertNotEqual(self.row()["status"], "wanted")
+        self.assertEqual(self.state.wishlist_due(5), [], "the row is out of the search queue")
+
+    def test_in_progress_in_the_client_becomes_downloading(self):
+        summary = self.snatched_cycle(0.4)
+        row = self.row()
+        self.assertEqual((row["status"], row["torrent_hash"]), ("downloading", DIGEST))
+        self.assertIn("40%", row["note"])
+        self.assertEqual(self.add_calls, [])
+        self.assertEqual(summary.get("adopted", 0), 1)
+
+    def test_a_downloading_adoption_is_finished_by_the_next_cycle(self):
+        self.snatched_cycle(0.4)
+        FakeQbit.progress_map = {DIGEST: 1.0}
+        self.fake_tracker()  # no tracker request is allowed: the row is not searched again
+        self.cycle()
+        self.assertEqual(self.row()["status"], "downloaded")
+
+    def test_a_hash_the_client_does_not_know_is_a_normal_not_found(self):
+        summary = self.snatched_cycle(None)
+        row = self.row()
+        self.assertEqual(row["status"], "wanted")
+        self.assertFalse(row["torrent_hash"], "no hash is invented")
+        self.assertIn("not found on the tracker", row["note"])
+        self.assertIn("not in", row["note"])
+        self.assertEqual(self.add_calls, [])
+        self.assertEqual((summary["not_found"], summary.get("adopted", 0)), (1, 0))
+
+    def test_a_client_that_cannot_be_asked_leaves_the_row_alone(self):
+        FakeQbit.fail_progress = True
+        self.addCleanup(lambda: setattr(FakeQbit, "fail_progress", False))
+        self.fake_tracker(answer(butcher(snatched=1)), (200, {}, TORRENT))
+        summary = self.cycle()
+        self.assertEqual(self.row()["status"], "wanted")
+        self.assertEqual(self.add_calls, [])
+        self.assertEqual(summary.get("adopted", 0), 0)
+
+    def test_a_normal_unsnatched_match_still_goes_down_the_old_path(self):
+        self.fake_tracker(answer(butcher()), (200, {}, TORRENT))
+        summary = self.cycle()
+        row = self.row()
+        self.assertEqual((row["status"], row["torrent_hash"]), ("downloading", "f" * 40))
+        self.assertEqual(len(self.add_calls), 1, "add_torrent called once")
+        self.assertEqual((summary["sent"], summary.get("adopted", 0)), (1, 0))
+
+    def test_a_wrong_product_that_is_snatched_stays_not_found(self):
+        self.fake_tracker(answer(butcher(name=TITLE + " (Summary)", snatched=1)))
+        summary = self.cycle()
+        self.assertEqual(self.row()["status"], "wanted")
+        self.assertIn("not found on the tracker", self.row()["note"])
+        self.assertEqual(len(self.transport.calls), 1, "no download was attempted")
+        self.assertEqual((summary["not_found"], summary.get("adopted", 0)), (1, 0))
+
+    def test_a_snatched_below_threshold_title_stays_not_found(self):
+        self.fake_tracker(answer(butcher(name="Butcher's Masquerade Novel", snatched=1)))
+        summary = self.cycle()
+        self.assertEqual(self.row()["status"], "wanted")
+        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(summary.get("adopted", 0), 0)
+
+    def test_rows_already_downloading_or_downloaded_are_untouched_and_never_searched(self):
+        self.want("B000000002", title="Other Book")
+        for asin in (ASIN, "B000000002"):
+            self.state.wishlist_set_status(asin, "downloading", torrent_hash="a" * 40, note="n")
+        self.state.wishlist_set_status(ASIN, "downloaded", note="kept")
+        before = {a: dict(self.row(a)) for a in (ASIN, "B000000002")}
+        FakeQbit.progress_map = {}  # the client has neither: they must still not be touched
+        self.fake_tracker()  # any tracker request would fail the test
+        summary = self.cycle()
+        self.assertEqual(self.transport.calls, [])
+        self.assertEqual({a: dict(self.row(a)) for a in before}, before)
+        self.assertEqual((summary["searched"], summary.get("adopted", 0)), (0, 0))
+
+    def test_an_in_library_row_is_not_searched_either(self):
+        # in_library is the legacy status resolve_library() removes; adoption has no part in it
+        self.state.wishlist_set_status(ASIN, "in_library")
+        self.fake_tracker()
+        summary = self.cycle()
+        self.assertEqual((self.transport.calls, summary["searched"]), ([], 0))
+
+    def test_dry_run_downloads_and_changes_nothing(self):
+        FakeQbit.progress_map = {DIGEST: 1.0}
+        self.fake_tracker(answer(butcher(snatched=1)))
+        with mock.patch.object(watcher.CONTROL, "_watcher_dry_run", True):
+            summary = self.cycle()
+        row = self.row()
+        self.assertEqual((row["status"], row["torrent_hash"]), ("wanted", ""))
+        self.assertIn("would adopt", row["note"])
+        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual((summary.get("would_adopt", 0), summary.get("adopted", 0)), (1, 0))
 
 
 if __name__ == "__main__":

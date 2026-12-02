@@ -16,6 +16,10 @@ One cycle, every WATCH_INTERVAL_MIN (or on "Run a cycle now"):
 3. No result good enough (tracker.select_candidate): the row stays ``wanted`` with a "not found
    on the tracker (checked <date>)" note and is searched again in a later cycle; after MISS_LIMIT
    misses in a row it becomes ``not_found`` until you press Retry. Nothing is ever forced.
+   The one exception to "nothing to download" is an *adopted* match: when the only good match is a
+   torrent this account already snatched (select_candidate(adopt_snatched=True)), nothing is added.
+   Its .torrent is read for the info hash and the download client is asked about it: complete ->
+   ``downloaded``, below DONE_PROGRESS -> ``downloading``, unknown to the client -> a normal miss.
 4. A match: the freeleech decision (tracker.freeleech_decision) is written into the row's note. In dry
    run that is all - nothing is downloaded. Otherwise qBittorrent is logged into FIRST (a
    qBittorrent that is down must never cost a freeleech credit), the .torrent is downloaded and
@@ -1204,6 +1208,73 @@ class Watcher:
             holder["qbit"] = client
         return holder["qbit"]
 
+    @staticmethod
+    def _not_found(state, row: dict, why: str, when: str) -> str:
+        """The row stays ``wanted`` with a "not found" note; after MISS_LIMIT in a row it is parked."""
+        asin, title = row["asin"], row["title"]
+        note = f"not found on the tracker (checked {when}): {why}"
+        misses = state.wishlist_record_check(asin, note, miss=True)
+        if misses is not None and misses >= MISS_LIMIT:
+            state.wishlist_set_status(
+                asin, WISHLIST_NOT_FOUND, expect=WISHLIST_WANTED, checked=True,
+                note=f"not found on the tracker in {misses} searches (last checked {when}): {why}"
+                     " - press Retry to search again",
+            )
+        log.info("wishlist watcher: %s (%s) not found on the tracker - %s", asin, title, why)
+        return "not_found"
+
+    def _adopt(self, state, client: tracker.TrackerClient, row: dict, pick: tracker.Torrent, why: str,
+               when: str, dry_run: bool, holder: dict) -> str:
+        """The only match is a torrent this account already snatched: the book is (or was) in the
+        download client, so the row follows that torrent instead of reporting "not found". Nothing is
+        added to the client and no freeleech credit is considered: the .torrent is read through the
+        tracker's ordinary download endpoint only to learn its info hash, which is then looked up in
+        the client. A hash the client does not know is a normal not-found - no hash is invented."""
+        asin = row["asin"]
+        label = client_label()
+        if dry_run:
+            state.wishlist_record_check(
+                asin, f"dry run ({when}): would adopt the torrent already in {label} - {why}", miss=False)
+            log.info("wishlist watcher [dry run]: %s (%s) - would adopt an already-snatched torrent: %s",
+                     asin, row["title"], why)
+            return "would_adopt"
+        current = state.wishlist_get(asin)
+        if not current or current["status"] != WISHLIST_WANTED:
+            return "skipped"  # removed or changed by a click while this cycle ran
+        qb = self._qbit(holder)
+        try:
+            digest = qbit.info_hash(client.download(pick.tid, False))
+        except tracker.TrackerRouteChanged:
+            raise
+        except tracker.TrackerError as exc:
+            state.wishlist_record_check(
+                asin, f"already snatched, but its .torrent could not be read ({when}): {exc}", miss=False)
+            raise
+        try:
+            done = qb.progress([digest]).get(digest) if digest else None
+        except ClientError as exc:
+            log.warning("wishlist watcher: %s (%s) already snatched, but %s could not be asked about it (%s)"
+                        " - row left as it is", asin, row["title"], label, exc)
+            state.wishlist_record_check(
+                asin, f"already snatched ({when}): {label} could not be asked about it: {exc}", miss=False)
+            return "skipped"
+        if done is None:
+            gone = f"only match(es) already snatched but not in {label} (#{pick.tid}) - skipped"
+            return self._not_found(state, row, gone, when)
+        if done < DONE_PROGRESS:
+            note = f"already in {label} at {int(done * 100)}% ({when}) - adopted its existing torrent: {why}"
+            moved = state.wishlist_set_status(asin, WISHLIST_DOWNLOADING, expect=WISHLIST_WANTED, note=note,
+                                              tracker_tid=pick.tid, torrent_hash=digest, checked=True)
+        else:
+            note = f"already downloaded in {label} ({when}) - adopted its existing torrent: {why}"
+            # wanted -> downloading -> downloaded: both steps are existing transitions. A crash between
+            # them leaves a ``downloading`` row with its hash, which _mark_downloaded finishes next cycle.
+            moved = state.wishlist_set_status(asin, WISHLIST_DOWNLOADING, expect=WISHLIST_WANTED, note=note,
+                                              tracker_tid=pick.tid, torrent_hash=digest, checked=True)
+            if moved:
+                state.wishlist_set_status(asin, WISHLIST_DOWNLOADED, expect=WISHLIST_DOWNLOADING, note=note)
+        return "adopted" if moved else "skipped"
+
     def _one(self, state, client: tracker.TrackerClient, row: dict, dry_run: bool, holder: dict,
              budget: Budget | None = None) -> str:
         """Search one row and act on it. Returns the summary key of what happened."""
@@ -1215,18 +1286,13 @@ class Watcher:
         except tracker.TrackerRouteChanged:
             holder["searched"] = False
             raise
-        pick, why = tracker.select_candidate(row, torrents, vip=bool(_setting("tracker_vip")), can_spend=client.can_spend)
+        pick, why = tracker.select_candidate(row, torrents, vip=bool(_setting("tracker_vip")),
+                                             can_spend=client.can_spend, adopt_snatched=True)
         when = _stamp()
         if pick is None:
-            note = f"not found on the tracker (checked {when}): {why}"
-            misses = state.wishlist_record_check(asin, note, miss=True)
-            if misses is not None and misses >= MISS_LIMIT:
-                state.wishlist_set_status(
-                    asin, WISHLIST_NOT_FOUND, expect=WISHLIST_WANTED, checked=True,
-                    note=f"not found on the tracker in {misses} searches (last checked {when}): {why} - press Retry to search again",
-                )
-            log.info("wishlist watcher: %s (%s) not found on the tracker - %s", asin, title, why)
-            return "not_found"
+            return self._not_found(state, row, why, when)
+        if pick.snatched:
+            return self._adopt(state, client, row, pick, why, when, dry_run, holder)
 
         use_credit, credit_why = tracker.freeleech_decision(pick.raw, client.can_spend)
         decision = f"{why}; {credit_why}"
