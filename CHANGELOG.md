@@ -9,6 +9,24 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**A torrent the account already snatched now satisfies its wishlist row (0.26.7-dev24, ADOPT-SNATCHED).**
+The watcher skipped any tracker result flagged as snatched and, when that left nothing, wrote
+`not found on the tracker: only match(es) already snatched (1) - skipped` and left the row `wanted` —
+although the book was complete in qBittorrent and in ingest (live, 2026-12-01: *The Butcher's
+Masquerade*, "I re-downloaded my wishlist but they still say wanted"). `select_candidate` gained
+`adopt_snatched=False`; the watcher passes it as `True`. When no un-snatched candidate is left, the best
+snatched one that cleared every existing gate (title ≥ 0.90, author, audio, not another product, not an
+unavailable membership tier) is returned with `torrent.snatched` set, and the watcher **adds nothing**:
+it reads the `.torrent` through the ordinary download endpoint (no freeleech parameter, no credit) only
+to learn its info hash, then asks the client. Complete → the row becomes `downloaded` with that hash;
+below the download threshold → `downloading` with that hash; a hash the client does not know → the normal
+not-found note, no hash invented. One log line per row (`... already downloaded - adopted its existing
+hash`), an `adopted` / `would_adopt` count in every cycle summary, the cycle log line and the Watcher
+status line. A dry run records a note and downloads nothing. A wrong product or a title below 0.90 is
+never adopted, rows already `downloading`/`downloaded` are not searched or touched, and there is no new
+setting, status or threshold. Also aligns `pyproject.toml` with `__init__.py`: the dev23 bump had left
+the two files disagreeing (`tests/test_version.py` failed).
+
 **Dead queue rows retire, and a bare folder with an exact title converts (0.26.7-dev23, QUEUE-RECONCILE).**
 Ten rows were waiting for a human; six of them described source folders that no longer exist. A scan now
 compares every non-converted unit with its source: a unit whose library source is gone, and for which no
