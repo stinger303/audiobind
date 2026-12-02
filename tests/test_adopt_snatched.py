@@ -239,5 +239,25 @@ class TestWatcherAdopts(WatcherCase):
         self.assertEqual((summary.get("would_adopt", 0), summary.get("adopted", 0)), (1, 0))
 
 
+class TestNothingElseMoved(unittest.TestCase):
+    """Adoption is one branch, not a relaxation: no new status, no new threshold."""
+
+    def test_the_wishlist_statuses_and_transitions_are_the_existing_ones(self):
+        from audiobind import state
+        self.assertEqual(set(state.WISHLIST_STATUSES),
+                         {"wanted", "downloading", "downloaded", "in_library", "not_found", "error"})
+        self.assertFalse(state.wishlist_transition_ok("wanted", "downloaded"),
+                         "wanted -> downloaded stays illegal: adoption goes through downloading")
+        self.assertTrue(state.wishlist_transition_ok("wanted", "downloading"))
+        self.assertTrue(state.wishlist_transition_ok("downloading", "downloaded"))
+
+    def test_the_title_and_author_thresholds_are_unchanged(self):
+        self.assertEqual((tracker.TITLE_MATCH, tracker.AUTHOR_MATCH), (0.90, 0.90))
+
+    def test_the_watcher_adds_no_setting_for_it(self):
+        from audiobind.config import CONFIG
+        self.assertFalse([n for n in dir(CONFIG) if "adopt" in n.lower() or "snatched" in n.lower()])
+
+
 if __name__ == "__main__":
     unittest.main()
