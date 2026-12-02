@@ -576,8 +576,11 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
         score = title_score(title, torrent.name)
         # a title short of TITLE_MATCH stands only on corroboration (author + runtime), and then
         # still goes through every gate below: wrong_product, snatched, membership
-        proof = corroboration(row, authors, torrent, score) if score < TITLE_MATCH and torrent.is_audio else ""
-        if not (score >= TITLE_MATCH or proof) or not author_ok(authors, torrent.authors) or not torrent.is_audio:
+        proof = ""
+        if score < TITLE_MATCH and torrent.is_audio:
+            proof = corroboration(row, authors, torrent, score)
+        title_ok = score >= TITLE_MATCH or bool(proof)
+        if not title_ok or not author_ok(authors, torrent.authors) or not torrent.is_audio:
             if best_miss[0] < score < TITLE_MATCH:
                 best_miss = (score, torrent.name)
             continue
@@ -596,7 +599,8 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
             skipped_vip += 1
             continue
         free = not freeleech_decision(torrent.raw, can_spend)[0]
-        key = (not proof, torrent.numfiles > 0, series_exact(row, torrent), score, free, torrent.is_m4, -index)
+        key = (not proof, torrent.numfiles > 0, series_exact(row, torrent), score, free, torrent.is_m4,
+               -index)
         ranked.append((key, torrent, proof or f"title {score:.2f}"))
     if not ranked and adopt_snatched and adoptable:
         key, torrent, evidence = max(adoptable, key=lambda r: r[0])
