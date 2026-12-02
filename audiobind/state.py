@@ -1421,6 +1421,20 @@ class State:
             ).fetchall()
         return [self._wishlist_row(r) for r in rows]
 
+    def wishlist_parked_before(self, cutoff: float, limit: int) -> list[dict]:
+        """The parked ("not_found" or "error") rows last checked before ``cutoff`` (epoch seconds),
+        oldest check first: the rows the watcher's auto-retry puts back to "wanted". A row with a
+        tracker handoff still open is never listed - its outcome is not settled."""
+        marks = ",".join("?" for _ in WISHLIST_RETRYABLE)
+        with self._lock:
+            rows = self.connection.execute(
+                f"SELECT * FROM wishlist WHERE status IN ({marks}) AND checked_at < ? "
+                "AND asin NOT IN (SELECT asin FROM tracker_handoffs) "
+                "ORDER BY checked_at ASC, added_at ASC, asin LIMIT ?",
+                (*sorted(WISHLIST_RETRYABLE), float(cutoff), max(0, int(limit))),
+            ).fetchall()
+        return [self._wishlist_row(r) for r in rows]
+
     def begin_tracker_handoff(self, asin: str, intent: dict) -> bool:
         with self._lock, self._txn():
             cursor = self.connection.execute(
