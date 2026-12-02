@@ -118,7 +118,7 @@ class UpdaterCase(WatcherCase):
                   mock.patch.object(CONFIG, "ip_updater", self.MODE)):
             p.start()
             self.patches.append(p)
-        self.fake_tracker(NOTHING)
+        self.fake_tracker(NOTHING, NOTHING)  # two query-ladder rungs
 
     def probing(self, observed):
         def fake(proxy, timeout=10.0):
@@ -188,7 +188,7 @@ class TestNotify(UpdaterCase):
                 self.assertLogs("audiobind", level=logging.ERROR) as logs:
             summary = self.run_cycle(PINNED)
         self.assertEqual(summary["egress_guard"], "ok")
-        self.assertEqual(len(self.transport.calls), 1, "the search still ran")
+        self.assertEqual(len(self.transport.calls), 2, "the search still ran (both ladder rungs)")
         self.assertTrue(any("drift check failed" in line for line in logs.output))
 
     def test_status_carries_the_updater(self):

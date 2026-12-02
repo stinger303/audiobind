@@ -143,12 +143,14 @@ class TestMatching06TrackerGate(unittest.TestCase):
         try:
             case.want(asin="B0KINGDOM2", title=KINGDOM, authors=(AUTHOR,), series="Realm", sequence="2")
             # only the search is answered: a download request would raise "unexpected tracker request"
-            case.fake_tracker(answer(entry(1, f"{KINGDOM} [Summary]", author=AUTHOR),
-                                     entry(2, f"{KINGDOM} (Book 1)", author=AUTHOR),
-                                     entry(3, f"{KINGDOM} (Box Set)", author=AUTHOR)))
+            wrong = answer(entry(1, f"{KINGDOM} [Summary]", author=AUTHOR),
+                           entry(2, f"{KINGDOM} (Book 1)", author=AUTHOR),
+                           entry(3, f"{KINGDOM} (Box Set)", author=AUTHOR))
+            # the query ladder asks three times; every answer is a wrong product
+            case.fake_tracker(wrong, wrong, wrong)
             case.cycle()
             row = case.row("B0KINGDOM2")
-            self.assertEqual(len(case.transport.calls), 1, "searched only - no download request")
+            self.assertEqual(len(case.transport.calls), 3, "searched only - no download request")
             self.assertFalse(any(q.added for q in FakeQbit.instances))
             self.assertEqual(row["status"], "wanted")
             self.assertIn("rejected", row["note"])
