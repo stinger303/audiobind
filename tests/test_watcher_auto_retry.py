@@ -79,6 +79,26 @@ class TestAutoRetry(AutoRetryCase):
         listed = {r["asin"]: r["status"] for r in self.state.wishlist_parked_before(time.time(), 10)}
         self.assertEqual(listed, {"B000000005": "not_found", "B000000006": "error"})
 
+    def test_cap_moves_at_most_the_maximum_oldest_first(self):
+        self.assertEqual(watcher.AUTO_RETRY_MAX, 5)
+        for n in range(1, 7):  # B..1 is the most recently checked, B..6 the longest parked
+            self.park(f"B00000000{n}", age_h=24.5 + (n - 1) * 3)
+        with self.assertLogs("audiobind", level="INFO") as logs:
+            summary = self.cycle_without_search()
+        self.assertEqual(summary["auto_retried"], watcher.AUTO_RETRY_MAX)
+        moved = [n for n in range(1, 7) if self.row(f"B00000000{n}")["status"] == "wanted"]
+        self.assertEqual(moved, [2, 3, 4, 5, 6])
+        self.assertEqual(self.row("B000000001")["status"], "not_found", "the newest stays parked")
+        per_row = [line for line in logs.output if "was not_found - auto-retry" in line]
+        self.assertEqual(len(per_row), watcher.AUTO_RETRY_MAX, "one INFO line per row")
+        self.assertTrue(all(line.startswith("INFO:") for line in per_row))
+        self.assertTrue(any("5 auto-retried" in line for line in logs.output), "the cycle line counts them")
+        self.fake_tracker()
+        with mock.patch.object(watcher.Watcher, "_one", return_value="skipped"):
+            again = self.cycle()  # the rest goes in the next cycle
+        self.assertEqual(again["auto_retried"], 1)
+        self.assertEqual(self.row("B000000001")["status"], "wanted")
+
     def test_requeued_row_is_searched_in_the_same_cycle(self):
         self.park("B000000001", age_h=25)
         self.fake_tracker(NOTHING, NOTHING)  # two ladder rungs

@@ -5783,6 +5783,10 @@ def render_watcher_section(state) -> str:
             parts.append(f"{int(last['adopted'])} adopted (already in the download client)")
         if last.get("would_adopt"):
             parts.append(f"{int(last['would_adopt'])} would be adopted (preview)")
+        if last.get("auto_retried"):
+            parts.append(f"{int(last['auto_retried'])} parked book(s) re-queued (auto-retry)")
+        if last.get("would_auto_retry"):
+            parts.append(f"{int(last['would_auto_retry'])} would be re-queued (preview)")
         parts.append(f"{int(last.get('not_found') or 0)} not found")
         if last.get("normal_tracker_blocked"):
             parts.append("tracker searches and downloads blocked")
