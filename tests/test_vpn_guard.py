@@ -420,8 +420,8 @@ class TestGuardInTheWatcher(GuardCase):
 
     def test_ok_proceeds_and_logs_the_egress_ip_once(self):
         with self.assertLogs("audiobind", level=logging.INFO) as logs:
-            summary, probes = self.run_cycle(VPN, NOTHING)
-        self.assertEqual(len(self.transport.calls), 1)
+            summary, probes = self.run_cycle(VPN, NOTHING, NOTHING)  # two query-ladder rungs
+        self.assertEqual(len(self.transport.calls), 2)
         self.assertEqual(summary["egress_guard"], "ok")
         self.assertEqual(probes, ["http://vpn:8888"])
         self.assertEqual([line for line in logs.output if f"tracker egress: {VPN}" in line].__len__(), 1)
@@ -433,9 +433,9 @@ class TestGuardInTheWatcher(GuardCase):
 
     def test_a_blocked_cycle_recovers_when_the_vpn_is_back(self):
         self.run_cycle(HOME)
-        summary, _ = self.run_cycle(VPN, NOTHING)
+        summary, _ = self.run_cycle(VPN, NOTHING, NOTHING)  # two query-ladder rungs
         self.assertEqual(summary["egress_guard"], "ok")
-        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(len(self.transport.calls), 2)
 
     def test_status_fields(self):
         self.run_cycle(VPN, NOTHING)
@@ -489,12 +489,12 @@ class TestBlockedGuardStillDoesLocalBookkeeping(GuardCase):
 class TestGuardOff(WatcherCase):
     def test_empty_config_means_no_probe_at_all(self):
         self.want()
-        self.fake_tracker(NOTHING)
+        self.fake_tracker(NOTHING, NOTHING)  # two query-ladder rungs
         with mock.patch.object(egress, "probe", side_effect=AssertionError("no probe when unarmed")), \
                 mock.patch.object(egress, "_fetch", side_effect=AssertionError("no network")):
             summary = self.cycle()
         self.assertEqual(summary["egress_guard"], "off")
-        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(len(self.transport.calls), 2)
         status = self.w.status(self.state)
         self.assertEqual((status["egress_guard"], status["egress_ip"], status["egress_checked_at"]), ("off", "", None))
 
@@ -598,9 +598,9 @@ class TestExpectedJudge(unittest.TestCase):
 
 class TestExpectedInTheWatcher(ExpectedCase):
     def test_match_proceeds(self):
-        summary, probes = self.run_cycle(VPN, NOTHING)
+        summary, probes = self.run_cycle(VPN, NOTHING, NOTHING)  # two query-ladder rungs
         self.assertEqual(summary["egress_guard"], "ok")
-        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(len(self.transport.calls), 2)
         self.assertEqual(len(probes), 1, "the probe runs for the expected IP alone, with no home IP set")
 
     def test_mismatch_is_blocked_with_zero_tracker_calls(self):
@@ -646,9 +646,9 @@ class TestBothSet(ExpectedCase):
 class TestExpectedEmptyKeepsDev2(GuardCase):
     def test_home_only_is_unchanged(self):
         with mock.patch.object(CONFIG, "tracker_expected_egress_ip", ""):
-            summary, _ = self.run_cycle(OTHER, NOTHING)
+            summary, _ = self.run_cycle(OTHER, NOTHING, NOTHING)  # two query-ladder rungs
             self.assertEqual(summary["egress_guard"], "ok")
-            self.assertEqual(len(self.transport.calls), 1)
+            self.assertEqual(len(self.transport.calls), 2)
             summary, _ = self.run_cycle(HOME, NOTHING)
             self.assertEqual(summary["egress_guard"], "blocked")
             self.assertEqual(self.transport.calls, [], "run_cycle installs a fresh transport: none used")
