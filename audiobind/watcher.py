@@ -74,6 +74,9 @@ log = logging.getLogger("audiobind")
 
 #: consecutive "not found" searches before a row stops being searched (Retry resets it)
 MISS_LIMIT = 3
+#: a parked row (not_found / error) is put back to "wanted" once it was last checked this long ago, so a
+#: new search strategy, a fixed author or a fresh torrent can reach it without a click. Not a setting.
+AUTO_RETRY_S = 24 * 3600.0
 #: a row without an author the catalogue could not answer is asked about again after this long
 AUTHOR_RETRY_S = 6 * 3600.0
 #: at most this many catalogue lookups per cycle for rows without an author
@@ -993,6 +996,7 @@ class Watcher:
                 summary["error"] = f"tracker backoff - next request allowed in {int(wait) + 1}s; nothing searched"
             else:
                 self._repair_authors(state)
+                self._auto_retry(state)
                 rows = [] if self._holding(summary) or self._unsatisfied_hold(summary, budget) \
                     else state.wishlist_due(watch_max_per_cycle())
                 for row in rows:
@@ -1039,6 +1043,16 @@ class Watcher:
             ", %d skipped for the wedge budget" % skipped if skipped else "", summary["errors"], summary["resolved"],
         )
         return summary
+
+    def _auto_retry(self, state) -> int:
+        """Put parked rows whose last check is older than AUTO_RETRY_S back to "wanted" (misses 0, so the
+        ladder starts afresh). Returns how many rows moved."""
+        moved = 0
+        note = f"auto-retry (checked again after {AUTO_RETRY_S / 3600:g}h)"
+        for row in state.wishlist_parked_before(time.time() - AUTO_RETRY_S, 1000):
+            if state.wishlist_set_status(row["asin"], WISHLIST_WANTED, expect=row["status"], note=note):
+                moved += 1
+        return moved
 
     def _repair_authors(self, state) -> int:
         """Rows stored without an author get the catalogue's before they are searched (a query with no
