@@ -8,6 +8,13 @@ where nothing is broken but the obvious approach will not work.
 
 Read the standing ones before touching the area they name.
 
+## A parked wishlist row was never searched again
+
+**Fixed (0.26.7-dev26).** `wishlist_due()` selects `wanted` only, so a row parked as `not_found` (or `error`)
+sat unseen until a click; one night's cycles read `0 searched` with 11 rows parked for nine hours. The watcher
+now re-queues a parked row 24 h after its last check, at most 5 per cycle. **Rule:** the re-queue lives in one
+place, `Watcher._auto_retry`, and must stay out of dry runs and off any row that is no longer parked.
+
 ## Candidate ranking used to be runtime-blind
 
 **Fixed in 0.26.7-dev19 (RUNTIME-RANK), with a standing remainder.** The rank key saw scores and

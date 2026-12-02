@@ -163,7 +163,8 @@ cycle with no restart):
    two. Each is an ordinary request through the same spacing and backoff.
 3. No good match (title similarity 0.90+, an author match, audio files, not already snatched):
    the book stays **wanted** with a "not found on the tracker (checked ...)" note and is searched
-   again later; after 3 misses in a row it becomes **not found** until you press **Retry**. A poor
+   again later; after 3 misses in a row it becomes **not found**. **Retry** searches it again at once; left
+   alone it is put back to **wanted** by itself once its last check is 24 hours old (see "Auto-retry" below). A poor
    match is never forced - with one exception: a title of 0.78-0.89 is taken when it is corroborated, that is
    when the row has an author and the torrent credits one at 0.90, the torrent states a runtime and it
    is within `MAX_RUNTIME_DELTA` of the row's runtime, and it passes every other check. The note then
@@ -397,4 +398,16 @@ The watcher records a handoff before requesting the torrent and saves its info h
 destination before adding it to the download client. After an interruption, the watcher
 checks the saved hash in that client on startup or before its next cycle. A confirmed torrent resumes as
 downloading. An uncertain handoff shows an error for owner review before using Retry,
-since another tracker request could consume a second credit.
+since another tracker request could consume a second credit. Auto-retry (below) does not exempt
+such a row: after 24 hours it is searched again like any other parked row, within the wedge budget.
+
+### Auto-retry
+
+A row parked as **not found** or **error** is not looked at again until someone presses Retry, so a new
+search strategy, a corrected author or a fresh torrent on the tracker could never reach it. Each cycle, before
+it reads the rows to search, the watcher puts a parked row whose last check is older than `AUTO_RETRY_S`
+(24 hours, fixed in `watcher.py`, not a setting) back to **wanted** with 0 misses and the note
+`auto-retry (checked again after 24h)`. At most `AUTO_RETRY_MAX` (5) rows move per cycle, the longest-parked
+first, and the rest wait for the next cycle; the cycle line counts them (`auto-retried`) and each row gets one
+INFO log line. A dry run changes nothing and reports `would auto-retry N`. A row that changed since the
+watcher read it, or that is downloading, downloaded or in the library, is never touched.
