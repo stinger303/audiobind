@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from audiobind import watcher
+from audiobind.control import CONTROL
 from tests.test_watcher import NOTHING, WatcherCase
 
 HOUR = 3600.0
@@ -98,6 +99,50 @@ class TestAutoRetry(AutoRetryCase):
             again = self.cycle()  # the rest goes in the next cycle
         self.assertEqual(again["auto_retried"], 1)
         self.assertEqual(self.row("B000000001")["status"], "wanted")
+
+    def test_dry_run_writes_nothing_and_reports_the_count(self):
+        CONTROL.set_watcher_dry_run(True)
+        self.park("B000000001", age_h=25, note="parked one")
+        self.park("B000000002", status="error", age_h=30, note="parked two")
+        self.park("B000000003", age_h=1, note="too recent")
+        before = [dict(r) for r in self.state.wishlist_all()]
+        with self.assertLogs("audiobind", level="INFO") as logs:
+            summary = self.cycle_without_search()
+        self.assertEqual((summary["would_auto_retry"], summary["auto_retried"]), (2, 0))
+        self.assertEqual([dict(r) for r in self.state.wishlist_all()], before, "not one column changed")
+        self.assertEqual(len([line for line in logs.output if "would auto-retry" in line]), 2)
+
+    def test_dry_run_count_is_capped_too(self):
+        CONTROL.set_watcher_dry_run(True)
+        for n in range(1, 7):
+            self.park(f"B00000000{n}", age_h=30)
+        self.assertEqual(self.cycle_without_search()["would_auto_retry"], watcher.AUTO_RETRY_MAX)
+
+    def moved_after_the_read(self, new_status):
+        """A cycle in which the row changes between the watcher's read and its write."""
+        real = self.state.wishlist_parked_before
+
+        def read_then_change(*args):
+            rows = real(*args)
+            with self.state._lock, self.state._txn():
+                self.state.connection.execute("UPDATE wishlist SET status = ? WHERE asin = 'B000000001'",
+                                              (new_status,))
+            return rows
+
+        self.fake_tracker()
+        with mock.patch.object(self.state, "wishlist_parked_before", side_effect=read_then_change), \
+                mock.patch.object(watcher.Watcher, "_one", return_value="skipped"):
+            return self.cycle()
+
+    def test_a_row_that_moved_between_read_and_write_is_left_alone(self):
+        for status in ("downloading", "in_library", "wanted"):
+            with self.subTest(status):
+                self.park("B000000001", age_h=25, misses=3, note="parked")
+                summary = self.moved_after_the_read(status)
+                row = self.row()
+                self.assertEqual((row["status"], row["note"], row["misses"]), (status, "parked", 3))
+                self.assertEqual(summary["auto_retried"], 0)
+                self.state.wishlist_remove("B000000001")
 
     def test_requeued_row_is_searched_in_the_same_cycle(self):
         self.park("B000000001", age_h=25)
