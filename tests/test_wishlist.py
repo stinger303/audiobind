@@ -137,6 +137,14 @@ class TestWishlistItem(StateCase):
 
 
 class TestWishlistApi(LiveServerCase):
+    def setUp(self):
+        super().setUp()
+        # SEARCH-STRATEGY 1 made an add without authors ask the catalogue. These tests are about the
+        # API, not the catalogue: without this the second add below went to the real Audnex.
+        patch = mock.patch.object(discover, "catalog_authors", return_value=[])
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_add_list_re_add_remove(self):
         status, body = self.request("/api/wishlist", {"asin": "B000000001", "title": "First",
                                                       "authors": ["A. Writer"], "origin": "search"})
