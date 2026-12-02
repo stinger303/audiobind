@@ -943,7 +943,8 @@ class Watcher:
         route = capture_route()
         started = time.time()
         summary = {"at": started, "trigger": trigger, "watcher_dry_run": CONTROL.watcher_dry_run, "searched": 0, "sent": 0,
-                   "would_send": 0, "not_found": 0, "skipped_budget": 0, "errors": 0, "resolved": 0, "error": ""}
+                   "would_send": 0, "adopted": 0, "would_adopt": 0, "not_found": 0, "skipped_budget": 0,
+                   "errors": 0, "resolved": 0, "error": ""}
         try:
             summary["resolved"] = len(resolve_library(state))
         except Exception:  # noqa: BLE001 - a library-match problem must not stop the search
@@ -1021,10 +1022,10 @@ class Watcher:
         self.next_at = time.time() + watch_interval_min() * 60
         skipped = summary["skipped_budget"]
         log.info(
-            "wishlist watcher: %s cycle%s - %d searched, %d sent to %s, %d would be sent (dry run), "
-            "%d not found%s, %d error(s), %d now in the library",
+            "wishlist watcher: %s cycle%s - %d searched, %d sent to %s, %d adopted (already in it), "
+            "%d would be sent (dry run), %d not found%s, %d error(s), %d now in the library",
             trigger, " [dry run]" if summary["watcher_dry_run"] else "", summary["searched"], summary["sent"],
-            client_label(),
+            client_label(), summary["adopted"],
             summary["would_send"], summary["not_found"],
             ", %d skipped for the wedge budget" % skipped if skipped else "", summary["errors"], summary["resolved"],
         )
@@ -1273,7 +1274,12 @@ class Watcher:
                                               tracker_tid=pick.tid, torrent_hash=digest, checked=True)
             if moved:
                 state.wishlist_set_status(asin, WISHLIST_DOWNLOADED, expect=WISHLIST_DOWNLOADING, note=note)
-        return "adopted" if moved else "skipped"
+        if not moved:
+            return "skipped"
+        state_word = "downloaded" if done >= DONE_PROGRESS else f"in {label} at {int(done * 100)}%"
+        log.info("wishlist watcher: %s (%s) already %s - adopted its existing hash",
+                 asin, row["title"], state_word)
+        return "adopted"
 
     def _one(self, state, client: tracker.TrackerClient, row: dict, dry_run: bool, holder: dict,
              budget: Budget | None = None) -> str:

@@ -5779,6 +5779,10 @@ def render_watcher_section(state) -> str:
         parts = [f"{int(last.get('searched') or 0)} searched", f"{int(last.get('sent') or 0)} sent to qBittorrent"]
         if last.get("would_send"):
             parts.append(f"{int(last['would_send'])} would be sent (preview)")
+        if last.get("adopted"):
+            parts.append(f"{int(last['adopted'])} adopted (already in the download client)")
+        if last.get("would_adopt"):
+            parts.append(f"{int(last['would_adopt'])} would be adopted (preview)")
         parts.append(f"{int(last.get('not_found') or 0)} not found")
         if last.get("normal_tracker_blocked"):
             parts.append("tracker searches and downloads blocked")
