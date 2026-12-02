@@ -9,6 +9,19 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**A parked wishlist row tries again by itself (0.26.7-dev26, AUTO-RETRY).** A row that missed three searches was
+parked as `not_found` and never looked at again, because the watcher reads `wanted` rows only: one night's cycles
+read `0 searched` while 11 rows sat parked for nine hours. Each cycle, before it reads the due list, the watcher
+now puts a `not_found` or `error` row whose `checked_at` is older than `AUTO_RETRY_S` (24 h, one constant, no
+setting) back to `wanted` with `misses = 0` and the note `auto-retry (checked again after 24h)`. At most
+`AUTO_RETRY_MAX` (5) rows move per cycle, oldest check first; the cycle summary counts them (`auto_retried`, shown
+on the watcher page and in the cycle log line) and each row logs one INFO line. A dry-run cycle reports
+`would_auto_retry` and writes nothing; a row that changed between the read and the write
+(`wishlist_set_status(..., expect=...)`) and any `downloading`, `downloaded` or `in_library` row is left alone.
+The search ladder, the acceptance rule, `MISS_LIMIT` and the tracker client are unchanged. Note: an `error` row
+left by an uncertain download handoff ("review before retrying: a freeleech credit may have been spent") is
+re-queued like any other; the wedge budget still bounds what a re-search can spend.
+
 **The watcher asks up to three questions per row, and a runtime-corroborated title is accepted (0.26.7-dev25, SEARCH-STRATEGY).**
 (1) A wishlist row now carries the catalogue's author for its ASIN on every add path, and a repair fills rows
 stored without one (an author is never invented; an outage leaves the row as it was). (2) One query per row ended
