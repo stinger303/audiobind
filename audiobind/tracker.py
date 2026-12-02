@@ -483,7 +483,8 @@ def series_exact(row: dict, torrent: Torrent) -> bool:
     return any(sim(name, s) >= TITLE_MATCH and norm(n) == seq for s, n in torrent.series)
 
 
-def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_spend: bool = True) -> tuple[Torrent | None, str]:
+def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_spend: bool = True,
+                     adopt_snatched: bool = False) -> tuple[Torrent | None, str]:
     """(the torrent to fetch, why) or (None, why not) for one wishlist row.
 
     A candidate must be an audio torrent you have not snatched, whose title scores at least
@@ -495,6 +496,13 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
     the rules above leave tied), then the tracker's relevance order. Nothing below the
     threshold is ever forced. A torrent restricted to a membership tier is skipped unless ``vip``
     says the account has it; with ``vip`` it is an ordinary candidate.
+
+    ``adopt_snatched``: when no un-snatched candidate is left, return the best *already snatched*
+    one instead of "only match(es) already snatched". It has passed every gate above - title,
+    author, audio, not another product, not an unavailable membership tier - and comes back with
+    ``torrent.snatched`` True, which is the caller's cue that nothing is to be downloaded: the
+    account already has it. A torrent that failed any of those gates is never adopted. Off by
+    default, so a caller that does not know about adoption can never be handed a snatched torrent.
     """
     if not torrents:
         return None, "no results"
@@ -504,6 +512,7 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
     best_miss = (0.0, "")
     skipped_snatched = 0
     skipped_vip = 0
+    adoptable = []
     rejected: list[str] = []
     for index, torrent in enumerate(torrents):
         score = title_score(title, torrent.name)
@@ -518,6 +527,9 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
             continue
         if torrent.snatched:
             skipped_snatched += 1
+            if vip or not _any_flag(torrent.raw, "restricted"):
+                key = (torrent.numfiles > 0, series_exact(row, torrent), score, -index)
+                adoptable.append((key, torrent, score))
             continue
         if not vip and _any_flag(torrent.raw, "restricted"):
             skipped_vip += 1
@@ -525,6 +537,12 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
         free = not freeleech_decision(torrent.raw, can_spend)[0]
         key = (torrent.numfiles > 0, series_exact(row, torrent), score, free, torrent.is_m4, -index)
         ranked.append((key, torrent, score))
+    if not ranked and adopt_snatched and adoptable:
+        key, torrent, score = max(adoptable, key=lambda r: r[0])
+        bits = [f"title {score:.2f}", f"{torrent.numfiles} file(s)"]
+        if key[1]:
+            bits.append("series match")
+        return torrent, f"#{torrent.tid} {torrent.name!r} ({', '.join(bits)}) - already snatched"
     if not ranked:
         if skipped_vip:
             return None, f"only match(es) need a membership tier this account does not have ({skipped_vip}) - skipped"
