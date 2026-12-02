@@ -12,7 +12,7 @@ import json
 import unittest
 from unittest import mock
 
-from audiobind import qbit, tracker, watcher
+from audiobind import qbit, tracker, watcher, web
 
 try:
     from test_watcher import TORRENT, FakeQbit, WatcherCase, answer, entry
@@ -109,8 +109,8 @@ DIGEST = qbit.info_hash(TORRENT)
 DOWNLOAD_URL = "https://tracker.example/download.php?tid=1001"
 
 
-class TestWatcherAdopts(WatcherCase):
-    """The watcher path, through a real TrackerClient on a fake transport and a fake download client."""
+class AdoptCase(WatcherCase):
+    """A wishlist row for the live book, a real TrackerClient on a fake transport, a fake download client."""
 
     def setUp(self):
         super().setUp()
@@ -130,6 +130,10 @@ class TestWatcherAdopts(WatcherCase):
 
     def row(self, asin=ASIN):
         return super().row(asin)
+
+
+class TestWatcherAdopts(AdoptCase):
+    """The watcher path: what happens to the row, and that nothing is added to the client."""
 
     def test_complete_in_the_client_becomes_downloaded_with_its_hash_and_nothing_is_added(self):
         summary = self.snatched_cycle(1.0)
@@ -237,6 +241,49 @@ class TestWatcherAdopts(WatcherCase):
         self.assertIn("would adopt", row["note"])
         self.assertEqual(len(self.transport.calls), 1)
         self.assertEqual((summary.get("would_adopt", 0), summary.get("adopted", 0)), (1, 0))
+
+
+class TestAdoptionIsReported(AdoptCase):
+    """The log line and the cycle summary: counted under its own key, printed, never dropped."""
+
+    def test_one_log_line_in_the_watcher_voice(self):
+        with self.assertLogs("audiobind", level="INFO") as logs:
+            self.snatched_cycle(1.0)
+        lines = [r for r in logs.output if "adopted its existing hash" in r]
+        self.assertEqual(len(lines), 1, logs.output)
+        self.assertIn(f"wishlist watcher: {ASIN} ({TITLE}) already downloaded - adopted its existing hash",
+                      lines[0])
+
+    def test_an_in_progress_adoption_says_so_in_its_line(self):
+        with self.assertLogs("audiobind", level="INFO") as logs:
+            self.snatched_cycle(0.4)
+        self.assertTrue([r for r in logs.output
+                         if "already in " in r and "at 40% - adopted its existing hash" in r])
+
+    def test_the_cycle_line_prints_the_adopted_count(self):
+        with self.assertLogs("audiobind", level="INFO") as logs:
+            self.snatched_cycle(1.0)
+        cycle = [r for r in logs.output if " cycle" in r and "searched" in r]
+        self.assertEqual(len(cycle), 1, logs.output)
+        self.assertIn("1 adopted (already in it)", cycle[0])
+
+    def test_the_key_is_in_every_summary_and_saved_with_it(self):
+        self.fake_tracker(answer(butcher(name="Other Book Entirely")))
+        summary = self.cycle()
+        self.assertEqual((summary["adopted"], summary["would_adopt"]), (0, 0))
+        saved = self.state.get_meta(watcher.META_LAST_CYCLE)
+        self.assertEqual((saved["adopted"], saved["would_adopt"]), (0, 0), "saved even at 0")
+
+    def test_the_saved_summary_of_the_adopting_cycle_counts_it(self):
+        self.snatched_cycle(1.0)
+        self.assertEqual(self.state.get_meta(watcher.META_LAST_CYCLE)["adopted"], 1)
+
+    def test_the_status_line_prints_it_when_nonzero_only(self):
+        self.snatched_cycle(1.0)
+        self.assertIn("1 adopted (already in the download client)", web.render_watcher_section(self.state))
+        last = self.state.get_meta(watcher.META_LAST_CYCLE)
+        self.state.set_meta(watcher.META_LAST_CYCLE, {**last, "adopted": 0})
+        self.assertNotIn("adopted (already", web.render_watcher_section(self.state))
 
 
 class TestNothingElseMoved(unittest.TestCase):
