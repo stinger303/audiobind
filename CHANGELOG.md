@@ -9,6 +9,20 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**Dead queue rows retire, and a bare folder with an exact title converts (0.26.7-dev23, QUEUE-RECONCILE).**
+Ten rows were waiting for a human; six of them described source folders that no longer exist. A scan now
+compares every non-converted unit with its source: a unit whose library source is gone, and for which no
+output was written, becomes `gone` — a recoverable status that keeps the row, its reason and its history,
+drops out of the review/held queue, and returns to its previous status if the source reappears. Two
+consecutive scans must agree before a row is retired, and a running job or a written output blocks it.
+`ingest:` rows are excluded on purpose: their sources are transient downloads. Separately, a **library**
+folder that names the exact catalogue title, whose runtime is inside tolerance, with exactly one
+candidate above the title floor and an author supplied by the catalogue, now grades HIGH and converts
+instead of parking in Review at LOW. The old rule still holds everywhere else: a runtime conflict, a
+series-inferred author, a second candidate above the floor, a foreign edition, a collection, an
+`ingest:` source and a single-file unit all stay LOW. Matching scores, the title floor, the language rule
+and every threshold are unchanged.
+
 **The container-token strip also runs on ingest names (0.26.7-dev22, TITLE-FMT-2).**
 TITLE-FMT stripped a trailing `m4b`-style token only from library names, but the owner's World War Z
 book is an ingest unit, whose `World War Z m4b` kept the token (`clean_torrent_name` does not remove
