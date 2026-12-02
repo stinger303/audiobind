@@ -140,7 +140,8 @@ class TestLadder(LadderCase):
         self.want(title="Project Hail Mary", authors=("Andy Weir",))
         self.fake_tracker(NOTHING, NOTHING)
         self.cycle()
-        self.assertEqual(self.transport.queries, [("Project Hail Mary", "Andy Weir"), ("Project Hail Mary", None)])
+        self.assertEqual(self.transport.queries,
+                         [("Project Hail Mary", "Andy Weir"), ("Project Hail Mary", None)])
 
     def test_the_search_title_override_is_what_every_rung_is_built_from(self):
         self.want(title=TITLE, authors=(AUTHOR,))
