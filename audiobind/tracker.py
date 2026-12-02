@@ -562,6 +562,69 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
     return torrent, f"#{torrent.tid} {torrent.name!r} ({', '.join(bits)})"
 
 
+# ---------------------------------------------------------------------------- the query ladder
+#: how many title words the third rung keeps
+LADDER_WORDS = 3
+#: the most queries one row may send in one cycle
+LADDER_MAX = 3
+
+
+def query_ladder(row: dict) -> list[tuple[str, str]]:
+    """The queries to try for one wishlist row, in order, as (title, author) pairs - at most
+    LADDER_MAX, never the same text twice:
+
+    1. the search title (or title) and the first author - the one query a row always had;
+    2. the title alone, no author at all - for an author the tracker spells differently
+       (initials, a pen name). Dropped when it is rung 1 (a row with no author);
+    3. the first author and the first LADDER_WORDS words of the title - for a title the tracker
+       words differently. Dropped when it repeats an earlier rung (a short title).
+
+    The caller stops at the first rung ``select_candidate`` accepts. Every rung is an ordinary
+    ``TrackerClient.search``: the rate limiter and the backoff apply to each of them.
+    """
+    title = " ".join(str(row.get("search_title") or row.get("title") or "").split())
+    authors = [str(a).strip() for a in (row.get("authors") or []) if str(a or "").strip()]
+    author = " ".join(authors[0].split()) if authors else ""
+    out: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for query in ((title, author), (title, ""), (" ".join(title.split()[:LADDER_WORDS]), author)):
+        key = (query[0].casefold(), query[1].casefold())
+        if query[0] and key not in seen:
+            seen.add(key)
+            out.append(query)
+    return out[:LADDER_MAX]
+
+
+def _describe_query(title: str, author: str) -> str:
+    return f"'{title}' / '{author}'" if author else f"'{title}'"
+
+
+_CLOSEST_RE = re.compile(r"closest was .*\((\d\.\d\d),")
+
+
+def ladder_miss(ladder: list[tuple[str, str]], whys: list[str]) -> str:
+    """One line for a row every rung missed. A single query keeps its own reason unchanged; several
+    name each query, then give the most informative reason: a real hit that could not be taken (a
+    membership tier, an already-snatched match, a wrong product) over the closest near miss (the
+    highest score), over "no results"."""
+    if len(ladder) <= 1 or not whys:
+        return whys[0] if whys else "no results"
+
+    def weight(why: str) -> tuple[int, float]:
+        if why.startswith("only match(es)"):
+            return 0, 0.0
+        if why.startswith("#"):
+            return 1, 0.0
+        found = _CLOSEST_RE.search(why)
+        if found:
+            return 2, -float(found.group(1))
+        return 3, 0.0
+
+    best = min(whys, key=weight)
+    queries = "; ".join(f"{n}. {_describe_query(*q)}" for n, q in enumerate(ladder, 1))
+    return f"{len(ladder)} queries ({queries}): {best}"
+
+
 # ---------------------------------------------------------------------------- politeness
 #: at least this many seconds between two tracker requests
 MIN_SPACING = 3.0
