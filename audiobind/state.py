@@ -1356,6 +1356,28 @@ class State:
                 added += cursor.rowcount
         return added
 
+    def wishlist_set_authors(self, asin: str, authors: list[str]) -> bool:
+        """Give a row that has no author its catalogue authors (SEARCH-STRATEGY). Only ever fills an
+        empty list - an author already on the row is never replaced - and touches nothing else: not the
+        status, note, misses or updated_at. True when the row changed."""
+        names = [str(a).strip() for a in (authors or []) if str(a or "").strip()]
+        if not names:
+            return False
+        with self._lock:
+            cursor = self.connection.execute(
+                "UPDATE wishlist SET authors = ? WHERE asin = ? AND (authors IS NULL OR authors IN ('', '[]'))",
+                (json.dumps(names), asin),
+            )
+        return cursor.rowcount > 0
+
+    def wishlist_without_authors(self) -> list[str]:
+        """ASINs of the rows that carry no author, oldest first."""
+        with self._lock:
+            rows = self.connection.execute(
+                "SELECT asin FROM wishlist WHERE authors IS NULL OR authors IN ('', '[]') "
+                "ORDER BY added_at, asin").fetchall()
+        return [r["asin"] for r in rows]
+
     def wishlist_remove(self, asin: str) -> bool:
         with self._lock:
             cursor = self.connection.execute("DELETE FROM wishlist WHERE asin = ?", (asin,))

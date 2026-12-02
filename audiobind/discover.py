@@ -76,6 +76,41 @@ def known_product(state, asin: str) -> dict | None:
     return series_entry(state, asin)
 
 
+def catalog_authors(asin: str) -> list[str]:
+    """The authors the catalogue (Audnex, the lookup the app already makes per ASIN) credits for this
+    book, or [] when it cannot say. An outage, an unknown ASIN and a record with no author are all [] -
+    an author is never invented. A record the app already fetched is read without a request."""
+    try:
+        record = catalog.cached_book(asin) or catalog.book(asin)
+    except Exception:  # noqa: BLE001 - a catalogue problem must never fail an add or a cycle
+        log.warning("wishlist: the catalogue could not be asked about %s", asin)
+        return []
+    if not isinstance(record, dict):
+        return []
+    return _names([a.get("name") for a in (record.get("authors") or []) if isinstance(a, dict)])
+
+
+def repair_authors(state, limit: int = 0, skip=(), asked: list | None = None) -> list[tuple[str, list[str]]]:
+    """Give every wishlist row stored without an author the catalogue's (the same rule an add follows).
+    One catalogue lookup per row that has none - a row that already has an author is never looked up -
+    and a row the catalogue cannot answer is left exactly as it was. ``skip``: ASINs not to ask about
+    (the caller's memory of a lookup that already came back empty); ``limit`` > 0 caps the lookups;
+    ``asked`` (a list) receives the ASINs actually looked up. Returns [(asin, authors written)]."""
+    done: list[tuple[str, list[str]]] = []
+    tried = asked if asked is not None else []
+    for asin in state.wishlist_without_authors():
+        if asin in skip:
+            continue
+        if limit and len(tried) >= limit:
+            break
+        tried.append(asin)
+        names = catalog_authors(asin)
+        if names and state.wishlist_set_authors(asin, names):
+            done.append((asin, names))
+            log.info("wishlist: %s had no author - the catalogue gives %s", asin, ", ".join(names))
+    return done
+
+
 def wishlist_item(state, payload: dict) -> tuple[dict | None, str]:
     """(row to store, '') or (None, why it was refused) for one POSTed add."""
     asin = str(payload.get("asin") or "").strip().upper()
@@ -101,7 +136,7 @@ def wishlist_item(state, payload: dict) -> tuple[dict | None, str]:
         }
     item["asin"] = asin
     item["title"] = _text(item.get("title"), MAX_TITLE)
-    item["authors"] = _names(item.get("authors"))
+    item["authors"] = _names(item.get("authors")) or catalog_authors(asin)
     try:
         item["hours"] = max(0.0, round(float(item.get("hours") or 0), 2))
     except (TypeError, ValueError):
@@ -158,6 +193,8 @@ def want_missing(state, slug: str) -> tuple[dict | None, int, str]:
         if item["asin"] in wanted:
             already.append(item["asin"])
         else:
+            if not item["authors"]:
+                item["authors"] = catalog_authors(item["asin"])
             items.append(item)
     state.wishlist_add_many(items)  # one transaction: all of them or none
     added = [i["asin"] for i in items]
