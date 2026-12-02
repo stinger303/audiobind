@@ -9,6 +9,22 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**The watcher asks up to three questions per row, and a runtime-corroborated title is accepted (0.26.7-dev25, SEARCH-STRATEGY).**
+(1) A wishlist row now carries the catalogue's author for its ASIN on every add path, and a repair fills rows
+stored without one (an author is never invented; an outage leaves the row as it was). (2) One query per row ended
+a row for the cycle on a single miss. `tracker.query_ladder` builds up to three: the search title and first
+author (as before); the title alone with no author key; the first author and the first three title words. The
+first one `select_candidate` accepts wins, a query repeating an earlier one is skipped (no author: two; a title
+of three words or fewer: no third), every query goes through the same limiter and backoff, and a `TrackerError` on
+any of them surfaces exactly as before. A row that misses on all of them stays `wanted` with one note naming the
+queries. (3) A title scoring 0.78-0.89 is accepted only when the row has an author that the torrent credits at 0.90,
+the torrent's runtime is known and within `max_runtime_delta` of the row's, and it then passes `wrong_product`, the
+audio check and the membership check; the note names the evidence. `TITLE_MATCH`, `AUTHOR_MATCH` and the runtime
+tolerance are unchanged and 0.90 is still sufficient alone. The tracker's search answer has no documented runtime
+field, so `Torrent.hours` is read from `runtime` / `duration` / `playtime` / `length` when present and is unknown
+otherwise (unknown never corroborates). Nine existing tests that scripted exactly one tracker answer per missed row
+now script the second query's answer too; `test_wishlist` stopped calling the real catalogue.
+
 **A torrent the account already snatched now satisfies its wishlist row (0.26.7-dev24, ADOPT-SNATCHED).**
 The watcher skipped any tracker result flagged as snatched and, when that left nothing, wrote
 `not found on the tracker: only match(es) already snatched (1) - skipped` and left the row `wanted` —
