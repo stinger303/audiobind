@@ -156,7 +156,7 @@ class TestCycleReadsSavedCap(WatcherCase):
         super().tearDown()
 
     def test_saved_cap_governs_the_next_cycle_then_the_one_after(self):
-        self.fake_tracker(*[NOTHING] * 20)
+        self.fake_tracker(*[NOTHING] * 60)  # up to two ladder queries per searched row
         config._EFFECTIVE["watch_per_cycle"] = 2
         self.assertEqual(self.cycle()["searched"], 2)
         config._EFFECTIVE["watch_per_cycle"] = 4
