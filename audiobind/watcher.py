@@ -77,6 +77,9 @@ MISS_LIMIT = 3
 #: a parked row (not_found / error) is put back to "wanted" once it was last checked this long ago, so a
 #: new search strategy, a fixed author or a fresh torrent can reach it without a click. Not a setting.
 AUTO_RETRY_S = 24 * 3600.0
+#: at most this many parked rows are re-queued per cycle, oldest check first, so a first run after an
+#: upgrade cannot flood the tracker or the download client with a whole backlog at once
+AUTO_RETRY_MAX = 5
 #: a row without an author the catalogue could not answer is asked about again after this long
 AUTHOR_RETRY_S = 6 * 3600.0
 #: at most this many catalogue lookups per cycle for rows without an author
@@ -955,7 +958,7 @@ class Watcher:
         started = time.time()
         summary = {"at": started, "trigger": trigger, "watcher_dry_run": CONTROL.watcher_dry_run, "searched": 0, "sent": 0,
                    "would_send": 0, "adopted": 0, "would_adopt": 0, "not_found": 0, "skipped_budget": 0,
-                   "errors": 0, "resolved": 0, "error": ""}
+                   "auto_retried": 0, "errors": 0, "resolved": 0, "error": ""}
         try:
             summary["resolved"] = len(resolve_library(state))
         except Exception:  # noqa: BLE001 - a library-match problem must not stop the search
@@ -996,7 +999,7 @@ class Watcher:
                 summary["error"] = f"tracker backoff - next request allowed in {int(wait) + 1}s; nothing searched"
             else:
                 self._repair_authors(state)
-                self._auto_retry(state)
+                summary["auto_retried"] = self._auto_retry(state)
                 rows = [] if self._holding(summary) or self._unsatisfied_hold(summary, budget) \
                     else state.wishlist_due(watch_max_per_cycle())
                 for row in rows:
@@ -1036,9 +1039,11 @@ class Watcher:
         skipped = summary["skipped_budget"]
         log.info(
             "wishlist watcher: %s cycle%s - %d searched, %d sent to %s, %d adopted (already in it), "
-            "%d would be sent (dry run), %d not found%s, %d error(s), %d now in the library",
+            "%d auto-retried (parked over %gh), %d would be sent (dry run), %d not found%s, "
+            "%d error(s), %d now in the library",
             trigger, " [dry run]" if summary["watcher_dry_run"] else "", summary["searched"], summary["sent"],
             client_label(), summary["adopted"],
+            summary["auto_retried"], AUTO_RETRY_S / 3600,
             summary["would_send"], summary["not_found"],
             ", %d skipped for the wedge budget" % skipped if skipped else "", summary["errors"], summary["resolved"],
         )
@@ -1046,12 +1051,15 @@ class Watcher:
 
     def _auto_retry(self, state) -> int:
         """Put parked rows whose last check is older than AUTO_RETRY_S back to "wanted" (misses 0, so the
-        ladder starts afresh). Returns how many rows moved."""
+        ladder starts afresh): at most AUTO_RETRY_MAX per cycle, the longest-parked first; the rest wait
+        for the next cycle. Returns how many rows moved."""
         moved = 0
         note = f"auto-retry (checked again after {AUTO_RETRY_S / 3600:g}h)"
-        for row in state.wishlist_parked_before(time.time() - AUTO_RETRY_S, 1000):
+        for row in state.wishlist_parked_before(time.time() - AUTO_RETRY_S, AUTO_RETRY_MAX):
             if state.wishlist_set_status(row["asin"], WISHLIST_WANTED, expect=row["status"], note=note):
                 moved += 1
+                log.info("wishlist watcher: %s (%s) was %s - auto-retry, searched again after %sh",
+                         row["asin"], row["title"], row["status"], f"{AUTO_RETRY_S / 3600:g}")
         return moved
 
     def _repair_authors(self, state) -> int:
