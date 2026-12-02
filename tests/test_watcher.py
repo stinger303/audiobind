@@ -266,7 +266,8 @@ class TestCycle(WatcherCase):
     def test_not_found_stays_wanted_with_a_note_then_not_found_after_three(self):
         self.want()
         for n in range(1, watcher.MISS_LIMIT + 1):
-            self.fake_tracker(answer(entry(1, "Something Else Entirely")))
+            miss = answer(entry(1, "Something Else Entirely"))
+            self.fake_tracker(miss, miss)  # two ladder rungs
             self.cycle()
             row = self.row()
             if n < watcher.MISS_LIMIT:
@@ -280,7 +281,7 @@ class TestCycle(WatcherCase):
 
     def test_no_results_at_all(self):
         self.want()
-        self.fake_tracker(NOTHING)
+        self.fake_tracker(NOTHING, NOTHING)  # two ladder rungs
         self.cycle()
         self.assertIn("no results", self.row()["note"])
         self.assertEqual([q for q in FakeQbit.instances if q.logged_in or q.added], [],
@@ -290,10 +291,10 @@ class TestCycle(WatcherCase):
         for n in range(7):
             self.want(f"B00000000{n}", title=f"Book Number {n}")
         CONFIG.watch_max_per_cycle = 3
-        self.fake_tracker(NOTHING, NOTHING, NOTHING)
+        self.fake_tracker(*[NOTHING] * 6)  # two ladder rungs per row
         summary = self.cycle()
         self.assertEqual(summary["searched"], 3)
-        self.assertEqual(len(self.transport.calls), 3)
+        self.assertEqual(len(self.transport.calls), 6)
         checked = [r["asin"] for r in self.state.wishlist_all() if r["checked_at"]]
         self.assertEqual(sorted(checked), ["B000000000", "B000000001", "B000000002"])
 

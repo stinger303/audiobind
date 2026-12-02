@@ -226,7 +226,7 @@ class TestWatcherApi(LiveServerCase):
             status, body = self.request("/api/watcher", {"action": "run"})
             self.assertEqual(status, 200, body)
             watcher.WATCHER._worker.join(5)
-        self.assertEqual(transport_calls, [SEARCH_URL])
+        self.assertEqual(transport_calls, [SEARCH_URL] * 2)  # the query ladder: title + author, title alone
         self.assertIn("not found on the tracker", self.state.wishlist_get("B000000001")["note"])
         self.assertEqual(self.state.get_meta(watcher.META_LAST_CYCLE)["trigger"], "manual")
 

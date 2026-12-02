@@ -70,10 +70,11 @@ class TestSelectVip(unittest.TestCase):
 class TestWatcherVip(WatcherCase):
     def test_non_vip_install_never_attempts_a_vip_only_torrent(self):
         self.want()
-        self.fake_tracker(answer(vip_entry(1001)))  # a second request would raise in the transport
+        # the query ladder asks twice (title + author, title alone); a third request would raise
+        self.fake_tracker(answer(vip_entry(1001)), answer(vip_entry(1001)))
         with mock.patch.object(CONFIG, "tracker_vip", False):
             summary = self.cycle()
-        self.assertEqual(len(self.transport.calls), 1, "one search, zero download calls")
+        self.assertEqual(len(self.transport.calls), 2, "two searches, zero download calls")
         self.assertFalse(any("download.php" in url for _, url in self.transport.calls))
         row = self.row()
         self.assertEqual(row["status"], "wanted")

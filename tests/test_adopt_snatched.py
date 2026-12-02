@@ -197,18 +197,20 @@ class TestWatcherAdopts(AdoptCase):
         self.assertEqual((summary["sent"], summary.get("adopted", 0)), (1, 0))
 
     def test_a_wrong_product_that_is_snatched_stays_not_found(self):
-        self.fake_tracker(answer(butcher(name=TITLE + " (Summary)", snatched=1)))
+        wrong = answer(butcher(name=TITLE + " (Summary)", snatched=1))
+        self.fake_tracker(wrong, wrong)  # the query ladder asks twice (title + author, title alone)
         summary = self.cycle()
         self.assertEqual(self.row()["status"], "wanted")
         self.assertIn("not found on the tracker", self.row()["note"])
-        self.assertEqual(len(self.transport.calls), 1, "no download was attempted")
+        self.assertEqual(len(self.transport.calls), 2, "two searches, no download was attempted")
         self.assertEqual((summary["not_found"], summary.get("adopted", 0)), (1, 0))
 
     def test_a_snatched_below_threshold_title_stays_not_found(self):
-        self.fake_tracker(answer(butcher(name="Butcher's Masquerade Novel", snatched=1)))
+        novel = answer(butcher(name="Butcher's Masquerade Novel", snatched=1))
+        self.fake_tracker(novel, novel)  # two ladder rungs, both miss
         summary = self.cycle()
         self.assertEqual(self.row()["status"], "wanted")
-        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(len(self.transport.calls), 2, "two searches, no download")
         self.assertEqual(summary.get("adopted", 0), 0)
 
     def test_rows_already_downloading_or_downloaded_are_untouched_and_never_searched(self):

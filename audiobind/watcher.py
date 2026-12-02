@@ -1312,15 +1312,22 @@ class Watcher:
              budget: Budget | None = None) -> str:
         """Search one row and act on it. Returns the summary key of what happened."""
         asin, title = row["asin"], row["title"]
-        author = row["authors"][0] if row.get("authors") else ""
         holder["searched"] = True
-        try:
-            torrents = client.search(row.get("search_title") or title, author)
-        except tracker.TrackerRouteChanged:
-            holder["searched"] = False
-            raise
-        pick, why = tracker.select_candidate(row, torrents, vip=bool(_setting("tracker_vip")),
-                                             can_spend=client.can_spend, adopt_snatched=True)
+        ladder, whys = tracker.query_ladder(row), []
+        pick, why = None, ""
+        for query_title, query_author in ladder:
+            try:
+                torrents = client.search(query_title, query_author)
+            except tracker.TrackerRouteChanged:
+                holder["searched"] = False
+                raise
+            pick, why = tracker.select_candidate(row, torrents, vip=bool(_setting("tracker_vip")),
+                                                 can_spend=client.can_spend, adopt_snatched=True)
+            if pick is not None:
+                break  # the first rung that yields an acceptable candidate ends the ladder
+            whys.append(why)
+        else:
+            why = tracker.ladder_miss(ladder, whys)
         when = _stamp()
         if pick is None:
             return self._not_found(state, row, why, when)

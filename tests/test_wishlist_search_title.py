@@ -41,7 +41,7 @@ class TestWatcherUsesOverride(WatcherCase):
     def test_override_clears_the_threshold_where_the_catalog_title_missed(self):
         torrents = answer(entry(1001, "The Missing"))
         self.want(title="Missing")
-        self.fake_tracker(torrents)
+        self.fake_tracker(torrents, torrents)  # two ladder rungs, both miss
         self.cycle()
         row = self.row()
         self.assertEqual(row["status"], "wanted")
