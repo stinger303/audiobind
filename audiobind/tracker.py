@@ -29,7 +29,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from . import __version__, markers, tracker_route
-from .matching import adaptation_label, series_positions
+from .config import effective_val
+from .matching import adaptation_label, runtime_ok, series_positions
 from .util import clean, norm, sim
 
 #: Search answers name the same concept differently from site to site, so every field is read
@@ -48,6 +49,8 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "filetype": ("filetype", "format"),
     "category": ("catname", "category", "cat"),
     "tags": ("tags",),
+    #: a play length, when the answer carries one (read by ``_hours``; most answers do not)
+    "runtime": ("runtime", "duration", "playtime", "length"),
     "snatched": ("my_snatched", "snatched"),
     "free": ("free", "freeleech"),
     "free_tier": ("fl_vip", "freeleech_vip", "fl_premium"),
@@ -265,6 +268,9 @@ class Torrent:
     category: str = ""
     tags: str = ""
     snatched: bool = False
+    #: the play length in hours, 0.0 when the answer carries none or says it in a form ``_hours``
+    #: will not guess at. Unknown is never agreement: only ``corroboration`` reads it.
+    hours: float = 0.0
     #: the raw entry - freeleech_decision() reads the freeleech fields from it
     raw: dict = field(default_factory=dict, repr=False)
 
@@ -330,6 +336,30 @@ def _series(value) -> list[tuple[str, str]]:
     return out
 
 
+_CLOCK_RE = re.compile(r"^\s*(\d+):([0-5]?\d)(?::([0-5]?\d))?\s*$")
+_UNIT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([a-z]+)", re.I)
+_UNIT_HOURS = {**dict.fromkeys(("h", "hr", "hrs", "hour", "hours"), 1.0),
+               **dict.fromkeys(("m", "min", "mins", "minute", "minutes"), 1 / 60),
+               **dict.fromkeys(("s", "sec", "secs", "second", "seconds"), 1 / 3600)}
+
+
+def _hours(value) -> float:
+    """A play length in hours from a clock ("12:06:00", "12:06") or a string that names its units
+    ("12h 6m", "12.5 hours", "90 minutes"); 0.0 for anything else. A bare number is NOT read: it
+    could be seconds, minutes or hours, and a guess here would be read as corroboration."""
+    if not isinstance(value, str):
+        return 0.0
+    clock = _CLOCK_RE.match(value)
+    if clock:
+        h, m, s = int(clock.group(1)), int(clock.group(2)), int(clock.group(3) or 0)
+        return (h * 3600 + m * 60 + s) / 3600
+    parts = _UNIT_RE.findall(value)
+    leftover = _UNIT_RE.sub("", value).replace("and", "").replace(",", "").strip()
+    if not parts or leftover or any(unit.lower() not in _UNIT_HOURS for _, unit in parts):
+        return 0.0
+    return sum(float(num) * _UNIT_HOURS[unit.lower()] for num, unit in parts)
+
+
 def _int(value) -> int:
     if isinstance(value, (list, tuple)):  # a file list instead of a count
         return len(value)
@@ -375,6 +405,7 @@ def parse_search(payload) -> list[Torrent]:
                 category=_text(_first(entry, "category") or ""),
                 tags=_text(_first(entry, "tags") or ""),
                 snatched=_any_flag(entry, "snatched"),
+                hours=_hours(_first(entry, "runtime")),
                 raw=entry,
             )
         )
@@ -388,6 +419,10 @@ def parse_search(payload) -> list[Torrent]:
 TITLE_MATCH = 0.90
 #: an author on the torrent must match a wishlist author this well
 AUTHOR_MATCH = 0.90
+#: the lowest title score that corroboration (``corroboration``) can carry over the line. Compared
+#: at the two decimals every note prints, so a result shown as "0.78" is a 0.78 ("Missing" against
+#: "The Missing" is 7/9 = 0.778). Never a lower bar by itself: it needs an author and a runtime.
+CORROBORATED_TITLE_MATCH = 0.78
 
 _BRACKETS_RE = re.compile(r"\s*[\(\[\{][^\)\]\}]*[\)\]\}]")
 
@@ -483,6 +518,29 @@ def series_exact(row: dict, torrent: Torrent) -> bool:
     return any(sim(name, s) >= TITLE_MATCH and norm(n) == seq for s, n in torrent.series)
 
 
+def corroboration(row: dict, authors: list[str], torrent: Torrent, score: float) -> str:
+    """The evidence that lets a title scoring CORROBORATED_TITLE_MATCH..TITLE_MATCH stand, else "".
+    All three must hold: the row names an author and the torrent credits one at AUTHOR_MATCH; the
+    torrent's runtime and the row's ``hours`` are both known; and they agree within the repo's
+    runtime tolerance (``max_runtime_delta``, matching.runtime_ok). The caller still runs every
+    other gate - audio, wrong_product, membership - on a candidate this lets through.
+    """
+    if round(score, 2) < CORROBORATED_TITLE_MATCH or not authors:
+        return ""
+    best = max((sim(w, f) for w in authors for f in torrent.authors), default=0.0)
+    if best < AUTHOR_MATCH:
+        return ""
+    try:
+        wanted = float(row.get("hours") or 0)
+    except (TypeError, ValueError):
+        return ""
+    tolerance = effective_val("max_runtime_delta")
+    if torrent.hours <= 0 or wanted <= 0 or not runtime_ok(torrent.hours, wanted, tolerance):
+        return ""
+    who = "exact" if best >= 0.999 else f"{best:.2f}"
+    return f"title {score:.2f} + author {who} + runtime {torrent.hours:.1f}h vs {wanted:.1f}h"
+
+
 def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_spend: bool = True,
                      adopt_snatched: bool = False) -> tuple[Torrent | None, str]:
     """(the torrent to fetch, why) or (None, why not) for one wishlist row.
@@ -516,7 +574,10 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
     rejected: list[str] = []
     for index, torrent in enumerate(torrents):
         score = title_score(title, torrent.name)
-        if score < TITLE_MATCH or not author_ok(authors, torrent.authors) or not torrent.is_audio:
+        # a title short of TITLE_MATCH stands only on corroboration (author + runtime), and then
+        # still goes through every gate below: wrong_product, snatched, membership
+        proof = corroboration(row, authors, torrent, score) if score < TITLE_MATCH and torrent.is_audio else ""
+        if not (score >= TITLE_MATCH or proof) or not author_ok(authors, torrent.authors) or not torrent.is_audio:
             if best_miss[0] < score < TITLE_MATCH:
                 best_miss = (score, torrent.name)
             continue
@@ -528,19 +589,19 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
         if torrent.snatched:
             skipped_snatched += 1
             if vip or not _any_flag(torrent.raw, "restricted"):
-                key = (torrent.numfiles > 0, series_exact(row, torrent), score, -index)
-                adoptable.append((key, torrent, score))
+                key = (not proof, torrent.numfiles > 0, series_exact(row, torrent), score, -index)
+                adoptable.append((key, torrent, proof or f"title {score:.2f}"))
             continue
         if not vip and _any_flag(torrent.raw, "restricted"):
             skipped_vip += 1
             continue
         free = not freeleech_decision(torrent.raw, can_spend)[0]
-        key = (torrent.numfiles > 0, series_exact(row, torrent), score, free, torrent.is_m4, -index)
-        ranked.append((key, torrent, score))
+        key = (not proof, torrent.numfiles > 0, series_exact(row, torrent), score, free, torrent.is_m4, -index)
+        ranked.append((key, torrent, proof or f"title {score:.2f}"))
     if not ranked and adopt_snatched and adoptable:
-        key, torrent, score = max(adoptable, key=lambda r: r[0])
-        bits = [f"title {score:.2f}", f"{torrent.numfiles} file(s)"]
-        if key[1]:
+        key, torrent, evidence = max(adoptable, key=lambda r: r[0])
+        bits = [evidence, f"{torrent.numfiles} file(s)"]
+        if key[2]:
             bits.append("series match")
         return torrent, f"#{torrent.tid} {torrent.name!r} ({', '.join(bits)}) - already snatched"
     if not ranked:
@@ -555,9 +616,9 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
             return None, f"closest was {best_miss[1]!r} ({best_miss[0]:.2f}, needs {TITLE_MATCH:.2f})"
         return None, "no result with a matching title, author and audio files"
     ranked.sort(key=lambda r: r[0], reverse=True)
-    key, torrent, score = ranked[0]
-    bits = [f"title {score:.2f}", f"{torrent.numfiles} file(s)"]
-    if key[1]:
+    key, torrent, evidence = ranked[0]
+    bits = [evidence, f"{torrent.numfiles} file(s)"]
+    if key[2]:
         bits.append("series match")
     return torrent, f"#{torrent.tid} {torrent.name!r} ({', '.join(bits)})"
 
