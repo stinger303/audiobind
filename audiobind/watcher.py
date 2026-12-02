@@ -958,7 +958,7 @@ class Watcher:
         started = time.time()
         summary = {"at": started, "trigger": trigger, "watcher_dry_run": CONTROL.watcher_dry_run, "searched": 0, "sent": 0,
                    "would_send": 0, "adopted": 0, "would_adopt": 0, "not_found": 0, "skipped_budget": 0,
-                   "auto_retried": 0, "errors": 0, "resolved": 0, "error": ""}
+                   "auto_retried": 0, "would_auto_retry": 0, "errors": 0, "resolved": 0, "error": ""}
         try:
             summary["resolved"] = len(resolve_library(state))
         except Exception:  # noqa: BLE001 - a library-match problem must not stop the search
@@ -999,7 +999,8 @@ class Watcher:
                 summary["error"] = f"tracker backoff - next request allowed in {int(wait) + 1}s; nothing searched"
             else:
                 self._repair_authors(state)
-                summary["auto_retried"] = self._auto_retry(state)
+                moved = self._auto_retry(state, summary["watcher_dry_run"])
+                summary["would_auto_retry" if summary["watcher_dry_run"] else "auto_retried"] = moved
                 rows = [] if self._holding(summary) or self._unsatisfied_hold(summary, budget) \
                     else state.wishlist_due(watch_max_per_cycle())
                 for row in rows:
@@ -1049,17 +1050,23 @@ class Watcher:
         )
         return summary
 
-    def _auto_retry(self, state) -> int:
+    def _auto_retry(self, state, dry_run: bool) -> int:
         """Put parked rows whose last check is older than AUTO_RETRY_S back to "wanted" (misses 0, so the
         ladder starts afresh): at most AUTO_RETRY_MAX per cycle, the longest-parked first; the rest wait
-        for the next cycle. Returns how many rows moved."""
+        for the next cycle. A dry run counts them and changes nothing. A row that changed since it was
+        read (a click, a library match) is left as it is. Returns how many rows moved (would move)."""
         moved = 0
-        note = f"auto-retry (checked again after {AUTO_RETRY_S / 3600:g}h)"
+        hours = f"{AUTO_RETRY_S / 3600:g}"
+        note = f"auto-retry (checked again after {hours}h)"
         for row in state.wishlist_parked_before(time.time() - AUTO_RETRY_S, AUTO_RETRY_MAX):
-            if state.wishlist_set_status(row["asin"], WISHLIST_WANTED, expect=row["status"], note=note):
+            if dry_run:
+                moved += 1
+                log.info("wishlist watcher: [dry run] %s (%s) is %s - would auto-retry (parked over %sh)",
+                         row["asin"], row["title"], row["status"], hours)
+            elif state.wishlist_set_status(row["asin"], WISHLIST_WANTED, expect=row["status"], note=note):
                 moved += 1
                 log.info("wishlist watcher: %s (%s) was %s - auto-retry, searched again after %sh",
-                         row["asin"], row["title"], row["status"], f"{AUTO_RETRY_S / 3600:g}")
+                         row["asin"], row["title"], row["status"], hours)
         return moved
 
     def _repair_authors(self, state) -> int:
