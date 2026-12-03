@@ -82,7 +82,7 @@ class TestLadder(LadderCase):
         self.fake_tracker(answer(entry(1001, TITLE, author=AUTHOR)), (200, {}, TORRENT))
         summary = self.cycle()
         self.assertEqual(summary["sent"], 1)
-        self.assertEqual(self.transport.queries, [(TITLE, AUTHOR)])
+        self.assertEqual(self.transport.queries, [(f"{TITLE} {AUTHOR}", AUTHOR)])
 
     def test_rung_two_good_torrent_is_sent_and_the_ladder_stops(self):
         self.want(title=TITLE, authors=(AUTHOR,))
@@ -91,7 +91,7 @@ class TestLadder(LadderCase):
         self.fake_tracker(NOTHING, answer(entry(1001, TITLE, author=AUTHOR)), (200, {}, TORRENT))
         summary = self.cycle()
         self.assertEqual(summary["sent"], 1, summary)
-        self.assertEqual(self.transport.queries, [(TITLE, AUTHOR), (TITLE, None)],
+        self.assertEqual(self.transport.queries, [(f"{TITLE} {AUTHOR}", AUTHOR), (TITLE, None)],
                          "rung 2 carries no author key at all, and rung 3 is never sent")
         self.assertEqual(self.row()["status"], "downloading")
 
@@ -101,7 +101,7 @@ class TestLadder(LadderCase):
         summary = self.cycle()
         self.assertEqual(summary["sent"], 1, summary)
         self.assertEqual(self.transport.queries,
-                         [(TITLE, AUTHOR), (TITLE, None), ("The Long Way", AUTHOR)])
+                         [(f"{TITLE} {AUTHOR}", AUTHOR), (TITLE, None), ("The Long Way", AUTHOR)])
 
     def test_a_row_that_misses_on_all_three_is_wanted_with_a_note_naming_three_attempts(self):
         self.want(title=TITLE, authors=(AUTHOR,))
@@ -116,7 +116,7 @@ class TestLadder(LadderCase):
         self.assertTrue(note.startswith("not found on the tracker (checked "), note)
         self.assertIn("3 queries", note)
         self.assertEqual(note.count("\n"), 0, "one line")
-        for q in (f"'{TITLE}' / '{AUTHOR}'", f"'{TITLE}'", f"'The Long Way' / '{AUTHOR}'"):
+        for q in (f"'{TITLE} {AUTHOR}' / '{AUTHOR}'", f"'{TITLE}'", f"'The Long Way' / '{AUTHOR}'"):
             self.assertIn(q, note)
         self.assertIn("closest was 'The Long Way Home'", note, "the best near miss is kept")
 
@@ -141,7 +141,7 @@ class TestLadder(LadderCase):
         self.fake_tracker(NOTHING, NOTHING)
         self.cycle()
         self.assertEqual(self.transport.queries,
-                         [("Project Hail Mary", "Andy Weir"), ("Project Hail Mary", None)])
+                         [("Project Hail Mary Andy Weir", "Andy Weir"), ("Project Hail Mary", None)])
 
     def test_the_search_title_override_is_what_every_rung_is_built_from(self):
         self.want(title=TITLE, authors=(AUTHOR,))
@@ -149,7 +149,7 @@ class TestLadder(LadderCase):
         self.fake_tracker(NOTHING, NOTHING, NOTHING)
         self.cycle()
         self.assertEqual(self.transport.queries, [
-            ("Long Way Down River Special", AUTHOR), ("Long Way Down River Special", None),
+            ("Long Way Down River Special " + AUTHOR, AUTHOR), ("Long Way Down River Special", None),
             ("Long Way Down", AUTHOR)])
 
     def test_every_attempt_goes_through_the_rate_limiter(self):
@@ -180,7 +180,8 @@ class TestLadder(LadderCase):
 class TestLadderBuilder(unittest.TestCase):
     def test_ladder_shape(self):
         row = {"title": TITLE, "authors": [AUTHOR, "Second Author"]}
-        self.assertEqual(tracker.query_ladder(row), [(TITLE, AUTHOR), (TITLE, ""), ("The Long Way", AUTHOR)])
+        self.assertEqual(tracker.query_ladder(row),
+                         [(f"{TITLE} {AUTHOR}", AUTHOR), (TITLE, ""), ("The Long Way", AUTHOR)])
 
     def test_identical_query_text_is_never_repeated(self):
         for row in ({"title": "Dune", "authors": []}, {"title": "Dune", "authors": [""]},
@@ -188,7 +189,7 @@ class TestLadderBuilder(unittest.TestCase):
             ladder = tracker.query_ladder(row)
             self.assertEqual(len(ladder), 1, row)
         ladder = tracker.query_ladder({"title": "Dune", "authors": ["Frank Herbert"]})
-        self.assertEqual(ladder, [("Dune", "Frank Herbert"), ("Dune", "")])
+        self.assertEqual(ladder, [("Dune Frank Herbert", "Frank Herbert"), ("Dune", "")])
         self.assertEqual(len(set(ladder)), len(ladder))
         # case and spacing alone do not make a different query
         ladder = tracker.query_ladder({"title": "  The  Long   Way ", "authors": ["A B"]})
