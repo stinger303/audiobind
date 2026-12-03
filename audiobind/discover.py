@@ -119,8 +119,10 @@ def catalog_hours(asin: str) -> float:
     except Exception:  # noqa: BLE001 - a catalogue problem must never fail a cycle
         log.warning("wishlist: the catalogue could not be asked about %s", asin)
         return 0.0
+    if not isinstance(record, dict):
+        return 0.0
     try:
-        return round(float((record or {}).get("runtimeLengthMin") or 0) / 60, 2) if isinstance(record, dict) else 0.0
+        return round(float(record.get("runtimeLengthMin") or 0) / 60, 2)
     except (TypeError, ValueError):
         return 0.0
 
@@ -250,8 +252,8 @@ def want_missing(state, slug: str) -> tuple[dict | None, int, str]:
 def public_row(row: dict) -> dict:
     """A wishlist row as the API shows it."""
     return {k: row.get(k) for k in ("asin", "title", "authors", "added_at", "status", "origin",
-                                    "series", "sequence", "hours", "hours_source", "note", "checked_at", "updated_at",
-                                    "tracker_tid", "torrent_hash", "search_title")}
+                                    "series", "sequence", "hours", "hours_source", "note", "checked_at",
+                                    "updated_at", "tracker_tid", "torrent_hash", "search_title")}
 
 
 # ------------------------------------------------------------------ already in your library
