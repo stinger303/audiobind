@@ -100,7 +100,7 @@ class TestNothingUsable(LadderCase):
         self.want(asin="B000000002", title="Alpha Beta", authors=("Jane Q. Writer",))
         self.fake_tracker(NOTHING, NOTHING)  # only row 2's two rungs are ever sent
         summary = self.cycle()
-        self.assertEqual(self.transport.queries, [("Alpha Beta", "Jane Q. Writer"), ("Alpha Beta", None)],
+        self.assertEqual(self.transport.queries, [("Alpha Beta Jane Q. Writer", "Jane Q. Writer"), ("Alpha Beta", None)],
                          "no request for row 1, and the cycle went on to row 2")
         self.assertEqual(summary["searched"], 1, "a row that sent nothing was not searched")
         self.assertEqual(summary["not_found"], 2, summary)
@@ -139,7 +139,7 @@ def ladder(title, *authors):
 class TestSanitisedLadder(unittest.TestCase):
     def test_light_bringer_sends_no_tag_no_digit_token_and_no_lone_stopword(self):
         rungs = ladder(LIGHT, "Pierce Brown")
-        self.assertEqual(rungs[0], ("Light Bringer", "Pierce Brown"))
+        self.assertEqual(rungs[0], ("Light Bringer Pierce Brown", "Pierce Brown"))
         self.assertTrue(rungs)
         for text, _author in rungs:
             self.assertNotRegex(text, r"[\[\]()]", text)
@@ -148,36 +148,41 @@ class TestSanitisedLadder(unittest.TestCase):
             self.assertGreaterEqual(tracker.meaningful_tokens(text), 1, text)
 
     def test_a_plain_title_is_byte_identical_to_today(self):
+        # the author joins the text of rung 1 (SEARCH-AUTHOR-ALIAS); the title itself is untouched
         self.assertEqual(ladder("World War Z", "Max Brooks"),
-                         [("World War Z", "Max Brooks"), ("World War Z", "")])
+                         [("World War Z Max Brooks", "Max Brooks"), ("World War Z", "")])
         self.assertEqual(ladder("The Long Way Down The River", "Jane Q. Writer"),
-                         [("The Long Way Down The River", "Jane Q. Writer"),
+                         [("The Long Way Down The River Jane Q. Writer", "Jane Q. Writer"),
                           ("The Long Way Down The River", ""), ("The Long Way", "Jane Q. Writer")])
         # a one-word plain title keeps its author-less rung, as the dev25 tests pin
-        self.assertEqual(ladder("Dune", "Frank Herbert"), [("Dune", "Frank Herbert"), ("Dune", "")])
+        self.assertEqual(ladder("Dune", "Frank Herbert"),
+                         [("Dune Frank Herbert", "Frank Herbert"), ("Dune", "")])
+        # no author: exactly what it always sent
+        self.assertEqual(ladder("World War Z"), [("World War Z", "")])
 
     def test_tags_in_brackets_and_parentheses_are_dropped(self):
         for title in ("World War Z (Unabridged)", "World War Z [M4B]", "World War Z (M4B) [Unabridged]",
                       "World War Z (Book 1 of 3)", "(Unabridged) World War Z"):
             with self.subTest(title=title):
-                self.assertEqual(ladder(title, "Max Brooks")[0], ("World War Z", "Max Brooks"))
+                self.assertEqual(ladder(title, "Max Brooks")[0], ("World War Z Max Brooks", "Max Brooks"))
 
     def test_a_leading_or_trailing_edition_marker_is_dropped(self):
         for title in ("World War Z - Unabridged", "World War Z: Dramatized Adaptation",
                       "Unabridged World War Z", "World War Z Audiobook", "World War Z, Special Edition"):
             with self.subTest(title=title):
-                self.assertEqual(ladder(title, "Max Brooks")[0], ("World War Z", "Max Brooks"))
+                self.assertEqual(ladder(title, "Max Brooks")[0], ("World War Z Max Brooks", "Max Brooks"))
 
     def test_a_digits_only_token_is_dropped_unless_the_title_is_only_a_number(self):
-        self.assertEqual(ladder("Light Bringer 1 of 3", "Pierce Brown")[0], ("Light Bringer", "Pierce Brown"))
-        self.assertEqual(ladder("Red Rising 2", "Pierce Brown")[0], ("Red Rising", "Pierce Brown"))
+        self.assertEqual(ladder("Light Bringer 1 of 3", "Pierce Brown")[0],
+                         ("Light Bringer Pierce Brown", "Pierce Brown"))
+        self.assertEqual(ladder("Red Rising 2", "Pierce Brown")[0], ("Red Rising Pierce Brown", "Pierce Brown"))
         # 1984 IS its number: dropping it would leave nothing to search for
-        self.assertEqual(ladder("1984", "George Orwell")[0], ("1984", "George Orwell"))
+        self.assertEqual(ladder("1984", "George Orwell")[0], ("1984 George Orwell", "George Orwell"))
 
     def test_a_title_the_tags_left_thin_keeps_only_rungs_that_carry_the_author(self):
         # "Light (1 of 3)" leaves one meaningful word: the author-less rung would be the weak query
         rungs = ladder("Light (1 of 3) [Dramatized Adaptation]", "Pierce Brown")
-        self.assertEqual(rungs, [("Light", "Pierce Brown")])
+        self.assertEqual(rungs, [("Light Pierce Brown", "Pierce Brown")])
         # no author to carry: the one-word text is all there is, and it is not a stopword
         self.assertEqual(ladder("Light (Unabridged)"), [("Light", "")])
 

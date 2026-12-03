@@ -697,11 +697,16 @@ def query_ladder(row: dict) -> list[tuple[str, str]]:
     """The queries to try for one wishlist row, in order, as (title, author) pairs - at most
     LADDER_MAX, never the same text twice:
 
-    1. the search title (or title) and the first author - the one query a row always had;
+    1. the search title (or title) followed by the first author as the search TEXT, with the author
+       in the author field as well. The tracker does not AND its fields, so an author sent only in
+       the author field buries the right book behind other books of that author, and a one-word
+       title never surfaces it; the author inside the text makes it a conjunction the tracker
+       ranks. A row with no author sends the bare title, as it always did;
     2. the title alone, no author at all - for an author the tracker spells differently
        (initials, a pen name). Dropped when it is rung 1 (a row with no author);
     3. the first author and the first LADDER_WORDS words of the title - for a title the tracker
-       words differently. Dropped when it repeats an earlier rung (a short title).
+       words differently. Dropped when it repeats an earlier rung, and when those words ARE the whole
+       title (a short title): that would only be rung 2 again with the author field set.
 
     The caller stops at the first rung ``select_candidate`` accepts. Every rung is an ordinary
     ``TrackerClient.search``: the rate limiter and the backoff apply to each of them.
@@ -716,15 +721,20 @@ def query_ladder(row: dict) -> list[tuple[str, str]]:
     keep_author = bool(author) and title != raw and meaningful_tokens(title) < 2
     out: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
-    for query in ((title, author), (title, ""), (" ".join(title.split()[:LADDER_WORDS]), author)):
-        key = (query[0].casefold(), query[1].casefold())
-        if not query[0] or meaningful_tokens(query[0]) == 0:  # empty, or nothing but stopwords: never sent
+    first_words = " ".join(title.split()[:LADDER_WORDS])
+    # (text sent, author field, the title words that must carry meaning: the author never makes a query)
+    rungs = [(f"{title} {author}" if author else title, author, title), (title, "", title)]
+    if first_words != title or not author:  # with an author, a short title's rung 3 is rung 2 again
+        rungs.append((first_words, author, first_words))
+    for text, who, words in rungs:
+        key = (text.casefold(), who.casefold())
+        if not words or meaningful_tokens(words) == 0:  # empty, or nothing but stopwords: never sent
             continue
-        if keep_author and not query[1]:
+        if keep_author and not who:
             continue
         if key not in seen:
             seen.add(key)
-            out.append(query)
+            out.append((text, who))
     return out[:LADDER_MAX]
 
 
