@@ -157,10 +157,13 @@ cycle with no restart):
    downloading, the cycle holds: nothing is searched or added, and one line says so. `0` turns this
    off. It never delays the **downloaded** flip or the library match.
    A row is searched with up to three queries, stopping at the first that yields a match: (1) its
-   search title and first author; (2) the title alone, no author (for an author the tracker spells
+   search title followed by its first author as the search text, with the author in the author field
+   too (the tracker does not AND its fields, so an author only in the author field buries the right book
+   behind that author's other titles); (2) the title alone, no author (for an author the tracker spells
    differently); (3) the first author and the first three title words (for a title the tracker words
-   differently). A query that would repeat an earlier one is skipped, so a row with no author sends
-   two. Each is an ordinary request through the same spacing and backoff.
+   differently). A query that would repeat an earlier one is skipped - and so is a third rung that is just
+   the whole short title again - so a row with no author sends two. Each is an ordinary request through the
+   same spacing and backoff.
    The query text is cleaned first (`tracker.query_title`): bracketed or parenthesised tags
    (`[Dramatized Adaptation]`, `(Unabridged)`, `(1 of 3)`, `(M4B)`), a leading or trailing edition marker and
    digits-only words are dropped, so the tracker is never asked for `Light Bringer (1 of 3)`. A text that is
@@ -169,6 +172,11 @@ cycle with no restart):
    the note "no usable query". If the tracker itself refuses a query text ("Your search is only ..."), that
    is the row's miss (counted as `refused` in the cycle line, the reason in the row's note) and the cycle goes
    on to the next row; a rejected session, a backoff or an unreachable tracker still ends the cycle.
+   A torrent name that carries a second title - `X aka Y`, `a.k.a.`, `also known as`, a bracketed
+   `(formerly Y)` - is scored against each title and keeps the best. A title that clears the bar only through
+   that second name is not taken on its word: it needs the author to match exactly and the row's runtime to
+   be known and within the runtime tolerance of the torrent's. Without that it is shown as a near miss that
+   names the alias ("closest was ... matches only its alias 'Y'") and is never downloaded or adopted.
 3. No good match (title similarity 0.90+, an author match, audio files, not already snatched):
    the book stays **wanted** with a "not found on the tracker (checked ...)" note and is searched
    again later; after 3 misses in a row it becomes **not found**. **Retry** searches it again at once; left

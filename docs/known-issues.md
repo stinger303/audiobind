@@ -8,6 +8,14 @@ where nothing is broken but the obvious approach will not work.
 
 Read the standing ones before touching the area they name.
 
+## A book the tracker titles "X aka Y" was buried behind the wrong books
+
+**Fixed (0.26.7-dev28).** `Missing` by James Patterson sent `tor[text]=Missing` + `tor[author]=James Patterson`; the
+tracker does not AND its fields, so it answered with other authors' "Missing" and the wanted `Missing aka Private
+Sydney` was not in the list. **Rule:** rung 1 puts the author in the search text; a title that matches only an alias
+segment (`aka`, `a.k.a.`, `also known as`, `(formerly ...)`) is a near miss unless the author is exact and the
+runtime is known and within tolerance - a row with no known runtime is never downloaded on an alias alone.
+
 ## One refused query ended the whole watcher cycle
 
 **Fixed (0.26.7-dev27).** The tracker answers HTTP 200 with a JSON `error` ("Your search is only <stopword>. This
