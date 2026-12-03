@@ -74,6 +74,16 @@ its language all agree with the folder, and its runtime is not outside the toler
 always graded Low and waits for you; its note says which series, book number, author, language and
 runtime agreed. Runtime alone never picks a book.
 
+The narrator counts when both sides name one. Your side is the name's `(Read by X)` / `(Narrated by X)`.
+If the name says nothing, it is the first file's `narrator` tag, or a `composer` / `comment` tag that
+says "read by X". A bare composer or artist tag is never taken as the narrator. When a match would
+convert at High and the catalog entry is read by someone else, the book is held instead, with the note
+*this file is read by X, and B0… is read by Y. Is this the right recording?* Pick the right edition
+from the panel, or use **Convert anyway**. When two recordings of the same book both pass every other
+check, the one read by your narrator is ranked first. The note says so, and the grade is still earned
+on title, author and runtime. A narrator match never raises a grade. If either side names no narrator,
+nothing changes.
+
 The status page is also the control panel:
 
 | Button | What it does |
