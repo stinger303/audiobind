@@ -957,7 +957,8 @@ class Watcher:
         route = capture_route()
         started = time.time()
         summary = {"at": started, "trigger": trigger, "watcher_dry_run": CONTROL.watcher_dry_run, "searched": 0, "sent": 0,
-                   "would_send": 0, "adopted": 0, "would_adopt": 0, "not_found": 0, "skipped_budget": 0,
+                   "would_send": 0, "adopted": 0, "would_adopt": 0, "not_found": 0, "refused": 0,
+                   "skipped_budget": 0,
                    "auto_retried": 0, "would_auto_retry": 0, "errors": 0, "resolved": 0, "error": ""}
         try:
             summary["resolved"] = len(resolve_library(state))
@@ -1040,12 +1041,12 @@ class Watcher:
         skipped = summary["skipped_budget"]
         log.info(
             "wishlist watcher: %s cycle%s - %d searched, %d sent to %s, %d adopted (already in it), "
-            "%d auto-retried (parked over %gh), %d would be sent (dry run), %d not found%s, "
+            "%d auto-retried (parked over %gh), %d would be sent (dry run), %d not found, %d refused%s, "
             "%d error(s), %d now in the library",
             trigger, " [dry run]" if summary["watcher_dry_run"] else "", summary["searched"], summary["sent"],
             client_label(), summary["adopted"],
             summary["auto_retried"], AUTO_RETRY_S / 3600,
-            summary["would_send"], summary["not_found"],
+            summary["would_send"], summary["not_found"], summary["refused"],
             ", %d skipped for the wedge budget" % skipped if skipped else "", summary["errors"], summary["resolved"],
         )
         return summary
@@ -1266,8 +1267,9 @@ class Watcher:
         return holder["qbit"]
 
     @staticmethod
-    def _not_found(state, row: dict, why: str, when: str) -> str:
-        """The row stays ``wanted`` with a "not found" note; after MISS_LIMIT in a row it is parked."""
+    def _not_found(state, row: dict, why: str, when: str, outcome: str = "not_found") -> str:
+        """The row stays ``wanted`` with a "not found" note; after MISS_LIMIT in a row it is parked.
+        ``outcome`` is the summary key it is counted under ("refused": the tracker refused a query)."""
         asin, title = row["asin"], row["title"]
         note = f"not found on the tracker (checked {when}): {why}"
         misses = state.wishlist_record_check(asin, note, miss=True)
@@ -1278,7 +1280,7 @@ class Watcher:
                      " - press Retry to search again",
             )
         log.info("wishlist watcher: %s (%s) not found on the tracker - %s", asin, title, why)
-        return "not_found"
+        return outcome
 
     def _adopt(self, state, client: tracker.TrackerClient, row: dict, pick: tracker.Torrent, why: str,
                when: str, dry_run: bool, holder: dict) -> str:
@@ -1343,23 +1345,30 @@ class Watcher:
         asin, title = row["asin"], row["title"]
         holder["searched"] = True
         ladder, whys = tracker.query_ladder(row), []
-        pick, why = None, ""
+        pick, why, refusals = None, "", []
         for query_title, query_author in ladder:
             try:
                 torrents = client.search(query_title, query_author)
             except tracker.TrackerRouteChanged:
                 holder["searched"] = False
                 raise
+            except tracker.TrackerQueryRefused as exc:
+                # the tracker refused this one text, not the session: that rung is a miss and the next
+                # rung, then the next row, go on. Auth, backoff, route and network errors still propagate.
+                refusals.append(str(exc))
+                continue
             pick, why = tracker.select_candidate(row, torrents, vip=bool(_setting("tracker_vip")),
                                                  can_spend=client.can_spend, adopt_snatched=True)
             if pick is not None:
                 break  # the first rung that yields an acceptable candidate ends the ladder
             whys.append(why)
         else:
-            why = tracker.ladder_miss(ladder, whys)
+            why = tracker.ladder_miss(ladder, whys + refusals)
+            if refusals and refusals[0] not in why:
+                why = f"{why}; {refusals[0]}"  # a refusal is always named, whatever else the ladder said
         when = _stamp()
         if pick is None:
-            return self._not_found(state, row, why, when)
+            return self._not_found(state, row, why, when, "refused" if refusals else "not_found")
         if pick.snatched:
             return self._adopt(state, client, row, pick, why, when, dry_run, holder)
 

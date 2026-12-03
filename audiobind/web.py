@@ -5788,6 +5788,8 @@ def render_watcher_section(state) -> str:
         if last.get("would_auto_retry"):
             parts.append(f"{int(last['would_auto_retry'])} would be re-queued (preview)")
         parts.append(f"{int(last.get('not_found') or 0)} not found")
+        if last.get("refused"):
+            parts.append(f"{int(last['refused'])} refused by the tracker (the book's note says why)")
         if last.get("normal_tracker_blocked"):
             parts.append("tracker searches and downloads blocked")
         if last.get("errors"):
