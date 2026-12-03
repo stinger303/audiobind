@@ -9,6 +9,19 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**A series book is matched when its catalog title is not the folder's title (0.26.7-dev30, AB-MATCH-L23).**
+`Mark Arrows/12 Miles Below/Book 1 - The Frozen Realm` is listed as "12 Miles Below" (title 0.20), so the title floor
+threw it out and the wrong book *The Frozen River* was picked. The 0.60 title floor is now the publish gate for title
+evidence only: a candidate under it - or one ranked below an above-floor pick the folder contradicts (another
+language, an author under 0.85, another catalog series or position) - is published when its catalog series name,
+its catalog position, its author and its language all agree with the folder at once (`Author/Series/Book N -
+Title`). Runtime is checked last and only vetoes (`max_runtime_delta`); it never promotes. No single signal promotes,
+and an author inferred from the series does not count. A promoted match is always graded LOW and carries the note
+"published on series evidence ... catalog series 'X' Book N matches your folder, author, language, runtime". On the
+LibraForge benchmark (3,612 books, frozen candidate pool): exact listings 2,789 -> 2,914, wrong book 108 -> 91,
+nothing chosen 288 -> 178, no correct book lost, published HIGH unchanged (2,076, 3 wrong). The same 128 decisions
+come out with every runtime nudged 2-6%. No threshold and no RUNTIME-RANK code changed.
+
 **A runtime nobody has no longer vetoes a book that has its author and title (0.26.7-dev29, RUNTIME-UNKNOWN).**
 Live, rung 1 sent `Missing James Patterson` and the right torrent was in the list, yet the decision was `None`:
 dev28's alias rule refused it because the torrent lists no runtime (the tracker's search has no runtime field, so
