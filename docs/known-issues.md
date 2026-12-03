@@ -8,6 +8,15 @@ where nothing is broken but the obvious approach will not work.
 
 Read the standing ones before touching the area they name.
 
+## One refused query ended the whole watcher cycle
+
+**Fixed (0.26.7-dev27).** The tracker answers HTTP 200 with a JSON `error` ("Your search is only <stopword>. This
+is not supported.") for a query text it will not take; that became a plain `TrackerError` with a 60 s backoff, so
+`run_cycle` stopped after one row (live: `1 searched`, nine rows unread) and the bracket tags in
+`Light Bringer (1 of 3) [Dramatized Adaptation]` were what caused it. **Rule:** only an error body that names the
+search is `TrackerQueryRefused` (no backoff, the row's miss); every other bad answer keeps its backoff and abort,
+and query text is built only through `tracker.query_title` - never send a tag, a number-only word or a lone stopword.
+
 ## A parked wishlist row was never searched again
 
 **Fixed (0.26.7-dev26).** `wishlist_due()` selects `wanted` only, so a row parked as `not_found` (or `error`)
