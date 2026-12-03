@@ -8,6 +8,16 @@ where nothing is broken but the obvious approach will not work.
 
 Read the standing ones before touching the area they name.
 
+## A series book whose catalog title is not the folder's title was never matched
+
+**Fixed (0.26.7-dev30, AB-MATCH-L23).** `Mark Arrows/12 Miles Below/Book 1 - The Frozen Realm` is listed as
+"12 Miles Below" (title 0.20), so the floor rejected it and the wrong book *The Frozen River* won. **Rule:** the
+title floor is the publish gate for *title* evidence only. `_series_promotion` publishes a candidate below it (or
+over an above-floor pick the folder contradicts) only when catalog series name, explicit position, author and
+language all agree with the folder; runtime is checked last and can only veto. Never let one signal promote on its
+own, and never make runtime a promotion key: the LibraForge bench injects each book's real runtime, so a runtime
+rule looks perfect there and proves nothing. A promotion is always LOW.
+
 ## An unknown runtime vetoed a book that had its author and title
 
 **Fixed (0.26.7-dev29).** dev28 refused `Missing aka Private Sydney` (right author, exact alias) because the
