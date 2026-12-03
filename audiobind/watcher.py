@@ -1346,6 +1346,13 @@ class Watcher:
         holder["searched"] = True
         ladder, whys = tracker.query_ladder(row), []
         pick, why, refusals = None, "", []
+        if not ladder:
+            # every rung sanitised to nothing usable (only tags, only stopwords): nothing is invented to
+            # satisfy the tracker, no request is made, and the row is an ordinary miss
+            holder["searched"] = False
+            return self._not_found(
+                state, row, "no usable query - the title is only tags or stopwords once they are removed "
+                f"({title!r})", _stamp())
         for query_title, query_author in ladder:
             try:
                 torrents = client.search(query_title, query_author)
