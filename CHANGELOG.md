@@ -9,6 +9,21 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**The author is searched inside the text, and a title that hides behind "aka" must corroborate (0.26.7-dev28, SEARCH-AUTHOR-ALIAS).**
+Live, the wishlist row `Missing` (James Patterson) sent `tor[text]=Missing` with `tor[author]=James Patterson` and the
+tracker, which does not AND its fields, returned other people's "Missing"; the wanted torrent, `Missing aka Private
+Sydney` by Kathryn Fox and James Patterson, was not in the list. (1) Rung 1 is now the text `<title> <author>` with
+the author still in `tor[author]`; rung 2 (title only) and rung 3 (author + first three title words) are unchanged,
+except that a short title's rung 3 is no longer sent (it was rung 2 again with the author field set). A row with no
+author sends exactly what it did. (2) `tracker.title_match` scores the wishlist title against the whole torrent name
+and against each alternate title in it (`aka`, `a.k.a.`, `a.k.a`, `also known as`, a bracketed `(formerly ...)`)
+and keeps the best; `title_score` is its score. (3) A title that clears the bar only through such a segment is
+accepted only when the author matches exactly and the row's runtime is known and the torrent's is within
+`max_runtime_delta`; otherwise it is a recorded near miss naming the alias and what is missing, never a download or
+an adoption. This is stricter than dev27, which took either half of an `aka` name on the title alone. (4) The match
+bench lists every moved baseline row (old pick -> new pick) and prints the count of new wrong picks. No threshold
+(`TITLE_MATCH`, `TITLE_FLOOR`, `RUNTIME_DELTA`) changed.
+
 **One refused query no longer ends the watcher cycle, and the query text is cleaned first (0.26.7-dev27, QUERY-SAFE).**
 A manual cycle searched one row and stopped: for `Light Bringer (1 of 3) [Dramatized Adaptation]` the tracker answered
 HTTP 200 with `Your search is only <stopword>. This is not supported.`, which became a `TrackerError` with a 60 s
