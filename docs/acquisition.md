@@ -150,7 +150,12 @@ With the settings in place, a background thread works through the wishlist every
 cycle with no restart):
 
 1. Books already in your library (a converted book with the same ASIN, or the same title and
-   author) are removed from the wishlist - this also runs after every scan, watcher or not.
+   author) are removed from the wishlist - this also runs after every scan, watcher or not. A
+   **downloaded** row is also paired with the ingest book its download became, by the download's name
+   (recorded from qBittorrent when the torrent finishes; other clients record none), so a book you
+   re-pinned to another edition still leaves the list. When the book a **downloaded** row pairs with
+   (by ASIN, download name, or title and author) is **held** or in **review**, the row's note says so
+   and carries the book's note; the row's state does not change.
 2. Up to `WATCH_MAX_PER_CYCLE` **wanted** books - never-checked first, oldest first, then the
    least recently checked - are searched on the tracker's JSON search endpoint. Before any
    search, if `WATCH_MAX_INCOMPLETE` (default 10) torrents in your qBittorrent category are still

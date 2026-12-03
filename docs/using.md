@@ -211,6 +211,14 @@ when the converted book appears in your library (a want-list holds nothing you a
 that is in your library already is taken off the list the same way, whatever its state. **not
 found** and **error** rows stay until you press **Retry** or **Remove**.
 
+A **downloaded** row is paired with its book by ASIN, then by the download's own folder or file name
+(recorded when the torrent finishes in qBittorrent), then by title and author. The name keeps the pair
+together when you pin the book to another edition, so a converted book leaves the list even under a
+different ASIN. When the paired book waits on you, the row says so instead of "waiting for the
+converted book": **held - needs your decision** or **in review - needs your decision**, with the
+book's own note on the second line. The row stays **downloaded**; decide on the book and the row
+follows. Rows downloaded before 0.26.7-dev31 have no name recorded and pair by ASIN and title only.
+
 Each row's runtime line says where the number came from: **catalog** (Audible's listing), **user** (a number
 you gave through the API) or **unknown** (nobody can say - rows from before Audiobind recorded this stay
 unknown until the catalogue gives the same number). An unknown runtime is never used to accept or refuse a
