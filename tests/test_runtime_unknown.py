@@ -10,14 +10,20 @@ row's 6.5 h was not evidence (the catalogue has no runtime for the book; the rea
 4. the medium grade never borrows the alias's 1.00
 """
 
+import json
 import pathlib
 import sqlite3
 import tempfile
 import unittest
 from unittest import mock
 
-from audiobind import discover, series
+from audiobind import discover, series, tracker
 from audiobind.state import State
+
+try:
+    from test_watcher import entry
+except ImportError:  # run from the repo root
+    from tests.test_watcher import entry
 
 
 def item(asin, hours=0, **extra):
@@ -142,6 +148,129 @@ class TestConfirmHours(StateCase):
         with mock.patch.object(discover, "catalog_hours") as asked:
             self.assertEqual(discover.confirm_hours(self.state), [])
         asked.assert_not_called()
+
+
+AUTHOR = "James Patterson"
+NAME = "Missing aka Private Sydney"
+#: the live row (B01K9COWRA): 6.5 h stored, nobody can say where it came from; the book runs 18:43
+LIVE = {"title": "Missing", "authors": [AUTHOR], "hours": 6.5, "hours_source": "unknown"}
+NOTE = "runtime unknown - check the edition"
+
+
+def book(name=NAME, tid=2001, authors=("Kathryn Fox", AUTHOR), duration=None, **kw):
+    row = entry(tid, name, **kw)
+    row["author_info"] = json.dumps({str(i): a for i, a in enumerate(authors, 1)})
+    if duration is not None:
+        row["duration"] = duration
+    return row
+
+
+def torrents(*entries):
+    return tracker.parse_search({"data": list(entries)})
+
+
+def pick(row, *entries, **kw):
+    return tracker.select_candidate(row, torrents(*entries), **kw)
+
+
+def proof(row, torrent, name=NAME, title="Missing"):
+    return tracker.alias_proof(row, row["authors"], torrent, tracker.title_match(title, name))
+
+
+class TestAnUnknownRuntimeNeverVetoes(unittest.TestCase):
+    def test_a_torrent_with_no_runtime_and_the_exact_author_is_accepted_medium(self):
+        torrent = torrents(book())[0]
+        self.assertEqual(torrent.hours, 0.0)
+        evidence, missing = proof({**LIVE, "hours_source": "catalog"}, torrent)
+        self.assertEqual(missing, "")
+        self.assertTrue(evidence.startswith("medium"), evidence)
+        self.assertIn(NOTE, evidence)
+        self.assertIn("alias 'Missing'", evidence)
+
+    def test_the_live_shape_dev28_refused_is_now_picked(self):
+        """B01K9COWRA: the list holds the right torrent beside other people's Missing."""
+        chosen, why = pick(LIVE, book("Missing", 1, authors=("Lisa Harris",)),
+                           book("The Missing", 2, authors=("Jane Casey",)), book())
+        self.assertIsNotNone(chosen, why)
+        self.assertEqual(chosen.tid, "2001")
+        self.assertIn("medium", why)
+        self.assertIn(NOTE, why)
+        self.assertIn("alias 'Missing'", why)
+
+    def test_a_row_runtime_of_unknown_origin_is_not_evidence(self):
+        self.assertEqual(tracker.row_hours({"hours": 6.5, "hours_source": "unknown"}), 0.0)
+        self.assertEqual(tracker.row_hours({"hours": 6.5}), 0.0)
+        self.assertEqual(tracker.row_hours({"hours": 6.5, "hours_source": "the-internet"}), 0.0)
+
+    def test_the_same_number_with_a_source_is_evidence(self):
+        for source in ("catalog", "user"):
+            self.assertEqual(tracker.row_hours({"hours": 6.5, "hours_source": source}), 6.5)
+        self.assertEqual(tracker.row_hours({"hours": 0, "hours_source": "catalog"}), 0.0)
+        self.assertEqual(tracker.row_hours({"hours": "x", "hours_source": "user"}), 0.0)
+
+    def test_an_unsourced_6_5_does_not_veto_an_18_h_torrent_but_a_sourced_one_does(self):
+        long_one = book(duration="18:43:00")
+        chosen, why = pick(LIVE, long_one)
+        self.assertIsNotNone(chosen, why)
+        self.assertIn(NOTE, why)
+        chosen, why = pick({**LIVE, "hours_source": "catalog"}, long_one)
+        self.assertIsNone(chosen, why)
+        chosen, why = pick({**LIVE, "hours_source": "user"}, long_one)
+        self.assertIsNone(chosen, why)
+
+    def test_unknown_on_either_side_is_no_evidence_so_a_title_below_the_bar_stays_refused(self):
+        """The runtime is what lifts a 0.78 title; where it is unknown there is nothing to lift it."""
+        row = {"title": "Missing", "authors": ["Andy Weir"], "hours": 12.2, "hours_source": "catalog"}
+        for entries in (book("The Missing", authors=("Andy Weir",)),
+                        book("The Missing", authors=("Andy Weir",), duration="12:06:00")):
+            chosen, _why = pick({**row, "hours_source": "unknown"}, entries)
+            self.assertIsNone(chosen)
+        chosen, why = pick(row, book("The Missing", authors=("Andy Weir",)))
+        self.assertIsNone(chosen, why)
+        self.assertIn("needs 0.90", why)
+        chosen, why = pick(row, book("The Missing", authors=("Andy Weir",), duration="12:06:00"))
+        self.assertIsNotNone(chosen, why)
+
+    def test_an_alias_below_the_title_bar_is_not_lifted_by_an_unknown_runtime(self):
+        name = "Private Rogue aka The Missing"
+        torrent = torrents(book(name=name))[0]
+        match = tracker.title_match("Missing", name)
+        self.assertEqual(match.segment, "The Missing")
+        evidence, missing = tracker.alias_proof(LIVE, [AUTHOR], torrent, match)
+        self.assertEqual(evidence, "")
+        self.assertIn("short of 0.90", missing)
+
+    def test_only_the_exact_author_will_do(self):
+        torrent = torrents(book(authors=("James Pattersen",)))[0]
+        evidence, missing = proof(LIVE, torrent)
+        self.assertEqual(evidence, "")
+        self.assertIn("exact", missing)
+        self.assertEqual(proof({**LIVE, "authors": []}, torrents(book())[0])[0], "")
+
+    def test_it_is_ranked_below_a_title_that_stands_alone_or_has_a_runtime(self):
+        plain = book("Missing", 1, authors=(AUTHOR,))
+        known = book(NAME, 2, duration="6:30:00")
+        medium = book(NAME, 3)
+        row = {**LIVE, "hours_source": "catalog"}
+        self.assertEqual(pick(row, medium, known, plain)[0].tid, "1")
+        self.assertEqual(pick(row, medium, known)[0].tid, "2")
+        self.assertEqual(pick(row, medium)[0].tid, "3")
+
+    def test_every_other_gate_still_applies(self):
+        chosen, why = pick(LIVE, book(name="Missing aka Private Sydney (Abridged)"))
+        self.assertIsNone(chosen, why)
+        self.assertIn("rejected", why)
+        chosen, why = pick(LIVE, {**book(), "vip": "1"})
+        self.assertIsNone(chosen, why)
+        self.assertIn("membership", why)
+
+    def test_no_threshold_moved(self):
+        from audiobind import matching
+        from audiobind.config import Config
+        self.assertEqual((tracker.TITLE_MATCH, tracker.CORROBORATED_TITLE_MATCH, tracker.AUTHOR_MATCH),
+                         (0.90, 0.78, 0.90))
+        self.assertEqual(matching.TITLE_FLOOR, 0.60)
+        self.assertEqual(Config().max_runtime_delta, 0.15)
 
 
 if __name__ == "__main__":
