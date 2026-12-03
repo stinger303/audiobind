@@ -67,6 +67,13 @@ runtime is within tolerance, and the only catalog candidate above the title floo
 author. Language, production and collection safeguards still apply. Use **Check match** to
 apply the rule to a book already waiting in Review.
 
+A folder laid out as `Author/Series/Book N - Title` can be matched to a catalog entry whose title
+scores below the title floor (the catalog calls the book "12 Miles Below" and the folder calls it "The
+Frozen Realm"). This happens only when the entry's catalog series name and position, its author and
+its language all agree with the folder, and its runtime is not outside the tolerance. Such a match is
+always graded Low and waits for you; its note says which series, book number, author, language and
+runtime agreed. Runtime alone never picks a book.
+
 The status page is also the control panel:
 
 | Button | What it does |
