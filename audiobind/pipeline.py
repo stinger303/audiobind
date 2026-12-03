@@ -328,6 +328,9 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
     if audit.match.product and audit.match.runtime_rank_note:
         # RUNTIME-RANK: why this candidate came first, when the files' length decided it
         audit.notes.append(audit.match.runtime_rank_note)
+    if audit.match.product and audit.match.series_promotion:
+        # AB-MATCH-L23: the corroboration that published a pick its title alone could not
+        audit.notes.append(audit.match.series_promotion)
 
     if audit.pin_source:
         _provenance_notes(audit, asin_override)
