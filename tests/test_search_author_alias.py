@@ -7,9 +7,15 @@ Measured live (2026-12-02, dev26): the wishlist row ``Missing`` by James Patters
 returned the right torrent. The tracker does not AND its fields.
 """
 
+import json
 import unittest
 
 from audiobind import tracker
+
+try:
+    from test_watcher import entry
+except ImportError:  # run from the repo root
+    from tests.test_watcher import entry
 
 #: the shape of the live request: the text and the author are separate keys
 BODY = '{"tor": {"text": "{{title}}", "author": "{{author}}"}, "cat": "{{category}}"}'
@@ -116,6 +122,115 @@ class TestAliasSegments(unittest.TestCase):
                          (0.90, 0.78, 0.90))
         self.assertEqual(matching.TITLE_FLOOR, 0.60)
         self.assertEqual(Config().max_runtime_delta, 0.15)
+
+
+AUTHOR = "James Patterson"
+#: the live torrent: two authors on it, one on the row
+NAME = "Missing aka Private Sydney"
+ROW = {"title": "Missing", "authors": [AUTHOR], "hours": 9.0}
+
+
+def book(name=NAME, tid=2001, authors=("Kathryn Fox", AUTHOR), duration="9:00:00", **kw):
+    row = entry(tid, name, **kw)
+    row["author_info"] = json.dumps({str(i): a for i, a in enumerate(authors, 1)})
+    if duration is not None:
+        row["duration"] = duration
+    return row
+
+
+def pick(row, *entries, **kw):
+    return tracker.select_candidate(row, tracker.parse_search({"data": list(entries)}), **kw)
+
+
+class TestAliasNeedsCorroboration(unittest.TestCase):
+    def test_the_right_author_and_a_runtime_inside_tolerance_is_accepted_and_says_so(self):
+        chosen, why = pick(ROW, book())
+        self.assertIsNotNone(chosen, why)
+        self.assertEqual(chosen.tid, "2001")
+        self.assertIn("alias 'Missing'", why)
+        self.assertIn("author exact", why)
+        self.assertIn("runtime 9.0h vs 9.0h", why)
+
+    def test_an_alias_win_with_the_wrong_author_is_still_refused(self):
+        chosen, why = pick(ROW, book(authors=("Kathryn Fox", "Someone Else")))
+        self.assertIsNone(chosen)
+        self.assertNotIn("alias", why.split("closest was")[0])
+
+    def test_an_alias_win_with_a_near_but_not_exact_author_is_a_near_miss(self):
+        chosen, why = pick(ROW, book(authors=("James Pattersen",)))
+        self.assertIsNone(chosen, why)
+        self.assertIn("alias 'Missing'", why)
+        self.assertIn("author", why)
+
+    def test_an_unknown_row_runtime_is_a_recorded_near_miss_never_a_download(self):
+        for hours in (0, None, "", "x"):
+            chosen, why = pick({**ROW, "hours": hours}, book())
+            self.assertIsNone(chosen, f"hours={hours!r}: {why}")
+            self.assertTrue(why.startswith(f"closest was {NAME!r} (1.00, "), why)
+            self.assertIn("alias 'Missing'", why)
+            self.assertIn("runtime", why)
+
+    def test_an_unknown_torrent_runtime_is_a_near_miss_too(self):
+        chosen, why = pick(ROW, book(duration=None))
+        self.assertIsNone(chosen, why)
+        self.assertIn("alias 'Missing'", why)
+
+    def test_a_runtime_outside_tolerance_is_a_near_miss(self):
+        for duration in ("20:00:00", "2:00:00"):
+            chosen, why = pick(ROW, book(duration=duration))
+            self.assertIsNone(chosen, why)
+            self.assertIn("alias 'Missing'", why)
+            self.assertIn("9.0h", why)
+
+    def test_a_row_with_no_author_cannot_be_lifted_by_an_alias(self):
+        chosen, why = pick({**ROW, "authors": []}, book())
+        self.assertIsNone(chosen, why)
+        self.assertIn("alias 'Missing'", why)
+
+    def test_a_title_that_wins_on_the_whole_name_needs_none_of_this(self):
+        for hours in (0, 9.0):
+            chosen, why = pick({**ROW, "hours": hours}, book(name="Missing"))
+            self.assertIsNotNone(chosen, why)
+            self.assertNotIn("alias", why)
+
+    def test_a_name_that_clears_the_bar_whole_is_not_held_to_the_alias_rule(self):
+        chosen, why = pick({**ROW, "title": "Private Sydney Missing", "hours": 0},
+                           book(name="Private Sydney Missing (aka Missing)"))
+        self.assertIsNotNone(chosen, why)
+        self.assertNotIn("alias", why)
+
+    def test_every_other_gate_still_applies_to_an_accepted_alias(self):
+        chosen, why = pick(ROW, book(name="Missing aka Private Sydney (Abridged)"))
+        self.assertIsNone(chosen, why)
+        self.assertIn("rejected", why)
+        chosen, why = pick(ROW, {**book(), "vip": "1"})
+        self.assertIsNone(chosen, why)
+        self.assertIn("membership", why)
+
+    def test_the_formerly_form_obeys_the_same_rule(self):
+        name = "Private Sydney (formerly Missing)"
+        chosen, why = pick({**ROW, "hours": 0}, book(name=name))
+        self.assertIsNone(chosen, why)
+        self.assertIn("alias 'Missing'", why)
+        chosen, why = pick(ROW, book(name=name))
+        self.assertIsNotNone(chosen, why)
+
+    def test_a_snatched_alias_is_not_adopted_without_the_evidence_either(self):
+        chosen, why = pick({**ROW, "hours": 0}, book(snatched=1), adopt_snatched=True)
+        self.assertIsNone(chosen, why)
+        chosen, why = pick(ROW, book(snatched=1), adopt_snatched=True)
+        self.assertIsNotNone(chosen, why)
+        self.assertTrue(chosen.snatched)
+
+    def test_the_alias_near_miss_is_the_one_a_ladder_reports(self):
+        why = tracker.ladder_miss(ladder("Missing", AUTHOR), ["no results", pick({**ROW, "hours": 0}, book())[1]])
+        self.assertIn("alias 'Missing'", why)
+
+    def test_a_real_book_found_beside_the_wrong_authors_is_picked(self):
+        """The live result list: the right torrent among the other 'Missing's."""
+        chosen, why = pick(ROW, book("Missing", 1, authors=("Lisa Harris",), duration="7:00:00"),
+                           book("The Missing", 2, authors=("Jane Casey",)), book())
+        self.assertEqual(chosen.tid, "2001", why)
 
 
 if __name__ == "__main__":
