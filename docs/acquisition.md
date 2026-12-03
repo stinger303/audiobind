@@ -161,6 +161,14 @@ cycle with no restart):
    differently); (3) the first author and the first three title words (for a title the tracker words
    differently). A query that would repeat an earlier one is skipped, so a row with no author sends
    two. Each is an ordinary request through the same spacing and backoff.
+   The query text is cleaned first (`tracker.query_title`): bracketed or parenthesised tags
+   (`[Dramatized Adaptation]`, `(Unabridged)`, `(1 of 3)`, `(M4B)`), a leading or trailing edition marker and
+   digits-only words are dropped, so the tracker is never asked for `Light Bringer (1 of 3)`. A text that is
+   only stopwords (`of`, `the`, `a`...) is never sent, and a title the cleaning left with under two real
+   words is searched with its author only. A title with nothing usable sends no request and is a miss with
+   the note "no usable query". If the tracker itself refuses a query text ("Your search is only ..."), that
+   is the row's miss (counted as `refused` in the cycle line, the reason in the row's note) and the cycle goes
+   on to the next row; a rejected session, a backoff or an unreachable tracker still ends the cycle.
 3. No good match (title similarity 0.90+, an author match, audio files, not already snatched):
    the book stays **wanted** with a "not found on the tracker (checked ...)" note and is searched
    again later; after 3 misses in a row it becomes **not found**. **Retry** searches it again at once; left

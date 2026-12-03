@@ -9,6 +9,21 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**One refused query no longer ends the watcher cycle, and the query text is cleaned first (0.26.7-dev27, QUERY-SAFE).**
+A manual cycle searched one row and stopped: for `Light Bringer (1 of 3) [Dramatized Adaptation]` the tracker answered
+HTTP 200 with `Your search is only <stopword>. This is not supported.`, which became a `TrackerError` with a 60 s
+backoff, so the nine rows behind it were never searched. (1) That answer - recognised only when the error body names
+the search - is now `TrackerQueryRefused`: no backoff, that rung is a miss, the next rung and the next row go on, and
+the row is counted as `refused` in the cycle summary (watcher page and log line) with the tracker's reason in its note.
+A 401/403, a route change, a backoff, an unreachable tracker and any other bad answer abort exactly as before.
+(2) `query_ladder` builds every rung from `tracker.query_title`: bracketed or parenthesised tags, a leading or
+trailing edition marker (`Unabridged`, `Dramatized Adaptation`, `Special Edition`...) and digits-only words are
+dropped (a title that is only a number, such as `1984`, is kept); a text that is only stopwords is never sent, and a
+title the cleaning left under two real words is searched only with its author. A title with nothing to remove is
+unchanged, so a plain title's rungs are byte-identical. (3) A title with no usable query sends no request and records
+a miss ("no usable query"). Known cost: a title that ends in a number (`Fahrenheit 451`) is now searched without it,
+with its author; the acceptance rule still compares the full title. No setting, no threshold and no timer changed.
+
 **A parked wishlist row tries again by itself (0.26.7-dev26, AUTO-RETRY).** A row that missed three searches was
 parked as `not_found` and never looked at again, because the watcher reads `wanted` rows only: one night's cycles
 read `0 searched` while 11 rows sat parked for nine hours. Each cycle, before it reads the due list, the watcher
