@@ -62,6 +62,7 @@ from .config import (
 )
 from .control import CONTROL
 from .state import (
+    INGEST_KEY_PREFIX,
     WISHLIST_DOWNLOADED,
     WISHLIST_DOWNLOADING,
     WISHLIST_ERROR,
@@ -322,6 +323,24 @@ def _first_component(content_path: str, save_path: str) -> str:
         parts = (content.name,) if content.name else ()
     name = parts[0] if parts else ""
     return "" if name in ("", ".", "..") or "/" in name else name
+
+
+def _progress_and_names(client, hashes) -> tuple[dict[str, float], dict[str, str]]:
+    """AB-WISHLIST-HELD: ``({hash: progress}, {hash: download name})`` in the ONE read-only request the
+    progress check already makes. A client that reports where it saved (qBittorrent's ``places``)
+    also gives each download's on-disk name (``_first_component``); any other client gives progress
+    only, and no names - those rows keep pairing by ASIN and title, as before. Raises ClientError."""
+    places = getattr(client, "places", None)
+    if not callable(places):
+        return client.progress(hashes), {}
+    progress: dict[str, float] = {}
+    names: dict[str, str] = {}
+    for digest, place in places(hashes).items():
+        progress[digest] = float(place.get("progress") or 0)
+        name = _first_component(str(place.get("content_path") or ""), str(place.get("save_path") or ""))
+        if name:
+            names[digest] = name
+    return progress, names
 
 
 def folder_chain(category: str, check: dict, ingest_dir: str, exists=None) -> dict:
@@ -683,12 +702,63 @@ def use_current_ip(state) -> tuple[bool, str]:
 
 
 # ---------------------------------------------------------------------------- library match
+#: AB-WISHLIST-HELD: the first line of a downloaded row's note when its book's unit waits on the owner.
+#: Note text only - the row stays ``downloaded`` (WISHLIST_TRANSITIONS is not touched).
+HELD_NOTE = "held - needs your decision"
+REVIEW_NOTE = "in review - needs your decision"
+
+
+def _in_library(unit) -> bool:
+    """A unit that counts as in the library: converted, or ready with an output (as the index reads)."""
+    return unit.status == "converted" or (unit.status == "ready" and bool(unit.output))
+
+
+def _download_units(state, name: str, paths: list[str]) -> list:
+    """AB-WISHLIST-HELD: the units the download ``name`` became - the ingest unit whose key is exactly
+    ``ingest:<name>``, or for a multi-book download every unit under ``ingest:<name>/``. The key never
+    changes when the unit's ASIN is re-pinned, so this survives a re-pin. Reads state only."""
+    exact = INGEST_KEY_PREFIX + name
+    keys = [p for p in paths if p == exact or p.startswith(exact + "/")]
+    return [unit for key in keys if (unit := state.get(key)) is not None]
+
+
+def _download_verdict(units: list) -> tuple[str, object]:
+    """What a downloaded row's units say: ``("in_library", None)`` when every one is in the library,
+    ``("held", unit)`` / ``("review", unit)`` for the first unit waiting on the owner (held before
+    review), ``("", None)`` otherwise - the row is left exactly as it is."""
+    if not units:
+        return "", None
+    if all(_in_library(u) for u in units):
+        return WISHLIST_IN_LIBRARY, None
+    for word in ("held", "review"):
+        for unit in units:
+            if unit.status == word:
+                return word, unit
+    return "", None
+
+
+def _decision_note(word: str, unit) -> str:
+    """The row's note for a unit that waits on the owner: the state line, then the unit's own note."""
+    head = HELD_NOTE if word == "held" else REVIEW_NOTE
+    own = " ".join((unit.note or "").split())
+    return f"{head}\n{own}" if own else head
+
+
 def resolve_library(state) -> list[str]:
     """Every wishlist row whose book is now in the library is taken off the wishlist (a want-list
     holds nothing you already have): a converted (or already-published) book with the same ASIN,
     or the same title and first author after normalisation. Rows that do not match are never
     touched (wanted / not_found / error still need attention). No network, idempotent; returns
-    the ASINs it removed."""
+    the ASINs it removed.
+
+    AB-WISHLIST-HELD: a ``downloaded`` row is paired in this order - (1) a library unit with its ASIN;
+    (2) the ingest unit its download became, ``ingest:<download_name>`` (a key that survives a re-pin
+    to another ASIN; only when the name was recorded); (3) a ``held`` / ``review`` unit with its ASIN;
+    (4) a library unit with its title and first author; (5) a ``held`` / ``review`` unit with them.
+    A unit in the library takes the row off; a ``held`` or ``review`` unit puts its state and its own
+    note on the row (the status stays ``downloaded``); anything else leaves the row exactly as it is.
+    Rows in any other status are paired by (1) and (4) only, as before. The name is read from the row
+    only - it is recorded when the download finishes, never fetched here."""
     from .discover import LibraryIndex  # discover pulls in the catalog; only needed here
 
     moved = []
@@ -702,16 +772,43 @@ def resolve_library(state) -> list[str]:
             pending.append(row)
     if not pending:
         return moved
+    rows = state.series_rows()
     units = [
-        u for u in state.series_rows()
+        u for u in rows
         if u.get("status") == "converted" or (u.get("status") == "ready" and u.get("output"))
     ]
-    if not units:
+    downloaded = [r for r in pending if r["status"] == WISHLIST_DOWNLOADED]
+    # units waiting on the owner: only a downloaded row reads them, and only for its note
+    waiting = [u for u in rows if u.get("status") in ("held", "review")] if downloaded else []
+    if not units and not downloaded:
         return moved
     index = LibraryIndex(units, set())
+    held = LibraryIndex(waiting, set())
+    named = any(r.get("download_name") for r in downloaded)
+    paths = [p for p, _status in state.path_statuses()] if named else []
     for row in pending:
-        owner = index.owner({"asin": row["asin"], "title": row["title"], "authors": row["authors"]})
-        if not owner:
+        product = {"asin": row["asin"], "title": row["title"], "authors": row["authors"]}
+        by_asin = {"asin": row["asin"], "title": "", "authors": []}
+        verdict, unit = "", None
+        if index.owner(by_asin):  # 1. the ASIN, in the library
+            verdict = WISHLIST_IN_LIBRARY
+        elif row["status"] != WISHLIST_DOWNLOADED:  # not downloaded: the title test only, as before
+            verdict = WISHLIST_IN_LIBRARY if index.owner(product) else ""
+        else:
+            if row.get("download_name"):  # 2. the unit the download became (survives a re-pin)
+                verdict, unit = _download_verdict(_download_units(state, row["download_name"], paths))
+            if not verdict and (pick := held.owner(by_asin)):  # 3. the ASIN, waiting on the owner
+                verdict, unit = pick["status"], state.get(pick["path"])
+            if not verdict and index.owner(product):  # 4. title and first author, in the library
+                verdict = WISHLIST_IN_LIBRARY
+            if not verdict and (pick := held.owner(product)):  # 5. title and first author, waiting
+                verdict, unit = pick["status"], state.get(pick["path"])
+        if verdict in ("held", "review") and unit is not None:
+            note = _decision_note(verdict, unit)
+            if state.wishlist_set_note(row["asin"], note, expect=WISHLIST_DOWNLOADED):
+                log.info("wishlist: %s - its unit %s is %s, waiting on you", row["title"], unit.path, verdict)
+            continue
+        if verdict != WISHLIST_IN_LIBRARY:
             continue
         if state.wishlist_remove(row["asin"]):
             moved.append(row["asin"])
@@ -1176,7 +1273,7 @@ class Watcher:
             return 0
         client = make_client()
         try:
-            progress = client.progress([r["torrent_hash"] for r in rows])
+            progress, names = _progress_and_names(client, [r["torrent_hash"] for r in rows])
         except ClientError as exc:
             log.warning("wishlist watcher: could not read download progress from %s (%s) - rows left as they are",
                         client_label(), exc)
@@ -1185,9 +1282,13 @@ class Watcher:
             client.logout()
         moved = 0
         for row in rows:
-            done = progress.get(row["torrent_hash"].strip().lower())
+            digest = row["torrent_hash"].strip().lower()
+            done = progress.get(digest)
+            # AB-WISHLIST-HELD: the download's on-disk name goes onto the row with the move, so
+            # resolve_library can find its ingest unit after a re-pin (None = not recorded, left as is)
             if done is not None and done >= DONE_PROGRESS and state.wishlist_set_status(
                 row["asin"], WISHLIST_DOWNLOADED, expect=WISHLIST_DOWNLOADING, note=DOWNLOADED_NOTE,
+                download_name=names.get(digest),
             ):
                 moved += 1
                 log.info("wishlist watcher: %s (%s) finished downloading", row["asin"], row["title"])
@@ -1331,8 +1432,13 @@ class Watcher:
             state.wishlist_record_check(
                 asin, f"already snatched, but its .torrent could not be read ({when}): {exc}", miss=False)
             raise
+        name = ""
         try:
-            done = qb.progress([digest]).get(digest) if digest else None
+            if digest:
+                found, names = _progress_and_names(qb, [digest])
+                done, name = found.get(digest), names.get(digest, "")
+            else:
+                done = None
         except ClientError as exc:
             log.warning("wishlist watcher: %s (%s) already snatched, but %s could not be asked about it (%s)"
                         " - row left as it is", asin, row["title"], label, exc)
@@ -1353,7 +1459,8 @@ class Watcher:
             moved = state.wishlist_set_status(asin, WISHLIST_DOWNLOADING, expect=WISHLIST_WANTED, note=note,
                                               tracker_tid=pick.tid, torrent_hash=digest, checked=True)
             if moved:
-                state.wishlist_set_status(asin, WISHLIST_DOWNLOADED, expect=WISHLIST_DOWNLOADING, note=note)
+                state.wishlist_set_status(asin, WISHLIST_DOWNLOADED, expect=WISHLIST_DOWNLOADING, note=note,
+                                          download_name=name or None)
         if not moved:
             return "skipped"
         state_word = "downloaded" if done >= DONE_PROGRESS else f"in {label} at {int(done * 100)}%"
