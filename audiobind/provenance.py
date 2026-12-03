@@ -218,6 +218,14 @@ def resolved_note(resolved: dict) -> str:
             "pinned to it instead.")
 
 
+def narrator_conflict_note(file_narrator: str, asin: str, catalog_narrators) -> str:
+    """AB-NARRATOR-MATCH: the files name a narrator and the HIGH pick is read by someone else - the
+    owner decides which recording this is. Both names, the way each side spells them."""
+    theirs = " and ".join(n for n in (catalog_narrators or []) if n)
+    return (f"this file is read by {file_narrator}, and {asin} is read by {theirs}. "
+            "Is this the right recording?")
+
+
 def unreadable_note(title: str, asin: str, unreadable: int) -> str:
     if unreadable:
         what = f"{unreadable} of its files could not be read"
