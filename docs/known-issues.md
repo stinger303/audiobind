@@ -8,13 +8,23 @@ where nothing is broken but the obvious approach will not work.
 
 Read the standing ones before touching the area they name.
 
+## An unknown runtime vetoed a book that had its author and title
+
+**Fixed (0.26.7-dev29).** dev28 refused `Missing aka Private Sydney` (right author, exact alias) because the
+tracker's search lists no runtime (`Torrent.hours` is 0.0) and the row's 6.5 h came from nowhere (the real book is
+18:43). **Rule:** a runtime is evidence only when both sides are known - a torrent's `hours > 0` and a row's
+`hours_source` of `catalog` or `user`; unknown on either side neither passes nor fails a gate, and an alias is then
+taken on the exact author plus the title, recorded `medium` ("runtime unknown - check the edition"). Known on both
+sides and outside the tolerance still refuses. Never read `row["hours"]` directly - go through `tracker.row_hours`.
+
 ## A book the tracker titles "X aka Y" was buried behind the wrong books
 
 **Fixed (0.26.7-dev28).** `Missing` by James Patterson sent `tor[text]=Missing` + `tor[author]=James Patterson`; the
 tracker does not AND its fields, so it answered with other authors' "Missing" and the wanted `Missing aka Private
 Sydney` was not in the list. **Rule:** rung 1 puts the author in the search text; a title that matches only an alias
 segment (`aka`, `a.k.a.`, `also known as`, `(formerly ...)`) is a near miss unless the author is exact and the
-runtime is known and within tolerance - a row with no known runtime is never downloaded on an alias alone.
+runtime is known and within tolerance. (dev29 relaxed this: an unknown runtime is now medium, a known
+disagreement still refuses - see the entry above.)
 
 ## One refused query ended the whole watcher cycle
 
