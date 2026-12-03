@@ -21,9 +21,9 @@ from audiobind import discover, series, tracker
 from audiobind.state import State
 
 try:
-    from test_watcher import entry
+    from test_watcher import TORRENT, WatcherCase, answer, entry
 except ImportError:  # run from the repo root
-    from tests.test_watcher import entry
+    from tests.test_watcher import TORRENT, WatcherCase, answer, entry
 
 
 def item(asin, hours=0, **extra):
@@ -271,6 +271,79 @@ class TestAnUnknownRuntimeNeverVetoes(unittest.TestCase):
                          (0.90, 0.78, 0.90))
         self.assertEqual(matching.TITLE_FLOOR, 0.60)
         self.assertEqual(Config().max_runtime_delta, 0.15)
+
+
+class TestAKnownRuntimeStillVetoesHard(unittest.TestCase):
+    ROW = {"title": "Missing", "authors": [AUTHOR], "hours": 9.0, "hours_source": "catalog"}
+
+    def test_both_known_and_outside_tolerance_refuses_and_names_both_numbers(self):
+        for source in ("catalog", "user"):
+            for duration in ("20:00:00", "2:00:00"):
+                with self.subTest(source=source, duration=duration):
+                    torrent = torrents(book(duration=duration))[0]
+                    row = {**self.ROW, "hours_source": source}
+                    evidence, missing = proof(row, torrent)
+                    self.assertEqual(evidence, "")
+                    self.assertIn(f"{torrent.hours:.1f}h", missing)
+                    self.assertIn("9.0h", missing)
+                    self.assertIn("15%", missing)
+
+    def test_the_near_miss_a_cycle_records_carries_both_numbers_and_the_alias(self):
+        chosen, why = pick(self.ROW, book(duration="20:00:00"))
+        self.assertIsNone(chosen)
+        self.assertIn("alias 'Missing'", why)
+        self.assertIn("20.0h", why)
+        self.assertIn("9.0h", why)
+        self.assertNotIn(NOTE, why)
+
+    def test_a_runtime_inside_tolerance_is_evidence_not_medium(self):
+        evidence, missing = proof(self.ROW, torrents(book(duration="9:30:00"))[0])
+        self.assertEqual(missing, "")
+        self.assertFalse(evidence.startswith("medium"), evidence)
+        self.assertIn("runtime 9.5h vs 9.0h", evidence)
+        self.assertNotIn(NOTE, evidence)
+
+    def test_the_tolerance_edge(self):
+        """9.0 h with a 15% tolerance: 10.35 h is the edge."""
+        self.assertNotEqual(proof(self.ROW, torrents(book(duration="10:20:00"))[0])[0], "")
+        self.assertEqual(proof(self.ROW, torrents(book(duration="10:30:00"))[0])[0], "")
+
+    def test_a_known_disagreement_is_not_adopted_either(self):
+        chosen, why = pick(self.ROW, book(snatched=1, duration="20:00:00"), adopt_snatched=True)
+        self.assertIsNone(chosen, why)
+
+    def test_one_conflicting_torrent_does_not_hide_an_unknown_one(self):
+        """Each torrent is judged on its own runtime: the one that disagrees is out, the one with none is in."""
+        chosen, why = pick(self.ROW, book(tid=1, duration="20:00:00"), book(tid=2))
+        self.assertEqual(chosen.tid, "2", why)
+        self.assertIn(NOTE, why)
+
+
+class TestTheWatcherCycle(WatcherCase):
+    def want_live(self, source):
+        self.want(title="Missing", authors=(AUTHOR,), hours=6.5, hours_source=source)
+
+    def test_an_unknown_runtime_row_is_sent_and_the_note_says_check_the_edition(self):
+        self.want_live("unknown")
+        self.fake_tracker(answer(book(duration="18:43:00")), (200, {}, TORRENT))
+        summary = self.cycle()
+        self.assertEqual(summary["sent"], 1, summary)
+        self.assertEqual(self.row()["status"], "downloading")
+        self.assertIn("medium", self.row()["note"])
+        self.assertIn(NOTE, self.row()["note"])
+        self.assertIn("alias 'Missing'", self.row()["note"])
+
+    def test_a_known_runtime_row_is_never_sent_over_the_disagreement(self):
+        self.want_live("catalog")
+        miss = answer(book(duration="18:43:00"))
+        self.fake_tracker(miss, miss)  # two ladder rungs, no download
+        summary = self.cycle()
+        self.assertEqual(summary["not_found"], 1, summary)
+        self.assertEqual(summary.get("sent", 0), 0)
+        self.assertEqual(self.row()["status"], "wanted")
+        self.assertEqual(len(self.transport.calls), 2, "two searches and no download")
+        self.assertIn("18.7h", self.row()["note"])
+        self.assertIn("6.5h", self.row()["note"])
 
 
 if __name__ == "__main__":
