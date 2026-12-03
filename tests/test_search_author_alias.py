@@ -54,5 +54,69 @@ class TestAuthorInTheText(unittest.TestCase):
         self.assertEqual(ladder("The Of A", "Pierce Brown"), [])
 
 
+class TestAliasSegments(unittest.TestCase):
+    def test_the_alias_segment_is_scored_and_named(self):
+        match = tracker.title_match("Missing", "Private Rogue aka Missing Persons")
+        self.assertEqual(match.segment, "Missing Persons")
+        self.assertEqual(match.score, tracker.sim("Missing", "Missing Persons"))
+        self.assertEqual(tracker.title_score("Missing", "Private Rogue aka Missing Persons"), match.score)
+        self.assertGreater(match.score, match.plain, "the segment is what raised the score")
+
+    def test_the_best_segment_wins_whichever_side_of_the_separator(self):
+        for found, segment in (("Missing aka Private Sydney", "Missing"),
+                               ("Private Sydney aka Missing", "Missing")):
+            match = tracker.title_match("Missing", found)
+            self.assertEqual((match.score, match.segment), (1.0, segment), found)
+
+    def test_every_separator_a_poster_uses(self):
+        for found in ("Private Rogue aka Missing Persons",
+                      "Private Rogue AKA Missing Persons",
+                      "Private Rogue a.k.a. Missing Persons",
+                      "Private Rogue a.k.a Missing Persons",
+                      "Private Rogue also known as Missing Persons",
+                      "Private Rogue (formerly Missing Persons)",
+                      "Private Rogue [formerly Missing Persons]",
+                      "Private Rogue (Formerly Missing Persons) (Unabridged)"):
+            with self.subTest(found=found):
+                match = tracker.title_match("Missing Persons", found)
+                self.assertEqual(match.score, 1.0)
+                self.assertEqual(match.segment, "Missing Persons")
+                self.assertGreaterEqual(tracker.title_score("Missing Persons", found), tracker.TITLE_MATCH)
+
+    def test_a_formerly_bracket_names_both_the_title_and_the_old_title(self):
+        self.assertEqual(tracker.alias_segments("Private Rogue (formerly Missing Persons)"),
+                         ["Private Rogue", "Missing Persons"])
+        self.assertEqual(tracker.title_match("Private Rogue", "Private Rogue (formerly Missing Persons)").score, 1.0)
+
+    def test_a_name_with_no_separator_is_unchanged(self):
+        for wanted, found in (("Missing", "The Missing"), ("Dune", "Dune Messiah"),
+                              ("Missing Persons", "Missing Persons (Unabridged)"),
+                              ("Star Wars: Thrawn", "Star Wars: Heir to the Empire"),
+                              ("Hakuna Matata", "Hakuna Matata"), ("Akagi", "Akagi Takes Over")):
+            with self.subTest(found=found):
+                match = tracker.title_match(wanted, found)
+                self.assertEqual(match.segment, "")
+                self.assertEqual(match.score, match.plain)
+                self.assertEqual(tracker.title_score(wanted, found), match.score)
+                self.assertEqual(tracker.alias_segments(found), [])
+        self.assertEqual(round(tracker.title_score("Missing", "The Missing"), 2), 0.78)
+
+    def test_a_plain_win_is_not_credited_to_a_segment(self):
+        match = tracker.title_match("Private Rogue aka Missing Persons", "Private Rogue aka Missing Persons")
+        self.assertEqual((match.score, match.segment), (1.0, ""))
+
+    def test_a_segment_that_is_not_the_title_scores_low(self):
+        for found in ("Private Rogue aka Missing Persons", "Private Rogue (formerly Missing Persons)"):
+            self.assertLess(tracker.title_score("Dune", found), tracker.TITLE_MATCH, found)
+
+    def test_no_threshold_moved(self):
+        from audiobind import matching
+        from audiobind.config import Config
+        self.assertEqual((tracker.TITLE_MATCH, tracker.CORROBORATED_TITLE_MATCH, tracker.AUTHOR_MATCH),
+                         (0.90, 0.78, 0.90))
+        self.assertEqual(matching.TITLE_FLOOR, 0.60)
+        self.assertEqual(Config().max_runtime_delta, 0.15)
+
+
 if __name__ == "__main__":
     unittest.main()
