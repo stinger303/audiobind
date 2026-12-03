@@ -158,7 +158,8 @@ class TestWatcherRepairs(WatcherCase):
         with mock.patch.object(client, "search", wraps=client.search) as search:
             self.cycle()
         self.assertEqual(self.row(BARE)["authors"], ["James Patterson"])
-        self.assertEqual(search.call_args_list[0], mock.call("Missing", "James Patterson"))
+        # the author is in the text as well as in the author field (SEARCH-AUTHOR-ALIAS)
+        self.assertEqual(search.call_args_list[0], mock.call("Missing James Patterson", "James Patterson"))
 
     def test_a_row_the_catalogue_cannot_answer_is_not_asked_again_every_cycle(self):
         self.want(GONE, title="Nothing Known", authors=())

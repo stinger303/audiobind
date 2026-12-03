@@ -35,7 +35,8 @@ class TestWatcherUsesOverride(WatcherCase):
         client = self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, TORRENT))
         with mock.patch.object(client, "search", wraps=client.search) as search:
             self.cycle()
-        self.assertEqual(search.call_args.args[0], "Project Hail Mary")
+        # rung 1 is the catalogue title followed by the first author
+        self.assertEqual(search.call_args.args[0], "Project Hail Mary Andy Weir")
         self.assertEqual(self.row()["status"], "downloading")
 
     def test_override_clears_the_threshold_where_the_catalog_title_missed(self):
