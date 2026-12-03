@@ -19,7 +19,7 @@ except ImportError:  # run from the repo root
 
 AUTHOR = "Andy Weir"
 #: sim("Missing", "The Missing") = 7/9 = 0.778, which every note prints as 0.78
-ROW = {"title": "Missing", "authors": [AUTHOR], "hours": 12.2}
+ROW = {"title": "Missing", "authors": [AUTHOR], "hours": 12.2, "hours_source": "catalog"}
 
 
 def torrents(*entries):
@@ -150,7 +150,7 @@ class TestCorroboratedAcceptance(unittest.TestCase):
 
 class TestWatcherUsesIt(WatcherCase):
     def test_a_corroborated_torrent_is_sent_and_the_row_note_names_the_evidence(self):
-        self.want(title="Missing", authors=(AUTHOR,), hours=12.2)
+        self.want(title="Missing", authors=(AUTHOR,), hours=12.2, hours_source="catalog")
         self.fake_tracker(answer(book()), (200, {}, TORRENT))
         summary = self.cycle()
         self.assertEqual(summary["sent"], 1, summary)
