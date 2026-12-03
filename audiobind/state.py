@@ -112,7 +112,8 @@ CREATE TABLE IF NOT EXISTS wishlist (
     origin      TEXT NOT NULL DEFAULT '',
     series      TEXT NOT NULL DEFAULT '',
     sequence    TEXT NOT NULL DEFAULT '',
-    hours       REAL NOT NULL DEFAULT 0
+    hours       REAL NOT NULL DEFAULT 0,
+    hours_source TEXT NOT NULL DEFAULT 'unknown'
 );
 CREATE TABLE IF NOT EXISTS tracker_handoffs (
     asin TEXT PRIMARY KEY,
@@ -175,6 +176,14 @@ WISHLIST_RETRYABLE = frozenset({WISHLIST_NOT_FOUND, WISHLIST_ERROR})
 WISHLIST_SEARCHABLE = frozenset({WISHLIST_WANTED}) | WISHLIST_RETRYABLE
 #: the states past searching: only an explicit Re-queue (wishlist_requeue) moves them back to "wanted"
 WISHLIST_REQUEUEABLE = frozenset({WISHLIST_DOWNLOADING, WISHLIST_DOWNLOADED, WISHLIST_IN_LIBRARY})
+
+
+#: where a wishlist row's ``hours`` came from (RUNTIME-UNKNOWN). Only the first two are evidence: a
+#: runtime of "unknown" origin is a number nobody can vouch for, so no gate reads it as one.
+HOURS_CATALOG = "catalog"
+HOURS_USER = "user"
+HOURS_UNKNOWN = "unknown"
+HOURS_SOURCES = (HOURS_CATALOG, HOURS_USER, HOURS_UNKNOWN)
 
 
 def wishlist_transition_ok(current: str, new: str) -> bool:
@@ -394,6 +403,9 @@ class State:
             # 0.21.0-dev1: the freeleech credit ledger (additive; a credit is never refunded)
             ("wedge_spent", "INTEGER NOT NULL DEFAULT 0"),
             ("wedge_at", "REAL"),
+            # 0.26.7-dev29 RUNTIME-UNKNOWN: where ``hours`` came from. Every row that existed before
+            # this column is "unknown": a stored number is not evidence of where it came from.
+            ("hours_source", "TEXT NOT NULL DEFAULT 'unknown'"),
         ):
             if name not in existing:
                 self.connection.execute(f"ALTER TABLE wishlist ADD COLUMN {name} {ddl}")
@@ -1292,7 +1304,7 @@ class State:
     # its own. The Phase 3 watcher (watcher.py) moves rows along WISHLIST_TRANSITIONS.
     _WISHLIST_INSERT = (
         "INSERT OR IGNORE INTO wishlist (asin, title, authors, added_at, status, origin, series, "
-        "sequence, hours) VALUES (?,?,?,?,?,?,?,?,?)"
+        "sequence, hours, hours_source) VALUES (?,?,?,?,?,?,?,?,?,?)"
     )
 
     @staticmethod
@@ -1302,6 +1314,9 @@ class State:
             hours = float(item.get("hours") or 0)
         except (TypeError, ValueError):
             hours = 0.0
+        source = str(item.get("hours_source") or HOURS_UNKNOWN)
+        if hours <= 0 or source not in HOURS_SOURCES:
+            source = HOURS_UNKNOWN  # no number, or a source nobody defined: nothing to vouch for
         return (
             str(item["asin"]),
             str(item.get("title") or ""),
@@ -1312,6 +1327,7 @@ class State:
             str(item.get("series") or ""),
             str(item.get("sequence") or ""),
             hours,
+            source,
         )
 
     @staticmethod
@@ -1330,6 +1346,7 @@ class State:
             "series": row["series"] or "",
             "sequence": row["sequence"] or "",
             "hours": float(row["hours"] or 0),
+            "hours_source": row["hours_source"] if row["hours_source"] in HOURS_SOURCES else HOURS_UNKNOWN,
             "note": row["note"] or "",
             "checked_at": float(row["checked_at"] or 0),
             "updated_at": float(row["updated_at"] or 0),
@@ -1369,6 +1386,39 @@ class State:
                 (json.dumps(names), asin),
             )
         return cursor.rowcount > 0
+
+    def wishlist_set_hours(self, asin: str, hours: float, source: str) -> bool:
+        """Set a row's runtime and say where it came from: ``HOURS_USER`` for an edit by the owner,
+        ``HOURS_CATALOG`` for a value the catalogue confirmed. Touches nothing else. A number that is
+        not positive, or a source that is not one of HOURS_SOURCES, changes nothing. True when the row
+        changed."""
+        try:
+            value = round(float(hours), 2)
+        except (TypeError, ValueError):
+            return False
+        if value <= 0 or source not in HOURS_SOURCES:
+            return False
+        with self._lock:
+            cursor = self.connection.execute(
+                "UPDATE wishlist SET hours = ?, hours_source = ? WHERE asin = ?", (value, source, asin))
+        return cursor.rowcount > 0
+
+    def wishlist_confirm_hours(self, asin: str) -> bool:
+        """The catalogue confirmed this row's stored runtime: its source becomes ``HOURS_CATALOG``. The
+        number itself is not touched. True when the row changed."""
+        with self._lock:
+            cursor = self.connection.execute(
+                "UPDATE wishlist SET hours_source = ? WHERE asin = ? AND hours > 0 AND hours_source != ?",
+                (HOURS_CATALOG, asin, HOURS_CATALOG))
+        return cursor.rowcount > 0
+
+    def wishlist_unconfirmed_hours(self) -> list[str]:
+        """ASINs of the rows that carry a runtime of unknown origin, oldest first."""
+        with self._lock:
+            rows = self.connection.execute(
+                "SELECT asin FROM wishlist WHERE hours > 0 AND hours_source = ? ORDER BY added_at, asin",
+                (HOURS_UNKNOWN,)).fetchall()
+        return [r["asin"] for r in rows]
 
     def wishlist_without_authors(self) -> list[str]:
         """ASINs of the rows that carry no author, oldest first."""

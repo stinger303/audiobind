@@ -774,6 +774,8 @@ class Watcher:
         #: the repair does not ask again for AUTHOR_RETRY_S, so a book the catalogue cannot answer does
         #: not cost a lookup every cycle
         self._author_asked: dict[str, float] = {}
+        #: the same for the runtime confirmation (``_confirm_hours``)
+        self._hours_asked: dict[str, float] = {}
         #: set by the daemon only: a settings save that completes the configuration may start the
         #: timed loop (the web page never restarts the daemon, and tests never start a thread this way)
         self.autostart = False
@@ -1000,6 +1002,7 @@ class Watcher:
                 summary["error"] = f"tracker backoff - next request allowed in {int(wait) + 1}s; nothing searched"
             else:
                 self._repair_authors(state)
+                self._confirm_hours(state)
                 moved = self._auto_retry(state, summary["watcher_dry_run"])
                 summary["would_auto_retry" if summary["watcher_dry_run"] else "auto_retried"] = moved
                 rows = [] if self._holding(summary) or self._unsatisfied_hold(summary, budget) \
@@ -1087,6 +1090,25 @@ class Watcher:
         for asin in asked:
             self._author_asked[asin] = now  # a row that was filled has an author and is never asked again
         return len(filled)
+
+    def _confirm_hours(self, state) -> int:
+        """A row whose runtime is of unknown origin is checked against the catalogue before it is searched:
+        a runtime the catalogue gives too is marked ``catalog`` and becomes evidence; any other stays
+        ``unknown``, which no gate reads. Catalogue only; a row is not asked about again for
+        AUTHOR_RETRY_S. Returns how many rows were confirmed."""
+        from . import discover
+
+        now = time.time()
+        skip = {a for a, at in self._hours_asked.items() if now - at < AUTHOR_RETRY_S}
+        asked: list[str] = []
+        try:
+            done = discover.confirm_hours(state, limit=AUTHOR_REPAIR_MAX, skip=skip, asked=asked)
+        except Exception:  # noqa: BLE001 - a confirmation problem must never stop the search
+            log.exception("wishlist watcher: runtime confirmation failed")
+            return 0
+        for asin in asked:
+            self._hours_asked[asin] = now
+        return len(done)
 
     def _holding(self, summary: dict) -> bool:
         """True when WATCH_MAX_INCOMPLETE torrents of the category are still below DONE_PROGRESS: the

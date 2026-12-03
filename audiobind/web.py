@@ -5223,8 +5223,11 @@ def _wishlist_row_html(row: dict) -> str:
     asin = row["asin"]
     status = row.get("status") or "wanted"
     facts = []
+    source = row.get("hours_source") or "unknown"
     if row.get("hours"):
-        facts.append(f"{_num(row['hours']):.1f} hrs")
+        facts.append(f"{_num(row['hours']):.1f} hrs (runtime: {_html(source)})")
+    else:
+        facts.append("runtime: unknown")
     if row.get("series"):
         seq = f" #{_html(row['sequence'])}" if row.get("sequence") else ""
         facts.append(_html(row["series"]) + seq)
