@@ -160,6 +160,28 @@ class TestTheInstrumentCatchesFailures(unittest.TestCase):
         self.assertTrue(g.changes)
         self.assertFalse(g.ok)
 
+    def test_the_scoreboard_lists_every_moved_row_and_counts_new_wrong_picks(self):
+        run, g, _ = _run()
+        board = bench.scoreboard(run, g)
+        self.assertIn("0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)", board)
+        real = matching._rank_key
+
+        def reversed_title_tiebreak(entry):
+            key = real(entry)
+            return (key[0], key[1], -key[2], key[3])
+
+        with mock.patch.object(matching, "_rank_key", reversed_title_tiebreak):
+            run, g, _ = _run()
+        board = bench.scoreboard(run, g)
+        self.assertEqual(sum(line.startswith("    change  ") for line in board.splitlines()), len(g.changes))
+        self.assertGreater(len(g.changes), 0)
+        self.assertTrue(all(" -> " in c for c in g.changes), "each moved row names its old and its new pick")
+        baseline = bench.load_baseline()
+        now = {r["key"]: r for r in run.rows()}
+        expected = sum(1 for k, old in baseline.items() if now[k]["verdict"] == "wrong" != old["verdict"])
+        self.assertEqual(g.new_wrong, expected)
+        self.assertIn(f"{g.new_wrong} new wrong pick(s)", board)
+
     def test_accept_refuses_a_new_wrong_at_high(self):
         with mock.patch.object(matching, "grade", lambda m: "HIGH" if m.product else "NONE"):
             run, _ = bench.run_bench()
