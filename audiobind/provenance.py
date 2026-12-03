@@ -206,6 +206,18 @@ def contradiction_note(title: str, asin: str, local_hours: float, edition_hours:
             f"{_hours(edition_hours)}. Is this the right file?")
 
 
+def resolved_note(resolved: dict) -> str:
+    """AB-EDITION-RESOLVE: the download pin was moved to the one edition of the same work that fits the
+    files. Both editions' lengths and the file's, to the hundredth: the deciding numbers, not a summary."""
+    tolerance = round(float(resolved.get("tolerance") or 0) * 100)
+    return (f"{_label(resolved.get('from_title', ''), resolved.get('from_asin', ''))} - that edition is "
+            f"{float(resolved.get('from_hours') or 0):.2f}h and this file is "
+            f"{float(resolved.get('file_hours') or 0):.2f}h. \"{resolved.get('title', '')}\" "
+            f"({resolved.get('asin', '')}) is {float(resolved.get('hours') or 0):.2f}h, the only edition of "
+            f"this book by {resolved.get('author', '')} within {tolerance}% of the file - "
+            "pinned to it instead.")
+
+
 def unreadable_note(title: str, asin: str, unreadable: int) -> str:
     if unreadable:
         what = f"{unreadable} of its files could not be read"

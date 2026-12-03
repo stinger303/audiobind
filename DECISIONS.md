@@ -8,6 +8,14 @@ Append-only log of choices that had an alternative and a reason. Newest first.
 
 ---
 
+## 2026-12-03 · A download pin moves to another edition only on three agreements, never on runtime alone (AB-EDITION-RESOLVE)
+
+- **Decision:** a download pin whose known runtime contradicts the files searches once for the other editions of its work. It is re-pinned to one only when **all three** agree: the candidate's normalised title head is the folder's; the author is known on both sides and equal; and it is the **only** edition of that work within `max_runtime_delta` of the files, with no edition's runtime unknown. Anything less holds as before, with the editions listed with their runtimes. The re-pin stays the app's pin (`pin_source = download`). The owner's own pin is never moved.
+- **Why all three:** each one alone admits a known wrong answer. Title head alone admits another author's book of the same name. Author alone admits that author's other books. A unique runtime fit alone is the weakest of the three, because the match bench injects runtimes, so agreement on length proves nothing about the work (#25's line). Two fits mean the files cannot tell the editions apart, and that is the owner's call (standing rule 1).
+- **Why runtime may never promote:** length is the evidence that *rejects* an edition (dev29: a known mismatch always vetoes). It is never evidence that *selects* a work. A candidate is chosen because title and author already say "same work" and length then leaves exactly one edition standing.
+- **Rejected:** auto-picking the closest runtime. "Closest" always has an answer, including when the right edition is not in the catalogue at all (Private Dublin: a 7.43 h file, a catalogue that only knows 12.00 h), so it would convert a wrong edition unseen. Also rejected: widening `max_runtime_delta` so the pinned edition "agrees". That would admit the −38% / +73% / +133% rows, which are abridgements and omnibuses, not sibling recordings, and it would loosen the gate for every searched match too.
+- **Known limit:** a file named "World War Z - An Oral History of the Zombie War" with no author is read by the scanner as author "World War Z". That fails both the head and the author agreement, so it holds and lists `B00BIKAVHS` (12.15 h, marked as fitting) for one click. It does not resolve itself.
+
 ## 2026-12-03 · A wishlist row reports its book's state in its note, not in a new status (AB-WISHLIST-HELD)
 
 - **Decision:** a `downloaded` wishlist row whose book is `held` or in `review` keeps the status `downloaded`; only its note changes, to "held - needs your decision" / "in review - needs your decision" plus the unit's own note. The row is paired with its unit by ASIN, then by the download's on-disk name (`wishlist.download_name`, recorded when qBittorrent reports the torrent finished, matched to the unit key `ingest:<name>`), then by title and first author. A unit in any other state leaves the row untouched.

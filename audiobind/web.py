@@ -716,6 +716,7 @@ body.ab-book-on{overflow:hidden}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .ab-evwhy{color:var(--ab-text3);font-size:12.5px;margin-top:2px;}
 .ab-evwhy b{color:var(--ab-amber);font-weight:600;}
+.ab-edfit{color:var(--ab-green);font-weight:600;}
 .ab-evsc{font-family:var(--ab-mono);font-size:13px;color:var(--ab-text3);flex:none;}
 .ab-evrival button{height:28px;padding:0 12px;font-size:13px;border-radius:6px;flex:none;}
 .ab-ko{display:inline-block;margin-right:6px;padding:0 5px;border:1px solid currentColor;border-radius:4px;
@@ -3920,6 +3921,24 @@ def _over_tolerance(local_hours, catalog_hours, tolerance: float) -> bool:
     return not matching.runtime_ok(local, cat, tolerance)
 
 
+def edition_runtime(alt: dict, local_hours, tolerance: float) -> str:
+    """AB-EDITION-RESOLVE: one edition's length against the files, the deciding number for a pick.
+
+    Inside the tolerance (the exact rule the pipeline holds books on) it is marked as fitting. Holds
+    only numbers and fixed copy, so it needs no escaping."""
+    hours, local = _num(alt.get("hours")), _num(local_hours)
+    if hours <= 0:
+        return '<span class="ab-edrt">runtime not listed</span>'
+    if local <= 0:
+        return f'<span class="ab-edrt">{_hrs(hours)} hrs</span>'
+    delta = int(round((local - hours) / hours * 100))
+    gap = f"your files are {abs(delta)}% {'longer' if delta >= 0 else 'shorter'}"
+    if _over_tolerance(local, hours, tolerance):
+        return f'<span class="ab-edrt">{_hrs(hours)} hrs &middot; {gap}</span>'
+    return (f'<span class="ab-edrt ab-edfit">{_hrs(hours)} hrs &middot; {gap} &mdash; '
+            f'fits, inside the {int(round(tolerance * 100))}% tolerance</span>')
+
+
 def _has_evidence(data: dict) -> bool:
     """Rows recorded before 0.15.0 carry no evidence; they keep the old panel until re-checked."""
     return isinstance(data, dict) and "title_sim" in data
@@ -4039,8 +4058,12 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
     winner_corroborated = match.get("corroborated") is True
     if winner_corroborated:
         facts.append("Audnex agrees")
+    resolved = downloaded and isinstance(match.get("edition_resolved"), dict)
     if pinned:
         picked = "downloaded by Audiobind" if downloaded else "you picked this edition"
+        if resolved:
+            # AB-EDITION-RESOLVE: the download was another edition; this is the one the files fit
+            picked = "chosen by Audiobind to fit your files"
         score_html = f'<div class="ab-evv">&mdash;</div><div class="ab-evl">{picked}</div>'
     else:
         mid = "" if score >= 0.85 else " ab-mid"
@@ -4068,7 +4091,10 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
         pin_note = (
             "This edition is the one Audiobind fetched for your wishlist, "
             "so titles and authors weren't scored"
-            if downloaded
+            if downloaded and not resolved
+            else "The edition Audiobind downloaded didn't fit your files; this is the only edition of "
+            "the same title and author that does"
+            if resolved
             else "You set this ASIN yourself, so titles and authors weren't scored"
         )
         bars.append(_ev_bar("Title match", picked, 100, "ab-acc", pin_note))
@@ -4178,7 +4204,11 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
                 or not alt_authors
                 or matching.norm(authors[0]) == matching.norm(str(alt_authors[0])),
             )
-            if not reason:
+            if pinned:
+                # AB-EDITION-RESOLVE: a pin was never scored against these, so "why it lost" means
+                # nothing - the length against your files is what tells the editions apart
+                reason = edition_runtime(alt, local_hours, tolerance)
+            elif not reason:
                 reason = _html("; ".join(str(a) for a in (alt.get("authors") or [])))
             alt_asin = _attr(str(alt.get("asin")))
             rows.append(
@@ -4189,12 +4219,20 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
                 '<button title="Set this Audible entry as the book\'s ASIN (locks it), then re-check against it." '
                 f'onclick="abUseEdition(this)" data-asin="{alt_asin}">Use this edition</button></div>'
             )
-        rivals_html = (
-            '<h4 class="ab-evh2">The other candidates &mdash; and why they lost</h4>'
-            + "".join(rows)
-            + '<p class="ab-hint">Think a runner-up is the right book? Use this edition '
-            "sets it as this book's ASIN, locks it, and re-checks.</p>"
-        )
+        if pinned:
+            rivals_html = (
+                '<h4 class="ab-evh2">Other editions of this book &mdash; and their length</h4>'
+                + "".join(rows)
+                + '<p class="ab-hint">Your files run the length shown above. Use this edition sets the '
+                "one that matches as this book's ASIN, locks it, and re-checks.</p>"
+            )
+        else:
+            rivals_html = (
+                '<h4 class="ab-evh2">The other candidates &mdash; and why they lost</h4>'
+                + "".join(rows)
+                + '<p class="ab-hint">Think a runner-up is the right book? Use this edition '
+                "sets it as this book's ASIN, locks it, and re-checks.</p>"
+            )
 
     note = f'<p class="ab-hint">{_html(unit.note)}</p>' if unit.note else ""
     return (
@@ -8498,6 +8536,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
             others = []
         if others:
             edition_rows = []
+            # AB-EDITION-RESOLVE: each edition's length against the files - the deciding number
+            files_hours = _num((data.get("source") or {}).get("hours")) or _num(data.get("hours"))
+            tolerance = _tolerance()
             for alt in others:
                 edition_rows.append(
                     (
@@ -8505,7 +8546,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
                         '<span class="ab-edmain"><b>{ko}{ti}</b>'
                         '<span class="ab-edsub">{au} &middot; '
                         '<a class="ab-alink" href="https://www.audible.com/pd/{a}" '
-                        'target="_blank" rel="noopener">{a}</a></span></span>'
+                        'target="_blank" rel="noopener">{a}</a> &middot; {rt}</span></span>'
                         '<button title="Set this Audible entry as the book\'s ASIN (locks it), then '
                         're-check against it." onclick="abUseEdition(this)" data-asin="{a}">'
                         "Use this edition</button></div>"
@@ -8514,6 +8555,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
                         ti=_html(str(alt.get("title") or "")),
                         au=_html("; ".join(alt.get("authors") or [])),
                         a=_attr(str(alt.get("asin"))),
+                        rt=edition_runtime(alt, files_hours, tolerance),
                     )
                 )
             editions_html = (

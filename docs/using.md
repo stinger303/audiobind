@@ -219,6 +219,18 @@ converted book": **held - needs your decision** or **in review - needs your deci
 book's own note on the second line. The row stays **downloaded**; decide on the book and the row
 follows. Rows downloaded before 0.26.7-dev31 have no name recorded and pair by ASIN and title only.
 
+A downloaded book is pinned to the ASIN Audiobind fetched. When the files turn out to be another
+edition of the same book (the file is 13.9h and the pinned edition is the 6.0h abridgement), Audiobind
+searches the catalogue once for the other editions. It moves the pin to one of them by itself only when
+**all** of these agree: the edition's title (the part before a colon or " - ") is your folder's; your
+folder names an author and the edition lists that author; and it is the **only** edition of that book
+whose runtime is within the wrong-edition tolerance of your files. The note then names the edition it
+replaced, both lengths and the file's, and the book converts as usual. Otherwise the book is held as
+before, and its panel lists the other editions, each with its runtime against your files. The ones that
+fit are marked, and each has **Use this edition**. A runtime that fits is never enough by itself: an edition
+with another title or author is never chosen. A pin you set yourself is never moved, but it lists the editions
+the same way when your files disagree with it.
+
 Each row's runtime line says where the number came from: **catalog** (Audible's listing), **user** (a number
 you gave through the API) or **unknown** (nobody can say - rows from before Audiobind recorded this stay
 unknown until the catalogue gives the same number). An unknown runtime is never used to accept or refuse a
