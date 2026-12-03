@@ -1446,7 +1446,8 @@ def compare(rows: list[dict], baseline: dict[str, dict]) -> tuple[list[str], lis
 
 def new_wrong_picks(rows: list[dict], baseline: dict[str, dict]) -> int:
     """How many rows are a wrong pick now and were not in the baseline. A row whose label moved is the
-    ground truth changing, not the matcher, and a row absent from either side is the stale-baseline failure."""
+    ground truth changing, not the matcher, and a row absent from either side is the stale-baseline
+    failure."""
     now = {r["key"]: r for r in rows}
     return sum(1 for key, old in baseline.items()
                if key in now and now[key].get("verdict") == "wrong" and old.get("verdict") != "wrong"
