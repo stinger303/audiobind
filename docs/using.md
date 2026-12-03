@@ -204,6 +204,12 @@ when the converted book appears in your library (a want-list holds nothing you a
 that is in your library already is taken off the list the same way, whatever its state. **not
 found** and **error** rows stay until you press **Retry** or **Remove**.
 
+Each row's runtime line says where the number came from: **catalog** (Audible's listing), **user** (a number
+you gave through the API) or **unknown** (nobody can say - rows from before Audiobind recorded this stay
+unknown until the catalogue gives the same number). An unknown runtime is never used to accept or refuse a
+torrent, so a book with its author and title is not held back by a number that may be wrong; the watcher's
+note says `medium` and `runtime unknown - check the edition` when it took a torrent that way.
+
 **Edit title** gives a book its own *search title*. The watcher searches the tracker for that title
 instead of the catalog one, and the match has to clear the same 0.90 title score against it. Use
 it when a book comes back *not found* with a note like `closest was 'The Missing' (0.85, needs

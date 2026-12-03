@@ -174,9 +174,13 @@ cycle with no restart):
    on to the next row; a rejected session, a backoff or an unreachable tracker still ends the cycle.
    A torrent name that carries a second title - `X aka Y`, `a.k.a.`, `also known as`, a bracketed
    `(formerly Y)` - is scored against each title and keeps the best. A title that clears the bar only through
-   that second name is not taken on its word: it needs the author to match exactly and the row's runtime to
-   be known and within the runtime tolerance of the torrent's. Without that it is shown as a near miss that
-   names the alias ("closest was ... matches only its alias 'Y'") and is never downloaded or adopted.
+   that second name is not taken on its word: it needs the author to match exactly. Then the runtime decides:
+   known on both sides and within the runtime tolerance, it is accepted with the runtime as evidence; known on
+   both and outside it, it is a near miss naming both numbers ("closest was ... matches only its alias 'Y'")
+   and is never downloaded or adopted; unknown on either side (the tracker's search usually lists none, and a
+   wishlist row's hours count only when they came from the catalogue or from you) it is accepted on the exact
+   author and the alias title alone, recorded **medium** with "runtime unknown - check the edition", and
+   ranked below a title that stands alone or has a runtime.
 3. No good match (title similarity 0.90+, an author match, audio files, not already snatched):
    the book stays **wanted** with a "not found on the tracker (checked ...)" note and is searched
    again later; after 3 misses in a row it becomes **not found**. **Retry** searches it again at once; left
