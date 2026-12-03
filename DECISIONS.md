@@ -8,6 +8,12 @@ Append-only log of choices that had an alternative and a reason. Newest first.
 
 ---
 
+## 2026-12-03 · A wishlist row reports its book's state in its note, not in a new status (AB-WISHLIST-HELD)
+
+- **Decision:** a `downloaded` wishlist row whose book is `held` or in `review` keeps the status `downloaded`; only its note changes, to "held - needs your decision" / "in review - needs your decision" plus the unit's own note. The row is paired with its unit by ASIN, then by the download's on-disk name (`wishlist.download_name`, recorded when qBittorrent reports the torrent finished, matched to the unit key `ingest:<name>`), then by title and first author. A unit in any other state leaves the row untouched.
+- **Why:** the unit already owns the decision; the wishlist only needs to stop claiming the book is on its way. The name link is needed because re-pinning a held book, the very action the hold asks for, changes both the ASIN and the title, which orphaned the row (World War Z `B002V8DH36` → `B00BIKAVHS`). The unit key never changes on a re-pin.
+- **Rejected:** a `waiting_for_decision` wishlist status. It would need a `WISHLIST_TRANSITIONS` change (`downloaded` → `in_library` is the only exit today), and every new exit from `downloaded` is a road back to `wanted`, which re-downloads a book whose files are already on disk and possibly mid-conversion. Also rejected: fetching the download name from qBittorrent inside `resolve_library`. That function runs every cycle and is documented "No network, idempotent".
+
 ## 2026-11-29 · A book the app fetched is not a book the app doubts
 
 - **Decision:** an ingest folder that a wishlist torrent wrote into is pinned to the ASIN the app downloaded
