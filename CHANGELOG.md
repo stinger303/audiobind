@@ -9,6 +9,20 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**The wishlist says what the book's unit says (0.26.7-dev31, AB-WISHLIST-HELD).** A **downloaded** row said
+"downloaded - waiting for the converted book" for ever in three live cases: its book was `held`, its book was in
+`review`, or its book converted under another ASIN after a re-pin (*World War Z* `B002V8DH36`, converted as
+`B00BIKAVHS`: the re-pin changed both pairing keys, ASIN and title, at once). (1) When a row becomes **downloaded**
+the download's on-disk name (the first path part under qBittorrent's save folder, from the same request that reads
+progress) is stored on it, in a new `wishlist.download_name` column; other clients record none. (2) `resolve_library`
+pairs a **downloaded** row in this order: library unit by ASIN; the unit `ingest:<name>` (or every unit under
+`ingest:<name>/`) - a key a re-pin never changes; `held`/`review` unit by ASIN; library unit by title and first
+author; `held`/`review` unit by them. (3) A unit in the library takes the row off as before; a `held` unit puts
+"held - needs your decision" and the unit's own note on the row, a `review` unit "in review - needs your decision";
+any other state leaves the row untouched. No wishlist status was added and `WISHLIST_TRANSITIONS` is unchanged. Rows
+in other statuses, and a downloaded row with no name and no held/review book (every row from before this version
+that is not waiting on you), pair exactly as before. `resolve_library` stays network-free.
+
 **A series book is matched when its catalog title is not the folder's title (0.26.7-dev30, AB-MATCH-L23).**
 `Mark Arrows/12 Miles Below/Book 1 - The Frozen Realm` is listed as "12 Miles Below" (title 0.20), so the title floor
 threw it out and the wrong book *The Frozen River* was picked. The 0.60 title floor is now the publish gate for title
