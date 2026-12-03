@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from audiobind import discover, series, tracker
+from audiobind import discover, series, tracker, web
 from audiobind.state import State
 
 try:
@@ -382,6 +382,26 @@ class TestNeverInflateAScore(unittest.TestCase):
         self.assertIsNotNone(chosen, why)
         self.assertNotIn("medium", why)
         self.assertNotIn(NOTE, why)
+
+
+class TestTheRowSaysWhereItsRuntimeCameFrom(StateCase):
+    def line(self, hours, source):
+        self.state.wishlist_add(item("B000000001", hours, hours_source=source))
+        return web._wishlist_row_html(self.state.wishlist_get("B000000001"))
+
+    def test_catalog(self):
+        self.assertIn("6.5 hrs (runtime: catalog)", self.line(6.5, "catalog"))
+
+    def test_user(self):
+        self.assertIn("6.5 hrs (runtime: user)", self.line(6.5, "user"))
+
+    def test_unknown(self):
+        self.assertIn("6.5 hrs (runtime: unknown)", self.line(6.5, "unknown"))
+
+    def test_no_number_says_so(self):
+        html = self.line(0, "catalog")
+        self.assertIn("runtime: unknown", html)
+        self.assertNotIn("hrs", html)
 
 
 if __name__ == "__main__":
