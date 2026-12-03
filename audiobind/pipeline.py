@@ -248,8 +248,12 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
 
     audit.match = matching.match_unit(
         unit, asin_override, local_hours=audit.hours, pin_failures=pin_failures,
-        **({"strict_pin": True} if audit.pin_source else {}),
+        # AB-EDITION-RESOLVE: only the app's own pin may be moved to the edition the files fit
+        **({"strict_pin": True, "resolve_edition": True} if audit.pin_source else {}),
     )
+    if audit.match.edition_resolved:
+        # the pin process_unit writes; the note says what was replaced, with both lengths
+        audit.notes.append(provenance.resolved_note(audit.match.edition_resolved))
     abandoned = audit.match.pin_abandoned
     if abandoned:
         audit.notes.append(
@@ -1252,6 +1256,10 @@ def _record_row(
                 # PROVENANCE: only on a pin the app set from its own download (absent otherwise, so
                 # the stored detail of every other unit is unchanged)
                 **({"pin_source": audit.pin_source} if audit.pin_source else {}),
+                # AB-EDITION-RESOLVE: the download pin this one replaced, with both lengths and the
+                # file's (absent otherwise, so every other stored detail is unchanged)
+                **({"edition_resolved": audit.match.edition_resolved}
+                   if audit.match.edition_resolved else {}),
                 "language": audit.match.product.language if audit.match.product else "",
                 "language_penalized": audit.match.language_penalized,
                 "runtime_delta_pct": audit.match.runtime_delta_pct,
@@ -1548,10 +1556,13 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         rec("review", note=str(exc))
         state.heartbeat()
         return audit
-    if claimed and not dismissed():
+    resolved = audit.match.edition_resolved.get("asin", "")
+    if (claimed or resolved) and not dismissed():
         # written only now the files have been read: a pin on a row nothing else recorded would sit as
-        # a bare "review" the scan never looks at again
-        state.set_asin_override(unit.state_key, claimed, source=PIN_SOURCE_DOWNLOAD)
+        # a bare "review" the scan never looks at again. AB-EDITION-RESOLVE: a download pin the files
+        # contradicted, moved to the one edition of its work they fit, is written as that edition -
+        # still the app's pin, so it keeps the download pin's guards and is never shown as the owner's
+        state.set_asin_override(unit.state_key, resolved or claimed, source=PIN_SOURCE_DOWNLOAD)
     if asin_override and not pin_source:
         # counted before anything is recorded, so a crash later in this check still counts it
         if audit.match.asin_pin_failed or audit.match.pin_abandoned:

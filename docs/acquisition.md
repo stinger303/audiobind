@@ -155,7 +155,9 @@ cycle with no restart):
    (recorded from qBittorrent when the torrent finishes; other clients record none), so a book you
    re-pinned to another edition still leaves the list. When the book a **downloaded** row pairs with
    (by ASIN, download name, or title and author) is **held** or in **review**, the row's note says so
-   and carries the book's note; the row's state does not change.
+   and carries the book's note; the row's state does not change. A downloaded book whose files are
+   another edition than the one fetched is re-pinned to the one edition of the same title and author
+   that fits the files, or held with the editions listed (see *Using*, "Discover and the wishlist").
 2. Up to `WATCH_MAX_PER_CYCLE` **wanted** books - never-checked first, oldest first, then the
    least recently checked - are searched on the tracker's JSON search endpoint. Before any
    search, if `WATCH_MAX_INCOMPLETE` (default 10) torrents in your qBittorrent category are still
