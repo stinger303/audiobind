@@ -638,6 +638,61 @@ LADDER_WORDS = 3
 LADDER_MAX = 3
 
 
+#: words that do not make a query: the tracker refuses a text that is only one of them
+QUERY_STOPWORDS = frozenset("a an and as at by for in of on or the to".split())
+#: a leading or trailing edition marker, as lower-case words (longest first is applied below)
+EDITION_MARKERS = (
+    ("dramatized", "adaptation"), ("dramatised", "adaptation"), ("unabridged", "edition"),
+    ("special", "edition"), ("anniversary", "edition"), ("collector's", "edition"),
+    ("audio", "book"), ("unabridged",), ("abridged",), ("audiobook",),
+)
+_BRACKETED_RE = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+_N_OF_M_RE = re.compile(r"\b\d+\s+of\s+\d+\b", re.IGNORECASE)
+_EDGE_PUNCT = " :;,-–—"
+
+
+def meaningful_tokens(text: str) -> int:
+    """How many words of ``text`` count toward a query: any token with a letter or digit in it that is not
+    a stopword (QUERY_STOPWORDS). ``"The"`` and ``"Of A"`` are 0; ``"Dune"`` and ``"1984"`` are 1."""
+    words = (t.strip(_EDGE_PUNCT + ".'\"").casefold() for t in text.split() if any(c.isalnum() for c in t))
+    return sum(1 for w in words if w not in QUERY_STOPWORDS)
+
+
+def query_title(title: str) -> str:
+    """The title as it may be sent to the tracker. THE sanitising rule, in one place (no setting):
+
+    - bracketed and parenthesised tags go: ``[Dramatized Adaptation]``, ``(Unabridged)``, ``(1 of 3)``,
+      ``(M4B)`` - and a bare ``1 of 3``;
+    - a leading or trailing edition marker goes (EDITION_MARKERS: ``Unabridged``, ``Dramatized
+      Adaptation``, ``Special Edition``...), never the whole title;
+    - a digits-only token goes (``Red Rising 2`` -> ``Red Rising``) - unless that would leave no word at
+      all, so a title that IS a number (``1984``) is kept as it is;
+    - the separators the removal leaves at either end (``: - ,``) go.
+
+    A title with nothing to remove comes back exactly as it went in. This never adds, reorders or
+    lengthens anything; what is left may be empty (a title that was only tags), and
+    ``query_ladder`` then sends no request for it. Whether what is left is enough to search for
+    (``meaningful_tokens``) is the caller's decision: a text that is only stopwords is never sent.
+    """
+    text = " ".join(str(title or "").split())
+    out, previous = text, None
+    while previous != out:  # nested tags peel from the inside
+        previous, out = out, _BRACKETED_RE.sub(" ", out)
+    tokens = _N_OF_M_RE.sub(" ", out).split()
+    for edge in (0, -1):  # the start, then the end
+        for marker in EDITION_MARKERS:
+            n = len(marker)
+            span = tokens[:n] if edge == 0 else tokens[-n:]
+            if len(tokens) > n and tuple(t.strip(_EDGE_PUNCT).casefold() for t in span) == marker:
+                tokens = tokens[n:] if edge == 0 else tokens[:-n]
+                break
+    words = [t for t in tokens if not t.isdigit()]
+    if meaningful_tokens(" ".join(words)):
+        tokens = words
+    result = " ".join(tokens)
+    return text if result == text else result.strip(_EDGE_PUNCT)
+
+
 def query_ladder(row: dict) -> list[tuple[str, str]]:
     """The queries to try for one wishlist row, in order, as (title, author) pairs - at most
     LADDER_MAX, never the same text twice:
@@ -651,14 +706,23 @@ def query_ladder(row: dict) -> list[tuple[str, str]]:
     The caller stops at the first rung ``select_candidate`` accepts. Every rung is an ordinary
     ``TrackerClient.search``: the rate limiter and the backoff apply to each of them.
     """
-    title = " ".join(str(row.get("search_title") or row.get("title") or "").split())
+    raw = " ".join(str(row.get("search_title") or row.get("title") or "").split())
     authors = [str(a).strip() for a in (row.get("authors") or []) if str(a or "").strip()]
     author = " ".join(authors[0].split()) if authors else ""
+    title = query_title(raw)
+    # a title the sanitiser thinned to under two meaningful words: the author-less rung would be a one-word
+    # search over the whole catalogue, so only rungs that carry the author are kept (a plain title is never
+    # thinned, so a plain one-word title keeps its author-less rung)
+    keep_author = bool(author) and title != raw and meaningful_tokens(title) < 2
     out: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for query in ((title, author), (title, ""), (" ".join(title.split()[:LADDER_WORDS]), author)):
         key = (query[0].casefold(), query[1].casefold())
-        if query[0] and key not in seen:
+        if not query[0] or meaningful_tokens(query[0]) == 0:  # empty, or nothing but stopwords: never sent
+            continue
+        if keep_author and not query[1]:
+            continue
+        if key not in seen:
             seen.add(key)
             out.append(query)
     return out[:LADDER_MAX]
