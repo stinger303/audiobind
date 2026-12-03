@@ -653,8 +653,8 @@ def alias_proof(row: dict, authors: list[str], torrent: Torrent, match: TitleMat
         return corroboration(row, authors, torrent, match.score, exact_author=True, via=match.segment), ""
     if round(match.score, 2) < TITLE_MATCH:
         return "", f"{note}, and the alias title scores {match.score:.2f}, short of {TITLE_MATCH:.2f}"
-    return (f"{MEDIUM}: title {match.score:.2f} via alias {match.segment!r} + author exact; "
-            f"{RUNTIME_UNKNOWN_NOTE}"), ""
+    return (f"{MEDIUM}: title {match.score:.2f} via alias {match.segment!r} (the whole name scores "
+            f"{match.plain:.2f}) + author exact; {RUNTIME_UNKNOWN_NOTE}"), ""
 
 
 def _tier(proof: str) -> int:
