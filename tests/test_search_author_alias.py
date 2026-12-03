@@ -129,7 +129,7 @@ class TestAliasSegments(unittest.TestCase):
 AUTHOR = "James Patterson"
 #: the live torrent: two authors on it, one on the row
 NAME = "Missing aka Private Sydney"
-ROW = {"title": "Missing", "authors": [AUTHOR], "hours": 9.0}
+ROW = {"title": "Missing", "authors": [AUTHOR], "hours": 9.0, "hours_source": "catalog"}
 
 
 def book(name=NAME, tid=2001, authors=("Kathryn Fox", AUTHOR), duration="9:00:00", **kw):
@@ -164,18 +164,19 @@ class TestAliasNeedsCorroboration(unittest.TestCase):
         self.assertIn("alias 'Missing'", why)
         self.assertIn("author", why)
 
-    def test_an_unknown_row_runtime_is_a_recorded_near_miss_never_a_download(self):
+    def test_an_unknown_row_runtime_no_longer_vetoes_it_is_accepted_medium(self):
+        """dev29 RUNTIME-UNKNOWN: dev28 refused here; an unknown runtime is no evidence either way."""
         for hours in (0, None, "", "x"):
             chosen, why = pick({**ROW, "hours": hours}, book())
-            self.assertIsNone(chosen, f"hours={hours!r}: {why}")
-            self.assertTrue(why.startswith(f"closest was {NAME!r} (1.00, "), why)
+            self.assertIsNotNone(chosen, f"hours={hours!r}: {why}")
             self.assertIn("alias 'Missing'", why)
-            self.assertIn("runtime", why)
+            self.assertIn("runtime unknown - check the edition", why)
 
-    def test_an_unknown_torrent_runtime_is_a_near_miss_too(self):
+    def test_an_unknown_torrent_runtime_no_longer_vetoes_it_is_accepted_medium(self):
         chosen, why = pick(ROW, book(duration=None))
-        self.assertIsNone(chosen, why)
+        self.assertIsNotNone(chosen, why)
         self.assertIn("alias 'Missing'", why)
+        self.assertIn("runtime unknown - check the edition", why)
 
     def test_a_runtime_outside_tolerance_is_a_near_miss(self):
         for duration in ("20:00:00", "2:00:00"):
@@ -211,21 +212,21 @@ class TestAliasNeedsCorroboration(unittest.TestCase):
 
     def test_the_formerly_form_obeys_the_same_rule(self):
         name = "Private Sydney (formerly Missing)"
-        chosen, why = pick({**ROW, "hours": 0}, book(name=name))
+        chosen, why = pick(ROW, book(name=name, duration="20:00:00"))
         self.assertIsNone(chosen, why)
         self.assertIn("alias 'Missing'", why)
         chosen, why = pick(ROW, book(name=name))
         self.assertIsNotNone(chosen, why)
 
-    def test_a_snatched_alias_is_not_adopted_without_the_evidence_either(self):
-        chosen, why = pick({**ROW, "hours": 0}, book(snatched=1), adopt_snatched=True)
+    def test_a_snatched_alias_is_not_adopted_over_a_known_runtime_disagreement(self):
+        chosen, why = pick(ROW, book(snatched=1, duration="20:00:00"), adopt_snatched=True)
         self.assertIsNone(chosen, why)
         chosen, why = pick(ROW, book(snatched=1), adopt_snatched=True)
         self.assertIsNotNone(chosen, why)
         self.assertTrue(chosen.snatched)
 
     def test_the_alias_near_miss_is_the_one_a_ladder_reports(self):
-        miss = pick({**ROW, "hours": 0}, book())[1]
+        miss = pick(ROW, book(duration="20:00:00"))[1]
         why = tracker.ladder_miss(ladder("Missing", AUTHOR), ["no results", miss])
         self.assertIn("alias 'Missing'", why)
 

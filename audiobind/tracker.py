@@ -32,6 +32,7 @@ from typing import NamedTuple
 from . import __version__, markers, tracker_route
 from .config import effective_val
 from .matching import adaptation_label, runtime_ok, series_positions
+from .state import HOURS_CATALOG, HOURS_USER
 from .util import clean, norm, sim
 
 #: Search answers name the same concept differently from site to site, so every field is read
@@ -558,65 +559,110 @@ def series_exact(row: dict, torrent: Torrent) -> bool:
     return any(sim(name, s) >= TITLE_MATCH and norm(n) == seq for s, n in torrent.series)
 
 
-def _evidence(row: dict, authors: list[str], torrent: Torrent,
-              exact_author: bool = False) -> tuple[tuple[float, float] | None, str]:
-    """``((author score, row hours), "")`` when the torrent's author and runtime agree with the row,
-    else ``(None, what is missing)``. The row names an author and the torrent credits one at
-    AUTHOR_MATCH (``exact_author``: exactly); the torrent's runtime and the row's ``hours`` are both
-    known; and they agree within the repo's runtime tolerance (``max_runtime_delta``,
-    matching.runtime_ok)."""
+#: what a candidate accepted without a runtime is recorded as, and why (RUNTIME-UNKNOWN)
+MEDIUM = "medium"
+RUNTIME_UNKNOWN_NOTE = "runtime unknown - check the edition"
+
+
+def row_hours(row: dict) -> float:
+    """The row's runtime in hours when it is EVIDENCE, else 0.0. A number is evidence only when the
+    row says where it came from: ``hours_source`` is "catalog" or "user". "unknown" (or no source at
+    all) is a number nobody can vouch for - it may not pass a gate and it may not fail one."""
+    if str(row.get("hours_source") or "") not in (HOURS_CATALOG, HOURS_USER):
+        return 0.0
+    try:
+        return max(0.0, float(row.get("hours") or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _author_evidence(authors: list[str], torrent: Torrent, exact_author: bool) -> tuple[float, str]:
+    """``(best author score, "")`` when the row names an author and the torrent credits one at
+    AUTHOR_MATCH (``exact_author``: exactly), else ``(0.0, what is missing)``."""
     if not authors:
-        return None, "the row names no author"
+        return 0.0, "the row names no author"
     best = max((sim(w, f) for w in authors for f in torrent.authors), default=0.0)
     if best < (0.999 if exact_author else AUTHOR_MATCH):
-        return None, "the author is not an exact match" if exact_author else "the author does not match"
-    try:
-        wanted = float(row.get("hours") or 0)
-    except (TypeError, ValueError):
-        wanted = 0.0
-    tolerance = effective_val("max_runtime_delta")
+        return 0.0, "the author is not an exact match" if exact_author else "the author does not match"
+    return best, ""
+
+
+def runtime_evidence(row: dict, torrent: Torrent) -> tuple[str, str, float]:
+    """``(verdict, note, the row's hours)`` for the runtime. "agree": both sides are known and within
+    ``max_runtime_delta`` (``matching.runtime_ok``). "conflict": both are known and they differ - the
+    note names both numbers. "unknown": either side is not known (the torrent lists none, or the row's
+    hours are not evidence, see ``row_hours``) - no evidence either way, and the note says which side."""
+    wanted = row_hours(row)
     if wanted <= 0:
-        return None, "the row's runtime is unknown"
+        return "unknown", "the row's runtime is unknown", 0.0
     if torrent.hours <= 0:
-        return None, "the torrent lists no runtime"
+        return "unknown", "the torrent lists no runtime", wanted
+    tolerance = effective_val("max_runtime_delta")
     if not runtime_ok(torrent.hours, wanted, tolerance):
-        return None, (f"its runtime {torrent.hours:.1f}h is not within {tolerance:.0%} of the row's "
-                      f"{wanted:.1f}h")
-    return (best, wanted), ""
+        return "conflict", (f"its runtime {torrent.hours:.1f}h is not within {tolerance:.0%} of the row's "
+                            f"{wanted:.1f}h"), wanted
+    return "agree", "", wanted
 
 
 def corroboration(row: dict, authors: list[str], torrent: Torrent, score: float,
                   exact_author: bool = False, via: str = "") -> str:
     """The evidence that lets a title scoring CORROBORATED_TITLE_MATCH..TITLE_MATCH stand, else "".
-    All three must hold (``_evidence``): the row names an author and the torrent credits one at
-    AUTHOR_MATCH; the torrent's runtime and the row's ``hours`` are both known; and they agree within
-    the runtime tolerance. The caller still runs every other gate - audio, wrong_product, membership -
-    on a candidate this lets through.
+    All three must hold: the row names an author and the torrent credits one at AUTHOR_MATCH; the
+    torrent's runtime and the row's ``hours`` are both known (``row_hours``); and they agree within the
+    runtime tolerance. A runtime that is unknown cannot corroborate: this lifts a title that is short of
+    the bar, so it needs evidence. The caller still runs every other gate - audio, wrong_product,
+    membership - on a candidate this lets through.
 
     ``exact_author`` and ``via`` are the alias rule's (``alias_proof``): the author must match
     exactly, and the note names the alias segment the title score came from.
     """
     if round(score, 2) < CORROBORATED_TITLE_MATCH:
         return ""
-    found, _why = _evidence(row, authors, torrent, exact_author)
-    if found is None:
+    best, _why = _author_evidence(authors, torrent, exact_author)
+    if best <= 0:
         return ""
-    best, wanted = found
+    verdict, _note, wanted = runtime_evidence(row, torrent)
+    if verdict != "agree":
+        return ""
     who = "exact" if best >= 0.999 else f"{best:.2f}"
     label = f"title {score:.2f} via alias {via!r}" if via else f"title {score:.2f}"
     return f"{label} + author {who} + runtime {torrent.hours:.1f}h vs {wanted:.1f}h"
 
 
 def alias_proof(row: dict, authors: list[str], torrent: Torrent, match: TitleMatch) -> tuple[str, str]:
-    """``(evidence, "")`` when a title that only scores on an alternate-title segment is corroborated, else
-    ``("", what is missing)``. A segment is the poster's word that the book has another name, never
-    proof it is THIS book: it may lift a candidate only when the author matches exactly AND the row's
-    runtime is known and the torrent's agrees within ``max_runtime_delta``. Where the runtime is
-    unknown the answer is "no", so the candidate is a near miss and never a download."""
-    found, why = _evidence(row, authors, torrent, exact_author=True)
-    if found is None:
+    """``(evidence, "")`` when a title that only scores on an alternate-title segment may stand, else
+    ``("", why not)``. A segment is the poster's word that the book has another name, never proof it is
+    THIS book: it needs the author EXACTLY, and then the runtime decides what is known:
+
+    * both runtimes known and within ``max_runtime_delta``: accepted, with the runtime as evidence;
+    * both known and they disagree: refused, and the note names both numbers. Never over a known
+      disagreement;
+    * either unknown (the tracker's search lists none for most torrents; a row's hours with no
+      ``hours_source`` are not evidence): no evidence either way, so it is decided on the exact author
+      plus the title alone - accepted only when the segment itself scores TITLE_MATCH, and then recorded
+      ``medium`` with ``RUNTIME_UNKNOWN_NOTE``. The note names the alias segment and carries the segment's
+      own score; it is never presented as a plain title match.
+    """
+    best, why = _author_evidence(authors, torrent, exact_author=True)
+    if best <= 0:
         return "", why
-    return corroboration(row, authors, torrent, match.score, exact_author=True, via=match.segment), ""
+    verdict, note, _wanted = runtime_evidence(row, torrent)
+    if verdict == "conflict":
+        return "", note
+    if verdict == "agree":
+        return corroboration(row, authors, torrent, match.score, exact_author=True, via=match.segment), ""
+    if round(match.score, 2) < TITLE_MATCH:
+        return "", f"{note}, and the alias title scores {match.score:.2f}, short of {TITLE_MATCH:.2f}"
+    return (f"{MEDIUM}: title {match.score:.2f} via alias {match.segment!r} + author exact; "
+            f"{RUNTIME_UNKNOWN_NOTE}"), ""
+
+
+def _tier(proof: str) -> int:
+    """The first part of a candidate's rank: a title that stands alone (2) outranks one corroborated by
+    a runtime (1), which outranks one accepted without a runtime (0, ``medium``)."""
+    if not proof:
+        return 2
+    return 0 if proof.startswith(MEDIUM) else 1
 
 
 def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_spend: bool = True,
@@ -675,9 +721,11 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
                     if author_ok(authors, torrent.authors) and score > alias_miss[0]:
                         alias_miss = (score, (
                             f"closest was {torrent.name!r} ({score:.2f}, matches only its alias "
-                            f"{match.segment!r}; an alias needs the exact author and a runtime within "
-                            f"tolerance, and {missing})"))
+                            f"{match.segment!r}; an alias needs the exact author and a runtime that is "
+                            f"within tolerance or unknown, and {missing})"))
                     continue
+                if proof.startswith(MEDIUM):
+                    score = plain  # ranked on the name's own score: the alias's 1.00 is not borrowed
         if not title_ok or not author_ok(authors, torrent.authors) or not torrent.is_audio:
             if best_miss[0] < score < TITLE_MATCH:
                 best_miss = (score, torrent.name)
@@ -690,14 +738,14 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
         if torrent.snatched:
             skipped_snatched += 1
             if vip or not _any_flag(torrent.raw, "restricted"):
-                key = (not proof, torrent.numfiles > 0, series_exact(row, torrent), score, -index)
+                key = (_tier(proof), torrent.numfiles > 0, series_exact(row, torrent), score, -index)
                 adoptable.append((key, torrent, proof or f"title {score:.2f}"))
             continue
         if not vip and _any_flag(torrent.raw, "restricted"):
             skipped_vip += 1
             continue
         free = not freeleech_decision(torrent.raw, can_spend)[0]
-        key = (not proof, torrent.numfiles > 0, series_exact(row, torrent), score, free, torrent.is_m4,
+        key = (_tier(proof), torrent.numfiles > 0, series_exact(row, torrent), score, free, torrent.is_m4,
                -index)
         ranked.append((key, torrent, proof or f"title {score:.2f}"))
     if not ranked and adopt_snatched and adoptable:
