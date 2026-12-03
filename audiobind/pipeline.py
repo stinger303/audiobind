@@ -20,9 +20,17 @@ from . import absscan, catalog, encode, hardcover, ingest, library, matching, pr
 from . import overrides as overrides_mod
 from .config import CONFIG, effective_auto_tiers, effective_val
 from .control import CONTROL, Stopped
-from .probe import ProbeTimeout, probe
+from .probe import ProbeTimeout, probe, probe_tags
 from .state import PIN_SOURCE_DOWNLOAD, SOURCE_INGEST, WRITER_BUSY, State, UnitState, WriterBusy
-from .units import AUDIO_EXT, BookUnit, find_unit, looks_like_collection, owned_paths, unsafe_path_reason
+from .units import (
+    AUDIO_EXT,
+    BookUnit,
+    find_unit,
+    looks_like_collection,
+    narrator_from_tags,
+    owned_paths,
+    unsafe_path_reason,
+)
 from .util import loads_dict, norm
 
 #: the daemon and the manual "Retry / Convert anyway" buttons must not encode two books at once
@@ -192,6 +200,12 @@ class Audit:
     #: PROVENANCE: the note that stops a downloaded-and-pinned unit (the files contradict the pin, or the
     #: catalogue entry is gone); "" when nothing does. Only ever set with pin_source
     provenance_stop: str = ""
+    #: AB-NARRATOR-MATCH: the narrator check on a HIGH pick, when both the files and the pick name a
+    #: narrator: {"file", "source" ("name" | "tags"), "asin", "catalog", "agrees"}. Empty otherwise
+    narrator_check: dict = field(default_factory=dict)
+    #: AB-NARRATOR-MATCH: the same, without "agrees", when they disagree - the unit is held (never
+    #: published at HIGH) and this is recorded on the detail. Empty otherwise
+    narrator_conflict: dict = field(default_factory=dict)
 
     @property
     def runtime_matches(self) -> bool:
@@ -302,6 +316,9 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
     collection_possible = audit.match.title_only or audit.confidence in ("LOW", "NONE")
     if collection_possible and looks_like_collection(unit, file_hours):
         audit.confidence = "COLLECTION"
+    if searched and audit.confidence == "HIGH":
+        # AB-NARRATOR-MATCH: last, so it can only take HIGH away - never give it
+        _narrator_check(audit)
 
     if audit.confidence in ("HIGH", "MEDIUM"):
         audit.chapters_available = len(catalog.chapters(audit.match.asin))
@@ -335,6 +352,9 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
     if audit.match.product and audit.match.series_promotion:
         # AB-MATCH-L23: the corroboration that published a pick its title alone could not
         audit.notes.append(audit.match.series_promotion)
+    if audit.match.product and audit.match.narrator_rank_note:
+        # AB-NARRATOR-MATCH: why this recording of the work came first
+        audit.notes.append(audit.match.narrator_rank_note)
 
     if audit.pin_source:
         _provenance_notes(audit, asin_override)
@@ -376,6 +396,62 @@ def _provenance_notes(audit: Audit, asin: str) -> None:
                f"{audit.unreadable} unreadable file(s)")
     audit.notes = [stop] + [n for n in audit.notes if n not in generic]
     audit.provenance_stop = stop
+
+
+#: AB-NARRATOR-MATCH: the narrator each first file's embedded tags name ("" for none), by resolved path,
+#: for the life of the process - one ffprobe per unit at most, however often it is re-checked
+_TAG_NARRATORS: dict[str, str] = {}
+_TAG_NARRATORS_LOCK = threading.Lock()
+#: the cache is cleared rather than grown past this (a few hundred KB of short strings)
+_TAG_NARRATORS_MAX = 20000
+
+
+def file_narrator(unit: BookUnit) -> tuple[str, str]:
+    """AB-NARRATOR-MATCH: (narrator, source) the unit's own files name, or ("", "").
+
+    The name's "(Read by X)" first (``unit.narrator_guess``, no cost). Only when it is empty: ONE
+    ``probe_tags`` on the first file through the source-root check, cached by path, read by
+    ``units.narrator_from_tags`` (explicit narrator sources only)."""
+    if unit.narrator_guess:
+        return unit.narrator_guess, "name"
+    if not unit.files:
+        return "", ""
+    try:
+        path = guarded_media_unit(unit).resolve_media(unit.files[0])
+    except SourceContainmentError:
+        return "", ""
+    with _TAG_NARRATORS_LOCK:
+        cached = _TAG_NARRATORS.get(path)
+    if cached is None:
+        cached = narrator_from_tags(probe_tags(path))
+        with _TAG_NARRATORS_LOCK:
+            if len(_TAG_NARRATORS) >= _TAG_NARRATORS_MAX:
+                _TAG_NARRATORS.clear()
+            _TAG_NARRATORS[path] = cached
+    return (cached, "tags") if cached else ("", "")
+
+
+def _narrator_check(audit: Audit) -> None:
+    """AB-NARRATOR-MATCH: a searched pick about to be published at HIGH whose catalogue entry lists
+    narrators, none of whom is the one the files name, is held for the owner: LOW, a note naming both,
+    ``narrator_conflict`` on the detail. The files are only asked (file_narrator) when the pick lists
+    a narrator, so a candidate with none costs nothing and changes nothing; neither does a file that
+    names nobody."""
+    product = audit.match.product
+    if not product or not product.narrators:
+        return
+    mine, source = file_narrator(audit.unit)
+    agrees = matching.narrators_agree(mine, product.narrators)
+    if agrees is None:
+        return  # either side names nobody: byte-identical to before
+    evidence = {"file": mine, "source": source, "asin": product.asin, "catalog": list(product.narrators)}
+    audit.narrator_check = {**evidence, "agrees": agrees}
+    if agrees:
+        return
+    audit.narrator_conflict = evidence
+    # demoted, not failed: held with the question, and LOW so no auto-convert tier converts it unseen
+    audit.confidence = "LOW"
+    audit.notes.insert(0, provenance.narrator_conflict_note(mine, product.asin, product.narrators))
 
 
 _TIER_RANK = {"NONE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
@@ -1260,6 +1336,9 @@ def _record_row(
                 # file's (absent otherwise, so every other stored detail is unchanged)
                 **({"edition_resolved": audit.match.edition_resolved}
                    if audit.match.edition_resolved else {}),
+                # AB-NARRATOR-MATCH: the files' narrator and the pick's, when they disagree and the unit
+                # was held for it (absent otherwise, so every other stored detail is unchanged)
+                **({"narrator_conflict": audit.narrator_conflict} if audit.narrator_conflict else {}),
                 "language": audit.match.product.language if audit.match.product else "",
                 "language_penalized": audit.match.language_penalized,
                 "runtime_delta_pct": audit.match.runtime_delta_pct,
@@ -1586,6 +1665,10 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
     elif audit.provenance_stop and not force:
         log(f"  held: {audit.provenance_stop}")
         rec("held", note=audit.provenance_stop)
+    elif audit.narrator_conflict and not force:
+        # AB-NARRATOR-MATCH: the note leads with the question; the other notes stay behind it
+        log(f"  held: {audit.notes[0]}")
+        rec("held")
     elif not force and audit.unreadable and audit.action in ("merge+convert", "convert", "remux"):
         log(f"  skipping: {audit.unreadable} unreadable source file(s) - fix the source first")
         rec("review", note=f"{audit.unreadable} unreadable source file(s); not converted")
