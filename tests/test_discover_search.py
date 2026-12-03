@@ -235,7 +235,9 @@ class TestWishlistTab(StateCase):
         self.assertIn("1 book wanted", html)
         self.assertIn("Wanted &lt;One&gt;", html)
         self.assertIn("By A. Writer", html)
-        self.assertIn("7.5 hrs &#183; Saga #2 &#183; ASIN B000000001 &#183; added just now from Search", html)
+        # dev29: the runtime says where it came from; a row added with no source is "unknown"
+        self.assertIn("7.5 hrs (runtime: unknown) &#183; Saga #2 &#183; ASIN B000000001 &#183; "
+                      "added just now from Search", html)
         self.assertIn("WANTED", html)
         self.assertIn('onclick="abUnwant(this)">Remove</button>', html)
 
