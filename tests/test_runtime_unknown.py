@@ -313,7 +313,7 @@ class TestAKnownRuntimeStillVetoesHard(unittest.TestCase):
         self.assertIsNone(chosen, why)
 
     def test_one_conflicting_torrent_does_not_hide_an_unknown_one(self):
-        """Each torrent is judged on its own runtime: the one that disagrees is out, the one with none is in."""
+        """Each torrent is judged on its own runtime: the one that disagrees is out, the one with none in."""
         chosen, why = pick(self.ROW, book(tid=1, duration="20:00:00"), book(tid=2))
         self.assertEqual(chosen.tid, "2", why)
         self.assertIn(NOTE, why)
