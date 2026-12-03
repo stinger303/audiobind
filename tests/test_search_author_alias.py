@@ -38,7 +38,8 @@ class TestAuthorInTheText(unittest.TestCase):
     def test_rungs_two_and_three_are_unchanged(self):
         rungs = ladder("The Long Way Down The River", "Jane Q. Writer")
         self.assertEqual(rungs[1:], [("The Long Way Down The River", ""), ("The Long Way", "Jane Q. Writer")])
-        self.assertEqual(tracker.build_search_document(BODY, *rungs[1])["tor"], {"text": "The Long Way Down The River"})
+        self.assertEqual(tracker.build_search_document(BODY, *rungs[1])["tor"],
+                         {"text": "The Long Way Down The River"})
 
     def test_a_short_title_does_not_send_rung_two_again_with_the_author_field_set(self):
         self.assertEqual(ladder("Missing", "James Patterson"),
@@ -92,7 +93,8 @@ class TestAliasSegments(unittest.TestCase):
     def test_a_formerly_bracket_names_both_the_title_and_the_old_title(self):
         self.assertEqual(tracker.alias_segments("Private Rogue (formerly Missing Persons)"),
                          ["Private Rogue", "Missing Persons"])
-        self.assertEqual(tracker.title_match("Private Rogue", "Private Rogue (formerly Missing Persons)").score, 1.0)
+        match = tracker.title_match("Private Rogue", "Private Rogue (formerly Missing Persons)")
+        self.assertEqual(match.score, 1.0)
 
     def test_a_name_with_no_separator_is_unchanged(self):
         for wanted, found in (("Missing", "The Missing"), ("Dune", "Dune Messiah"),
@@ -223,7 +225,8 @@ class TestAliasNeedsCorroboration(unittest.TestCase):
         self.assertTrue(chosen.snatched)
 
     def test_the_alias_near_miss_is_the_one_a_ladder_reports(self):
-        why = tracker.ladder_miss(ladder("Missing", AUTHOR), ["no results", pick({**ROW, "hours": 0}, book())[1]])
+        miss = pick({**ROW, "hours": 0}, book())[1]
+        why = tracker.ladder_miss(ladder("Missing", AUTHOR), ["no results", miss])
         self.assertIn("alias 'Missing'", why)
 
     def test_a_real_book_found_beside_the_wrong_authors_is_picked(self):
