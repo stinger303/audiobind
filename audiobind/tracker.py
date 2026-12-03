@@ -27,6 +27,7 @@ import urllib.parse
 import urllib.request
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from . import __version__, markers, tracker_route
 from .config import effective_val
@@ -432,20 +433,33 @@ _BRACKETS_RE = re.compile(r"\s*[\(\[\{][^\)\]\}]*[\)\]\}]")
 
 
 #: a tracker post may carry two names for the same book - "Private Rogue aka Missing Persons". Both
-#: halves are that book's name, so a wishlist row matching either one is a match, not a near miss.
+#: halves are that book's name, so a wishlist row matching either one scores as that name.
 _ALIAS_RE = re.compile(r"\s+(?:aka|a\.?k\.?a\.?|also\s+known\s+as)\s+", re.I)
+#: ... or a bracketed old title: "Private Rogue (formerly Missing Persons)"
+_FORMERLY_RE = re.compile(r"[\(\[]\s*formerly\s+([^\)\]]+?)\s*[\)\]]", re.I)
 
 
-def _title_variants(title: str) -> list[str]:
+def alias_segments(name: str) -> list[str]:
+    """The names one torrent post gives its book: each side of ``aka`` / ``a.k.a.`` / ``also known as``,
+    and the old title in a bracketed ``(formerly ...)``. ``[]`` when the name carries no such separator,
+    so a plain name has no segments at all."""
+    formerly = [m.strip() for m in _FORMERLY_RE.findall(name)]
+    halves = [h.strip() for h in _ALIAS_RE.split(_FORMERLY_RE.sub(" ", name))]
+    if len(halves) < 2 and not formerly:
+        return []
+    return [seg for seg in dict.fromkeys(halves + formerly) if seg]
+
+
+def _title_variants(title: str, aliases: bool = True) -> list[str]:
     """The title as given, without bracketed tags, and without a subtitle after a colon.
 
-    An explicit alias ("X aka Y") contributes both names, because the poster is telling us the book
-    has two titles and a row may carry either.
+    ``aliases``: an explicit alias ("X aka Y") contributes both names, because the poster is telling
+    us the book has two titles and a row may carry either. ``title_match`` turns this off for a torrent's
+    name and scores each ``alias_segments`` entry itself, so it can tell which score came from one.
     """
     parts = [title]
-    for half in _ALIAS_RE.split(title):
-        if half.strip():
-            parts.append(half.strip())
+    if aliases:
+        parts += [half.strip() for half in _ALIAS_RE.split(title) if half.strip()]
     out = []
     for text in parts:
         out += [text, clean(text), _BRACKETS_RE.sub("", text).strip()]
@@ -455,16 +469,38 @@ def _title_variants(title: str) -> list[str]:
     return [t for t in dict.fromkeys(out) if norm(t)]
 
 
-def title_score(wanted: str, found: str) -> float:
-    """How well a result's name matches a wishlist title. Each side is compared in full against the
-    other side's variants (bracketed tags / subtitle dropped) - never both sides shortened at
-    once, so "Star Wars: Thrawn" can never match "Star Wars: Heir to the Empire"."""
-    best = sim(wanted, found)
-    for variant in _title_variants(found):
-        best = max(best, sim(wanted, variant))
+class TitleMatch(NamedTuple):
+    """``score`` is the best the name earns, ``plain`` what it earns with no alias segment in play, and
+    ``segment`` the alias segment that produced ``score`` - ``""`` unless a segment beat ``plain``."""
+
+    score: float
+    plain: float
+    segment: str
+
+
+def title_match(wanted: str, found: str) -> TitleMatch:
+    """How well a result's name matches a wishlist title, and whether an alias segment made it so. Each
+    side is compared in full against the other side's variants (bracketed tags / subtitle dropped) -
+    never both sides shortened at once, so "Star Wars: Thrawn" can never match "Star Wars: Heir to the
+    Empire". A name that carries an alternate title (``alias_segments``) is also scored per segment, and
+    the best of them is the score: the same gates apply to it, no threshold is lowered. Whether an
+    alias-only score may stand is ``select_candidate``'s call - it needs corroboration."""
+    plain = sim(wanted, found)
+    for variant in _title_variants(found, aliases=False):
+        plain = max(plain, sim(wanted, variant))
     for variant in _title_variants(wanted):
-        best = max(best, sim(variant, found))
-    return best
+        plain = max(plain, sim(variant, found))
+    best, segment = plain, ""
+    for seg in alias_segments(found):
+        for variant in _title_variants(seg, aliases=False):
+            if sim(wanted, variant) > best:
+                best, segment = sim(wanted, variant), seg
+    return TitleMatch(best, plain, segment)
+
+
+def title_score(wanted: str, found: str) -> float:
+    """``title_match(...).score``: how well a result's name matches a wishlist title."""
+    return title_match(wanted, found).score
 
 
 def author_ok(wanted: list[str], found: list[str]) -> bool:
