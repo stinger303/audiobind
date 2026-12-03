@@ -19,7 +19,7 @@ from . import series as series_mod
 from .config import CONFIG
 from .covers import valid_asin
 from .overrides import split_names
-from .state import WISHLIST_WANTED
+from .state import HOURS_CATALOG, HOURS_USER, WISHLIST_WANTED
 from .util import loads_dict as _loads
 from .util import norm, sim
 
@@ -111,6 +111,47 @@ def repair_authors(state, limit: int = 0, skip=(), asked: list | None = None) ->
     return done
 
 
+def catalog_hours(asin: str) -> float:
+    """The runtime in hours the catalogue (Audnex) gives for this book, or 0.0 when it cannot say. An
+    outage, an unknown ASIN and a record with no runtime are all 0.0 - a runtime is never invented."""
+    try:
+        record = catalog.cached_book(asin) or catalog.book(asin)
+    except Exception:  # noqa: BLE001 - a catalogue problem must never fail a cycle
+        log.warning("wishlist: the catalogue could not be asked about %s", asin)
+        return 0.0
+    try:
+        return round(float((record or {}).get("runtimeLengthMin") or 0) / 60, 2) if isinstance(record, dict) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+#: a stored runtime the catalogue gives within this share of is confirmed by it
+HOURS_CONFIRM_TOLERANCE = 0.01
+
+
+def confirm_hours(state, limit: int = 0, skip=(), asked: list | None = None) -> list[str]:
+    """Mark ``catalog`` every wishlist row whose runtime is of unknown origin and which the catalogue
+    gives the same runtime for (within HOURS_CONFIRM_TOLERANCE). A row the catalogue gives another
+    runtime, or none, is left exactly as it was: still "unknown", so no gate reads it as evidence. One
+    lookup per row; ``skip``, ``limit`` and ``asked`` work as in ``repair_authors``. Returns the ASINs
+    confirmed."""
+    done: list[str] = []
+    tried = asked if asked is not None else []
+    for asin in state.wishlist_unconfirmed_hours():
+        if asin in skip:
+            continue
+        if limit and len(tried) >= limit:
+            break
+        tried.append(asin)
+        row = state.wishlist_get(asin)
+        stored, given = float((row or {}).get("hours") or 0), catalog_hours(asin)
+        if stored > 0 and given > 0 and abs(stored - given) / given <= HOURS_CONFIRM_TOLERANCE \
+                and state.wishlist_confirm_hours(asin):
+            done.append(asin)
+            log.info("wishlist: %s runtime %.2fh confirmed by the catalogue", asin, stored)
+    return done
+
+
 def wishlist_item(state, payload: dict) -> tuple[dict | None, str]:
     """(row to store, '') or (None, why it was refused) for one POSTed add."""
     asin = str(payload.get("asin") or "").strip().upper()
@@ -122,6 +163,7 @@ def wishlist_item(state, payload: dict) -> tuple[dict | None, str]:
     known = known_product(state, asin)
     if known and known.get("title"):
         item = dict(known)
+        item["hours_source"] = HOURS_CATALOG  # a catalogue result or series listing, never a client's word
     else:
         title = _text(payload.get("title"), MAX_TITLE)
         if not title:
@@ -133,6 +175,7 @@ def wishlist_item(state, payload: dict) -> tuple[dict | None, str]:
             "series": _text(payload.get("series"), MAX_TITLE),
             "sequence": _text(payload.get("sequence"), 20),
             "hours": payload.get("hours") or 0,
+            "hours_source": HOURS_USER,  # a number the caller typed, not one the catalogue gave
         }
     item["asin"] = asin
     item["title"] = _text(item.get("title"), MAX_TITLE)
@@ -186,6 +229,7 @@ def want_missing(state, slug: str) -> tuple[dict | None, int, str]:
             "series": _text(view.get("name"), MAX_TITLE),
             "sequence": str(entry.get("n") or entry.get("sequence") or ""),
             "hours": entry.get("hours") or 0,
+            "hours_source": HOURS_CATALOG,  # the stored Audible listing of the series
             "origin": "series",
         }
         if not valid_asin(item["asin"]) or not item["title"]:
@@ -206,7 +250,7 @@ def want_missing(state, slug: str) -> tuple[dict | None, int, str]:
 def public_row(row: dict) -> dict:
     """A wishlist row as the API shows it."""
     return {k: row.get(k) for k in ("asin", "title", "authors", "added_at", "status", "origin",
-                                    "series", "sequence", "hours", "note", "checked_at", "updated_at",
+                                    "series", "sequence", "hours", "hours_source", "note", "checked_at", "updated_at",
                                     "tracker_tid", "torrent_hash", "search_title")}
 
 
