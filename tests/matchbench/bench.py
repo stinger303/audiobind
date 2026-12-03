@@ -1387,6 +1387,9 @@ class Gate:
     searches: int = 0
     searches_base: int = 0
     search_moves: list[str] = field(default_factory=list)
+    #: rows that were not a wrong pick in the baseline and are now (label unchanged): printed on the baseline
+    #: line so "no new wrong picks" is a number, not an absence
+    new_wrong: int = 0
 
     @property
     def ok(self) -> bool:
@@ -1439,6 +1442,15 @@ def compare(rows: list[dict], baseline: dict[str, dict]) -> tuple[list[str], lis
         elif any(new[f] != old.get(f, "") for f in SCORE_FIELDS):
             drift += 1
     return changes, regressions, drift
+
+
+def new_wrong_picks(rows: list[dict], baseline: dict[str, dict]) -> int:
+    """How many rows are a wrong pick now and were not in the baseline. A row whose label moved is the
+    ground truth changing, not the matcher, and a row absent from either side is the stale-baseline failure."""
+    now = {r["key"]: r for r in rows}
+    return sum(1 for key, old in baseline.items()
+               if key in now and now[key].get("verdict") == "wrong" and old.get("verdict") != "wrong"
+               and now[key].get("label") == old.get("label") and now[key].get("src") == old.get("src"))
 
 
 def search_cost(rows: list[dict], baseline: dict[str, dict]) -> tuple[int, int, list[str]]:
@@ -1527,6 +1539,7 @@ def gate(run: Run, baseline: dict[str, dict], header: list[str] | None = None) -
     g.failures += stale_baseline(rows, baseline, header)
     g.changes, g.regressions, g.drift = compare(rows, baseline)
     g.searches, g.searches_base, g.search_moves = search_cost(rows, baseline)
+    g.new_wrong = new_wrong_picks(rows, baseline)
     if g.changes:
         g.failures.append(f"baseline: {len(g.changes)} decision change(s) not accepted "
                           "(`python -m tests.matchbench accept --why ...`)")
@@ -1724,14 +1737,14 @@ def scoreboard(run: Run, g: Gate, verbose: bool = False) -> str:
             w(f"    {o.key}: {o.skipped}")
         w("")
     w(f"  baseline          {len(g.changes)} decision change(s), {len(g.regressions)} regression(s), "
-      f"{g.drift} score-only drift")
+      f"{g.drift} score-only drift, {g.new_wrong} new wrong pick(s)")
     delta = g.searches - g.searches_base
     w(f"  search cost       {g.searches} catalog searches per run (baseline {g.searches_base}"
       f"{f', {delta:+d} ({100.0 * delta / g.searches_base:+.0f}%)' if delta and g.searches_base else ''}), "
       f"{len(g.search_moves)} row(s) moved - score-only, never fails the gate")
     for line in g.search_moves[:10 if not verbose else None]:
         w(f"    cost    {line}")
-    for line in g.changes[:60]:
+    for line in g.changes:  # every moved row, old pick -> new pick: none is summarised away
         w(f"    change  {line}")
     for line in g.regressions:
         w(f"    REGRESS {line}")
