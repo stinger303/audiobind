@@ -96,6 +96,11 @@ class Match:
     #: candidate whose runtime conflicts with the files. Names both runtimes ("ranked first on
     #: length: 12:05 matches your 12:13 files ..."); evidence for the panel, never a grade input
     runtime_rank_note: str = ""
+    #: AB-MATCH-L23: set when the pick was promoted on series evidence instead of title evidence
+    #: (see _series_promotion): the catalog series name, the series position, the author and the
+    #: language all agree with the folder, and runtime raised no veto. Names that corroboration;
+    #: grade() holds it at LOW - a weak title is never converted unseen
+    series_promotion: str = ""
 
     @property
     def asin(self) -> str:
@@ -697,14 +702,23 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
     ranked = sorted(scored.values(), key=_rank_key, reverse=True)
     best, margin = _pick_and_margin(ranked)
 
+    floor_score = max(_floor_window_sim(title, best["product"]), _floor_head_sim(title, best["product"]))
+    # AB-MATCH-L23: the title floor governs publication on title evidence; a candidate under it is
+    # still scored and ranked, and may be published on independent series agreement instead
+    promotion = _series_promotion(
+        ranked, best, floor_score >= TITLE_FLOOR, unit.series_guess, wanted, author, author_from_series,
+        local_hours, effective_val("max_runtime_delta"),
+    )
+    if promotion is not None:
+        best, promotion_note = promotion
+        margin = _promotion_margin(ranked, best)
     window_score = _floor_window_sim(title, best["product"])
-    floor_score = max(window_score, _floor_head_sim(title, best["product"]))
     # Use the original window evidence for grading. When a window beat the whole-string score,
     # record how much of the title that window covers; grade() refuses HIGH below 60%
     coverage = 1.0
     if best["title_sim"] < round(window_score, 3):
         coverage = window_coverage(title, best["product"])
-    if floor_score < TITLE_FLOOR:
+    if floor_score < TITLE_FLOOR and promotion is None:
         return Match(
             author_from_series=author_from_series, query_title=title, query_author=author,
             rejected=(f"no catalog match: closest was '{best['product'].title}' "
@@ -736,6 +750,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         author_note=author_gate(author, author_from_series),
         collection_note=_collection_note(best),
         runtime_rank_note=_runtime_rank_note(best, local_hours),
+        series_promotion=promotion_note if promotion is not None else "",
     )
     if (
         unit.source == SOURCE_LIBRARY
@@ -806,6 +821,112 @@ def _collection_note(entry: dict) -> str:
         return ""
     return (f"your folder holds several books and the catalog hit '{entry['product'].title}' is one of "
             "them - graded LOW, not converted automatically")
+
+
+#: AB-MATCH-L23: a promoted candidate's author must agree with the folder's this closely - the same
+#: bar grade() sets for HIGH on author evidence
+SERIES_PROMOTION_AUTHOR = 0.85
+#: words a series name may carry on one side only: "American Dragons" is "American Dragons Series"
+_SERIES_FILLER = re.compile(r"^(?:the|an|a)\s+|\s+(?:series|saga|trilogy|novels|books)$")
+
+
+def _series_key(name: str) -> str:
+    """A series name for comparison: normalised, a leading article and a trailing "Series" dropped."""
+    key = norm(name or "")
+    previous = None
+    while key != previous:
+        previous, key = key, _SERIES_FILLER.sub("", key).strip()
+    return key
+
+
+def _catalog_position(product: Product) -> str:
+    """The product's catalog series position (its sequence) when it is one number, else ""."""
+    sequence = (product.sequence or "").strip()
+    return _position(sequence) if re.fullmatch(r"\d{1,3}(?:\.\d+)?", sequence) else ""
+
+
+def _series_agrees(entry: dict, series: str, position: str, local_hours: float, tolerance: float) -> bool:
+    """Does ``entry`` independently corroborate the folder's series ``series`` / ``position``?
+
+    All of: the catalog series name and the catalog position agree; the author agrees; the language is
+    the one the library wants (the scorer's rule); it is no knockoff, no other edition, volume or
+    production, and no single book of a collection folder. Runtime is the last check and only ever
+    refuses: a known runtime outside ``tolerance`` vetoes it, an unknown one vetoes nothing (and the
+    runtime gate still holds the grade at LOW)."""
+    product = entry["product"]
+    if _series_key(product.series) != series or _catalog_position(product) != position:
+        return False
+    if entry["author_sim"] < SERIES_PROMOTION_AUTHOR or language_penalized(product.language):
+        return False
+    if entry.get("knockoff") or _conflicted(entry) or entry.get("unwanted_production"):
+        return False
+    hours = entry.get("rank_hours") or product.hours
+    return not (runtime_conflict(local_hours, product.hours, tolerance)
+                or runtime_conflict(local_hours, hours, tolerance))
+
+
+def _contradicted(entry: dict, series: str, position: str) -> str:
+    """Why the folder's own words contradict ``entry`` (an above-floor pick), or "". Silence is no
+    contradiction: a pick the catalog lists with no series keeps its place when its author and language
+    agree."""
+    product = entry["product"]
+    if language_penalized(product.language):
+        return f"its language is {product.language or 'unknown'}"
+    if entry["author_sim"] < SERIES_PROMOTION_AUTHOR:
+        return f"its author agrees {entry['author_sim']:.2f}"
+    if product.series and _series_key(product.series) != series:
+        return f"its series is '{product.series}'"
+    found = _catalog_position(product)
+    if found and found != position:
+        return f"it is Book {found}"
+    return ""
+
+
+def _series_promotion(ranked: list[dict], best: dict, floor_ok: bool, series_guess: str,
+                      wanted: tuple[str, ...], author: str, author_from_series: bool,
+                      local_hours: float, tolerance: float) -> tuple[dict, str] | None:
+    """AB-MATCH-L23: (entry, note) when series agreement publishes a candidate title evidence did not.
+
+    The title floor stays the publish gate for title evidence. Below it - or when the folder's own
+    words contradict the above-floor pick (``_contradicted``) - the best-ranked candidate that
+    corroborates the folder on every independent signal (``_series_agrees``: series name, explicit
+    position, author, language, runtime veto) is published instead. No signal promotes alone: the
+    folder must name a series, exactly one explicit position ("Book 3") and an author of its own (one
+    inferred from the series is circular). Runtime never promotes, it only refuses. The note names the
+    corroboration; grade() holds the match at LOW."""
+    if not series_guess or not author or author_from_series:
+        return None
+    series = _series_key(series_guess)
+    strong, _weak = series_positions(*wanted)
+    if not series or len(strong) != 1:
+        return None
+    position = next(iter(strong))
+    agreeing = [e for e in ranked if _series_agrees(e, series, position, local_hours, tolerance)]
+    if not agreeing:
+        return None
+    pick = best if any(e is best for e in agreeing) else agreeing[0]
+    over = ""
+    if floor_ok:
+        reason = "" if pick is best else _contradicted(best, series, position)
+        if not reason:
+            return None
+        over = f" over '{best['product'].title}' ({reason})"
+    product = pick["product"]
+    known = local_hours and local_hours > 0 and (product.hours or 0) > 0
+    runtime = (f"runtime {_clock(product.hours)} vs your {_clock(local_hours)} files within "
+               f"{round(tolerance * 100)}%" if known else "runtime could not be compared")
+    note = (f"published on series evidence{over}, not on its title: catalog series '{product.series}' "
+            f"Book {position} matches your folder, author {pick['author_sim']:.2f}, "
+            f"{product.language}, {runtime} - graded LOW, not converted automatically")
+    return pick, note
+
+
+def _promotion_margin(ranked: list[dict], pick: dict) -> float:
+    """``pick``'s margin over the strongest rival that counts (_pick_and_margin's rivals), never
+    negative: a promoted candidate often scores below the pick it replaced."""
+    rivals = [s["score"] for s in ranked if s is not pick and not s["knockoff"]
+              and not _same_work(s["product"], pick["product"])]
+    return round(max(pick["score"] - max(rivals, default=0.0), 0.0), 3)
 
 
 #: the most catalog searches one reading of a unit may make, the keyword fallback included
@@ -1247,6 +1368,9 @@ def grade(match: Match) -> str:
         return "LOW"
     if match.runtime_note:
         # MATCH-HOLES: the runtime is outside the tolerance, or could not be compared: LOW
+        return "LOW"
+    if match.series_promotion:
+        # AB-MATCH-L23: published on series evidence, not on its title - a person confirms it
         return "LOW"
     if not match.author_known or match.author_from_series:
         if (match.title_only and not match.author_from_series and not language_penalized(match.language)
