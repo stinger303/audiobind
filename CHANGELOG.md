@@ -9,6 +9,24 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**The file's narrator is evidence (0.26.7-dev33, AB-NARRATOR-MATCH).** Three books were published at HIGH as a
+same-title recording that was not the owner's (*Silverfin*, *Homer - Odyssey*, *Alive in a Dead World*). The app
+already read the narrator from a "(Read by X)" name and listed every candidate's narrators, and it compared
+neither. (1) **Evidence:** the file side is `unit.narrator_guess`. Only when that is empty, and only for a
+searched unit about to publish at HIGH whose pick lists a narrator, the pipeline makes **one** `probe_tags` call
+on the first file (through the source-root check, cached by path for the life of the process). It accepts the
+`narrator` tag, or a `composer` / `comment` that says "read by" / "narrated by", and never a bare composer or
+artist. (2) **Comparison:** casefold, strip diacritics, drop "read by", split on `;` `&` `,` " and ", drop
+punctuation; two names agree on surname and first initial. "Full Cast", "Various" and the like name nobody.
+(3) **Disagreement blocks HIGH:** the unit is held at LOW with the note *"this file is read by X, and B0… is read
+by Y. Is this the right recording?"* and `detail.match.narrator_conflict` = `{file, source, asin, catalog}`.
+**Convert anyway** still works. (4) **Agreement only breaks ties:** among recordings of the same work, the one read
+by the file's narrator is ranked first, but only when it already clears every gate the first-ranked one clears
+(title floor, knockoff, edition/volume/collection, production, language, author, runtime). Its score is not
+touched; the note names both narrators. (5) **Absence changes nothing:** a file that names no narrator, or a pick
+that lists none, gets the same decision, confidence, note and detail as dev32. A test asserts the dev32 detail
+byte for byte. Owner pins and download pins are never checked. Match bench: GATE PASS, 0 decision changes.
+
 **The wishlist says what the book's unit says (0.26.7-dev31, AB-WISHLIST-HELD).** A **downloaded** row said
 "downloaded - waiting for the converted book" for ever in three live cases: its book was `held`, its book was in
 `review`, or its book converted under another ASIN after a re-pin (*World War Z* `B002V8DH36`, converted as
