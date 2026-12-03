@@ -62,6 +62,10 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
 
 #: an "error" a search answer starts with when the query simply matched nothing
 NO_RESULT_ERRORS = ("nothing returned", "no results", "no torrents")
+#: an error body that names the search itself ("Your search is only <word>. This is not supported.") is a
+#: refused query; a bare "Search returned an error" or "database is down" is not, and keeps its backoff
+QUERY_REFUSAL_MARKERS = ("your search", "this is not supported")
+_TAG_RE = re.compile(r"<[^>]*>")
 
 
 def _first(entry: dict, concept: str):
@@ -802,6 +806,13 @@ class TrackerBackoff(TrackerError):
     """Refused locally: the tracker is in backoff, so no request was sent."""
 
 
+class TrackerQueryRefused(TrackerError):
+    """The tracker answered normally (HTTP 200, a JSON body) but refused this one query text - it names
+    the search ("Your search is only <word>. This is not supported."). The session and the tracker are
+    fine, so no backoff is started: the caller treats it as that row's miss and goes on. Anything else
+    that is wrong with an answer stays a plain TrackerError with its backoff."""
+
+
 class TrackerRouteChanged(TrackerError):
     """The settings changed after the route was checked."""
 
@@ -1036,6 +1047,11 @@ class TrackerClient:
                 self.backoff.ok()
                 self._note(ok=True)
                 return []  # the tracker's way of saying "no results"
+            plain = " ".join(_TAG_RE.sub(" ", error).split())
+            if any(marker in plain.lower() for marker in QUERY_REFUSAL_MARKERS):
+                self.backoff.ok()  # the tracker answered and the session is good: only this text was refused
+                self._note(ok=True)
+                raise TrackerQueryRefused(f"the tracker refused the query: {plain[:160]}", 200)
             raise self._bad_answer(f"the tracker's search refused: {error[:120] or 'no data'}")
         self.backoff.ok()
         self._note(ok=True)
