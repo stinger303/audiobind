@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from . import catalog, markers
@@ -108,6 +109,10 @@ class Match:
     #: that fits the files: {"from_asin", "from_title", "from_hours", "asin", "title", "hours",
     #: "file_hours", "author", "tolerance"}. Empty otherwise
     edition_resolved: dict = field(default_factory=dict)
+    #: AB-NARRATOR-MATCH: set when the narrator decided the order between two recordings of the same
+    #: work - the pick is read by the folder's narrator and the candidate it was ranked above is not.
+    #: Names both; evidence for the panel, never a grade input. "" whenever either side names nobody
+    narrator_rank_note: str = ""
 
     @property
     def asin(self) -> str:
@@ -714,6 +719,8 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         _enrich_runtime(scored.values())
     _rank_runtime(scored.values(), title, local_hours, effective_val("max_runtime_delta"))
     ranked = sorted(scored.values(), key=_rank_key, reverse=True)
+    # AB-NARRATOR-MATCH: a tie-break between recordings of the same work, never a score
+    ranked, narrator_note = _rank_narrator(ranked, title, unit.narrator_guess)
     best, margin = _pick_and_margin(ranked)
 
     floor_score = max(_floor_window_sim(title, best["product"]), _floor_head_sim(title, best["product"]))
@@ -765,6 +772,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         collection_note=_collection_note(best),
         runtime_rank_note=_runtime_rank_note(best, local_hours),
         series_promotion=promotion_note if promotion is not None else "",
+        narrator_rank_note=narrator_note if best is ranked[0] else "",
     )
     if (
         unit.source == SOURCE_LIBRARY
@@ -1346,6 +1354,92 @@ def _rank_runtime(entries, title: str, local_hours: float, tolerance: float) -> 
                 continue
             over = above
         entry["runtime_over"] = over
+
+
+#: AB-NARRATOR-MATCH: "read by" / "narrated by" leading a narrator string ("Narrated by: Jeff Hays")
+_NARRATOR_PHRASE = re.compile(r"^\s*(?:read|narrated)\s+by\b[\s:,\-–—]*")
+#: several narrators in one string: "Kate Reading & Michael Kramer", "A; B", "A, B", "A and B"
+_NARRATOR_SPLIT = re.compile(r"\s*(?:;|&|,)\s*|\s+and\s+")
+#: catalogue entries that name nobody: a full cast is not a person the file's narrator can contradict
+_NO_PERSON = frozenset({"full cast", "a full cast", "cast", "various", "various narrators", "uncredited",
+                        "anonymous", "unknown", "narrator", "unknown narrator"})
+#: honorifics and suffixes that are no part of the name compared ("Sir Ian McKellen", "Jr.")
+_NAME_AFFIXES = frozenset({"sir", "dame", "dr", "mr", "mrs", "ms", "prof", "jr", "sr", "ii", "iii", "iv"})
+
+
+def narrator_keys(text: str) -> set[tuple[str, str]]:
+    """The people named in a narrator string, each as (first initial, surname); empty when it names
+    nobody. Casefolded, diacritics stripped, a leading "read by" / "narrated by" dropped, split on
+    ``;`` ``&`` ``,`` and " and ", punctuation dropped, whitespace collapsed. A one-word name has no
+    initial: ("", "hays")."""
+    text = unicodedata.normalize("NFKD", str(text or "").casefold())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    keys: set[tuple[str, str]] = set()
+    for part in _NARRATOR_SPLIT.split(_NARRATOR_PHRASE.sub("", text)):
+        part = re.sub(r"[^\w\s]", "", _NARRATOR_PHRASE.sub("", part)).replace("_", " ")
+        words = [w for w in part.split() if w not in _NAME_AFFIXES]
+        if not words or " ".join(words) in _NO_PERSON:
+            continue
+        keys.add((words[0][0] if len(words) > 1 else "", words[-1]))
+    return keys
+
+
+def _same_person(a: tuple[str, str], b: tuple[str, str]) -> bool:
+    """Surname and first initial both match; a one-word name agrees on the surname alone (lenient on
+    purpose: a wrong blocker is worse than no blocker)."""
+    return a[1] == b[1] and (a[0] == b[0] or not a[0] or not b[0])
+
+
+def narrators_agree(file_narrator: str, catalog_narrators) -> bool | None:
+    """True when any person the file names reads the candidate, False when the candidate names people
+    and none of them is the file's, None when either side names nobody - unknown, never a conflict."""
+    mine = narrator_keys(file_narrator)
+    theirs = set().union(*(narrator_keys(n) for n in catalog_narrators or [])) if catalog_narrators else set()
+    if not mine or not theirs:
+        return None
+    return any(_same_person(a, b) for a in mine for b in theirs)
+
+
+def _may_take_place(entry: dict, best: dict, title: str) -> bool:
+    """May ``entry`` be ranked above ``best`` on narrator agreement? Only when it already clears every
+    gate ``best`` clears: the title floor (title_sim and floor_sim), no knockoff, no worse conflict
+    tier, production, language, author or runtime. Narrator agreement orders; it never stands in for
+    any other evidence."""
+    if entry.get("knockoff") or (_conflicted(entry) and not _conflicted(best)):
+        return False
+    if entry.get("unwanted_production") and not best.get("unwanted_production"):
+        return False
+    if entry["language_penalized"] and not best["language_penalized"]:
+        return False
+    if entry["author_sim"] < best["author_sim"]:
+        return False
+    if entry.get("runtime_conflict") and not best.get("runtime_conflict"):
+        return False
+    return entry["title_sim"] >= TITLE_FLOOR and floor_sim(title, entry["product"]) >= TITLE_FLOOR
+
+
+def _rank_narrator(ranked: list[dict], title: str, file_narrator: str) -> tuple[list[dict], str]:
+    """AB-NARRATOR-MATCH: (ranked, note). When the folder names a narrator and the first-ranked
+    candidate lists narrators none of whom is that one, the highest-ranked recording of the SAME work
+    (_same_work) read by the folder's narrator is put first - if it clears every gate the first one
+    does (_may_take_place). Nothing else moves; scores are untouched. With no narrator on either side,
+    or no such candidate, ``ranked`` is returned as it was and the note is ""."""
+    if not ranked or not file_narrator:
+        return ranked, ""
+    best = ranked[0]
+    if narrators_agree(file_narrator, best["product"].narrators) is not False:
+        return ranked, ""
+    if not title or floor_sim(title, best["product"]) < TITLE_FLOOR:
+        return ranked, ""
+    for entry in ranked[1:]:
+        if (_same_work(entry["product"], best["product"])
+                and narrators_agree(file_narrator, entry["product"].narrators)
+                and _may_take_place(entry, best, title)):
+            note = (f"ranked first on narrator: read by {', '.join(entry['product'].narrators)} like your "
+                    f"files ('{best['product'].title}' {best['product'].asin} is read by "
+                    f"{', '.join(best['product'].narrators)})")
+            return [entry] + [e for e in ranked if e is not entry], note
+    return ranked, ""
 
 
 def _base_rank_key(entry: dict) -> tuple:

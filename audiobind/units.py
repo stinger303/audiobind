@@ -495,6 +495,36 @@ _VOLUME_PREFIX_RE = re.compile(rf"^{_VOLUME_WORD}(?:\s*\d+\b|(?=\s*[-–—:_]))
 _ASIN_HINT_RE = re.compile(r"[\[{(](B0[0-9A-Z]{8}|\d{9}[\dX])[\]})]")
 
 
+#: AB-NARRATOR-MATCH: "read by" / "narrated by" inside a free-text tag, and what may follow it
+_TAG_NARRATOR_PHRASE_RE = re.compile(r"\b(?:read|narrated)\s+by\b[\s:\-–—]*", re.I)
+#: where the name after the phrase ends: a line break, a bracket, a bar, or a full stop after a word of
+#: two letters or more ("Read by Jeff Hays. (P) 2010" - but "J. Hays" keeps its initial)
+_TAG_NARRATOR_END_RE = re.compile(r"[\r\n()\[\]{}|]|(?<=\w\w)\.(?:\s|$)")
+
+
+def narrator_from_tags(tags: dict) -> str:
+    """AB-NARRATOR-MATCH: the narrator a file's embedded tags name explicitly, or "".
+
+    In this order: the ``narrator`` tag (a leading "read by" dropped); then ``composer`` or ``comment``
+    only when the value says "read by" / "narrated by" - the name after the phrase. A bare composer or
+    artist is never a narrator: m4b files routinely carry the author or a composer there, and a wrong
+    narrator would block a right match."""
+    tags = tags or {}
+    value = str(tags.get("narrator") or "").strip()
+    if value:
+        return clean(re.sub(r"^\s*(?:read|narrated)\s+by\b[\s:\-–—]*", "", value, flags=re.I)).strip(" .,;:")
+    for key in ("composer", "comment"):
+        text = str(tags.get(key) or "")
+        found = _TAG_NARRATOR_PHRASE_RE.search(text)
+        if not found:
+            continue
+        name = _TAG_NARRATOR_END_RE.split(text[found.end():], maxsplit=1)[0]
+        name = clean(name).strip(" .,;:-–—'\"")
+        if name:
+            return name
+    return ""
+
+
 @dataclass
 class _Split:
     author: str | None
