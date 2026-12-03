@@ -673,9 +673,10 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
                 title_ok = bool(proof)
                 if not title_ok:
                     if author_ok(authors, torrent.authors) and score > alias_miss[0]:
-                        alias_miss = (score, f"closest was {torrent.name!r} ({score:.2f}, matches only its "
-                                             f"alias {match.segment!r}; an alias needs the exact author and a "
-                                             f"runtime within tolerance, and {missing})")
+                        alias_miss = (score, (
+                            f"closest was {torrent.name!r} ({score:.2f}, matches only its alias "
+                            f"{match.segment!r}; an alias needs the exact author and a runtime within "
+                            f"tolerance, and {missing})"))
                     continue
         if not title_ok or not author_ok(authors, torrent.authors) or not torrent.is_audio:
             if best_miss[0] < score < TITLE_MATCH:

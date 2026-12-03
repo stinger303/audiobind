@@ -100,7 +100,8 @@ class TestNothingUsable(LadderCase):
         self.want(asin="B000000002", title="Alpha Beta", authors=("Jane Q. Writer",))
         self.fake_tracker(NOTHING, NOTHING)  # only row 2's two rungs are ever sent
         summary = self.cycle()
-        self.assertEqual(self.transport.queries, [("Alpha Beta Jane Q. Writer", "Jane Q. Writer"), ("Alpha Beta", None)],
+        self.assertEqual(self.transport.queries,
+                         [("Alpha Beta Jane Q. Writer", "Jane Q. Writer"), ("Alpha Beta", None)],
                          "no request for row 1, and the cycle went on to row 2")
         self.assertEqual(summary["searched"], 1, "a row that sent nothing was not searched")
         self.assertEqual(summary["not_found"], 2, summary)
@@ -175,7 +176,8 @@ class TestSanitisedLadder(unittest.TestCase):
     def test_a_digits_only_token_is_dropped_unless_the_title_is_only_a_number(self):
         self.assertEqual(ladder("Light Bringer 1 of 3", "Pierce Brown")[0],
                          ("Light Bringer Pierce Brown", "Pierce Brown"))
-        self.assertEqual(ladder("Red Rising 2", "Pierce Brown")[0], ("Red Rising Pierce Brown", "Pierce Brown"))
+        self.assertEqual(ladder("Red Rising 2", "Pierce Brown")[0],
+                         ("Red Rising Pierce Brown", "Pierce Brown"))
         # 1984 IS its number: dropping it would leave nothing to search for
         self.assertEqual(ladder("1984", "George Orwell")[0], ("1984 George Orwell", "George Orwell"))
 
