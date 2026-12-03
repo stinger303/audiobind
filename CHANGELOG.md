@@ -9,6 +9,25 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**A runtime nobody has no longer vetoes a book that has its author and title (0.26.7-dev29, RUNTIME-UNKNOWN).**
+Live, rung 1 sent `Missing James Patterson` and the right torrent was in the list, yet the decision was `None`:
+dev28's alias rule refused it because the torrent lists no runtime (the tracker's search has no runtime field, so
+`Torrent.hours` is 0.0 for most results - an alias match was permanently impossible) and because the row's own 6.5 h
+was not evidence (the catalogue has no runtime for it; the book runs 18:43). (1) A wishlist row records where its
+`hours` came from, `hours_source`: `catalog` (a search result or series listing), `user` (a number the API caller
+typed) or `unknown`. Rows that existed before are `unknown`; the watcher asks the catalogue about such a row before
+searching it and marks it `catalog` only when the catalogue gives the same runtime (within 1%). The wishlist row's
+runtime line and the API say which. (2) A runtime that is unknown on either side - the torrent lists none, or the
+row's hours are not `catalog`/`user` - is no evidence: it cannot pass a gate and it cannot fail one. An alias is
+then decided on the exact author plus the title when the alias segment itself scores `TITLE_MATCH`, and is recorded
+`medium` with `runtime unknown - check the edition`. A title below the bar is still not lifted by an unknown
+runtime (that needs a known one to corroborate). (3) A runtime known on both sides and outside `max_runtime_delta`
+still refuses, is not adopted, and the note names both numbers. (4) A medium pick never borrows the alias's 1.00:
+the note gives the alias score, the whole name's own score and the segment, it is ranked on the name's own score,
+and it sorts below a title that stands alone and below one with a runtime. No threshold (`TITLE_MATCH`,
+`TITLE_FLOOR`, `RUNTIME_DELTA`) changed. A fixture that gave a row `hours` with no source now says `catalog`,
+and the dev28 tests that pinned "an unknown runtime is a near miss" pin the new contract instead.
+
 **The author is searched inside the text, and a title that hides behind "aka" must corroborate (0.26.7-dev28, SEARCH-AUTHOR-ALIAS).**
 Live, the wishlist row `Missing` (James Patterson) sent `tor[text]=Missing` with `tor[author]=James Patterson` and the
 tracker, which does not AND its fields, returned other people's "Missing"; the wanted torrent, `Missing aka Private
