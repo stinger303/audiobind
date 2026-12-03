@@ -406,6 +406,11 @@ class State:
             # 0.26.7-dev29 RUNTIME-UNKNOWN: where ``hours`` came from. Every row that existed before
             # this column is "unknown": a stored number is not evidence of where it came from.
             ("hours_source", "TEXT NOT NULL DEFAULT 'unknown'"),
+            # 0.26.7-dev31 AB-WISHLIST-HELD: the on-disk name of the finished download (the first path
+            # part under the client's save folder), recorded when the row becomes "downloaded". It pairs
+            # the row with its ingest unit even after that unit is re-pinned to another ASIN and title.
+            # "" = not recorded (every row from before this column): pairing is by ASIN and title only.
+            ("download_name", "TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in existing:
                 self.connection.execute(f"ALTER TABLE wishlist ADD COLUMN {name} {ddl}")
@@ -1354,6 +1359,7 @@ class State:
             "tracker_tid": row["tracker_tid"] or "",
             "torrent_hash": row["torrent_hash"] or "",
             "search_title": row["search_title"] or "",
+            "download_name": row["download_name"] or "",
         }
 
     def wishlist_add(self, item: dict) -> bool:
@@ -1538,10 +1544,12 @@ class State:
         tracker_tid: str | None = None,
         torrent_hash: str | None = None,
         checked: bool = False,
+        download_name: str | None = None,
     ) -> bool:
         """Move one row to ``new`` - only along WISHLIST_TRANSITIONS, and when ``expect`` is
         given only if the row is still in that state (a row removed or changed by a click
-        while the watcher worked on it is left alone). True when the row moved."""
+        while the watcher worked on it is left alone). ``download_name`` (AB-WISHLIST-HELD) is
+        stored with the move, in the same transaction. True when the row moved."""
         if new not in WISHLIST_STATUSES:
             return False
         now = time.time()
@@ -1558,7 +1566,8 @@ class State:
             params: list = [new, now]
             if new == WISHLIST_WANTED:
                 sets.append("misses = 0")
-            for column, value in (("note", note), ("tracker_tid", tracker_tid), ("torrent_hash", torrent_hash)):
+            for column, value in (("note", note), ("tracker_tid", tracker_tid),
+                                  ("torrent_hash", torrent_hash), ("download_name", download_name)):
                 if value is not None:
                     sets.append(f"{column} = ?")
                     params.append(str(value))
@@ -1588,6 +1597,16 @@ class State:
                 "UPDATE wishlist SET wedge_spent = 1, wedge_at = ? WHERE tracker_tid = ?",
                 (float(at), str(tid)),
             )
+
+    def wishlist_set_note(self, asin: str, note: str, *, expect: str) -> bool:
+        """AB-WISHLIST-HELD: replace a row's note and nothing else - not its status, its timestamps or
+        its counters - and only while the row is still in ``expect``. A note equal to the stored one
+        writes nothing. True when the note changed."""
+        with self._lock:
+            cursor = self.connection.execute(
+                "UPDATE wishlist SET note = ? WHERE asin = ? AND status = ? AND note IS NOT ?",
+                (str(note), asin, expect, str(note)))
+        return cursor.rowcount > 0
 
     def wishlist_snatch_hashes(self) -> list[str]:
         """Info hashes (lower case) of every torrent the watcher added."""
