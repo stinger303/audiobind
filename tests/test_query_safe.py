@@ -8,7 +8,7 @@ searched. The tracker is a real TrackerClient over a fake transport that records
 
 import unittest
 
-from audiobind import tracker
+from audiobind import tracker, watcher
 
 try:
     from test_search_ladder import LadderCase
@@ -92,6 +92,41 @@ class TestRefusedQuery(LadderCase):
         self.assertEqual(ctx.exception.status, 200)
         self.assertEqual(client.backoff.remaining(), 0)
         self.assertNotIn("<br", str(ctx.exception))
+
+
+class TestNothingUsable(LadderCase):
+    def test_a_title_of_only_stopwords_sends_no_request_and_records_a_miss(self):
+        self.want(asin="B000000001", title="The Of A", authors=("Pierce Brown",))
+        self.want(asin="B000000002", title="Alpha Beta", authors=("Jane Q. Writer",))
+        self.fake_tracker(NOTHING, NOTHING)  # only row 2's two rungs are ever sent
+        summary = self.cycle()
+        self.assertEqual(self.transport.queries, [("Alpha Beta", "Jane Q. Writer"), ("Alpha Beta", None)],
+                         "no request for row 1, and the cycle went on to row 2")
+        self.assertEqual(summary["searched"], 1, "a row that sent nothing was not searched")
+        self.assertEqual(summary["not_found"], 2, summary)
+        self.assertEqual(summary["error"], "")
+        row = self.row("B000000001")
+        self.assertEqual(row["status"], "wanted")
+        self.assertTrue(row["note"].startswith("not found on the tracker (checked "), row["note"])
+        self.assertIn("no usable query", row["note"])
+        self.assertIn("stopword", row["note"])
+        self.assertEqual(self.w._client.requests, 2)
+
+    def test_a_title_that_was_only_tags_records_the_same_miss(self):
+        self.want(title="(Unabridged) [M4B]", authors=("Pierce Brown",))
+        self.fake_tracker()
+        summary = self.cycle()
+        self.assertEqual(self.transport.queries, [])
+        self.assertEqual(summary["not_found"], 1, summary)
+        self.assertIn("no usable query", self.row()["note"])
+
+    def test_the_miss_counts_toward_parking_like_any_other(self):
+        self.want(title="Of", authors=("Pierce Brown",))
+        self.fake_tracker()
+        for _ in range(watcher.MISS_LIMIT):
+            self.cycle()
+        self.assertEqual(self.row()["status"], "not_found")
+        self.assertEqual(self.transport.queries, [])
 
 
 LIGHT = "Light Bringer (1 of 3) [Dramatized Adaptation]"
