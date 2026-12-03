@@ -5240,7 +5240,9 @@ def _wishlist_row_html(row: dict) -> str:
     note = ""
     if row.get("note"):
         bad = " ab-wl-bad" if status in ("error", "not_found") else ""
-        note = f'<div class="ab-wl-note{bad}">{_html(row["note"])}</div>'
+        # AB-WISHLIST-HELD: a note may carry a second line (the unit's own note under its state)
+        lines = "<br>".join(_html(line) for line in str(row["note"]).split("\n"))
+        note = f'<div class="ab-wl-note{bad}">{lines}</div>'
     label, hover = WISHLIST_CHIPS.get(status, (status.upper(), ""))
     retry = (
         '<button title="Put this book back to wanted: the watcher searches for it again in its next cycle." '
