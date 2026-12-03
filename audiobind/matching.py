@@ -101,6 +101,13 @@ class Match:
     #: language all agree with the folder, and runtime raised no veto. Names that corroboration;
     #: grade() holds it at LOW - a weak title is never converted unseen
     series_promotion: str = ""
+    #: AB-EDITION-RESOLVE: True when a pin whose known runtime contradicted the files made the one
+    #: catalog search a disagreeing pin pays for (see _pin_editions); False on every other match
+    edition_searched: bool = False
+    #: AB-EDITION-RESOLVE: set when a download pin was replaced by the one edition of the same work
+    #: that fits the files: {"from_asin", "from_title", "from_hours", "asin", "title", "hours",
+    #: "file_hours", "author", "tolerance"}. Empty otherwise
+    edition_resolved: dict = field(default_factory=dict)
 
     @property
     def asin(self) -> str:
@@ -600,7 +607,7 @@ PIN_GIVE_UP_AFTER = 3
 
 def match_unit(
     unit: BookUnit, asin_override: str = "", local_hours: float = 0.0, pin_failures: int = 0,
-    strict_pin: bool = False,
+    strict_pin: bool = False, resolve_edition: bool = False,
 ) -> Match:
     """``local_hours`` (the probed length of the files) never changes a score; it gates the grade:
     a searched match whose runtime is outside ``max_runtime_delta`` of the catalog's, or unknown on
@@ -613,6 +620,11 @@ def match_unit(
 
     ``pin_failures`` is how many checks in a row before this one found no catalog data for
     ``asin_override``. The pin is always tried first; a live pin always wins.
+
+    AB-EDITION-RESOLVE: a live pin whose known runtime contradicts the files (outside
+    ``max_runtime_delta``) searches once for the other editions of its work and carries them as
+    ``alternates``. With ``resolve_edition`` (a download pin) it is replaced by one of them only when
+    the evidence is unambiguous - see _pin_editions. A pin that agrees never searches.
     """
     if asin_override:
         try:
@@ -620,6 +632,8 @@ def match_unit(
         except catalog.CatalogUnavailable:
             return Match(asin_pin_unreachable=asin_override)
         if forced.product:
+            if runtime_conflict(local_hours, forced.product.hours, effective_val("max_runtime_delta")):
+                return _pin_editions(unit, forced, local_hours, resolve_edition, strict_pin)
             return forced
         if pin_failures + 1 < PIN_GIVE_UP_AFTER:
             # a dead pin (or a catalog hiccup) must never fall through to a search
@@ -777,26 +791,126 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         )
     # keep the runners-up (other editions of the same work, near misses) so the
     # detail panel can offer one-click "use this edition" ASIN pins
-    match.alternates = [
-        {
-            "asin": s["product"].asin,
-            "title": s["product"].title,
-            "authors": list(s["product"].authors or []),
-            "score": s["score"],
-            # the evidence behind the score, so the panel can say why each one lost
-            "hours": s["product"].hours,
-            "title_sim": s["title_sim"],
-            "author_sim": s["author_sim"],
-            "language": s["product"].language,
-            "language_penalized": s["language_penalized"],
-            "runtime_delta_pct": s["runtime_delta_pct"],
-            # badged in the panel; a knockoff never counted against the pick's margin
-            "knockoff": s["knockoff"],
-            "corroborated": s["corroborated"],
-        }
-        for s in [s for s in ranked if s is not best][:4]
-    ]
+    match.alternates = [_alternate(s) for s in [s for s in ranked if s is not best][:4]]
     return match
+
+
+def _alternate(s: dict, hours: float | None = None, local_hours: float = 0.0) -> dict:
+    """One scored entry as a stored runner-up. ``hours``: a runtime learned from the product
+    detail when the search listed none (AB-EDITION-RESOLVE); the search's own otherwise."""
+    shown = s["product"].hours if hours is None else hours
+    return {
+        "asin": s["product"].asin,
+        "title": s["product"].title,
+        "authors": list(s["product"].authors or []),
+        "score": s["score"],
+        # the evidence behind the score, so the panel can say why each one lost
+        "hours": shown,
+        "title_sim": s["title_sim"],
+        "author_sim": s["author_sim"],
+        "language": s["product"].language,
+        "language_penalized": s["language_penalized"],
+        "runtime_delta_pct": (
+            s["runtime_delta_pct"] if hours is None else runtime_delta_pct(local_hours, shown)
+        ),
+        # badged in the panel; a knockoff never counted against the pick's margin
+        "knockoff": s["knockoff"],
+        "corroborated": s["corroborated"],
+    }
+
+
+#: AB-EDITION-RESOLVE: the most editions listed beside a disagreeing pin (the panel shows four)
+PIN_EDITIONS_MAX = 4
+
+
+def _edition_head(text: str) -> str:
+    """The normalised head of a title: the part before the first colon or spaced dash (the split
+    _floor_head_sim makes), brackets removed. "World War Z - An Oral History ..." and "World War Z:
+    The Complete Edition" -> "world war z"."""
+    head = _TITLE_HEAD_SEPARATOR.split(text or "", maxsplit=1)[0]
+    return norm(strip_brackets(head))
+
+
+def _pin_editions(unit: BookUnit, pinned: Match, local_hours: float, resolve: bool, strict: bool) -> Match:
+    """AB-EDITION-RESOLVE: a pin whose known runtime contradicts the files.
+
+    One ordinary candidate search (_score_reading, the folder's own title and author - nothing is
+    scored differently) lists the other editions of the pinned work: a candidate whose title head
+    (_edition_head) is the folder's or the pin's, and that shares an author with the folder or the
+    pin. They ride on the returned match as ``alternates``, the ones that fit the files first.
+
+    With ``resolve`` the pin is replaced only when all of these hold, else it is returned as it was:
+    exactly one listed edition fits the files within ``max_runtime_delta`` and no listed edition's
+    runtime is unknown (so "the only one" is proven, not assumed); its title head is the folder's
+    own; the folder names an author and the candidate lists that author; and it is no knockoff and
+    carries no language penalty. A fitting runtime alone never chooses anything: the bench injects
+    runtimes, so agreement on length proves nothing about the work."""
+    tolerance = effective_val("max_runtime_delta")
+    pin = pinned.product
+    title = unit.title_guess
+    author = (unit.author_guess or "").strip()
+    pinned.edition_searched = True
+    scored = _score_reading(title, author, local_hours, unit.asin_hint)
+    heads = {h for h in (_edition_head(v) for v in title_variants(title)) if h}
+    work_heads = heads | ({_edition_head(pin.title)} - {""})
+    work_authors = {norm(a) for a in (author, *(pin.authors or [])) if norm(a)}
+    products = [s["product"] for s in scored.values()]
+    pool = []
+    for entry in sorted(scored.values(), key=lambda s: s["score"], reverse=True):
+        product = entry["product"]
+        if product.asin == pin.asin or _edition_head(product.title) not in work_heads:
+            continue
+        names = {norm(a) for a in product.authors or []} - {""}
+        if work_authors and names and not work_authors & names:
+            continue  # another author's book of the same name; one that lists none stays (never picked)
+        entry["knockoff"] = is_knockoff(product, products)
+        entry["corroborated"] = None  # never asked Audnex
+        pool.append(entry)
+    looked = 0
+    for entry in pool:
+        hours = float(entry["product"].hours or 0)
+        if hours <= 0 and looked < RUNTIME_ENRICH_MAX:
+            looked += 1
+            hours = _detail_hours(entry["product"].asin)
+        entry["edition_hours"] = hours
+    fits = [e for e in pool
+            if e["edition_hours"] > 0 and runtime_ok(local_hours, e["edition_hours"], tolerance)]
+    unknown = [e for e in pool if e["edition_hours"] <= 0]
+    fit_ids = {id(e) for e in fits}
+    pool.sort(key=lambda e: id(e) in fit_ids, reverse=True)  # stable: best score first within each group
+
+    def listed(entries) -> list[dict]:
+        return [_alternate(e, e["edition_hours"], local_hours) for e in entries][:PIN_EDITIONS_MAX]
+
+    pick = fits[0] if len(fits) == 1 and not unknown else None
+    if pick is not None and not (
+        _edition_head(pick["product"].title) in heads
+        and author and norm(author) in {norm(a) for a in pick["product"].authors or []}
+        and not pick["knockoff"] and not pick["language_penalized"]
+    ):
+        pick = None
+    if not resolve or pick is None:
+        pinned.alternates = listed(pool)
+        return pinned
+    try:
+        resolved = match_from_asin(pick["product"].asin, local_hours, strict=strict)
+    except catalog.CatalogUnavailable:
+        resolved = Match()
+    if not resolved.product or not runtime_ok(local_hours, resolved.product.hours, tolerance):
+        # the record behind the pick says another length than the search did: nothing is proven
+        pinned.alternates = listed(pool)
+        return pinned
+    resolved.edition_searched = True
+    resolved.edition_resolved = {
+        "from_asin": pin.asin, "from_title": pin.title, "from_hours": pin.hours,
+        "asin": resolved.product.asin, "title": resolved.product.title, "hours": resolved.product.hours,
+        "file_hours": local_hours, "author": author, "tolerance": tolerance,
+    }
+    # the edition it replaced is listed first, so the owner can put it back in one click
+    was = _score_product(pin, title, author, local_hours)
+    was.update(knockoff=False, corroborated=None)
+    resolved.alternates = [_alternate(was), *listed(e for e in pool if e is not pick)][:PIN_EDITIONS_MAX]
+    return resolved
 
 
 def _clock(hours: float) -> str:
