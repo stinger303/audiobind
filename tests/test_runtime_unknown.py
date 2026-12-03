@@ -346,5 +346,43 @@ class TestTheWatcherCycle(WatcherCase):
         self.assertIn("6.5h", self.row()["note"])
 
 
+class TestNeverInflateAScore(unittest.TestCase):
+    def test_the_note_carries_the_alias_score_the_whole_name_score_and_the_segment(self):
+        evidence, _ = proof(LIVE, torrents(book())[0])
+        self.assertIn("via alias 'Missing'", evidence)
+        self.assertIn("title 1.00", evidence)
+        self.assertIn("the whole name scores 0.42", evidence)
+
+    def test_the_note_never_invents_a_runtime(self):
+        chosen, why = pick(LIVE, book())
+        self.assertIsNotNone(chosen, why)
+        self.assertNotIn("0.0h", why)
+        self.assertNotIn("runtime 0", why)
+        self.assertNotIn("vs", why)
+
+    def test_candidates_are_ranked_on_the_name_s_own_score_not_the_alias_1_00(self):
+        """Both alias scores are 1.00. The name that is closer on its own (0.56) wins even listed second;
+        were the alias's 1.00 borrowed, the tie would go to the first."""
+        chosen, why = pick(LIVE, book("Missing aka Private Sydney", 1), book("Missing aka Sydney", 2))
+        self.assertEqual(chosen.tid, "2", why)
+        chosen, why = pick(LIVE, book("Missing aka Sydney", 2), book("Missing aka Private Sydney", 1))
+        self.assertEqual(chosen.tid, "2", why)
+
+    def test_a_snatched_medium_is_adopted_only_when_nothing_better_is(self):
+        snatched = book(NAME, 5, snatched=1)
+        plain = book("Missing", 6, authors=(AUTHOR,), snatched=1)
+        self.assertEqual(pick(LIVE, snatched, plain, adopt_snatched=True)[0].tid, "6")
+        chosen, why = pick(LIVE, snatched, adopt_snatched=True)
+        self.assertEqual(chosen.tid, "5", why)
+        self.assertTrue(chosen.snatched)
+        self.assertIn(NOTE, why)
+
+    def test_a_plain_title_win_never_carries_the_medium_label(self):
+        chosen, why = pick(LIVE, book("Missing", 1, authors=(AUTHOR,)))
+        self.assertIsNotNone(chosen, why)
+        self.assertNotIn("medium", why)
+        self.assertNotIn(NOTE, why)
+
+
 if __name__ == "__main__":
     unittest.main()
