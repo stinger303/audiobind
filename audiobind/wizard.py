@@ -268,6 +268,7 @@ def session_line(state) -> str:
         "signed_in": "Session: the last tracker request succeeded. The Test in the next step checks it again.",
         "rejected": ("Session: the tracker rejected it on the last request. The Test in the next step "
                      "checks a new value."),
+        "unsaved": "Session: the cookie last tested works, but it is not the one saved. Save it to use it.",
         "unknown": "Session: not checked yet. The Test in the next step is what checks it.",
     }[watcher.session_state(state)]
 
@@ -427,9 +428,9 @@ def test_tracker(state, query: str = "", session: str = "", settings_page: bool 
             try:
                 found = client.search(title)
             finally:
-                # a typed value is not the saved session: its outcome says nothing about the saved one
-                if not session:
-                    watcher.record_session_outcome(state, client)
+                # the outcome is stored with the fingerprint of the value it was earned on, so a typed value
+                # that is not the saved one can be told apart from it (AB-SESSION-PROOF)
+                watcher.record_session_outcome(state, client, route.settings["tracker_session"])
     except tracker.TrackerRouteChanged as exc:
         return {"ok": False, "sent": False, "message": str(exc)}
     except tracker.TrackerBackoff:

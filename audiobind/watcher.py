@@ -458,18 +458,40 @@ def clean_test_query(raw) -> str:
     return " ".join(str(raw or "").split())[:MAX_TEST_QUERY] or DEFAULT_TEST_QUERY
 
 
-def record_session_outcome(state, client) -> None:
-    """Store what the last real request through ``client`` showed about the saved session. Nothing is
-    stored when it made no request (a backoff or a blocked route sends nothing, so shows nothing)."""
+#: domain separation for ``session_fingerprint``: a constant, not a secret - it only keeps this digest from
+#: being the same as any other SHA-256 of the same text
+SESSION_FP_SALT = b"audiobind/session-proof/v1\0"
+
+
+def session_fingerprint(value) -> str:
+    """A short, non-secret tag for a cookie value: 64 bits of a salted SHA-256, hex. It says "the same value
+    as before" and nothing else - it is not the value, holds no part of it (not even its length), cannot be
+    turned back into it, and is never sent anywhere or shown. ``""`` for no value."""
+    text = str(value or "")
+    return hashlib.sha256(SESSION_FP_SALT + text.encode("utf-8")).hexdigest()[:16] if text else ""
+
+
+def record_session_outcome(state, client, session: str | None = None) -> None:
+    """Store what the last real request through ``client`` showed about the session. Nothing is stored when
+    it made no request (a backoff or a blocked route sends nothing, so shows nothing).
+
+    ``session`` is the cookie value the request was made with, when the caller knows it (a Test does); its
+    fingerprint is stored beside the outcome, in the same record, so the two are forgotten together and the
+    verdict can be told apart from the value in use (``session_state``). A real cycle passes none: its
+    outcome carries no fingerprint and reads as it always did (AB-SESSION-PROOF)."""
     outcome = client.take_outcome()
     if outcome is not None:
+        if session:
+            outcome = {**outcome, "session_fp": session_fingerprint(session)}
         state.set_meta(META_SESSION, outcome)
 
 
-#: the Connection row's three sentences, by session_state() (AB-AUTH-3)
+#: the Connection row's sentences, by session_state() (AB-AUTH-3)
+SESSION_UNSAVED_TEXT = "this cookie works, but it is not the one saved — press Save to use it"
 SESSION_TEXT = {
     "signed_in": "signed in",
     "rejected": "session rejected - paste a fresh cookie in Settings > Watcher",
+    "unsaved": SESSION_UNSAVED_TEXT,
     "unknown": "not checked yet - no tracker request has succeeded since startup",
 }
 
@@ -487,25 +509,45 @@ def tracker_values_changed(before: dict, after: dict) -> bool:
     return any(str(before.get(name) or "") != str(after.get(name) or "") for name in TRACKER_CLIENT_SETTINGS)
 
 
-def tracker_settings_changed(state, value_changed: bool = True) -> None:
+def verdict_earned_on_new_value(state, before: dict, after: dict) -> bool:
+    """True when the stored session verdict was earned on the cookie that ``after`` now has in use, and the
+    cookie is the only tracker setting that differs from ``before``: a Test of a pasted value, then Save.
+    The proof then describes the value and the request it was made with, so a save may keep it. A verdict
+    with no fingerprint, one for another value, or a save that also changed the address, search or proxy,
+    is not covered (AB-SESSION-PROOF)."""
+    rec = state.get_meta(META_SESSION)
+    fp = rec.get("session_fp") if isinstance(rec, dict) else None
+    others = (name for name in TRACKER_CLIENT_SETTINGS if name != "tracker_session")
+    return bool(fp) and fp == session_fingerprint(after.get("tracker_session")) \
+        and all(str(before.get(n) or "") == str(after.get(n) or "") for n in others)
+
+
+def tracker_settings_changed(state, forget_verdict: bool = True) -> None:
     """The owner saved or reset a tracker setting: forget the backoff (``reset_backoff``) - a save is the
-    moment the pause is worth reconsidering, whatever it changed - and, when ``value_changed``, the stored
+    moment the pause is worth reconsidering, whatever it changed - and, when ``forget_verdict``, the stored
     session verdict, which described the old cookie. The outcome becomes unknown - never signed in, as
-    the tracker has not answered yet - until the next real request records one (AB-AUTH-7). A save that
-    left every effective value as it was keeps the verdict: it still describes the cookie in use."""
+    the tracker has not answered yet - until the next real request records one (AB-AUTH-7). The caller
+    passes False when no effective value changed, or the verdict was earned on the new one."""
     WATCHER.reset_backoff(state)
-    if value_changed:
+    if forget_verdict:
         state.set_meta(META_SESSION, None)
 
 
 def session_state(state) -> str:
-    """``signed_in`` | ``rejected`` | ``unknown``, from the stored outcome alone - no request."""
+    """``signed_in`` | ``rejected`` | ``unsaved`` | ``unknown``, from the stored outcome alone - no request.
+    ``unsaved``: the tracker accepted a Test made with a cookie that is not the one saved. A rejection is
+    always ``rejected``; an outcome with no fingerprint (a real cycle, an older database) is ``signed_in``."""
     rec = state.get_meta(META_SESSION) or {}
     if not isinstance(rec, dict):
         return "unknown"
     if rec.get("rejected"):
         return "rejected"
-    return "signed_in" if rec.get("ok") else "unknown"
+    if not rec.get("ok"):
+        return "unknown"
+    fp = rec.get("session_fp")
+    if fp and fp != session_fingerprint(_setting("tracker_session")):
+        return "unsaved"
+    return "signed_in"
 
 
 def probe_tracker(state, query: str = "") -> tuple[bool, str]:
@@ -530,7 +572,7 @@ def probe_tracker(state, query: str = "") -> tuple[bool, str]:
     except Exception as exc:  # noqa: BLE001
         return False, f"the tracker could not be reached ({type(exc).__name__})"
     finally:
-        record_session_outcome(state, client)
+        record_session_outcome(state, client, route.settings["tracker_session"])
     if not found:
         return False, f"The site answered but found nothing for '{_short(title, 80)}'. Check the search body and category."
     n, first = len(found), found[0]
