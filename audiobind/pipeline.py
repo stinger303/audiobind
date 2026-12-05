@@ -7,6 +7,7 @@ import errno
 import json
 import logging
 import os
+import re
 import shutil
 import stat
 import threading
@@ -16,7 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import absscan, catalog, encode, hardcover, ingest, library, matching, provenance
+from . import absscan, catalog, catalog_index, encode, hardcover, ingest, library, matching, provenance
 from . import overrides as overrides_mod
 from .config import CONFIG, effective_auto_tiers, effective_val
 from .control import CONTROL, Stopped
@@ -206,6 +207,10 @@ class Audit:
     #: AB-NARRATOR-MATCH: the same, without "agrees", when they disagree - the unit is held (never
     #: published at HIGH) and this is recorded on the detail. Empty otherwise
     narrator_conflict: dict = field(default_factory=dict)
+    #: AB-INDEX-RETRIEVAL: what the local recording index offers for a unit the matcher did not resolve
+    #: confidently (catalog_index.lookup, at most 5). EVIDENCE ONLY: written after the grade and the action
+    #: are final and read by nothing but the detail panel. Empty while the index is off or has nothing
+    index_candidates: list = field(default_factory=list)
 
     @property
     def runtime_matches(self) -> bool:
@@ -369,9 +374,53 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
     # evidence only: asked after the grade and the action are final, and nothing above reads it.
     # None (no request, no cache file) unless HARDCOVER_EVIDENCE is on and a token is set
     audit.hardcover = hardcover.evidence_for(audit.match.product)
+    audit.index_candidates = _index_evidence(audit, asin_override)
     if audit.source_ownership and audit.source_ownership != source_ownership(unit):
         audit.source_ownership = {}
     return audit
+
+
+_PUBLISH_ACTIONS = ("merge+convert", "convert", "remux")
+_VOLUME_ONLY_RE = re.compile(r"^(?:book|bk|vol(?:ume|\.)?|part|pt\.?|disc|cd)\s*\d*$", re.I)
+
+
+def _index_asked(audit: Audit, asin_override: str) -> bool:
+    """AB-INDEX-RETRIEVAL: only a unit the ordinary matcher did not resolve confidently is looked up -
+    no pick, a pick below the auto-convert tier, or a held / review outcome. Never one already
+    publishing at HIGH (or at whatever tier is set to publish on its own), never a pinned one."""
+    if asin_override or not catalog_index.enabled():
+        return False
+    publishes_alone = audit.confidence == "HIGH" or audit.confidence in effective_auto_tiers()
+    if audit.action in _PUBLISH_ACTIONS and publishes_alone:
+        return False
+    return True
+
+
+def _index_evidence(audit: Audit, asin_override: str) -> list[dict]:
+    """The local index's candidates for this unit, or [] (off, resolved, nothing found, any failure).
+    Reads only; the caller stores the result on the detail and nothing else moves."""
+    if not _index_asked(audit, asin_override):
+        return []
+    try:
+        unit = audit.unit
+        series = unit.series_guess or ""
+        title = audit.match.query_title or unit.title_guess or ""
+        names_series = bool(series) and matching.norm(title) == matching.norm(series)
+        if not title or _VOLUME_ONLY_RE.match(title.strip()) or names_series:
+            title = ""  # "Making Supers/Book 3": the folder names a series and a number, not a title
+        author = audit.match.query_author or unit.author_guess or ""
+        explicit, _weak = matching.series_positions(unit.name, os.path.basename(unit.path.rstrip("/")))
+        position = next(iter(explicit)) if len(explicit) == 1 else ""
+        return catalog_index.lookup(
+            title=title or None, author=author or None, series=series or None, position=position or None,
+            asin=unit.asin_hint or None,
+            # the index counts MINUTES; hours -> minutes, never seconds
+            runtime_min=round(audit.hours * 60, 1) if audit.hours else None,
+            limit=catalog_index.MAX_CANDIDATES,
+        )
+    except Exception:  # noqa: BLE001 - evidence must never fail an audit
+        logging.getLogger("audiobind").exception("catalog index lookup failed")
+        return []
 
 
 def _provenance_notes(audit: Audit, asin: str) -> None:
@@ -1329,6 +1378,10 @@ def _record_row(
                 # MATCH-HOLES: the author above was inferred from the series name, not the folder
                 "author_from_series": audit.match.author_from_series,
                 "pinned": audit.match.asin_override,
+                # AB-INDEX-RETRIEVAL: the local index's candidates (<= 5), only when the index is on and
+                # found some for a unit the matcher did not resolve; absent otherwise, so every other
+                # stored detail is unchanged
+                **({"index_candidates": audit.index_candidates} if audit.index_candidates else {}),
                 # PROVENANCE: only on a pin the app set from its own download (absent otherwise, so
                 # the stored detail of every other unit is unchanged)
                 **({"pin_source": audit.pin_source} if audit.pin_source else {}),
