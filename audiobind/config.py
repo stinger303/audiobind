@@ -230,6 +230,49 @@ def _hardcover_token(raw: str) -> str:
     return text
 
 
+INDEX_ENABLED_MODES = ("off", "on")
+#: INDEX_MAX_AGE_DAYS: how often the community index may be refreshed (days)
+INDEX_MAX_AGE_BOUNDS = (1, 30)
+
+
+def _index_enabled(raw: str) -> str:
+    """INDEX_ENABLED, checked at load ("" = off). A typo stops the start, as HARDCOVER_EVIDENCE does."""
+    raw = raw.strip().lower()
+    if raw in TRUTHY:
+        return "on"
+    if raw in _FALSY:
+        return "off"
+    raise RuntimeError("INDEX_ENABLED is not valid: use on or off")
+
+
+def _index_url(raw: str) -> str:
+    """INDEX_URL: blank = the default releases API; else one http(s) address with no login in it.
+    Never echoes the value."""
+    text = raw.strip()
+    if not text:
+        return ""
+    if len(text) > 500 or any(ord(ch) <= 32 or ord(ch) == 127 for ch in text):
+        raise RuntimeError("INDEX_URL is not valid: use one http:// or https:// address on one line")
+    if not text.lower().startswith(("http://", "https://")):
+        raise RuntimeError("INDEX_URL is not valid: start with http:// or https://")
+    return text
+
+
+def _index_max_age_days(raw: str) -> int:
+    """INDEX_MAX_AGE_DAYS: a whole number of days, 1-30 ("" = 1)."""
+    text = raw.strip()
+    if not text:
+        return INDEX_MAX_AGE_BOUNDS[0]
+    lo, hi = INDEX_MAX_AGE_BOUNDS
+    try:
+        value = int(text)
+    except ValueError:
+        value = lo - 1
+    if not lo <= value <= hi:
+        raise RuntimeError(f"INDEX_MAX_AGE_DAYS is not valid: use a whole number from {lo} to {hi}")
+    return value
+
+
 def _env_int(name: str, default: int) -> int:
     try:
         return int(_env(name, str(default)))
@@ -477,6 +520,12 @@ class Config:
     #: both the token and HARDCOVER_EVIDENCE=on are needed; either missing = no request at all
     hardcover_token: str = field(default="", repr=False)
     hardcover_evidence: str = "off"
+    #: AB-INDEX-RETRIEVAL: the community recording index as evidence only (a Match-tab line, never the
+    #: grade). Off by default: nothing is downloaded and no file is created while it is off.
+    index_enabled: str = "off"
+    #: blank = the default (the index's own releases API); else the whole address to fetch from
+    index_url: str = ""
+    index_max_age_days: int = 1
     #: deprecated variables that were honoured / ignored at load, as (old, new) names only -
     #: the daemon logs one line each at startup
     deprecated_used: list = field(default_factory=list, repr=False)
@@ -573,6 +622,9 @@ class Config:
             ip_updater=_ip_updater(_env("IP_UPDATER", "")),
             hardcover_token=_hardcover_token(os.environ.get("HARDCOVER_TOKEN", "")),
             hardcover_evidence=_hardcover_evidence(_env("HARDCOVER_EVIDENCE", "")),
+            index_enabled=_index_enabled(_env("INDEX_ENABLED", "")),
+            index_url=_index_url(_env("INDEX_URL", "")),
+            index_max_age_days=_index_max_age_days(_env("INDEX_MAX_AGE_DAYS", "")),
             deprecated_used=honoured,
             deprecated_ignored=ignored,
             env_rejected=rejected,
@@ -650,8 +702,12 @@ HARDCOVER_SETTING_KEYS = ("hardcover_evidence", "hardcover_token")
 #: Never wiped by "Reset to defaults" - the token is a secret typed into the page.
 ABS_SETTING_KEYS = ("abs_url", "abs_token")
 
+#: AB-INDEX-RETRIEVAL: Enhanced matching (Settings > Library). Never wiped by "Reset to defaults": turning
+#: a 570 MB download back on is not something resetting the conversion settings should do or undo.
+INDEX_SETTING_KEYS = ("index_enabled", "index_url", "index_max_age_days")
+
 SETTING_KEYS = (GENERAL_SETTING_KEYS + WATCHER_SETTING_KEYS + CLIENT_SETTING_KEYS + IPUPDATE_SETTING_KEYS
-                + HARDCOVER_SETTING_KEYS + ABS_SETTING_KEYS)
+                + HARDCOVER_SETTING_KEYS + ABS_SETTING_KEYS + INDEX_SETTING_KEYS)
 
 #: settings whose value is never sent to a browser: not in a page, an attribute, a JSON answer or a log
 SECRET_SETTING_KEYS = frozenset({"tracker_session", "abs_token", "qbit_pass", "deluge_pass", "transmission_pass", "rtorrent_pass",
@@ -682,6 +738,7 @@ SETTING_MAP: dict[str, str] = {
     "hardcover_evidence": "hardcover_evidence",
     "hardcover_token": "hardcover_token",
     **{key: key for key in ABS_SETTING_KEYS},
+    **{key: key for key in INDEX_SETTING_KEYS},
 }
 
 SETTING_TYPES: dict[str, type] = {
@@ -711,6 +768,9 @@ SETTING_TYPES: dict[str, type] = {
     "hardcover_token": str,
     "abs_url": str,
     "abs_token": str,  # secret
+    "index_enabled": str,  # one of INDEX_ENABLED_MODES
+    "index_url": str,  # blank = the default releases API
+    "index_max_age_days": int,  # days between refreshes, INDEX_MAX_AGE_BOUNDS
 }
 
 #: the values the settings page offers; an environment value outside these is added to the
@@ -726,6 +786,7 @@ SETTING_CHOICES: dict[str, tuple[str, ...]] = {
     "download_client": tuple(DOWNLOAD_CLIENTS),
     "ip_updater": IP_UPDATER_MODES,
     "hardcover_evidence": HARDCOVER_EVIDENCE_MODES,
+    "index_enabled": INDEX_ENABLED_MODES,
 }
 
 #: (min, max) for the numeric settings, widened to include the environment value
@@ -743,11 +804,13 @@ SETTING_BOUNDS: dict[str, tuple[int, int]] = {
     # QUEUE-DEPTH: encoding is CPU-heavy, so the page never offers more than 6 at once
     "manual_workers": (1, 6),
     "manual_queue_max": (0, 500),
+    "index_max_age_days": INDEX_MAX_AGE_BOUNDS,
 }
 
 #: settings whose bounds are politeness limits: never widened to fit an env value
 FIXED_BOUNDS = frozenset({"watch_interval", "watch_per_cycle", "wedge_reserve", "wedge_per_cycle", "wedge_per_day",
-                          "watch_max_unsatisfied", "manual_workers", "manual_queue_max"})
+                          "watch_max_unsatisfied", "manual_workers", "manual_queue_max",
+                          "index_max_age_days"})
 
 
 def setting_env_defaults() -> dict[str, object]:
@@ -865,6 +928,7 @@ WATCHER_TEXT_CHECKS = {
     "qbit_user": ("qBittorrent user", lambda raw: _plain_text("qBittorrent user", raw, 200)),
     "qbit_pass": ("qBittorrent password", lambda raw: _plain_text("qBittorrent password", raw, 300, keep_spaces=True)),
     "qbit_category": ("qBittorrent category", lambda raw: _plain_text("qBittorrent category", raw, 200)),
+    "index_url": ("Index address", lambda raw: _from_startup_check("Index address", _index_url, raw)),
     "abs_url": ("Audiobookshelf URL", _abs_url),
     "abs_token": ("Audiobookshelf API token",
                   lambda raw: _plain_text("Audiobookshelf API token", raw, 400, keep_spaces=False)),
@@ -994,6 +1058,12 @@ def setting_env(key: str):
         return str(CONFIG.hardcover_evidence or "off")
     if key == "hardcover_token":
         return str(CONFIG.hardcover_token or "")
+    if key == "index_enabled":
+        return str(CONFIG.index_enabled or "off")
+    if key == "index_url":
+        return str(CONFIG.index_url or "")
+    if key == "index_max_age_days":
+        return int(CONFIG.index_max_age_days or INDEX_MAX_AGE_BOUNDS[0])
     if key == "abs_url":
         return str(CONFIG.abs_url or "")
     if key == "abs_token":

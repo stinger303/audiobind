@@ -8,7 +8,7 @@ import os
 import sqlite3
 import time
 
-from . import abs_layout, drift, ingest, provenance, queue_reconcile, web
+from . import abs_layout, catalog_index, drift, ingest, provenance, queue_reconcile, web
 from . import series as series_mod
 from . import watcher as watcher_mod
 from .config import CONFIG, deprecated_env_lines, effective_val, rejected_env_lines, set_effective
@@ -317,6 +317,9 @@ def run() -> None:
         except Exception:  # noqa: BLE001 - never let the loop die
             log.exception("scan failed")
         refresh_series(state)
+        # AB-INDEX-RETRIEVAL: between scans, never during one; a no-op unless Enhanced matching is on and the
+        # last check is older than its interval (and it re-checks the manual queue itself)
+        catalog_index.maybe_refresh()
 
         # Sleep in 15-second chunks so a lowered interval takes effect within ~15s.
         set_effective(state)
