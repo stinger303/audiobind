@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from . import __version__, absscan, matching
-from . import abs_layout, catalog
+from . import abs_layout, catalog, catalog_index
 from . import ingest as ingest_mod
 from . import auth as auth_mod
 from . import discover as discover_mod
@@ -46,6 +46,7 @@ from .config import (
     CONFIG,
     DOWNLOAD_CLIENTS,
     GENERAL_SETTING_KEYS,
+    INDEX_SETTING_KEYS,
     IP_UPDATER_MODES,
     SECRET_SETTING_KEYS,
     SETTING_KEYS,
@@ -6093,7 +6094,7 @@ def render_library_section(hardcover: bool = True) -> str:
         '<button class="btn" type="button" id="ab-abs-apply" disabled onclick="abAbsAsk()">Apply</button>'
         '<span class="ab-fb" id="ab-abs-fb" role="status"></span></div>'
         '<div id="ab-abs-plan" hidden></div>'
-        + (_hardcover_section() if hardcover else "")
+        + (_hardcover_section() + _index_section() if hardcover else "")
         + "</section>"
     )
 
@@ -6123,7 +6124,194 @@ def _hardcover_section() -> str:
     )
 
 
+INDEX_ENABLED_HINT = (
+    "Off (the default): nothing is downloaded and no file is made. On: Audiobind downloads a community "
+    "recording index (a CC0 public-domain database, rebuilt daily; about 570 MB to download and 2.2 GB on "
+    "disk, kept in the config folder) and, for books it could not match with confidence, the Match tab "
+    "gets one line naming the index's best candidate, marked unverified. It never changes a grade or what "
+    "converts. Set in the container as INDEX_ENABLED."
+)
+INDEX_URL_HINT = (
+    "Leave blank to use the index's own releases list on GitHub. To use a mirror, paste the address of its "
+    "releases list, or of the meta.sqlite.gz file itself (its checksum is read from the same address plus "
+    ".sha256). Set in the container as INDEX_URL."
+)
+INDEX_MAX_AGE_HINT = (
+    "How often Audiobind looks for a newer index, in days. It only ever downloads between scans, never "
+    "while a book is converting or waiting. Set in the container as INDEX_MAX_AGE_DAYS."
+)
+
+
+def _index_status_text(status: dict | None = None) -> str:
+    """One plain line for Settings > Library > Enhanced matching: what is on disk, never the address."""
+    st = status if status is not None else catalog_index.status()
+
+    def day(ts) -> str:
+        return time.strftime("%Y-%m-%d", time.gmtime(float(ts))) if ts else ""
+
+    if st["state"] == "off":
+        return "Off. Nothing is downloaded."
+    if st["state"] == "missing":
+        why = st["unavailable"]
+        extra = f" Not usable: {why}." if why and "no index file" not in why else ""
+        return ("On, but no index has been downloaded yet. It is fetched between scans, or press "
+                "Update index now." + extra)
+    tag = str(st["tag"] or "")
+    parts = ["Index in place" + (f" ({tag})" if tag else "")]
+    if st["size_mb"]:
+        parts.append(f"{st['size_mb']} MB download")
+    if st["fetched_at"]:
+        parts.append(f"fetched {day(st['fetched_at'])}")
+    if st["checked_at"]:
+        parts.append(f"last checked {day(st['checked_at'])}")
+    text = ", ".join(parts) + "."
+    if st["unavailable"]:
+        text += f" Not usable right now: {st['unavailable']}."
+    return text
+
+
+def _index_section() -> str:
+    """Settings > Library > Enhanced matching: the switch, the address, the interval, Update index now."""
+    st = catalog_index.status()
+    active = "1" if st["progress"].get("active") else "0"
+    lo, hi = setting_bounds("index_max_age_days")
+    return (
+        '<div class="ab-acct-title">Enhanced matching</div>'
+        '<div class="ab-acct-who">A local copy of a community database of audiobook recordings, used as a '
+        "second opinion for books the ordinary match could not settle. Evidence only: it is never the reason "
+        "a book converts or is held.</div>"
+        + _watch_select("index_enabled", "Enhanced matching", INDEX_ENABLED_HINT, titlecase=True)
+        + _watch_text("index_url", "Index address", "blank = the default", hint=INDEX_URL_HINT)
+        + _watch_number("index_max_age_days", SETTING_LABELS["index_max_age_days"],
+                        int(setting_effective("index_max_age_days") or lo), "days",
+                        hint=f"{INDEX_MAX_AGE_HINT} ({lo}-{hi}.)")
+        + f'<p class="ab-setting-hint" id="ab-idx-status" data-active="{active}">'
+        f"{_html(_index_status_text(st))}</p>"
+        + '<div class="ab-acct-row">'
+        '<button class="btn" type="button" id="ab-idx-update" onclick="abIndexUpdate()">'
+        'Update index now</button>'
+        '<progress id="ab-idx-bar" max="100" hidden></progress>'
+        '<span class="ab-fb" id="ab-idx-fb" role="status"></span></div>'
+    )
+
+
+def index_line(data: dict) -> str:
+    """The Match tab's one line from the local recording index: its best candidate, that candidate's length
+    and narrator(s), and the word "unverified". "" while Enhanced matching is off (even for a row recorded
+    while it was on) and for a row with no candidates. Reads the stored detail only; never opens the index."""
+    found = ((data or {}).get("match") or {}).get("index_candidates")
+    if not isinstance(found, list) or not found or not isinstance(found[0], dict):
+        return ""
+    if not catalog_index.enabled():
+        return ""
+    best = found[0]
+    title = _html(str(best.get("title") or ""))
+    parts = [f"<b>{title}</b>" if title else "a recording"]
+    minutes = best.get("runtime_min")
+    if isinstance(minutes, (int, float)) and minutes > 0:
+        parts.append(f"{int(minutes) // 60} h {int(minutes) % 60:02d} min")
+    narrators = [str(n) for n in (best.get("narrators") or []) if n]
+    if narrators:
+        parts.append("read by " + _html("; ".join(narrators)))
+    asin = str(best.get("asin") or "")
+    if valid_asin(asin):
+        parts.append(f"ASIN {_html(asin)}")
+    more = len(found) - 1
+    tail = f" (and {more} other candidate{'s' if more != 1 else ''})" if more > 0 else ""
+    return ('<p class="ab-hint ab-idx" data-index="unverified">Recording index, <b>unverified</b>: '
+            + " &#183; ".join(parts) + f"{tail}. Not used to grade or convert this book.</p>")
+
+
 LIBRARY_SCRIPT = """
+// ---- Settings > Library > Enhanced matching: Update index now (one background refresh, with progress)
+function abIndexShow(s) {
+  const fb = document.getElementById('ab-idx-fb');
+  const bar = document.getElementById('ab-idx-bar');
+  const p = (s && s.progress) || {};
+  const mb = n => (Math.round((n || 0) / 1e5) / 10);
+  if (p.active) {
+    let text = 'Checking for a newer index...';
+    bar.hidden = false;
+    if (p.phase === 'downloading') {
+      text = 'Downloading ' + mb(p.done) + (p.total ? ' of ' + mb(p.total) : '') + ' MB';
+      if (p.total) bar.value = Math.min(100, 100 * p.done / p.total); else bar.removeAttribute('value');
+    } else if (p.phase === 'unpacking') {
+      text = 'Unpacking ' + mb(p.done) + ' MB...';
+      bar.removeAttribute('value');
+    } else if (p.phase === 'installing') {
+      text = 'Installing...';
+      bar.removeAttribute('value');
+    } else {
+      bar.removeAttribute('value');
+    }
+    fb.className = 'ab-fb';
+    fb.textContent = text;
+    return;
+  }
+  bar.hidden = true;
+  const good = p.outcome === 'downloaded' || p.outcome === 'current';
+  fb.className = 'ab-fb ' + (good ? 'ab-good' : p.outcome === 'skipped' ? 'ab-warn' : 'ab-bad');
+  fb.textContent = p.message || '';
+}
+function abIndexPoll() {
+  const btn = document.getElementById('ab-idx-update');
+  fetch('/api/index/status').then(r => {
+    if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+    return r.json();
+  }).then(s => {
+    abIndexShow(s);
+    if (s.progress && s.progress.active) { setTimeout(abIndexPoll, 1500); return; }
+    btn.disabled = false;
+    const line = document.getElementById('ab-idx-status');
+    if (line && s.line) line.textContent = s.line;
+  }).catch(err => {
+    if (String(err && err.message) === 'signed out') return;
+    btn.disabled = false;
+    const fb = document.getElementById('ab-idx-fb');
+    fb.className = 'ab-fb ab-bad';
+    fb.textContent = 'could not reach the daemon';
+  });
+}
+function abIndexUpdate() {
+  const btn = document.getElementById('ab-idx-update');
+  const fb = document.getElementById('ab-idx-fb');
+  btn.disabled = true;
+  fb.className = 'ab-fb';
+  fb.textContent = 'saving, then updating...';
+  abSaveSettings('ab-idx-fb', true).then(saved => {
+    if (!saved) { btn.disabled = false; return; }
+    const init = {method:'POST', headers:{'Content-Type':'application/json'}, body: '{}'};
+    return fetch('/api/index/refresh', init)
+      .then(r => {
+        if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+        return r.json().then(body => ({ok: r.ok, body: body}));
+      })
+      .then(res => {
+        if (!res.ok) {
+          btn.disabled = false;
+          fb.className = 'ab-fb ab-warn';
+          fb.textContent = res.body.message || res.body.error || 'could not start';
+          return;
+        }
+        abIndexPoll();
+      });
+  }).catch(err => {
+    if (String(err && err.message) === 'signed out') return;
+    btn.disabled = false;
+    fb.className = 'ab-fb ab-bad';
+    fb.textContent = 'could not reach the daemon';
+  });
+}
+(function() {
+  function resume() {
+    const line = document.getElementById('ab-idx-status');
+    if (line && line.dataset.active === '1') {
+      document.getElementById('ab-idx-update').disabled = true;
+      abIndexPoll();
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', resume); else resume();
+})();
 // ---- Settings > Library: Match Audiobookshelf layout (preview, then apply behind the confirm modal)
 function abAbsRel(path, root) {
   path = String(path || '');
@@ -6791,6 +6979,7 @@ def _library_tab(state, books: int, fields: dict[str, str]) -> str:
         '<p>Audiobookshelf and Plex can read the chapter marks in MP3s. Apple Music and iTunes '
         'need M4B for chapter marks.</p></details>'
         + _hardcover_section()
+        + _index_section()
         + '<div class="ab-setting"><p class="ab-setting-hint">Reset uses the values from the container '
         'environment for conversion, scanning, Audible store and Watcher schedules, limits and '
         'guard.</p>'
@@ -7841,6 +8030,7 @@ SETTING_LABELS = {
     "watch_max_incomplete": "Downloads in progress allowed",
     "manual_workers": "Books converting at once",
     "manual_queue_max": "Waiting list size",
+    "index_max_age_days": "Check for a newer index every",
 }
 
 #: QUEUE-DEPTH: the two manual-action limits on Settings > Library > Scanning
@@ -8118,6 +8308,9 @@ WATCHER_PRESET_ROUTE = "/api/watcher/preset"
 HARDCOVER_TEST_ROUTE = "/api/hardcover/test"
 #: Settings > Library > Audiobookshelf: Test connection (POST only)
 ABS_TEST_ROUTE = "/api/abs/test"
+#: Settings > Library > Enhanced matching: Update index now (POST only); progress is GET INDEX_STATUS_ROUTE
+INDEX_REFRESH_ROUTE = "/api/index/refresh"
+INDEX_STATUS_ROUTE = "/api/index/status"
 
 #: routes do_POST serves and do_GET does not: a GET on one is 405 + "Allow: POST", never the page
 #: shell (/api/series, /api/wishlist, /api/watcher, /api/discover/recommendations take both)
@@ -8136,6 +8329,7 @@ POST_ONLY_ROUTES = {
     **{route: "a connection test is a POST" for route in WATCHER_TEST_ROUTES},
     HARDCOVER_TEST_ROUTE: "a connection test is a POST",
     ABS_TEST_ROUTE: "a connection test is a POST",
+    INDEX_REFRESH_ROUTE: "an index update is a POST",
     WATCHER_PRESET_ROUTE: "filling from the preset file is a POST",
 }
 
@@ -8715,6 +8909,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
             toprow
             + '<div class="ab-detail-match" tabindex="-1" aria-label="The Audible match">'
             + (evidence or block("The Audible match", decision))
+            + index_line(data)
             + "</div>"
             + editions_html
             + editor
@@ -9217,6 +9412,20 @@ class ManualQueue:
 
 #: caps the manual-action threads (each runs ffprobe over the book plus catalog calls)
 MANUAL_QUEUE = ManualQueue(CONFIG.manual_workers, MANUAL_QUEUE_DEFAULT)
+
+
+def index_busy_reason() -> str:
+    """AB-INDEX-RETRIEVAL: why a 570 MB index download must wait ("" = nothing is running or waiting)."""
+    if CONTROL.running:
+        return "a book is converting"
+    if CONTROL.scanning:
+        return "a scan is running"
+    if CONTROL.queue_snapshot()["count"] or MANUAL_QUEUE.running() or MANUAL_QUEUE.waiting():
+        return "the manual queue is not empty"
+    return ""
+
+
+catalog_index.set_busy_probe(index_busy_reason)
 
 
 def reset_manual_slots(n: int | None = None) -> None:
@@ -10518,6 +10727,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.rstrip("/") == "/api/watcher":
             self._send(200, json.dumps(watcher_mod.WATCHER.status(self.state)).encode(), "application/json")
             return
+        if path.rstrip("/") == INDEX_STATUS_ROUTE:
+            set_effective(self.state)
+            status = catalog_index.status()
+            body = json.dumps({**status, "line": _index_status_text(status)}).encode()
+            self._send(200, body, "application/json")
+            return
         if path.rstrip("/") == "/api/discover/search":
             result = discover_mod.search(self.state, params.get("title", ""), params.get("author", ""))
             payload = {**result, "count": len(result["results"])}
@@ -11429,6 +11644,8 @@ class Handler(BaseHTTPRequestHandler):
             for key in reset_keys:
                 self.state.set_meta(f"setting_{key}", None)
             set_effective(self.state)
+            if any(key in INDEX_SETTING_KEYS for key in reset_keys):
+                catalog_index.reset()
             apply_manual_limits()
             # going back to the container's tracker value can fix what the backoff waited on, as a save can
             # (AB-AUTH-6)
@@ -11460,7 +11677,8 @@ class Handler(BaseHTTPRequestHandler):
         for key, fold in (("auto_convert", str.upper), ("output_format", str.upper), ("audio_bitrate", str.lower),
                           ("region", str.lower), ("vip", str.upper), ("tracker_search_method", str.upper),
                           ("tracker_search_encoding", str.lower), ("download_client", str.lower),
-                          ("ip_updater", str.lower), ("hardcover_evidence", str.lower)):
+                          ("ip_updater", str.lower), ("hardcover_evidence", str.lower),
+                          ("index_enabled", str.lower)):
             if key not in settings:
                 continue
             choices = setting_choices(key)
@@ -11474,7 +11692,7 @@ class Handler(BaseHTTPRequestHandler):
         # numbers: whole numbers inside the bounds (widened to fit the env value)
         for key in ("runtime_delta", "scan_interval", "nice", "watch_interval", "watch_per_cycle",
                     "wedge_reserve", "wedge_per_cycle", "wedge_per_day", "watch_max_unsatisfied",
-                    "watch_max_incomplete", "manual_workers", "manual_queue_max"):
+                    "watch_max_incomplete", "manual_workers", "manual_queue_max", "index_max_age_days"):
             if key not in settings:
                 continue
             lo, hi = setting_bounds(key)
@@ -11534,6 +11752,8 @@ class Handler(BaseHTTPRequestHandler):
             self.state.set_meta(f"setting_{key}", value)
 
         set_effective(self.state)
+        if any(key in INDEX_SETTING_KEYS for key in validated):
+            catalog_index.reset()  # AB-INDEX-RETRIEVAL: a switch or address change forgets "unavailable"
         apply_manual_limits()  # QUEUE-DEPTH: a new limit or list size applies now, not after a restart
         # a save that touches the tracker may have fixed what the backoff was waiting on (AB-AUTH-4)
         if any(key in watcher_mod.TRACKER_CLIENT_SETTINGS for key in validated):
@@ -11800,6 +12020,26 @@ class Handler(BaseHTTPRequestHandler):
             ok, message = hardcover_mod.test_connection(token)
         self._send(200 if ok else 502, json.dumps({"ok": ok, "message": message}).encode(), "application/json")
 
+    def _handle_index_refresh(self) -> None:
+        """POST /api/index/refresh: start ONE background refresh of the recording index and answer at once
+        (progress is GET /api/index/status). Refused, with the reason, while Enhanced matching is off or a
+        conversion / scan / the manual queue is busy: the button is held to the same rule as the schedule."""
+        if self._read_json() is None:
+            return
+        set_effective(self.state)
+        if not catalog_index.enabled():
+            message = "Turn Enhanced matching on first - nothing is downloaded while it is off."
+            self._send(409, json.dumps({"ok": False, "message": message}).encode(), "application/json")
+            return
+        why = index_busy_reason()
+        if why:
+            message = f"Not now: {why}. Try again when it is done."
+            self._send(409, json.dumps({"ok": False, "message": message}).encode(), "application/json")
+            return
+        started = catalog_index.start_refresh(force=True)
+        self._send(200, json.dumps({"ok": True, "started": started, "running": not started}).encode(),
+                   "application/json")
+
     def _handle_watcher(self) -> None:
         """POST /api/watcher: {"action": "run" | "pause" | "resume" | "use_current_ip"}. The last only
         while IP_UPDATER is not off; with it off the action is unknown, exactly as before."""
@@ -12019,6 +12259,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == ABS_TEST_ROUTE:
             self._handle_abs_test()
+            return
+        if path == INDEX_REFRESH_ROUTE:
+            self._handle_index_refresh()
             return
         if path == WATCHER_PRESET_ROUTE:
             self._handle_watcher_preset()
