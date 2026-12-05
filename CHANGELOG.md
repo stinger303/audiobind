@@ -9,6 +9,19 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**The right entry for a series number, and honest owned counts (0.26.8-dev2, AB-SERIES-SLOT).** The Series tab named
+a dramatised part as the missing *Light Bringer* and showed *owned 2 of 2* beside *1 MISSING*. (1) **Fullest entry:**
+at one number the shelf keeps the entry you own, else the greatest runtime, else `format_type` unabridged, else the
+earlier arrival (`series.prefer_entry`); it used to keep whichever arrived first. (2) **A part is not a book:** a
+title with an `N of M` mark, Dramatized Adaptation, Full Cast, Graphic Audio, Audio Drama or Radio Drama goes to the
+not-numbered entries and is never counted missing; "Abridged" is deliberately not a signal and `format_type` is never
+a filter. (3) **Owned counts entries:** for a card with a known listing, `owned` is the distinct numbers you hold,
+the set "missing" is computed against; the row count is kept as `books` and still decides which series get a card.
+(4) **The index vetoes, never votes:** with Enhanced matching on, a missing slot more than 5% away from every index
+recording at that series position is *uncertain* (out of the want list and Want all, a quiet line under the card);
+an ASIN among the work's recordings is *confirmed*; no position or no runtime says nothing. Read through
+`catalog_index.lookup`, memoised, never the network. Nothing is auto-wishlisted; `matching.py` is untouched.
+
 **A local recording index as evidence (0.26.8-dev1, AB-INDEX-RETRIEVAL).** The matcher asks Audible's search box
 for one recording and sometimes the answer is not in the 10-25 rows that come back. With **Enhanced matching** on
 (Settings > Library, `INDEX_ENABLED`, **off by default**) Audiobind reads a community, CC0 recording index (the
