@@ -112,7 +112,8 @@ class SaveKeepsOrForgets(ProofCase):
     def test_that_proof_is_not_carried_across_another_changed_setting(self):
         self.save(tracker_session=COOKIE_A)
         self.state.set_meta(watcher.META_SESSION, proof(session_fp=watcher.session_fingerprint(COOKIE_B)))
-        self.save(tracker_session=COOKIE_B, tracker_search_category="14")  # the request it was earned on changed
+        # the request it was earned on changed too
+        self.save(tracker_session=COOKIE_B, tracker_search_category="14")
         self.assertEqual(watcher.session_state(self.state), "unknown")
 
     def test_reset_to_a_container_value_the_proof_was_earned_on_keeps_it(self):
@@ -243,7 +244,8 @@ class TestsRecordTheValueTheyTried(ProofCase):
         super().tearDown()
 
     def build(self, route=None, record=True):
-        session = route.settings["tracker_session"] if route is not None else watcher._setting("tracker_session")
+        session = (route.settings["tracker_session"] if route is not None
+                   else watcher._setting("tracker_session"))
         if record:
             self.built.append(session)
         return make_client(session, transport=self.net)
@@ -355,7 +357,8 @@ const tile = new El('li', ['ab-ov-tile', 'ab-ov-amber']); tile.dataset.status = 
 tile.find = {'.ab-ov-word': word, '.ab-ov-sub': sub};
 tile.all = {'.ab-watch-grid dt': [dt]};
 const fb = new El('span'); const btn = new El('button');
-const other = new El('li', ['ab-ov-tile', 'ab-ov-amber']); other._text = 'untouched'; other.dataset.status = 'amber';
+const other = new El('li', ['ab-ov-tile', 'ab-ov-amber']);
+other._text = 'untouched'; other.dataset.status = 'amber';
 const byId = {'ab-tile-session': tile, 'ab-test-session-fb': fb, 'ab-test-session': btn};
 const document = {getElementById: id => byId[id] || null, querySelector: () => null,
                   createElement: tag => new El(tag)};
@@ -373,10 +376,12 @@ class TheCardRedrawsInPlace(unittest.TestCase):
         start = script.index(f"function {name}(")
         return script[start:script.index("\n}\n", start) + 3]
 
-    def run_js(self, tests_answer: dict, tests_status: int, card: dict | None, card_status: int = 200) -> dict:
+    def run_js(self, tests_answer: dict, tests_status: int, card: dict | None,
+               card_status: int = 200) -> dict:
+        card_body = {"session_card": card} if card else {}
         driver = f"""
 const answers = {{post: {{status: {tests_status}, body: {json.dumps(tests_answer)}}},
-                  get: {{status: {card_status}, body: {json.dumps({"session_card": card} if card else {})}}}}};
+                  get: {{status: {card_status}, body: {json.dumps(card_body)}}}}};
 function fetch(url, opts) {{
   calls.push((opts && opts.method || 'GET') + ' ' + url);
   const a = (opts && opts.method === 'POST') ? answers.post : answers.get;
@@ -390,7 +395,8 @@ setTimeout(() => console.log(JSON.stringify({{
   conn: dd.textContent, warn: dd.kids.length ? dd.kids[0].cls.has('warn') || dd.kids[0].className : false,
   fb: fb.textContent, fbClass: fb.className, other: [...other.cls], btnDisabled: btn.disabled}})), 50);
 """
-        done = subprocess.run([NODE, "-"], input=DOM_STUB + driver, capture_output=True, text=True, timeout=60)
+        done = subprocess.run([NODE, "-"], input=DOM_STUB + driver, capture_output=True, text=True,
+                              timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
@@ -398,7 +404,8 @@ setTimeout(() => console.log(JSON.stringify({{
     def test_a_pass_turns_the_card_green_in_place(self):
         card = {"state": "signed_in", "status": "green", "word": "Ready", "warn": False,
                 "subtitle": "signed in · the last tracker request was accepted", "connection": "signed in"}
-        out = self.run_js({"ok": True, "message": "Signed in. The search answered with 25 results."}, 200, card)
+        said = {"ok": True, "message": "Signed in. The search answered with 25 results."}
+        out = self.run_js(said, 200, card)
         self.assertEqual(out["calls"], ["POST /api/watcher/test-session", "GET /api/watcher"])
         self.assertEqual((out["status"], out["word"], out["conn"]), ("green", "Ready", "signed in"))
         self.assertEqual(out["sub"], card["subtitle"])
@@ -424,8 +431,8 @@ setTimeout(() => console.log(JSON.stringify({{
 
     @unittest.skipUnless(NODE, "node is not installed")
     def test_a_refresh_that_fails_leaves_the_card_and_the_tests_own_answer(self):
-        out = self.run_js({"ok": True, "message": "Signed in. The search answered with 2 results."}, 200,
-                          None, card_status=500)
+        said = {"ok": True, "message": "Signed in. The search answered with 2 results."}
+        out = self.run_js(said, 200, None, card_status=500)
         self.assertEqual(out["status"], "amber")
         self.assertEqual(out["sub"], "old subtitle")
         self.assertEqual(out["fb"], "Signed in. The search answered with 2 results.")
