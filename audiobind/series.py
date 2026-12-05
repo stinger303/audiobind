@@ -411,7 +411,8 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
         "key": group["key"],
         "name": group["name"],
         "author": group["author"],
-        "owned": len(books),
+        "owned": len(books),  # known listing: replaced below by the distinct numbered entries you hold
+        "books": len(books),  # library rows in the series; what the shelf gate and the sort read
         "paths": [b["path"] for b in books],
         "known": False,
         "total": None,
@@ -469,6 +470,7 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
     view["known"] = True
     view["total"] = len(every)
     view["have"] = len(every) - len(missing)
+    view["owned"] = view["have"]  # entries you hold, the number "missing" is computed against - never rows
     view["missing"] = [{"n": n, **numbered[n]} for n in missing]
     view["marked"] = [{"n": n, **numbered[n]} for n in sorted(marked)]
     hours = [m["hours"] for m in view["missing"] if m.get("hours")]
@@ -519,13 +521,13 @@ def on_shelf(view: dict) -> bool:
     if view["known"]:
         if view["catalog_entries"] == 1:
             return False  # a genuine one-off is not a series worth a card
-        return view["catalog_numbered"] >= 2 or view["owned"] >= MIN_OWNED
-    return view["owned"] >= MIN_OWNED  # not found / unreachable: only a real multi-book series
+        return view["catalog_numbered"] >= 2 or view["books"] >= MIN_OWNED
+    return view["books"] >= MIN_OWNED  # not found / unreachable: only a real multi-book series
 
 
 def _order(view: dict) -> tuple:
     """Multi-book series first; in each group: gaps (most missing first), complete, unknown."""
-    lead = 0 if view["owned"] >= MIN_OWNED else 1
+    lead = 0 if view["books"] >= MIN_OWNED else 1
     if not view["known"]:
         return (lead, 2, 0, norm(view["name"]))
     if view["missing"]:
