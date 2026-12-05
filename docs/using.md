@@ -194,6 +194,16 @@ the series in one click. Books already on the wishlist are skipped, and nothing 
 Want all uses the server's current missing list, so a book you got after the page loaded isn't
 added.
 
+**Which entry fills a number.** When Audible lists two products at one number, the card names the one you own,
+else the longest, else the unabridged one, else the first listed. A title that is a part of a book
+(`(1 of 3)`) or a separate production (Dramatized Adaptation, Full Cast, Graphic Audio, Audio Drama, Radio
+Drama) goes under the not-numbered entries and is never counted as missing. The word "Abridged" is not used,
+because Audible's own labels for it are unreliable. "Owned X of Y" counts distinct numbers you hold, so two
+rows of one book count once. With **Enhanced matching** on, a missing number whose length is more than 5% away
+from every recording the local index has for that series position is marked uncertain: it leaves the missing list
+and **Want all**, and a line under the card says *check which edition: index says Xh*. The index never adds a
+book, and says nothing about a position it does not have or one with no length.
+
 ```bash
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' \
      -d '{"series":"jack-reacher","missing":"all"}' localhost:8080/api/wishlist
