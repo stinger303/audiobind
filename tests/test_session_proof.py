@@ -7,6 +7,8 @@ import html as html_lib
 import json
 import logging
 import re
+import shutil
+import subprocess
 import time
 import unittest
 from unittest import mock
@@ -282,6 +284,155 @@ class TestsRecordTheValueTheyTried(ProofCase):
         self.assertEqual(self.state.get_meta(watcher.META_SESSION)["session_fp"],
                          watcher.session_fingerprint(COOKIE_A))
         self.assertEqual(watcher.session_state(self.state), "signed_in")
+
+
+NOT_USED = ("saved, not used yet, so it is unknown whether the tracker accepts it · press Test")
+
+
+class TheCardEndpoint(ProofCase):
+    """Change 3, server side: GET /api/watcher carries the Session block as data, the very one the page
+    draws from the same stored outcome."""
+
+    def setUp(self):
+        super().setUp()
+        self.save(tracker_session=COOKIE_B)
+
+    def fetch(self):
+        status, body = self.request("/api/watcher")
+        self.assertEqual(status, 200)
+        return body["session_card"]
+
+    def store(self, **rec):
+        self.state.set_meta(watcher.META_SESSION, {"at": time.time(), "ok": True, "rejected": False, **rec})
+
+    def test_each_state_and_the_card_matches_the_rendered_block(self):
+        fp_a, fp_b = watcher.session_fingerprint(COOKIE_A), watcher.session_fingerprint(COOKIE_B)
+        cases = {
+            "unknown": (None, "amber", NOT_USED),
+            "signed_in": ({"session_fp": fp_b}, "green", "signed in · the last tracker request was accepted"),
+            "unsaved": ({"session_fp": fp_a}, "amber", UNSAVED),
+            "rejected": ({"ok": False, "rejected": True}, "amber",
+                         "rejected by the tracker, so every search fails until you paste a fresh one"),
+        }
+        for state, (rec, status, subtitle) in cases.items():
+            with self.subTest(state=state):
+                self.state.set_meta(watcher.META_SESSION, None)
+                if rec is not None:
+                    self.store(**rec)
+                card = self.fetch()
+                self.assertEqual((card["state"], card["status"], card["subtitle"]), (state, status, subtitle))
+                self.assertEqual(card["word"], {"green": "Ready", "amber": "Needs a look"}[status])
+                self.assertEqual(card["warn"], state == "rejected")
+                html = web.render_watcher_section(self.state)
+                self.assertEqual(tile_of(html), (card["status"], card["subtitle"]))
+                self.assertEqual(connection_of(html), card["connection"])
+
+    def test_the_unknown_sentence_is_unchanged(self):
+        self.assertEqual(self.fetch()["subtitle"], NOT_USED)
+
+
+NODE = shutil.which("node")
+
+#: a stub of just the DOM the redraw touches: elements with classList, dataset, textContent and children
+DOM_STUB = r"""
+class El {
+  constructor(tag, cls) { this.tag = tag; this.cls = new Set(cls || []); this.dataset = {}; this.kids = [];
+    this._text = ''; this.next = null; this.className = ''; this.disabled = false; }
+  get classList() { const c = this.cls; return {add: (...n) => n.forEach(x => c.add(x)),
+    remove: (...n) => n.forEach(x => c.delete(x))}; }
+  get textContent() { return this.kids.length ? this.kids.map(k => k.textContent).join('') : this._text; }
+  set textContent(v) { this._text = v; this.kids = []; }
+  get nextElementSibling() { return this.next; }
+  appendChild(k) { this.kids.push(k); }
+  querySelector(sel) { return this.find[sel] || null; }
+  querySelectorAll(sel) { return this.all[sel] || []; }
+}
+const dt = new El('dt'); dt._text = 'Connection';
+const dd = new El('dd'); dd._text = 'not checked yet'; dt.next = dd;
+const word = new El('span', ['ab-ov-word']); word._text = 'Needs a look';
+const sub = new El('span', ['ab-ov-sub']); sub._text = 'old subtitle';
+const tile = new El('li', ['ab-ov-tile', 'ab-ov-amber']); tile.dataset.status = 'amber';
+tile.find = {'.ab-ov-word': word, '.ab-ov-sub': sub};
+tile.all = {'.ab-watch-grid dt': [dt]};
+const fb = new El('span'); const btn = new El('button');
+const other = new El('li', ['ab-ov-tile', 'ab-ov-amber']); other._text = 'untouched'; other.dataset.status = 'amber';
+const byId = {'ab-tile-session': tile, 'ab-test-session-fb': fb, 'ab-test-session': btn};
+const document = {getElementById: id => byId[id] || null, querySelector: () => null,
+                  createElement: tag => new El(tag)};
+const location = {href: ''};
+const calls = [];
+"""
+
+
+class TheCardRedrawsInPlace(unittest.TestCase):
+    """Change 3, page side: run the page's own functions on a stubbed DOM and a stubbed fetch."""
+
+    @staticmethod
+    def source(name: str) -> str:
+        script = web.WATCHER_SCRIPT
+        start = script.index(f"function {name}(")
+        return script[start:script.index("\n}\n", start) + 3]
+
+    def run_js(self, tests_answer: dict, tests_status: int, card: dict | None, card_status: int = 200) -> dict:
+        driver = f"""
+const answers = {{post: {{status: {tests_status}, body: {json.dumps(tests_answer)}}},
+                  get: {{status: {card_status}, body: {json.dumps({"session_card": card} if card else {})}}}}};
+function fetch(url, opts) {{
+  calls.push((opts && opts.method || 'GET') + ' ' + url);
+  const a = (opts && opts.method === 'POST') ? answers.post : answers.get;
+  return Promise.resolve({{status: a.status, ok: a.status < 400, json: () => Promise.resolve(a.body)}});
+}}
+{self.source("abRefreshSessionCard")}
+{self.source("abTestSession")}
+abTestSession();
+setTimeout(() => console.log(JSON.stringify({{
+  calls, cls: [...tile.cls], status: tile.dataset.status, word: word.textContent, sub: sub.textContent,
+  conn: dd.textContent, warn: dd.kids.length ? dd.kids[0].cls.has('warn') || dd.kids[0].className : false,
+  fb: fb.textContent, fbClass: fb.className, other: [...other.cls], btnDisabled: btn.disabled}})), 50);
+"""
+        done = subprocess.run([NODE, "-"], input=DOM_STUB + driver, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    @unittest.skipUnless(NODE, "node is not installed")
+    def test_a_pass_turns_the_card_green_in_place(self):
+        card = {"state": "signed_in", "status": "green", "word": "Ready", "warn": False,
+                "subtitle": "signed in · the last tracker request was accepted", "connection": "signed in"}
+        out = self.run_js({"ok": True, "message": "Signed in. The search answered with 25 results."}, 200, card)
+        self.assertEqual(out["calls"], ["POST /api/watcher/test-session", "GET /api/watcher"])
+        self.assertEqual((out["status"], out["word"], out["conn"]), ("green", "Ready", "signed in"))
+        self.assertEqual(out["sub"], card["subtitle"])
+        self.assertIn("ab-ov-green", out["cls"])
+        self.assertIn("ab-ov-done", out["cls"])
+        self.assertNotIn("ab-ov-amber", out["cls"])
+        self.assertEqual(out["fb"], "Signed in. The search answered with 25 results.")
+        self.assertEqual(out["other"], ["ab-ov-tile", "ab-ov-amber"])  # no other block is touched
+        self.assertFalse(out["btnDisabled"])
+
+    @unittest.skipUnless(NODE, "node is not installed")
+    def test_a_failure_shows_the_failure_state_the_same_way(self):
+        card = {"state": "rejected", "status": "amber", "word": "Needs a look", "warn": True,
+                "subtitle": "rejected by the tracker, so every search fails until you paste a fresh one",
+                "connection": "session rejected - paste a fresh cookie in Settings > Watcher"}
+        out = self.run_js({"ok": False, "message": "the tracker rejected the session cookie"}, 502, card)
+        self.assertEqual(out["calls"], ["POST /api/watcher/test-session", "GET /api/watcher"])
+        self.assertEqual(out["sub"], card["subtitle"])
+        self.assertEqual(out["conn"], card["connection"])
+        self.assertTrue(out["warn"])
+        self.assertIn("ab-bad", out["fbClass"])
+        self.assertEqual(out["fb"], "the tracker rejected the session cookie")
+
+    @unittest.skipUnless(NODE, "node is not installed")
+    def test_a_refresh_that_fails_leaves_the_card_and_the_tests_own_answer(self):
+        out = self.run_js({"ok": True, "message": "Signed in. The search answered with 2 results."}, 200,
+                          None, card_status=500)
+        self.assertEqual(out["status"], "amber")
+        self.assertEqual(out["sub"], "old subtitle")
+        self.assertEqual(out["fb"], "Signed in. The search answered with 2 results.")
+        self.assertIn("ab-good", out["fbClass"])
+
+    def test_the_tracker_test_button_refreshes_the_card_too(self):
+        self.assertIn("if (target === 'tracker') return abRefreshSessionCard();", web.WATCHER_SCRIPT)
 
 
 class TheFingerprintIsNotTheValue(ProofCase):

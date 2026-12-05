@@ -6612,6 +6612,8 @@ function abWatchTest(target, fbId, url) {
         fb.className = 'ab-fb ' + (!res.ok ? 'ab-bad' : chain === 'problem' ? 'ab-bad' : chain === 'unknown' ? 'ab-warn' : 'ab-good');
         fb.textContent = res.body.message || res.body.error || 'no answer';
         abShowDetail(fbId, res.body);
+        // Test tracker records a verdict on the saved session too: keep the Session block honest
+        if (target === 'tracker') return abRefreshSessionCard();
       });
   }).catch(err => {
     if (String(err && err.message) === 'signed out') return;
@@ -6664,6 +6666,8 @@ function abTestSession() {
     .then(res => {
       fb.className = 'ab-fb ' + (res.ok ? 'ab-good' : 'ab-bad');
       fb.textContent = res.body.message || res.body.error || 'no answer';
+      // the Test may have recorded a verdict (a pass or a rejection): redraw the Session block from it
+      return abRefreshSessionCard();
     })
     .catch(err => {
       if (String(err && err.message) === 'signed out') return;
@@ -6671,6 +6675,40 @@ function abTestSession() {
       fb.textContent = 'could not reach the daemon';
     })
     .finally(() => { btn.disabled = false; });
+}
+// Settings > Watcher > Session: after a Test, re-fetch the status the block was drawn from and redraw its
+// tile (dot, word, subtitle) and its Connection row in place. Nothing else on the page is touched, and a
+// failed refresh leaves the card as it was (the Test's own answer is already in its feedback line).
+function abRefreshSessionCard() {
+  return fetch('/api/watcher').then(r => {
+    if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+    return r.ok ? r.json() : null;
+  }).then(s => {
+    const card = s && s.session_card;
+    const tile = document.getElementById('ab-tile-session');
+    if (!card || !tile) return;
+    tile.classList.remove('ab-ov-green', 'ab-ov-amber', 'ab-ov-red', 'ab-ov-done');
+    tile.classList.add('ab-ov-' + card.status);
+    if (card.status === 'green') tile.classList.add('ab-ov-done');
+    tile.dataset.status = card.status;
+    const word = tile.querySelector('.ab-ov-word');
+    if (word) word.textContent = card.word;
+    const sub = tile.querySelector('.ab-ov-sub');
+    if (sub) sub.textContent = card.subtitle;
+    tile.querySelectorAll('.ab-watch-grid dt').forEach(dt => {
+      if (dt.textContent !== 'Connection' || !dt.nextElementSibling) return;
+      const dd = dt.nextElementSibling;
+      dd.textContent = '';
+      if (card.warn) {
+        const span = document.createElement('span');
+        span.className = 'warn';
+        span.textContent = card.connection;
+        dd.appendChild(span);
+      } else {
+        dd.textContent = card.connection;
+      }
+    });
+  }).catch(err => { if (String(err && err.message) === 'signed out') throw err; });
 }
 // ---- Settings > Watcher: fill the tracker fields from the preset file (the server checks the whole file first)
 function abPresetCancel() {
@@ -7271,6 +7309,22 @@ def _session_row_html(state: str) -> str:
     three sentences. It is never the egress result - that is the "Address seen" row."""
     text = _html(watcher_mod.SESSION_TEXT.get(state, watcher_mod.SESSION_TEXT["unknown"]))
     return f'<span class="warn">{text}</span>' if state == "rejected" else text
+
+
+def session_card(state, status: dict | None = None) -> dict:
+    """What the Settings > Watcher Session block shows, as data, for the page to redraw in place after a Test
+    (AB-SESSION-PROOF): the tile's ``status`` and heading ``word``, its ``subtitle``, and the Connection row's
+    ``connection`` sentence (``warn`` when it is drawn as a warning). Built from the same stored outcome the
+    page was drawn from (``session_state``) by the same tile function; no request, and no setting's value.
+    ``status`` is ``WATCHER.status(state)`` when the caller already has it."""
+    set_effective(state)
+    status = status or watcher_mod.WATCHER.status(state)
+    tile = next(t for t in overview_mod.watcher_tab_tiles(status) if t["key"] == "session")
+    session = status["session_state"]
+    return {"state": session, "status": tile["status"], "word": OVERVIEW_WORDS[tile["status"]],
+            "subtitle": tile["subtitle"],
+            "connection": watcher_mod.SESSION_TEXT.get(session, watcher_mod.SESSION_TEXT["unknown"]),
+            "warn": session == "rejected"}
 
 
 def _wizard_address_box(view: dict) -> str:
@@ -10740,7 +10794,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"count": len(rows), "items": rows}).encode(), "application/json")
             return
         if path.rstrip("/") == "/api/watcher":
-            self._send(200, json.dumps(watcher_mod.WATCHER.status(self.state)).encode(), "application/json")
+            status = watcher_mod.WATCHER.status(self.state)
+            body = {**status, "session_card": session_card(self.state, status)}
+            self._send(200, json.dumps(body).encode(), "application/json")
             return
         if path.rstrip("/") == INDEX_STATUS_ROUTE:
             set_effective(self.state)
