@@ -4379,8 +4379,9 @@ def _series_cover_src(tile: dict) -> str:
 def _series_tile(tile: dict) -> str:
     n = int(tile["n"])
     label = f"{n:02d}"
-    if tile["kind"] == "gap":
-        title = _attr(f"Missing #{n} {tile.get('title') or ''}".strip())
+    if tile["kind"] in ("gap", "uncertain"):
+        word = "Missing" if tile["kind"] == "gap" else "Check which edition is"
+        title = _attr(f"{word} #{n} {tile.get('title') or ''}".strip())
         return f'<div class="ab-series-tile ab-series-gap" title="{title}"><span class="ab-series-qn">{label}</span></div>'
     words = f"#{n} {tile.get('title') or ''}".strip()
     if tile["kind"] == "marked":
@@ -4421,11 +4422,13 @@ def _series_card(view: dict) -> str:
     sub = f'<div class="ab-series-sub">{" &middot; ".join(sub_bits)}</div>' if sub_bits else ""
     if view["known"]:
         missing = len(view["missing"])
-        badge = (
-            f'<span class="ab-series-missing">{missing} MISSING</span>'
-            if missing
-            else '<span class="ab-series-complete">COMPLETE</span>'
-        )
+        uncertain = view.get("uncertain") or []
+        if missing:
+            badge = f'<span class="ab-series-missing">{missing} MISSING</span>'
+        elif uncertain:
+            badge = ""  # a slot the index doubts is not a finished series
+        else:
+            badge = '<span class="ab-series-complete">COMPLETE</span>'
         count = f'<b>{view["have"]}</b><span class="ab-series-of">of {view["total"]} owned</span>{badge}'
         strip = (
             f'<div class="ab-series-src">{_series_source(view)}</div>'
@@ -4437,6 +4440,8 @@ def _series_card(view: dict) -> str:
                 f'<a class="ab-series-link" href="#ab-series-missing-{slug}">Show the {missing} missing &darr;</a>'
                 f'<span class="ab-series-dim">next gap: #{int(nxt.get("n") or 0)} {_html(nxt.get("title") or "")}</span>'
             )
+        elif uncertain:
+            foot = ""
         else:
             foot = '<span class="ab-series-dim">nothing to chase</span>'
     else:
@@ -4452,11 +4457,17 @@ def _series_card(view: dict) -> str:
         )
     else:
         name_html = f'<div class="ab-series-name">{_html(view["name"])}</div>'
+    # the recording index doubts which edition fills these slots: said quietly, never wanted or counted
+    checks = "".join(
+        f'<div class="ab-series-foot"><span class="ab-series-dim">#{int(u["n"])} {_html(u.get("title") or "")}'
+        f" &mdash; check which edition: index says {_num(u.get('index_hours')):.1f}h</span></div>"
+        for u in (view.get("uncertain") or [])
+    )
     return (
         f'<article class="ab-series-card" id="ab-series-{slug}" data-slug="{slug}">'
         f'{name_html}{sub}'
         f'<div class="ab-series-count">{count}</div>{strip}'
-        f'<div class="ab-series-foot">{foot}</div></article>'
+        f'<div class="ab-series-foot">{foot}</div>{checks}</article>'
     )
 
 
@@ -4595,7 +4606,8 @@ def series_hook_html(view: dict | None) -> str:
         return ""
     name = _html(view["name"])
     missing = len(view["missing"])
-    complete = view["known"] and not missing
+    uncertain = len(view.get("uncertain") or [])
+    complete = view["known"] and not missing and not uncertain
     if view["known"]:
         head = f"{name} &mdash; you're {view['have']} of {view['total']}"
         if missing:
@@ -4606,6 +4618,9 @@ def series_hook_html(view: dict | None) -> str:
                 if missing > 1
                 else f"1 book missing from this series: {first}"
             )
+        elif uncertain:
+            need = _plural(uncertain, "slot needs", "slots need")
+            sub = f"No book is certainly missing; {uncertain} {need} an edition check"
         else:
             sub = "You have every numbered book in this series &mdash; nothing to chase"
     else:
@@ -4613,8 +4628,8 @@ def series_hook_html(view: dict | None) -> str:
         sub = SERIES_UNKNOWN_WHY.get(
             view.get("source"), SERIES_UNKNOWN_WHY[series_mod.SOURCE_PENDING]
         )
-    owned_tiles = [t for t in view["tiles"] if t["kind"] != "gap"][:8]
-    gap_tiles = [t for t in view["tiles"] if t["kind"] == "gap"][:5]
+    owned_tiles = [t for t in view["tiles"] if t["kind"] not in ("gap", "uncertain")][:8]
+    gap_tiles = [t for t in view["tiles"] if t["kind"] in ("gap", "uncertain")][:5]
     tiles = owned_tiles + gap_tiles
     strip = (
         '<div class="ab-series-strip">' + "".join(_series_tile(t) for t in tiles) + "</div>" if tiles else ""
