@@ -9,6 +9,19 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**A passing Test survives Save, and the card shows it (0.26.8-dev3, AB-SESSION-PROOF).** Settings > Watcher said
+*Signed in* under Test while the Session block stayed *Needs a look*. (1) **Save no longer erases a proof it did not
+invalidate:** a save or reset forgets the stored session verdict only when a tracker setting's *effective* value
+changed (`watcher.tracker_values_changed`, before and after the write), and keeps a verdict earned on exactly the
+cookie being saved; the backoff reset is unchanged. A different cookie, a reset that changes the value, and Clear
+still return it to unknown. (2) **A Test proves the value it tested:** the outcome now carries a salted 64-bit
+fingerprint of that cookie (never the value or its length), forgotten with the verdict. A pass on a cookie that is
+not the saved one is amber, *this cookie works, but it is not the one saved - press Save to use it*; no
+fingerprint (a real cycle, an older database) reads as before; a rejection is always a rejection. The settings-page
+Test now records its outcome. (3) **The card redraws when a Test returns:** `GET /api/watcher` carries
+`session_card`; after Test (and Test tracker) the Session tile, its heading and the Connection row are redrawn in
+place, on a pass and on a failure. A real search records its verdict as before; `matching.py` is untouched.
+
 **The right entry for a series number, and honest owned counts (0.26.8-dev2, AB-SERIES-SLOT).** The Series tab named
 a dramatised part as the missing *Light Bringer* and showed *owned 2 of 2* beside *1 MISSING*. (1) **Fullest entry:**
 at one number the shelf keeps the entry you own, else the greatest runtime, else `format_type` unabridged, else the
