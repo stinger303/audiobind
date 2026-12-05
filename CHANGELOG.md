@@ -7,7 +7,7 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
-## [Unreleased]
+## [0.26.7] - 2026-12-04
 
 **The file's narrator is evidence (0.26.7-dev33, AB-NARRATOR-MATCH).** Three books were published at HIGH as a
 same-title recording that was not the owner's (*Silverfin*, *Homer - Odyssey*, *Alive in a Dead World*). The app
