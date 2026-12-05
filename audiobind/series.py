@@ -181,12 +181,30 @@ def group_rows(rows: list[dict]) -> dict[str, dict]:
 
 
 # ------------------------------------------------------------------ the Audible listing
+def prefer_entry(candidate: dict, incumbent: dict, owned_asins: set[str]) -> bool:
+    """Whether ``candidate`` should take a numbered slot from ``incumbent`` (same number).
+
+    Order, first difference wins: (1) the entry you own over one you do not; (2) the greater
+    ``runtime_min``, so a whole book beats a shorter edition of it, and a missing runtime (0)
+    loses to any runtime; (3) ``format_type == "unabridged"`` over any other value; (4) otherwise
+    the incumbent stays, i.e. the earlier arrival. ``format_type`` is a tie-break only, never a filter.
+    """
+    def rank(item: dict) -> tuple:
+        return (
+            item["asin"] in owned_asins,
+            int(item.get("runtime_min") or 0),
+            item.get("format_type") == "unabridged",
+        )
+
+    return rank(candidate) > rank(incumbent)
+
+
 def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict | None:
     """From raw catalog products, the entries of the one series called ``name``.
 
     The series ASIN is chosen by vote among products whose series title matches; a product
     you own counts extra, so a same-named series by someone else loses. One entry per whole
-    number (your edition first, else the most relevant English one with a runtime).
+    number, chosen by ``prefer_entry``.
     """
     want = series_key(name)
     votes: Counter[str] = Counter()
@@ -211,11 +229,14 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
         for entry in product.get("series") or []:
             if str(entry.get("asin") or "") != series_asin:
                 continue
+            minutes = float(product.get("runtime_length_min") or 0)
             item = {
                 "asin": str(product.get("asin") or ""),
                 "title": str(product.get("title") or ""),
                 "sequence": str(entry.get("sequence") or "").strip(),
-                "hours": round(float(product.get("runtime_length_min") or 0) / 60, 1),
+                "hours": round(minutes / 60, 1),
+                "runtime_min": int(round(minutes)),
+                "format_type": str(product.get("format_type") or ""),
                 "image": catalog.product_image(product),
             }
             if not item["asin"]:
@@ -225,11 +246,7 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
                 extras.setdefault(norm(item["title"]) or item["asin"], item)
                 continue
             current = numbered.get(number)
-            if current is None:
-                numbered[number] = item
-            elif item["asin"] in owned_asins and current["asin"] not in owned_asins:
-                numbered[number] = item
-            elif not current["hours"] and item["hours"] and current["asin"] not in owned_asins:
+            if current is None or prefer_entry(item, current, owned_asins):
                 numbered[number] = item
     if not numbered and not extras:
         return None
