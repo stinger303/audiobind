@@ -203,3 +203,81 @@ class TestPartsOnTheShelf(StateCase):
         self.listing([*three()[:2], PART, WHOLE])
         view = self.view()
         self.assertEqual([(m["n"], m["asin"]) for m in view["missing"]], [(6, "B0C28WLQP1")])
+
+
+# ------------------------------------------------------------------ change 3: owned counts entries
+KONDO = "Marie Kondo"
+
+
+def kondo(extra=()):
+    return [product("B0DPR9BSLT", "The Life-Changing Magic of Tidying Up", 1, 400, series_name=KONDO),
+            product("B0DPR9SPRK", "Spark Joy", 2, 600, series_name=KONDO), *extra]
+
+
+class TestOwnedCountsEntries(StateCase):
+    def kondo_listing(self, products=None):
+        return self.listing(products or kondo(), name=KONDO, author="Marie Kondo")
+
+    def hold_kondo(self, path, asin="B0DPR9BSLT", seq="1", status="converted"):
+        self.hold(path, "The Life-Changing Magic of Tidying Up", asin, seq, status, KONDO, "Marie Kondo")
+
+    def test_two_rows_of_one_asin_count_once(self):
+        self.hold_kondo("lib/a", status="review")
+        self.hold_kondo("lib/b", status="converted")
+        self.kondo_listing()
+        view = self.view(KONDO)
+        self.assertEqual(view["books"], 2)
+        self.assertEqual((view["owned"], view["have"], view["total"]), (1, 1, 2))
+        self.assertEqual([m["n"] for m in view["missing"]], [2])
+        self.assertEqual(series.public(view)["owned"], 1)
+
+    def test_two_asins_of_one_number_count_once(self):
+        self.hold_kondo("lib/a", asin="B0DPR9BSLT")
+        self.hold_kondo("lib/b", asin="B0OTHEREDN1", seq="1")  # another edition, same number
+        self.kondo_listing()
+        view = self.view(KONDO)
+        self.assertEqual((view["owned"], view["have"], view["total"]), (1, 1, 2))
+        self.assertEqual([m["n"] for m in view["missing"]], [2])
+
+    def test_owned_never_exceeds_total_or_contradicts_missing(self):
+        self.hold_kondo("lib/a")
+        self.hold_kondo("lib/b")
+        self.kondo_listing()
+        view = self.view(KONDO)
+        self.assertEqual(view["owned"] + len(view["missing"]), view["total"])
+
+    def test_every_number_owned_reads_n_of_n_and_has_no_missing_row(self):
+        self.hold("a/1", "Red Rising", "B0RR0000001", "1")
+        self.hold("a/1b", "Red Rising", "B0RR0000001", "1", status="review")  # a duplicate row
+        self.hold("a/2", "Golden Son", "B0RR0000002", "2")
+        self.hold("a/3", "Morning Star", "B0RR0000003", "3")
+        self.listing(three())
+        view = self.view()
+        self.assertEqual((view["owned"], view["total"], view["missing"]), (3, 3, []))
+        card = web._series_card(view)
+        self.assertIn('<b>3</b><span class="ab-series-of">of 3 owned</span>', card)
+        self.assertIn("COMPLETE", card)
+        self.assertNotIn("MISSING", card)
+        self.assertEqual(web._series_panel(view), "")
+
+    def test_an_i_have_this_mark_counts_as_one_entry_held(self):
+        self.hold_kondo("lib/a")
+        self.kondo_listing()
+        self.state.set_owned_mark("B0DPR9SPRK", True)
+        view = self.view(KONDO)
+        self.assertEqual((view["owned"], view["total"], view["missing"]), (2, 2, []))
+
+    def test_shelf_membership_still_gates_on_books(self):
+        """Two rows of one ASIN still earn a card when the listing has one numbered entry and an extra."""
+        self.hold_kondo("lib/a")
+        self.hold_kondo("lib/b")
+        listing = [kondo()[0], product("B0KONDOEXT1", "A Novella", "", 100, series_name=KONDO)]
+        self.kondo_listing(listing)
+        self.assertEqual(self.view(KONDO)["owned"], 1)
+
+    def test_an_unknown_total_still_counts_books(self):
+        self.hold_kondo("lib/a")
+        self.hold_kondo("lib/b")
+        view = self.view(KONDO)
+        self.assertFalse(view["known"])
+        self.assertEqual(view["owned"], 2)
