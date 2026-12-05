@@ -474,12 +474,28 @@ SESSION_TEXT = {
 }
 
 
-def tracker_settings_changed(state) -> None:
-    """The owner saved or reset a tracker setting: forget the backoff (``reset_backoff``) and the stored
+def tracker_effective_values() -> dict[str, str]:
+    """The effective value of every tracker client setting right now, as text (an unset one is ``""``).
+    Take it before and after a write and hand both to ``tracker_values_changed``."""
+    return {name: str(value or "") for name, value in effective_values(TRACKER_CLIENT_SETTINGS).items()}
+
+
+def tracker_values_changed(before: dict, after: dict) -> bool:
+    """True when at least one tracker client setting has a different *effective* value in ``after`` than in
+    ``before`` (both from ``tracker_effective_values``). The raw request is not compared: a blank secret
+    field means "keep it", and saving the value already in use is not a change (AB-SESSION-PROOF)."""
+    return any(str(before.get(name) or "") != str(after.get(name) or "") for name in TRACKER_CLIENT_SETTINGS)
+
+
+def tracker_settings_changed(state, value_changed: bool = True) -> None:
+    """The owner saved or reset a tracker setting: forget the backoff (``reset_backoff``) - a save is the
+    moment the pause is worth reconsidering, whatever it changed - and, when ``value_changed``, the stored
     session verdict, which described the old cookie. The outcome becomes unknown - never signed in, as
-    the tracker has not answered yet - until the next real request records one (AB-AUTH-7)."""
+    the tracker has not answered yet - until the next real request records one (AB-AUTH-7). A save that
+    left every effective value as it was keeps the verdict: it still describes the cookie in use."""
     WATCHER.reset_backoff(state)
-    state.set_meta(META_SESSION, None)
+    if value_changed:
+        state.set_meta(META_SESSION, None)
 
 
 def session_state(state) -> str:

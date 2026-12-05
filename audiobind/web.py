@@ -11656,6 +11656,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(reset_keys, list) or not reset_keys or any(k not in SETTING_KEYS for k in reset_keys):
                 self._send(400, b'{"error":"unknown setting"}', "application/json")
                 return
+            set_effective(self.state)
+            tracker_before = watcher_mod.tracker_effective_values()
             for key in reset_keys:
                 self.state.set_meta(f"setting_{key}", None)
             set_effective(self.state)
@@ -11664,8 +11666,10 @@ class Handler(BaseHTTPRequestHandler):
             apply_manual_limits()
             # going back to the container's tracker value can fix what the backoff waited on, as a save can
             # (AB-AUTH-6)
+            # (AB-SESSION-PROOF: the stored verdict goes only if the effective value did)
             if any(key in watcher_mod.TRACKER_CLIENT_SETTINGS for key in reset_keys):
-                watcher_mod.tracker_settings_changed(self.state)
+                watcher_mod.tracker_settings_changed(self.state, watcher_mod.tracker_values_changed(
+                    tracker_before, watcher_mod.tracker_effective_values()))
             watcher_mod.WATCHER.settings_changed(self.state)
             custom = [key for key in SETTING_KEYS if is_custom(SETTING_MAP[key])]
             self._send(200, json.dumps({"ok": True, "custom": custom}).encode(), "application/json")
@@ -11763,6 +11767,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, json.dumps({"error": "; ".join(errors)}).encode(), "application/json")
             return
 
+        set_effective(self.state)
+        tracker_before = watcher_mod.tracker_effective_values()
         for key, value in validated.items():
             self.state.set_meta(f"setting_{key}", value)
 
@@ -11771,8 +11777,10 @@ class Handler(BaseHTTPRequestHandler):
             catalog_index.reset()  # AB-INDEX-RETRIEVAL: a switch or address change forgets "unavailable"
         apply_manual_limits()  # QUEUE-DEPTH: a new limit or list size applies now, not after a restart
         # a save that touches the tracker may have fixed what the backoff was waiting on (AB-AUTH-4)
+        # (AB-SESSION-PROOF: the stored verdict goes only if an effective value did - the backoff always resets)
         if any(key in watcher_mod.TRACKER_CLIENT_SETTINGS for key in validated):
-            watcher_mod.tracker_settings_changed(self.state)
+            watcher_mod.tracker_settings_changed(self.state, watcher_mod.tracker_values_changed(
+                tracker_before, watcher_mod.tracker_effective_values()))
         # in the daemon, a save that completes the watcher's configuration starts it (no restart)
         watcher_mod.WATCHER.settings_changed(self.state)
         # every setting with a saved override, not just the ones in this request: the page

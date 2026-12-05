@@ -1,15 +1,18 @@
 """v0.14.4: the settings page reflects the real environment, not a hardcoded copy."""
 
 import re
+import time
 import unittest
+from unittest import mock
 
-from audiobind import config, web
+from audiobind import config, watcher, web
 from audiobind.config import CONFIG
 
 try:
     from live import LiveServerCase
 except ImportError:
     from tests.live import LiveServerCase
+from tests.tracker_cfg import tracker_cfg
 
 
 class EnvCase(LiveServerCase):
@@ -119,6 +122,52 @@ class TestUnusualEnvValues(EnvCase):
         status, body = self.post({"settings": {"audio_bitrate": "1000k"}}, path="/api/settings")
         self.assertEqual(status, 400)
         self.assertIn("audio_bitrate", body["error"])
+
+
+class TestSaveAsksTheComparisonOnce(LiveServerCase):
+    """AB-SESSION-PROOF: the save handler asks ``watcher.tracker_values_changed`` one question - the tracker
+    settings' effective values before the write and after it - and forgets the verdict only on a yes."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = tracker_cfg("container-cookie-value-0123456789")
+        self.cfg.start()
+        config._EFFECTIVE.clear()
+        self.state.set_meta(watcher.META_SESSION, {"at": time.time(), "ok": True, "rejected": False})
+
+    def tearDown(self):
+        self.cfg.stop()
+        config._EFFECTIVE.clear()
+        super().tearDown()
+
+    def save(self, settings):
+        spy = mock.Mock(wraps=watcher.tracker_values_changed)
+        with mock.patch.object(watcher, "tracker_values_changed", spy):
+            status, body = self.request("/api/settings", {"settings": settings})
+        self.assertEqual(status, 200, body)
+        return spy
+
+    def test_an_unchanged_value_is_one_call_with_equal_snapshots_and_no_reset(self):
+        self.save({"tracker_session": "cookie-value-A-0123456789abcdef"})  # now in use
+        self.state.set_meta(watcher.META_SESSION, {"at": time.time(), "ok": True, "rejected": False})
+        spy = self.save({"tracker_session": "cookie-value-A-0123456789abcdef"})
+        spy.assert_called_once()
+        before, after = spy.call_args.args
+        self.assertEqual(before, after)
+        self.assertEqual(set(before), set(watcher.TRACKER_CLIENT_SETTINGS))
+        self.assertEqual(watcher.session_state(self.state), "signed_in")
+
+    def test_a_changed_value_is_one_call_with_different_snapshots_and_a_reset(self):
+        spy = self.save({"tracker_session": "cookie-value-B-fedcba9876543210"})
+        spy.assert_called_once()
+        before, after = spy.call_args.args
+        self.assertNotEqual(before["tracker_session"], after["tracker_session"])
+        self.assertEqual(watcher.session_state(self.state), "unknown")
+
+    def test_a_save_touching_no_tracker_key_never_asks(self):
+        spy = self.save({"watch_interval": 60})
+        spy.assert_not_called()
+        self.assertEqual(watcher.session_state(self.state), "signed_in")
 
 
 class TestSettingsScript(unittest.TestCase):
