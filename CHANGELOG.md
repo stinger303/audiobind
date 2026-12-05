@@ -7,6 +7,30 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [Unreleased]
+
+**A local recording index as evidence (0.26.8-dev1, AB-INDEX-RETRIEVAL).** The matcher asks Audible's search box
+for one recording and sometimes the answer is not in the 10-25 rows that come back. With **Enhanced matching** on
+(Settings > Library, `INDEX_ENABLED`, **off by default**) Audiobind reads a community, CC0 recording index (the
+`meta.sqlite.gz` of Kodestar/audiosilo-meta: about 570 MB to download, 2.2 GB unpacked, rebuilt daily) from disk and,
+for a book the ordinary match did not settle, stores up to 5 candidates on the detail as `match.index_candidates`
+and shows **one line** in the Match tab: the best candidate, its length, its narrator(s) and the word *unverified*.
+(1) **Fetch:** the newest asset is found through the index's own releases API (or `INDEX_URL`, a releases list or the
+`.gz` itself), downloaded to a `.part`, **sha256-verified before anything else**, unpacked to a `.tmp` and renamed in;
+one previous *compressed* copy is kept for rollback; an asset over 2 GB is refused with one log line. It checks at most
+once per `INDEX_MAX_AGE_DAYS` (1-30, default 1), only between scans, and never while a book is converting or the
+manual queue is not empty. **Update index now** does one refresh with visible progress and the same rules.
+(2) **Lookup:** the file is opened read-only behind a lock; four rungs, stopping at the first that yields candidates:
+embedded ASIN/ISBN, title + author, title, series + position. A recording is the **pair** `(work_id, recording_id)`
+(the id alone is a narrator/year slug shared across works), and `runtime_min` is **minutes**, never compared with
+seconds or the chapters' milliseconds. (3) **Unavailable, not an error:** a missing, unreadable, corrupt or
+wrong-schema file means no candidates and one log line, remembered for a while; the owner never sees an exception.
+**It cannot change a grade, confidence, action, note, output path or queue state.** It is asked only for a unit the
+matcher did not resolve confidently (never one publishing at HIGH, never a pinned one), after the action is chosen,
+and its result is written to one new detail key that nothing reads but the Match tab. With the setting off nothing is
+downloaded, no file or folder is created, and the line never appears. A test pins the detail of a review-at-LOW unit
+byte for byte, index on and off. Match bench: GATE PASS, 0 decision changes.
+
 ## [0.26.7] - 2026-12-04
 
 **The file's narrator is evidence (0.26.7-dev33, AB-NARRATOR-MATCH).** Three books were published at HIGH as a

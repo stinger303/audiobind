@@ -48,6 +48,9 @@
 | `RTORRENT_USER` / `RTORRENT_PASS` | *(unset)* | Optional basic-auth login for an `http(s)` `/RPC2` mount. SCGI has none |
 | `HARDCOVER_EVIDENCE` | `off` | [Hardcover evidence](#hardcover-evidence-settings--library): `on` or `off`. **Settable on the page:** Settings > Library > Hardcover evidence. Needs `HARDCOVER_TOKEN` too; either missing = off. Off is exactly the behaviour before it existed: no request, no cache file, no extra line in any panel. Any other value is a startup error |
 | `HARDCOVER_TOKEN` | *(unset)* | Your [Hardcover](https://hardcover.app) API token (hardcover.app > Settings > Hardcover API; a leading `Bearer ` is dropped). A secret: settable on Settings > Library, never shown again once saved, never in a page, a JSON answer or a log |
+| `INDEX_ENABLED` | `off` | [Enhanced matching](#enhanced-matching-settings--library): `on` or `off`. **Settable on the page:** Settings > Library > Enhanced matching. Off is exactly the behaviour before it existed: nothing is downloaded, no file or folder is created, no line in any panel. Any other value is a startup error |
+| `INDEX_URL` | *(blank)* | Where the index comes from. Blank = the index's own releases list on GitHub (Kodestar/audiosilo-meta). A releases-list address, or the address of a `meta.sqlite.gz` itself (its checksum is read from the same address plus `.sha256`); `http://` or `https://` only, no login in it |
+| `INDEX_MAX_AGE_DAYS` | `1` | How often to look for a newer index, 1-30 days (a number outside it is pulled back in and the save says so). Never while a book is converting or the manual queue is not empty |
 | `PUID` / `PGID` | `99` / `100` | Ownership of written files |
 
 ## Hardcover evidence (Settings > Library)
@@ -76,6 +79,24 @@ lookup (bad token, rate limited, unreachable) is never cached, shows as "Hardcov
 asked" in the panel and is retried on the next scan. Requests are spaced 1.1 s apart (Hardcover asks
 API clients to stay under 60 a minute). **Save and test** saves what you typed, then makes one
 request with the token; it works even while the toggle is off.
+
+## Enhanced matching (Settings > Library)
+
+A local copy of a community recording index (CC0, rebuilt daily). **Evidence only:** for a book the
+ordinary match could not settle with confidence, the book's **Match** tab gets one line naming the index's
+best candidate, its length and narrator(s), marked *unverified*. It never changes a grade, a confidence,
+what converts, a note, an output path or the queue, and it is never asked about a book that is already
+publishing at HIGH or one you pinned.
+
+* **Off by default.** While off, nothing is downloaded and no file or folder is created.
+* **Size.** About 570 MB to download and 2.2 GB on disk in `STATE_DIR/index/`, plus one previous compressed
+  copy (about 570 MB) kept for rollback. A download above 2 GB is refused.
+* **When.** At most once per **Check for a newer index every** (default 1 day), between scans, and never while
+  a book is converting or the manual queue is not empty. **Update index now** does one refresh on demand
+  under the same rules and shows its progress (downloading, unpacking, installing) and its outcome
+  (downloaded N MB, already current, or failed with the reason).
+* **Safe to fail.** The download is verified against its published sha256 before anything else; a mismatch
+  keeps the old copy. A missing, damaged or wrong-version file means no candidates and one log line.
 
 ## Download clients
 
