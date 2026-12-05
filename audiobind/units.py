@@ -563,11 +563,11 @@ def _split(name: str) -> _Split:
     return _Split(None, text, narrator)
 
 
-_FORMAT_TOKENS = "m4b|m4a|mp3|aac|flac|ogg|wav|aiff|alac"
+_AUDIO_FORMATS = "m4b|m4a|mp3|aac|flac|ogg|wav|aiff|alac"
 #: bracketed or dot-attached, a token is a format even when it is also a word ("opus")
 _FORMAT_SUFFIX_RE = re.compile(
-    rf"(?:\s*[(\[{{]\s*(?:{_FORMAT_TOKENS}|opus)\s*[)\]}}]|\.(?:{_FORMAT_TOKENS}|opus)"
-    rf"|\s+(?:{_FORMAT_TOKENS}))\s*$",
+    rf"(?:\s*[(\[{{]\s*(?:{_AUDIO_FORMATS}|opus)\s*[)\]}}]|\.(?:{_AUDIO_FORMATS}|opus)"
+    rf"|\s+(?:{_AUDIO_FORMATS}))\s*$",
     re.I,
 )
 

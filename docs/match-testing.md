@@ -477,7 +477,7 @@ folder path, file names and file durations, laid out as real empty files and nam
 `sample.json` holds A–H and `sample-i.json` holds I. Class I draws 25 English unabridged standalones
 from the frozen probes with seed `ab200-title-fmt`. It retained 24 after excluding a title that
 conflicted with the `Title by Author` filename layout. Each row's RNG chooses the suffix shape and
-a token from `units._FORMAT_TOKENS` that survives the scanner's earlier cleanup. The suffix goes
+a token from `units._AUDIO_FORMATS` that survives the scanner's earlier cleanup. The suffix goes
 before the real audio extension in a loose file, where it reaches `units.strip_format_token`.
 One live snapshot covers both stripper paths. The two offline scores use that snapshot, and the
 class I report names every verdict or decision change.

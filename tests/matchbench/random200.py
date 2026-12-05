@@ -685,7 +685,7 @@ def build_format_sample(seed: str) -> dict:
             and units.author_like(units.clean(fs_name(p["authors"][0]["name"]))) >= 0.3]
     rng(seed, "draw").shuffle(pool)
     # Generic cleanup already drops MP3, so it cannot exercise TITLE-FMT.
-    tokens = [t for t in units._FORMAT_TOKENS.split("|") if units.clean(t) == t]
+    tokens = [t for t in units._AUDIO_FORMATS.split("|") if units.clean(t) == t]
     taken, seen = [], set()
     for raw in pool:
         work = work_keys(raw)
