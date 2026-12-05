@@ -181,6 +181,22 @@ def group_rows(rows: list[dict]) -> dict[str, dict]:
 
 
 # ------------------------------------------------------------------ the Audible listing
+#: a title that names a part of a book or a separate production, not the book itself. Deliberately
+#: no "abridged": Audible's own abridged labels are unreliable (the complete World War Z carries one)
+_PART_TITLE_RE = re.compile(
+    r"\b\d+\s+of\s+\d+\b"  # "(1 of 3)", "Part 2 of 4"
+    r"|\bdramati[sz]ed\s+adaptation\b|\bfull[\s-]+cast\b|\bgraphic\s*audio\b"
+    r"|\baudio\s+drama\b|\bradio\s+drama\b",
+    re.I,
+)
+
+
+def is_part_title(title: str) -> bool:
+    """True when the title carries a part split or marks a separate production: ``N of M``,
+    Dramatized Adaptation, Full Cast, Graphic Audio, Audio Drama, Radio Drama (case-insensitive)."""
+    return bool(_PART_TITLE_RE.search(str(title or "")))
+
+
 def prefer_entry(candidate: dict, incumbent: dict, owned_asins: set[str]) -> bool:
     """Whether ``candidate`` should take a numbered slot from ``incumbent`` (same number).
 
@@ -204,7 +220,8 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
 
     The series ASIN is chosen by vote among products whose series title matches; a product
     you own counts extra, so a same-named series by someone else loses. One entry per whole
-    number, chosen by ``prefer_entry``.
+    number, chosen by ``prefer_entry``. An entry whose title says it is a part of a book or a
+    separate production (``is_part_title``) is listed in the extras, never in a numbered slot.
     """
     want = series_key(name)
     votes: Counter[str] = Counter()
@@ -240,6 +257,11 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
                 "image": catalog.product_image(product),
             }
             if not item["asin"]:
+                continue
+            if is_part_title(item["title"]):
+                # a part of a book or a separate production is never a numbered slot
+                item["part"] = True
+                extras.setdefault(norm(item["title"]) or item["asin"], item)
                 continue
             number = seq_number(item["sequence"])
             if number is None:
@@ -421,7 +443,7 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
     numbered = {}
     for entry in entries:
         number = seq_number(entry.get("sequence"))
-        if number is not None:
+        if number is not None and not entry.get("part"):
             numbered.setdefault(number, entry)
     view["catalog_numbered"] = len(numbered)
     view["catalog_entries"] = len(entries)
@@ -473,9 +495,11 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
             )
     for entry in entries:
         sequence = str(entry.get("sequence") or "").strip()
-        if seq_number(sequence) is not None:
+        if entry.get("part"):
+            kind = "part"  # a part of a book or a separate production: listed, never counted
+        elif seq_number(sequence) is not None:
             continue
-        if not sequence:
+        elif not sequence:
             kind = "unnumbered"
             view["unnumbered"] += 1
         elif _BETWEEN_RE.match(sequence):
