@@ -21,6 +21,10 @@ Gap rules: only whole-number sequences count. Novellas with no number and "betwe
 numbers" entries like 23.6 are listed apart and never counted as missing. A sequence is
 owned when one of your books is matched or pinned to that entry's ASIN, carries that
 number, or has that exact title; "I have this" marks an ASIN as owned without a rip.
+
+Which entry names a number (``prefer_entry``), what is a part and not a book (``is_part_title``),
+that "owned" counts distinct numbers rather than rows, and when the local recording index marks
+a slot uncertain (``_index_check``) are documented where they are implemented (AB-SERIES-SLOT).
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from . import catalog
+from . import catalog, catalog_index
 from . import overrides as overrides_mod
 from .config import CONFIG
 from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, key_source
@@ -404,6 +408,86 @@ def source_of(record: dict | None) -> str:
     return SOURCE_NOT_FOUND if reason == SOURCE_NOT_FOUND else SOURCE_UNREACHABLE
 
 
+# ------------------------------------------------------------------ the recording index's veto
+#: the chosen entry may differ from the index's runtime by this much (percent of the index's) before
+#: the slot is called uncertain
+INDEX_TOLERANCE_PCT = 5.0
+#: an index answer is remembered this long (and until the index file changes): the shelf is rebuilt on
+#: every page view and for the rail badge, and a series has dozens of slots
+INDEX_MEMO_SECONDS = 600.0
+INDEX_MEMO_MAX = 4000
+_index_memo: dict[tuple, tuple[float, dict | None]] = {}
+
+VERDICT_UNCERTAIN = "uncertain"
+VERDICT_CONFIRMED = "confirmed"
+
+
+def _index_stamp() -> tuple | None:
+    try:
+        info = catalog_index.db_path().stat()
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size)
+
+
+def _entry_minutes(entry: dict) -> int:
+    """The listing entry's runtime in minutes; entries stored before 0.26.8-dev2 only have hours."""
+    minutes = entry.get("runtime_min")
+    if minutes:
+        return int(minutes)
+    return int(round(float(entry.get("hours") or 0) * 60))
+
+
+def _index_check(name: str, number: int, asin: str, minutes: int) -> dict | None:
+    """What the local recording index says about one slot; None says nothing.
+
+    The index only ever vetoes. ``uncertain`` when the index has this series position with a runtime
+    and the entry's runtime is more than INDEX_TOLERANCE_PCT away from every recording of that work
+    (a work with an abridged and a full recording is not contradicted by either); ``confirmed`` when
+    the entry's ASIN is one of the work's recorded ASINs. A series or position the index lacks, or
+    a position with no runtime, yields None: no guess, no gap. Reads the index through
+    ``catalog_index.lookup`` only - local SQLite, never the network.
+    """
+    recordings = catalog_index.lookup(series=name, position=number, limit=20)
+    if not recordings:
+        return None
+    runtimes = [r["runtime_min"] for r in recordings if r.get("runtime_min")]
+    if not runtimes:
+        return None  # the position is known but has no length to hold the entry against
+    if minutes:
+        nearest = min(abs(minutes - m) / m * 100 for m in runtimes)
+        if nearest > INDEX_TOLERANCE_PCT:
+            full = [r["runtime_min"] for r in recordings if r.get("runtime_min") and not r.get("abridged")]
+            lead = full[0] if full else runtimes[0]
+            return {"verdict": VERDICT_UNCERTAIN, "index_min": int(lead)}
+    works = {r["work_id"] for r in recordings}
+    if asin and works & {r["work_id"] for r in catalog_index.lookup(asin=asin, limit=20)}:
+        return {"verdict": VERDICT_CONFIRMED}
+    return None
+
+
+def index_verdict(name: str, number: int, entry: dict) -> dict | None:
+    """``_index_check`` for one listing entry: an off, absent, broken or silent index gives None."""
+    try:
+        if not catalog_index.enabled():
+            return None
+        asin = str(entry.get("asin") or "")
+        minutes = _entry_minutes(entry)
+        key = (_index_stamp(), series_key(name), number, asin, minutes)
+        now = time.monotonic()
+        hit = _index_memo.get(key)
+        if hit and now - hit[0] < INDEX_MEMO_SECONDS:
+            return hit[1]
+        verdict = _index_check(name, number, asin, minutes)
+        if len(_index_memo) >= INDEX_MEMO_MAX:
+            _index_memo.clear()
+        _index_memo[key] = (now, verdict)
+        return verdict
+    except Exception as exc:  # noqa: BLE001 - the index is evidence; it must never break the shelf
+        log.debug("series index check for %s #%s failed: %s", name, number, exc)
+        return None
+
+
 def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
     """One series card: owned, total (only when known), missing, the cover strip, the extras."""
     books = group["books"]
@@ -419,6 +503,8 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
         "have": None,
         "missing": [],
         "marked": [],
+        "uncertain": [],
+        "confirmed": [],
         "tiles": [],
         "extras": [],
         "unnumbered": 0,
@@ -464,15 +550,29 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
             owned_by_number.setdefault(number, book)
 
     marked = {n for n, e in numbered.items() if e["asin"] in marks and n not in owned_by_number}
-    missing = [n for n in sorted(numbered) if n not in owned_by_number and n not in marked]
+    # the index may veto a slot you do not hold: an uncertain slot is not "missing", so it is never wanted
+    verdicts = {}
+    for n in sorted(numbered):
+        if n not in owned_by_number and n not in marked:
+            verdict = index_verdict(view["name"], n, numbered[n])
+            if verdict:
+                verdicts[n] = verdict
+    uncertain = {n for n, v in verdicts.items() if v["verdict"] == VERDICT_UNCERTAIN}
+    missing = [n for n in sorted(numbered)
+               if n not in owned_by_number and n not in marked and n not in uncertain]
     every = sorted(set(numbered) | set(owned_by_number))
 
     view["known"] = True
     view["total"] = len(every)
-    view["have"] = len(every) - len(missing)
+    view["have"] = len(every) - len(missing) - len(uncertain)
     view["owned"] = view["have"]  # entries you hold, the number "missing" is computed against - never rows
     view["missing"] = [{"n": n, **numbered[n]} for n in missing]
     view["marked"] = [{"n": n, **numbered[n]} for n in sorted(marked)]
+    view["uncertain"] = [
+        {"n": n, **numbered[n], "index_hours": round(verdicts[n]["index_min"] / 60, 1)}
+        for n in sorted(uncertain)
+    ]
+    view["confirmed"] = [n for n, v in sorted(verdicts.items()) if v["verdict"] == VERDICT_CONFIRMED]
     hours = [m["hours"] for m in view["missing"] if m.get("hours")]
     view["avg_hours"] = round(sum(hours) / len(hours), 1) if hours else 0.0
     if missing:
@@ -488,6 +588,11 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
         elif n in marked:
             view["tiles"].append(
                 {"n": n, "kind": "marked", "title": numbered[n]["title"], "path": "",
+                 "asin": numbered[n]["asin"], "has_output": False}
+            )
+        elif n in uncertain:
+            view["tiles"].append(
+                {"n": n, "kind": "uncertain", "title": numbered[n]["title"], "path": "",
                  "asin": numbered[n]["asin"], "has_output": False}
             )
         else:
@@ -590,11 +695,14 @@ def missing_total(state) -> int:
 def public(view: dict) -> dict:
     """A series card as the /api/series JSON shows it."""
     keep = ("slug", "name", "author", "owned", "known", "total", "have", "missing", "marked",
-            "extras", "unnumbered", "between", "other", "next_gap", "avg_hours", "fetched_at",
+            "uncertain", "confirmed", "extras", "unnumbered", "between", "other", "next_gap", "avg_hours",
+            "fetched_at",
             "source", "last_error")
     out = {k: view.get(k) for k in keep}
     out["missing"] = [{k: m.get(k) for k in ("n", "asin", "title", "hours")} for m in view["missing"]]
     out["marked"] = [{k: m.get(k) for k in ("n", "asin", "title")} for m in view["marked"]]
+    out["uncertain"] = [{k: m.get(k) for k in ("n", "asin", "title", "hours", "index_hours")}
+                        for m in view["uncertain"]]
     out["extras"] = [{k: e.get(k) for k in ("sequence", "asin", "title", "hours", "kind", "owned")}
                      for e in view["extras"]]
     return out
