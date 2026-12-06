@@ -7,7 +7,7 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
-## [Unreleased]
+## [0.26.8] - 2026-12-05
 
 **A Test of a cookie that is not saved records nothing (0.26.8-dev5, AB-SESSION-PROOF-3).** Every Test used to
 store its outcome whatever cookie it sent, so a typed cookie the tracker rejected turned the card to *rejected*
