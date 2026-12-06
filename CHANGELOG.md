@@ -9,6 +9,16 @@ All notable changes to this project are documented here. This project follows
 
 ## [0.26.10] - 2026-12-06
 
+**The tracker will not fetch an abridged reading (0.26.10-dev2, WISHLIST-UNABRIDGED).** A search
+result whose name says *Abridged* was already refused, but a stated runtime was only weighed when the
+TITLE fell short of the bar - so a well-titled abridged rip won at the strongest rank with its own
+length printed and ignored. `tracker.select_candidate` now weighs the runtime the tracker states on
+EVERY candidate: outside `max_runtime_delta` of the row's own hours is another edition and is
+rejected, named both numbers. A name that says *Unabridged* now outranks a silent one, and silence is
+never held against a release - most rips say nothing. What no search can see is a rip that neither
+says nor states its length: that one is still caught after the download by the length check, which
+holds the book for a decision.
+
 **One encode, one line (0.26.10-dev1, AB-DOUBLE-STATUS).** A scan encodes eligible books inline, so while one
 was encoding the page showed the same book twice: the *Now encoding* card at 74.8% and the amber scan line at
 *Encoding End Game - 76%…*. They disagreed because the status poll returned on the scanning branch before it

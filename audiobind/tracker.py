@@ -672,12 +672,15 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
     A candidate must be an audio torrent you have not snatched, whose title scores at least
     TITLE_MATCH and - when the row names authors - credits one of them, and that is not another
     product (``wrong_product``: a summary, box set, abridgment or adaptation the row does not name,
-    or another series volume - rejected outright, with the reason). Among those: files
-    present first, then the exact series/sequence, then the closer title, then one that is
-    already freeleech (no credit needed), then an m4b/m4a source over mp3 (only between candidates
-    the rules above leave tied), then the tracker's relevance order. Nothing below the
-    threshold is ever forced. A torrent restricted to a membership tier is skipped unless ``vip``
-    says the account has it; with ``vip`` it is an ordinary candidate.
+    or another series volume - rejected outright, with the reason). A runtime the tracker states is
+    weighed on EVERY candidate, however well its title scores: outside ``max_runtime_delta`` of the
+    row's is another edition (an abridged reading is typically half the length) and is rejected.
+    Among those: files present first, then the exact series/sequence, then a name that says
+    "Unabridged" over one that stays quiet (silence is never held against a release), then the
+    closer title, then one that is already freeleech (no credit needed), then an m4b/m4a source over
+    mp3 (only between candidates the rules above leave tied), then the tracker's relevance order.
+    Nothing below the threshold is ever forced. A torrent restricted to a membership tier is skipped
+    unless ``vip`` says the account has it; with ``vip`` it is an ordinary candidate.
 
     ``adopt_snatched``: when no un-snatched candidate is left, return the best *already snatched*
     one instead of "only match(es) already snatched". It has passed every gate above - title,
@@ -735,18 +738,27 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
             # a confident title score on another product is a wrong book, never a near miss
             rejected.append(f"#{torrent.tid} {torrent.name!r} rejected: {wrong}")
             continue
+        # a runtime the tracker states and the row disagrees with is another edition - an abridged
+        # reading is typically half the length. This used to be consulted only when the TITLE was
+        # short of the bar, so a well-titled abridged rip was accepted at the strongest rank.
+        verdict, note, _wanted = runtime_evidence(row, torrent)
+        if verdict == "conflict":
+            rejected.append(f"#{torrent.tid} {torrent.name!r} rejected: {note}")
+            continue
+        unabridged = markers.says_unabridged(torrent.name)
         if torrent.snatched:
             skipped_snatched += 1
             if vip or not _any_flag(torrent.raw, "restricted"):
-                key = (_tier(proof), torrent.numfiles > 0, series_exact(row, torrent), score, -index)
+                key = (_tier(proof), torrent.numfiles > 0, series_exact(row, torrent), unabridged,
+                       score, -index)
                 adoptable.append((key, torrent, proof or f"title {score:.2f}"))
             continue
         if not vip and _any_flag(torrent.raw, "restricted"):
             skipped_vip += 1
             continue
         free = not freeleech_decision(torrent.raw, can_spend)[0]
-        key = (_tier(proof), torrent.numfiles > 0, series_exact(row, torrent), score, free, torrent.is_m4,
-               -index)
+        key = (_tier(proof), torrent.numfiles > 0, series_exact(row, torrent), unabridged, score, free,
+               torrent.is_m4, -index)
         ranked.append((key, torrent, proof or f"title {score:.2f}"))
     if not ranked and adopt_snatched and adoptable:
         key, torrent, evidence = max(adoptable, key=lambda r: r[0])

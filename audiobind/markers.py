@@ -24,6 +24,8 @@ _SCOPE_RE = re.compile(
 )
 #: an abridgment ("Unabridged" is the ordinary reading and is not one)
 _ABRIDGED_RE = re.compile(r"(?<![a-z0-9])(?<!un)(?<!un-)abridged(?![a-z0-9])", re.IGNORECASE)
+#: the ordinary reading, said out loud ("Unabridged")
+_UNABRIDGED_RE = re.compile(r"(?<![a-z0-9])unabridged(?![a-z0-9])", re.IGNORECASE)
 #: something written about a book, not an edition of it ("[Synopsis]", "Summary of ...",
 #: "A Study Guide", "Workbook")
 _DERIVATIVE_RE = re.compile(
@@ -55,3 +57,13 @@ def edition_mismatch(wanted: set[str], found: set[str]) -> str:
         if name in wanted and name not in found:
             return f"your folder says {LABELS[name]} and the catalog hit is not one"
     return ""
+
+
+def says_unabridged(*texts: str) -> bool:
+    """True when a text says "Unabridged" outright.
+
+    Positive-only evidence: most releases never say it, so silence is not a contradiction and this
+    may only ever break a tie in favour of the release that states the ordinary reading - never
+    reject the ones that stay quiet.
+    """
+    return any(_UNABRIDGED_RE.search(t or "") for t in texts)
