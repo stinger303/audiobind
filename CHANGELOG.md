@@ -9,6 +9,18 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**The cookie fingerprint is gone; the proof stays (0.26.8-dev4, AB-SESSION-PROOF-2).** The stored fingerprint added
+in dev3 could disagree with the cookie in use right after a passing Test on the saved cookie, so the card read *this
+cookie works, but it is not the one saved* for a cookie that was. Deleted: `watcher.session_fingerprint`, the
+`session_fp` write, the `session` argument of `record_session_outcome`, the `unsaved` session state and its tile and
+Connection sentences, and `verdict_earned_on_new_value`. A stored verdict is `ok` or `rejected` again; a leftover
+`session_fp` on an old record is ignored and gone at the next write. *Works, but not saved* is now answered inside
+the Test request: `wizard.test_tracker` returns `unsaved` (a typed cookie that passed and differs from the saved one;
+nothing stored) and Settings shows it in the Test's feedback line only. The post-Test card redraw and the
+save-forgets-only-on-change rule are unchanged. **Behaviour change:** Test-then-Save of a different cookie now
+forgets the verdict (card: not checked yet) instead of keeping it. This supersedes part (2) of dev3 below.
+`matching.py` is untouched.
+
 **A passing Test survives Save, and the card shows it (0.26.8-dev3, AB-SESSION-PROOF).** Settings > Watcher said
 *Signed in* under Test while the Session block stayed *Needs a look*. (1) **Save no longer erases a proof it did not
 invalidate:** a save or reset forgets the stored session verdict only when a tracker setting's *effective* value
