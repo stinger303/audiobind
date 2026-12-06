@@ -11687,12 +11687,9 @@ class Handler(BaseHTTPRequestHandler):
     def _tracker_settings_saved(self, before: dict) -> None:
         """A save or reset touched a tracker setting (AB-SESSION-PROOF). ``before`` is
         ``watcher.tracker_effective_values()`` from ahead of the write. The backoff always resets; the stored
-        session verdict goes only when an effective value changed and the verdict was not earned on the
-        cookie that is now in use (a Test of a pasted value, then Save, keeps its proof)."""
+        session verdict goes only when an effective value changed."""
         after = watcher_mod.tracker_effective_values()
-        changed = watcher_mod.tracker_values_changed(before, after)
-        watcher_mod.tracker_settings_changed(
-            self.state, changed and not watcher_mod.verdict_earned_on_new_value(self.state, before, after))
+        watcher_mod.tracker_settings_changed(self.state, watcher_mod.tracker_values_changed(before, after))
 
     def _handle_settings(self) -> None:
         payload = self._read_json()

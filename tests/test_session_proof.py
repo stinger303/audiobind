@@ -24,7 +24,8 @@ from tests.tracker_cfg import make_client, tracker_cfg
 CONTAINER = "container-cookie-value-0123456789"
 COOKIE_A = "cookie-value-A-0123456789abcdef"
 COOKIE_B = "cookie-value-B-fedcba9876543210"
-UNSAVED = "this cookie works, but it is not the one saved \u2014 press Save to use it"
+NOT_SAVED = "not the one saved"  # the sentence a Test answers with in the request, never a stored state
+LEFTOVER = {"session_fp": "0123456789abcdef"}  # what an older database may still carry on its record
 OK_BODY = json.dumps({"data": [{"id": 1, "title": "Dune", "author_info": json.dumps({"1": "Frank Herbert"}),
                                 "filetype": "m4b"}]}).encode()
 
@@ -95,32 +96,32 @@ class SaveKeepsOrForgets(ProofCase):
         self.assertEqual(watcher.session_state(self.state), "unknown")
         self.assertIsNone(self.state.get_meta(watcher.META_SESSION))
 
-    def test_a_proof_earned_on_another_cookie_is_forgotten_when_a_new_one_is_saved(self):
+    def test_a_leftover_session_fp_does_not_keep_a_proof_when_a_new_cookie_is_saved(self):
         self.save(tracker_session=COOKIE_A)
-        self.prove(session_fp=watcher.session_fingerprint(COOKIE_A))
+        self.prove(**LEFTOVER)
         self.save(tracker_session=COOKIE_B)
         self.assertEqual(watcher.session_state(self.state), "unknown")
         self.assertIsNone(self.state.get_meta(watcher.META_SESSION))
 
-    def test_a_proof_earned_on_the_cookie_being_saved_is_kept(self):
-        # Test a pasted value, then Save exactly it: the value did change, but the proof was earned on it
+    def test_a_proof_is_not_carried_to_a_cookie_that_changed_even_if_it_was_tested_first(self):
+        # AB-SESSION-PROOF-2: nothing records which cookie a Test used, so Test-then-Save of a *different*
+        # cookie forgets the verdict like any other change of the value in use
         self.save(tracker_session=COOKIE_A)
-        self.state.set_meta(watcher.META_SESSION, proof(session_fp=watcher.session_fingerprint(COOKIE_B)))
+        self.prove()
         self.save(tracker_session=COOKIE_B)
-        self.assertEqual(watcher.session_state(self.state), "signed_in")
+        self.assertEqual(watcher.session_state(self.state), "unknown")
 
-    def test_that_proof_is_not_carried_across_another_changed_setting(self):
+    def test_a_changed_cookie_and_another_changed_setting_forgets_it(self):
         self.save(tracker_session=COOKIE_A)
-        self.state.set_meta(watcher.META_SESSION, proof(session_fp=watcher.session_fingerprint(COOKIE_B)))
-        # the request it was earned on changed too
+        self.prove(**LEFTOVER)
         self.save(tracker_session=COOKIE_B, tracker_search_category="14")
         self.assertEqual(watcher.session_state(self.state), "unknown")
 
-    def test_reset_to_a_container_value_the_proof_was_earned_on_keeps_it(self):
+    def test_reset_to_a_container_value_that_changes_the_value_forgets_a_leftover_proof(self):
         self.save(tracker_session=COOKIE_A)
-        self.state.set_meta(watcher.META_SESSION, proof(session_fp=watcher.session_fingerprint(CONTAINER)))
+        self.prove(**LEFTOVER)
         self.post_settings({"reset_keys": ["tracker_session"]})
-        self.assertEqual(watcher.session_state(self.state), "signed_in")
+        self.assertEqual(watcher.session_state(self.state), "unknown")
 
     def test_a_save_that_changes_another_tracker_key_forgets_it(self):
         self.prove()
@@ -171,41 +172,39 @@ def connection_of(html: str) -> str:
     return html_lib.unescape(re.sub(r"<[^>]+>", "", cell.group(1)))
 
 
-class TheFingerprintDecidesTheCard(ProofCase):
-    """Change 2: a proof earned on another value than the one in use is amber and says so."""
+class TheStoredVerdictIsOkOrRejected(ProofCase):
+    """Change 1: the stored verdict is ``ok`` or ``rejected``; nothing in it is compared with a setting."""
 
     def card(self):
         html = web.render_watcher_section(self.state)
         return tile_of(html), connection_of(html)
 
-    def test_a_proof_on_the_value_in_use_is_green(self):
+    def test_an_accepted_request_is_green(self):
         self.save(tracker_session=COOKIE_A)
-        self.prove(session_fp=watcher.session_fingerprint(COOKIE_A))
+        self.prove()
         (status, sub), row = self.card()
         self.assertEqual((status, row), ("green", "signed in"))
         self.assertIn("signed in", sub)
 
-    def test_a_proof_on_another_value_is_amber_and_says_so_never_green(self):
+    def test_a_foreign_session_fp_still_reads_signed_in_never_amber(self):
         self.save(tracker_session=COOKIE_B)
-        self.state.set_meta(watcher.META_SESSION, proof(session_fp=watcher.session_fingerprint(COOKIE_A)))
-        self.assertEqual(watcher.session_state(self.state), "unsaved")
+        self.state.set_meta(watcher.META_SESSION, proof(**LEFTOVER))
+        self.assertEqual(watcher.session_state(self.state), "signed_in")
         (status, sub), row = self.card()
-        self.assertEqual(status, "amber")
-        self.assertEqual(sub, UNSAVED)
-        self.assertEqual(row, UNSAVED)
-        self.assertNotIn("signed in", sub + row)
+        self.assertEqual((status, row), ("green", "signed in"))
+        self.assertNotIn(NOT_SAVED, sub + row)
 
-    def test_the_same_proof_without_a_fingerprint_is_green_an_old_database(self):
+    def test_a_record_without_session_fp_reads_signed_in_an_old_database(self):
         self.save(tracker_session=COOKIE_B)
-        self.prove()  # no session_fp: recorded by a real cycle, or before this change
+        self.prove()
+        self.assertNotIn("session_fp", self.state.get_meta(watcher.META_SESSION))
         (status, _sub), row = self.card()
         self.assertEqual((status, row), ("green", "signed in"))
 
-    def test_a_rejection_renders_rejected_whatever_the_fingerprint(self):
+    def test_a_rejection_renders_rejected_whatever_the_record_carries(self):
         self.save(tracker_session=COOKIE_B)
-        for fp in ("", watcher.session_fingerprint(COOKIE_A), watcher.session_fingerprint(COOKIE_B)):
-            with self.subTest(fp=bool(fp)):
-                extra = {"session_fp": fp} if fp else {}
+        for extra in ({}, LEFTOVER):
+            with self.subTest(extra=sorted(extra)):
                 self.state.set_meta(watcher.META_SESSION, {"at": time.time(), "ok": False, "rejected": True,
                                                            **extra})
                 self.assertEqual(watcher.session_state(self.state), "rejected")
@@ -214,20 +213,40 @@ class TheFingerprintDecidesTheCard(ProofCase):
                 self.assertIn("rejected by the tracker", sub)
                 self.assertIn("session rejected", row)
 
-    def test_no_answer_stays_unknown_whatever_the_fingerprint(self):
+    def test_a_record_that_is_both_ok_and_rejected_is_rejected(self):
+        self.state.set_meta(watcher.META_SESSION, {"at": time.time(), "ok": True, "rejected": True})
+        self.assertEqual(watcher.session_state(self.state), "rejected")
+
+    def test_no_answer_stays_unknown_whatever_the_record_carries(self):
         self.state.set_meta(watcher.META_SESSION, {"at": time.time(), "ok": False, "rejected": False,
-                                                   "session_fp": watcher.session_fingerprint(COOKIE_A)})
+                                                   **LEFTOVER})
+        self.assertEqual(watcher.session_state(self.state), "unknown")
+        self.state.set_meta(watcher.META_SESSION, ["not", "a", "record"])
         self.assertEqual(watcher.session_state(self.state), "unknown")
 
-    def test_a_cycle_records_no_fingerprint(self):
+    def test_no_state_is_ever_unsaved(self):
+        records = [None, {"ok": True}, {"ok": False}, {"rejected": True}, {"ok": True, **LEFTOVER},
+                   {"rejected": True, **LEFTOVER}, {**LEFTOVER}, {}]
+        for cookie in (COOKIE_A, COOKIE_B, ""):
+            self.save(tracker_session=cookie)
+            for rec in records:
+                self.state.set_meta(watcher.META_SESSION, rec)
+                self.assertIn(watcher.session_state(self.state), ("signed_in", "rejected", "unknown"))
+        self.assertNotIn("unsaved", watcher.SESSION_TEXT)
+        self.assertFalse(hasattr(watcher, "SESSION_UNSAVED_TEXT"))
+        self.assertFalse(hasattr(watcher, "session_fingerprint"))
+
+    def test_a_write_drops_a_leftover_session_fp(self):
+        self.state.set_meta(watcher.META_SESSION, proof(**LEFTOVER))
         client = make_client(transport=Net((200, {}, OK_BODY)))
         client.search("Dune")
         watcher.record_session_outcome(self.state, client)
         self.assertNotIn("session_fp", self.state.get_meta(watcher.META_SESSION))
+        self.assertEqual(watcher.session_state(self.state), "signed_in")
 
 
-class TestsRecordTheValueTheyTried(ProofCase):
-    """The two Tests tell ``record_session_outcome`` which cookie they used."""
+class TestsRecordOnlyTheVerdict(ProofCase):
+    """The two Tests store ``ok`` / ``rejected`` and nothing that names the cookie they used."""
 
     def setUp(self):
         super().setUp()
@@ -254,13 +273,12 @@ class TestsRecordTheValueTheyTried(ProofCase):
         status, body = self.request("/api/watcher/test-session", {"session": session})
         self.assertEqual(status, 200, body)
 
-    def test_a_typed_value_that_is_not_saved_proves_itself_not_the_saved_one(self):
+    def test_a_typed_value_that_is_not_saved_leaves_the_stored_verdict_as_ok(self):
         self.save(tracker_session=COOKIE_A)
         self.press(COOKIE_B)
         self.assertEqual(self.built, [COOKIE_B])
-        self.assertEqual(watcher.session_state(self.state), "unsaved")
-        self.save(tracker_session=COOKIE_B)  # Save what was proven: the proof now describes the value in use
-        self.assertEqual(watcher.session_state(self.state), "signed_in")
+        self.assertEqual(watcher.session_state(self.state), "signed_in")  # never "unsaved"
+        self.assertNotIn("session_fp", self.state.get_meta(watcher.META_SESSION))
 
     def test_the_typed_value_equal_to_the_saved_one_is_signed_in(self):
         self.save(tracker_session=COOKIE_A)
@@ -272,20 +290,29 @@ class TestsRecordTheValueTheyTried(ProofCase):
         self.press("")
         self.assertEqual(watcher.session_state(self.state), "signed_in")
 
-    def test_test_then_save_then_the_card_is_green(self):
-        # the owner's own order: paste, Test, Save
+    def test_test_then_save_of_a_changed_cookie_forgets_the_verdict(self):
+        # paste, Test, Save: the value in use changed, and no record says which cookie the Test used
         self.press(COOKIE_A)
-        self.assertEqual(watcher.session_state(self.state), "unsaved")
-        self.save(tracker_session=COOKIE_A)
         self.assertEqual(watcher.session_state(self.state), "signed_in")
+        self.save(tracker_session=COOKIE_A)
+        self.assertEqual(watcher.session_state(self.state), "unknown")
 
-    def test_the_probe_behind_test_tracker_proves_the_value_in_use(self):
+    def test_the_probe_behind_test_tracker_records_no_fingerprint(self):
         self.save(tracker_session=COOKIE_A)
         ok, _message = watcher.probe_tracker(self.state, "Dune")
         self.assertTrue(ok)
-        self.assertEqual(self.state.get_meta(watcher.META_SESSION)["session_fp"],
-                         watcher.session_fingerprint(COOKIE_A))
+        self.assertNotIn("session_fp", self.state.get_meta(watcher.META_SESSION))
         self.assertEqual(watcher.session_state(self.state), "signed_in")
+
+    def test_no_stored_record_ever_contains_session_fp_after_a_write(self):
+        self.save(tracker_session=COOKIE_A)
+        for session in (COOKIE_B, COOKIE_A, ""):
+            self.state.set_meta(watcher.META_SESSION, proof(**LEFTOVER))
+            self.press(session)
+            self.assertNotIn("session_fp", self.state.get_meta(watcher.META_SESSION), session)
+        self.state.set_meta(watcher.META_SESSION, proof(**LEFTOVER))
+        watcher.probe_tracker(self.state, "Dune")
+        self.assertNotIn("session_fp", self.state.get_meta(watcher.META_SESSION))
 
 
 NOT_USED = ("saved, not used yet, so it is unknown whether the tracker accepts it · press Test")
@@ -308,11 +335,11 @@ class TheCardEndpoint(ProofCase):
         self.state.set_meta(watcher.META_SESSION, {"at": time.time(), "ok": True, "rejected": False, **rec})
 
     def test_each_state_and_the_card_matches_the_rendered_block(self):
-        fp_a, fp_b = watcher.session_fingerprint(COOKIE_A), watcher.session_fingerprint(COOKIE_B)
         cases = {
             "unknown": (None, "amber", NOT_USED),
-            "signed_in": ({"session_fp": fp_b}, "green", "signed in · the last tracker request was accepted"),
-            "unsaved": ({"session_fp": fp_a}, "amber", UNSAVED),
+            "signed_in": ({}, "green", "signed in · the last tracker request was accepted"),
+            "signed_in (leftover session_fp)": (LEFTOVER, "green",
+                                                "signed in · the last tracker request was accepted"),
             "rejected": ({"ok": False, "rejected": True}, "amber",
                          "rejected by the tracker, so every search fails until you paste a fresh one"),
         }
@@ -322,7 +349,8 @@ class TheCardEndpoint(ProofCase):
                 if rec is not None:
                     self.store(**rec)
                 card = self.fetch()
-                self.assertEqual((card["state"], card["status"], card["subtitle"]), (state, status, subtitle))
+                self.assertEqual((card["state"], card["status"], card["subtitle"]),
+                                 (state.split(" ")[0], status, subtitle))  # the label may carry a note
                 self.assertEqual(card["word"], {"green": "Ready", "amber": "Needs a look"}[status])
                 self.assertEqual(card["warn"], state == "rejected")
                 html = web.render_watcher_section(self.state)
@@ -442,24 +470,10 @@ setTimeout(() => console.log(JSON.stringify({{
         self.assertIn("if (target === 'tracker') return abRefreshSessionCard();", web.WATCHER_SCRIPT)
 
 
-class TheFingerprintIsNotTheValue(ProofCase):
-    def test_it_is_not_the_cookie_holds_none_of_it_and_goes_with_the_verdict(self):
-        fp = watcher.session_fingerprint(COOKIE_A)
-        self.assertEqual(len(fp), 16)
-        self.assertNotIn(fp, COOKIE_A)
-        self.assertNotIn(COOKIE_A, fp)
-        self.assertNotEqual(fp, watcher.session_fingerprint(COOKIE_B))
-        self.assertEqual(fp, watcher.session_fingerprint(COOKIE_A))  # stable
-        self.assertEqual(watcher.session_fingerprint(""), "")
-        self.save(tracker_session=COOKIE_A)
-        self.prove(session_fp=fp)
-        self.save(tracker_session=COOKIE_B)  # forgotten with the verdict, in the one call
-        self.assertIsNone(self.state.get_meta(watcher.META_SESSION))
-
+class TheCookieIsNotInTheRecord(ProofCase):
     def test_it_is_not_in_the_status_the_page_or_the_log(self):
-        fp = watcher.session_fingerprint(COOKIE_A)
         self.save(tracker_session=COOKIE_A)
-        self.prove(session_fp=fp)
+        self.prove()
         records = []
 
         class Catch(logging.Handler):
@@ -480,7 +494,6 @@ class TheFingerprintIsNotTheValue(ProofCase):
             root.setLevel(old_level)
         for where, text in (("status", status), ("api", json.dumps(body)), ("page", page),
                             ("log", "\n".join(records))):
-            self.assertNotIn(fp, text, where)
             self.assertNotIn(COOKIE_A, text, where)
 
 
