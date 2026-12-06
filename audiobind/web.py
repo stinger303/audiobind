@@ -11119,7 +11119,7 @@ class Handler(BaseHTTPRequestHandler):
                 # AB-CLAIM-RACE-PROD: a delete of a book that is not here is already done
                 self._send(200, b'{"ok":true,"already":"gone"}', "application/json")
                 return
-            ingest_row =ingest_mod.is_ingest(rel) or unit_state.source == SOURCE_INGEST
+            ingest_row = ingest_mod.is_ingest(rel) or unit_state.source == SOURCE_INGEST
 
             lib_root = Path(CONFIG.library_root).resolve()
             src_path: Path | None = None
@@ -11244,7 +11244,7 @@ class Handler(BaseHTTPRequestHandler):
                 if unit_state is None:
                     self._send(200, b'{"ok":true,"already":"gone"}', "application/json")  # AB-CLAIM-RACE-PROD
                     return
-                planned =plan_output(unit_state, again=True)
+                planned = plan_output(unit_state, again=True)
                 if planned is None:
                     return
                 not_ours, out_trash, out_shared, out_wrote, out_name = planned
