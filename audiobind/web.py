@@ -73,7 +73,7 @@ from .config import (
     setting_env_defaults,
     valid_ip_or_empty,
 )
-from .control import CONTROL
+from .control import CONTROL, DELETE_IN_FLIGHT
 from .covers import resolve as resolve_cover
 from .covers import valid_asin
 from . import pipeline as pipeline_mod
@@ -10896,6 +10896,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, b'{"error":"confirmation required"}', "application/json")
             return
         busy = CONTROL.begin_delete(rel)
+        if busy == DELETE_IN_FLIGHT:
+            # AB-CLAIM-RACE-PROD: the same book's delete is already running, so this request gets
+            # what it asked for. The first request still reports the real outcome.
+            self._send(200, b'{"ok":true,"already":"deleting"}', "application/json")
+            return
         if busy:
             self._send(409, json.dumps({"error": busy}).encode(), "application/json")
             return
@@ -11111,9 +11116,10 @@ class Handler(BaseHTTPRequestHandler):
             # the key is dismissed so the next scan does not convert the torrent all over again
             unit_state = self.state.get(rel)
             if unit_state is None:
-                self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
+                # AB-CLAIM-RACE-PROD: a delete of a book that is not here is already done
+                self._send(200, b'{"ok":true,"already":"gone"}', "application/json")
                 return
-            ingest_row = ingest_mod.is_ingest(rel) or unit_state.source == SOURCE_INGEST
+            ingest_row =ingest_mod.is_ingest(rel) or unit_state.source == SOURCE_INGEST
 
             lib_root = Path(CONFIG.library_root).resolve()
             src_path: Path | None = None
@@ -11236,9 +11242,9 @@ class Handler(BaseHTTPRequestHandler):
                 # Publication recovery may have re-pointed the row since the initial read.
                 unit_state = self.state.get(rel)
                 if unit_state is None:
-                    self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
+                    self._send(200, b'{"ok":true,"already":"gone"}', "application/json")  # AB-CLAIM-RACE-PROD
                     return
-                planned = plan_output(unit_state, again=True)
+                planned =plan_output(unit_state, again=True)
                 if planned is None:
                     return
                 not_ours, out_trash, out_shared, out_wrote, out_name = planned

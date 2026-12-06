@@ -29,6 +29,10 @@ class Stopped(Exception):
 #: at most one encode-progress heartbeat this often (each one is a small DB write)
 HEARTBEAT_EVERY_S = 30.0
 
+#: AB-CLAIM-RACE-PROD: begin_delete's answer when the same book's delete is already in flight.
+#: /api/unit answers it as done (200, already "deleting"), not as a refusal.
+DELETE_IN_FLIGHT = "this book is already being deleted"
+
 
 class Control:
     def __init__(self) -> None:
@@ -116,7 +120,7 @@ class Control:
             if rel in self._queue or rel in self._auditing:
                 return "this book is being checked or waiting for a manual action"
             if rel in self._deleting:
-                return "this book is already being deleted"
+                return DELETE_IN_FLIGHT
             self._deleting.add(rel)
             return ""
 
