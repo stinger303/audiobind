@@ -71,3 +71,46 @@ from `source_kind` / `source_removed` / `output`. An `already` answer has none o
 "Removed from Audiobind. There was no source to remove. There was no converted copy to remove." The book is gone
 and the dialog closes correctly, but the sentence about the source is not accurate. The brief limited this pass to the
 four server-side items, so the UI was left alone. A follow-up could show "Already deleted." when `already` is set.
+
+## AB-CLAIM-RACE-PROD-2 (0.26.9-dev2)
+
+Exactly two changes, both in `audiobind/web.py`:
+
+1. **Spacing restored** (`ea91b27`). `ingest_row = ingest_mod.is_ingest(...)` and `planned = plan_output(...)`
+   read byte for byte as at `817c36f`. `git diff 817c36f -- audiobind/web.py` no longer lists either line.
+2. **Duplicate-delete toast** (`b3fcc64`). In the library page's `abModalConfirm`, right after `if (!result.ok)`,
+   `already: "deleting"` toasts *This book is already being deleted in another tab.* and `already: "gone"` toasts
+   *This book was already deleted.* The button is re-enabled with its label restored, and the "Removed from
+   Audiobind." message is skipped. The ordinary success path already reloaded after 500 ms, and the duplicate keeps
+   that. It does not fire the re-download follow-up, because that belongs to the request that actually deleted.
+   The other `abModalConfirm` (Settings, Audiobookshelf layout move) is untouched.
+
+Version 0.26.9-dev2 in `pyproject.toml` and `audiobind/__init__.py`, with a CHANGELOG entry (`2cb312f`).
+
+### Tests: `tests/test_claim_race_toast.py` (new; no existing test edited)
+
+| test | on HEAD before the fix | after |
+|---|---|---|
+| `test_library_page_serves_the_already_branch` | fails (strings absent; not run separately) | ok |
+| `test_already_deleting` | **FAIL**: `'Removed from Audiobind. There was no sour[48 chars]ove.' != 'This book is already being deleted in another tab.'` | ok |
+| `test_already_gone` | **FAIL**: same, against *This book was already deleted.* | ok |
+| `test_an_ordinary_delete_still_composes_the_full_message` | ok (guard) | ok |
+
+The red run loaded `git show HEAD:audiobind/web.py` as a module and ran the node tests against its `SCRIPT`.
+
+**The page assertion is weaker than it sounds.** It GETs `/` from a live server and checks that both sentences
+appear and that `result.already === 'deleting'` comes before `'Removed from Audiobind.'` inside
+`abModalConfirm`. That proves the branch is served, but not that it runs. The behaviour proof is the node tests.
+They execute the real `abModalConfirm` source from `web.SCRIPT` (the B9 harness) with a stubbed DOM, fetch and
+`location`, and assert the final toast, that no toast says "Removed from Audiobind", that the button is re-enabled
+with its label, and that the page reloads. They are still not a browser: no real DOM, no real network.
+
+### Gates
+
+- Full suite, `python3 -m unittest discover -s tests`: `Ran 3653 tests in 657.361s` / `OK` (3649 before plus 4 new).
+  It ran on the same tree as the three commits above. Only this report was edited afterwards.
+- `test_claim_race_prod` + `test_fix_b9_delete_toast` + the new file: `Ran 20 tests` / `OK`.
+- `docs/verify-page.py`: 8099 was busy again, so it was rerun in-process with `VERIFY_PORT=8187`. Last line: `FAILURES: none`.
+- `python3 -m tests.matchbench`: not run. No matching, tiering or unit-selection change.
+- `ruff check .`: **not run**, because ruff is not installed in this sandbox. Every added line in `web.py` and the
+  new test file is 110 columns or less, checked by script.
