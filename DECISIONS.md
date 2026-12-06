@@ -8,6 +8,13 @@ Append-only log of choices that had an alternative and a reason. Newest first.
 
 ---
 
+## 2026-12-05 · A duplicate delete is answered as done; the claim release is not reordered (AB-CLAIM-RACE-PROD)
+
+- **Decision:** `/api/unit` answers a delete of a book whose delete is already in flight with `200 {"ok": true, "already": "deleting"}`. It answers a delete of a book that is not in the database with `200 {"ok": true, "already": "gone"}`. `control.DELETE_IN_FLIGHT` names the in-flight case, and its wording is unchanged. Every other refusal (encoding, queued, auditing) stays a 409. Every non-delete action keeps its 404.
+- **Why:** a delete is idempotent in effect. The handler writes its response before the `unit_writer` / `ExitStack` close and before the `finally` releases the claim, so a client that fires the same delete again straight away lands in that window (409) or just after it (404). In both cases the book is gone, which is what was asked for. Neither is an error the owner can act on.
+- **Rejected:** moving the claim release (or the writer lock / `ExitStack` exit) ahead of the response. That changes production locking, the order that keeps a delete's book and output claims around the purge and state write, to fix wording. Idempotency is the smaller change and gives the client the same outcome. Also rejected: making the duplicate wait, sleep or retry until the first finishes. That ties a request thread to another request's lifetime for no gain.
+- **Known limit:** the delete dialog's toast reads an `already` answer as an ordinary success with no source and no converted copy ("There was no source to remove…"). The UI was out of scope for this pass.
+
 ## 2026-12-03 · A narrator agreement may only break a tie, a narrator conflict holds HIGH, and silence changes nothing (AB-NARRATOR-MATCH)
 
 - **Decision:** the narrator is compared only when both sides name one. The file side is the name's "(Read by X)". Failing that, it is one cached `probe_tags` on the first file, accepting `narrator`, or `composer` / `comment` only when it says "read by" / "narrated by". The catalogue side is `products[].narrators`. Agreement may rank one recording of a work above another recording of the **same** work, and only when it already clears every gate the first-ranked one clears. Disagreement takes HIGH away: the unit is held at LOW with a question naming both narrators and `narrator_conflict` on the detail. If either side names nobody, the decision, confidence, note and detail are byte-identical to dev32.
