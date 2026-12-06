@@ -9,6 +9,14 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**The duplicate-delete toast tells the truth (0.26.9-dev2, AB-CLAIM-RACE-PROD-2).** The library page's delete
+modal (`abModalConfirm`) built its message from `source_removed`, `source_kept` and `output`. The duplicate answer
+from 0.26.9-dev1 carries none of them, so a second click toasted "Removed from Audiobind. There was no source to
+remove. There was no converted copy to remove." The modal now handles the duplicate first: `already: "deleting"`
+toasts *This book is already being deleted in another tab.* and `already: "gone"` toasts *This book was already
+deleted.* The button is re-enabled with its label restored, and the page reloads as an ordinary delete does. Also
+restores two lines in `web.py` whose spacing 0.26.9-dev1 changed for no reason (`ingest_row = ...`, `planned = ...`).
+
 **A duplicate delete succeeds instead of erroring (0.26.9-dev1, AB-CLAIM-RACE-PROD).** `/api/unit` sends a
 delete's response while the book's writer claim is still open and releases the `begin_delete` claim only after
 the response is on the wire. So a second delete of the same book sent straight after the first was answered
