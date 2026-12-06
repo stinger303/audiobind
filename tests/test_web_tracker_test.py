@@ -17,6 +17,9 @@ from tests.tracker_cfg import COOKIE, make_client, tracker_cfg
 
 ROUTE = "/api/watcher/test-session"
 TYPED = "typed-not-saved-value-0123456789"
+# AB-SESSION-PROOF-3: TYPED is not the saved cookie, so every Test of it says so
+PASSED_UNSAVED = "That cookie works, but it is not the one saved \u2014 press Save to use it."
+FAILED_UNSAVED = " That cookie is not the one saved, so the session the app uses is unaffected."
 
 PAYLOAD = {"data": [{"id": 1, "title": "Dune", "author_info": json.dumps({"1": "Frank Herbert"}),
                      "filetype": "m4b"},
@@ -75,7 +78,8 @@ class Success(SessionTestCase):
     def test_signed_in_sentence_clears_the_backoff_and_saves_nothing(self):
         status, body = self.press()
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["message"], "Signed in. The search answered with 2 results.")
+        self.assertEqual(body["message"], PASSED_UNSAVED)
+        self.assertIs(body["unsaved"], True)
         self.assertEqual(len(self.net.calls), 1)  # exactly one tracker request
         self.assertEqual(self.net.calls[0][2]["Cookie"], f"{COOKIE}={TYPED}")
         self.assertEqual(self.shared.backoff.remaining(), 0)
@@ -102,7 +106,8 @@ class Rejected(SessionTestCase):
         self.assertIn("the tracker rejected the session cookie (HTTP 403: you are not signed in)",
                       body["message"])
         self.assertIn("paste a fresh cookie value in Settings > Watcher", body["message"])
-        self.assertTrue(body["message"].endswith("Paste a fresh value and press Test again."))
+        self.assertTrue(body["message"].endswith(
+            "Paste a fresh value and press Test again." + FAILED_UNSAVED))
         self.assertEqual(len(self.net.calls), 1)  # never retried
         self.assertGreater(self.shared.backoff.remaining(), 0)
         self.assertEqual(self.shared.backoff.failures, 2)
@@ -138,7 +143,7 @@ class TimedOut(SessionTestCase):
         status, body = self.press()
         self.assertEqual(status, 502)
         self.assertEqual(body["message"], "The tracker did not answer: it could not be reached. "
-                                          "This is not a sign-in problem.")
+                                          "This is not a sign-in problem." + FAILED_UNSAVED)
         self.assertEqual(len(self.net.calls), 1)
         self.assertGreater(self.shared.backoff.remaining(), 0)
 
