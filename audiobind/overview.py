@@ -33,7 +33,6 @@ from urllib.parse import urlsplit
 
 from . import ingest as ingest_mod
 from .config import CONFIG, setting_choices, setting_effective
-from .watcher import SESSION_UNSAVED_TEXT
 
 GREEN, AMBER, RED = "green", "amber", "red"
 
@@ -222,8 +221,6 @@ def session_tile(s: dict) -> dict:
                                              "a fresh one"}
     if state == "signed_in":
         return {"status": GREEN, "subtitle": "signed in · the last tracker request was accepted"}
-    if state == "unsaved":
-        return {"status": AMBER, "subtitle": SESSION_UNSAVED_TEXT}
     return {"status": AMBER, "subtitle": "saved, not used yet, so it is unknown whether the tracker accepts "
                                          "it · press Test"}
 
