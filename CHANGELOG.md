@@ -7,7 +7,7 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
-## [Unreleased]
+## [0.26.9] - 2026-12-06
 
 **The duplicate-delete toast tells the truth (0.26.9-dev2, AB-CLAIM-RACE-PROD-2).** The library page's delete
 modal (`abModalConfirm`) built its message from `source_removed`, `source_kept` and `output`. The duplicate answer
