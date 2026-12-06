@@ -7,6 +7,22 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [Unreleased]
+
+**A duplicate delete succeeds instead of erroring (0.26.9-dev1, AB-CLAIM-RACE-PROD).** `/api/unit` sends a
+delete's response while the book's writer claim is still open and releases the `begin_delete` claim only after
+the response is on the wire. So a second delete of the same book sent straight after the first was answered
+`409 this book is already being deleted` if it arrived while the first was unwinding, or `404 That book is no
+longer here` if it arrived after. Both requests asked for the same thing, and the book is gone. Now: the in-flight
+case answers `200 {"ok": true, "already": "deleting"}`, recognised by the new `control.DELETE_IN_FLIGHT`, which
+`begin_delete` returns with the same wording as before. A delete of a book that is not in the database answers
+`200 {"ok": true, "already": "gone"}`, both at the first read and at the re-read under the publication lock. A
+duplicate has no side effect of its own: nothing is moved, removed or logged, and the first request still reports
+the real outcome. **Unchanged:** an encoding, queued or auditing book is still refused with 409 and the same
+wording. Every non-delete action keeps its 404 *no longer here*. An ordinary delete keeps its body shape and gains
+no `already` key. The claim release, the writer lock and the `ExitStack` order are untouched. **Behaviour change:**
+a client that read a delete's 404 as "already gone" now gets 200 with `already: "gone"`.
+
 ## [0.26.8] - 2026-12-05
 
 **A Test of a cookie that is not saved records nothing (0.26.8-dev5, AB-SESSION-PROOF-3).** Every Test used to
