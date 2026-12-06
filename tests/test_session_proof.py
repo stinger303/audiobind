@@ -511,7 +511,8 @@ setTimeout(() => console.log(JSON.stringify({{
                 "subtitle": "signed in · the last tracker request was accepted", "connection": "signed in"}
         said = {"ok": True, "unsaved": True, "message": "Signed in. The search answered with 25 results."}
         out = self.run_js(said, 200, card)
-        self.assertEqual(out["fb"], "That cookie works, but it is not the one saved \u2014 press Save to use it.")
+        self.assertEqual(out["fb"],
+                         "That cookie works, but it is not the one saved \u2014 press Save to use it.")
         self.assertIn("ab-good", out["fbClass"])
         self.assertEqual((out["status"], out["conn"], out["sub"]), ("green", "signed in", card["subtitle"]))
         self.assertEqual(out["calls"], ["POST /api/watcher/test-session", "GET /api/watcher"])

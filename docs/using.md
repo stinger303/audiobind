@@ -277,11 +277,12 @@ the next cycle runs normally. Press **Save settings** to keep the value. A value
 characters is refused (a session cookie is one long value, usually a few hundred characters), so a
 half-copied paste is never saved. The Watcher's **Connection** row shows what the last real tracker request
 or Test showed - signed in, session rejected, or not checked yet - and never what the tracker sees of your address,
-which has its own **Address seen** row. A Test updates the Session block when it returns, with no reload. A
-pasted value that passes but is not the one saved leaves the block amber, *this cookie works, but it is not the
-one saved*; Save keeps that proof, since it was earned on exactly the value you saved. Saving anything
-else about the tracker, or the same value again, never erases a proof; a different cookie, a reset to the
-container value that changes it, or **Clear** does.
+which has its own **Address seen** row. A Test updates the Session block when it returns, with no reload, from what the last request showed. A
+pasted value that passes but is not the one saved is told to you by the Test's own line, *That cookie works,
+but it is not the one saved - press Save to use it*; nothing is stored about which value a Test used, and the
+block never turns amber because of a Test. Saving anything else about the tracker, or the same value again,
+never erases a verdict; a different cookie (even one you just tested), a reset to the container value that
+changes it, or **Clear** does, and the block then reads *not checked yet* until the next real request or Test.
 
 ```bash
 curl -H "$AUTH" 'localhost:8080/api/discover/search?title=project+hail+mary&author=weir'
