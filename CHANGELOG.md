@@ -9,6 +9,18 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+**A Test of a cookie that is not saved records nothing (0.26.8-dev5, AB-SESSION-PROOF-3).** Every Test used to
+store its outcome whatever cookie it sent, so a typed cookie the tracker rejected turned the card to *rejected*
+while the saved cookie was fine, and a typed cookie that worked turned it to *signed in* though the saved one was
+never exercised. `wizard.test_tracker` now compares the typed value with the effective `tracker_session`, byte for
+byte (whitespace counts), in the same call and storing nothing. A different value is an unsaved cookie: the Test
+sends it and answers `unsaved: true` (passed or failed) but skips `record_session_outcome`, so the stored verdict
+cannot move. A blank field or the identical value is the saved cookie and records `ok` / `rejected` as before. The
+message says *That cookie works, but it is not the one saved - press Save to use it*, or, on a failure, adds that
+the cookie is not the one saved so the app's session is unaffected. **Behaviour change:** with no saved cookie at
+all, a typed one is also "not the saved one" (`unsaved` is now true, nothing is recorded). The tile, Connection
+row and heading are untouched; `matching.py` is untouched.
+
 **The cookie fingerprint is gone; the proof stays (0.26.8-dev4, AB-SESSION-PROOF-2).** The stored fingerprint added
 in dev3 could disagree with the cookie in use right after a passing Test on the saved cookie, so the card read *this
 cookie works, but it is not the one saved* for a cookie that was. Deleted: `watcher.session_fingerprint`, the
