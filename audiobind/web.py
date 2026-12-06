@@ -6666,6 +6666,10 @@ function abTestSession() {
     .then(res => {
       fb.className = 'ab-fb ' + (res.ok ? 'ab-good' : 'ab-bad');
       fb.textContent = res.body.message || res.body.error || 'no answer';
+      // a typed cookie that passed but is not the saved one: the server compared the two in this request
+      if (res.ok && res.body.unsaved) {
+        fb.textContent = 'That cookie works, but it is not the one saved — press Save to use it.';
+      }
       // the Test may have recorded a verdict (a pass or a rejection): redraw the Session block from it
       return abRefreshSessionCard();
     })
