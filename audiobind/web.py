@@ -1486,6 +1486,16 @@ function abModalConfirm() {
         btn.textContent = label;
         return;
       }
+      if (result.already === 'deleting' || result.already === 'gone') {
+        // AB-CLAIM-RACE-PROD-2: a duplicate delete is a finished job, not a second deletion
+        abToast(result.already === 'deleting'
+          ? 'This book is already being deleted in another tab.'
+          : 'This book was already deleted.');
+        btn.disabled = false;
+        btn.textContent = label;
+        setTimeout(() => location.reload(), 500);
+        return;
+      }
       const source = result.source_kind === 'file' ? 'source file' :
         result.source_kind === 'files' ? 'source files' : 'source folder';
       const messages = ['Removed from Audiobind.'];
