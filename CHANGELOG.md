@@ -7,6 +7,16 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.10] - 2026-12-06
+
+**One encode, one line (0.26.10-dev1, AB-DOUBLE-STATUS).** A scan encodes eligible books inline, so while one
+was encoding the page showed the same book twice: the *Now encoding* card at 74.8% and the amber scan line at
+*Encoding End Game - 76%…*. They disagreed because the status poll returned on the scanning branch before it
+refreshed the card, so the card held the percent the page was built with while the scan line kept counting.
+`tick()` now refreshes the card from `/api/state` first, scan or not (the bar, percent, title and speed/ETA move
+out into `abQBar`), and `abScanUI` keeps to the pass counter while the card names the book (`running`). One
+book, one progress figure; the scan line answers "where is the pass", the card answers "what is encoding".
+
 ## [0.26.9] - 2026-12-06
 
 **The duplicate-delete toast tells the truth (0.26.9-dev2, AB-CLAIM-RACE-PROD-2).** The library page's delete

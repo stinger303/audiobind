@@ -35,10 +35,18 @@ class TestPageAssets(unittest.TestCase):
         self.assertIn("styles", placeholders)
         self.assertIn("script", placeholders)
 
-    def test_scan_line_reads_the_server_label(self):
-        """0.19.0-dev12: the scan line shows control.scan_label (the book being encoded)."""
-        self.assertIn("abScanUI(d.scan, d.scan_label)", web.SCRIPT)
-        self.assertIn("text.textContent = label ||", web.SCRIPT)
+    def test_scan_line_does_not_repeat_the_encode(self):
+        """0.26.10: one encode, one line.
+
+        A scan encodes inline, so while the Now-encoding card is on the page the scan line
+        keeps to the pass counter; naming the book twice made two statuses disagree about the
+        same encode, and the card froze because the poll returned before refreshing it.
+        """
+        self.assertIn("abScanUI(d.scan, d.scan_label, d.running)", web.SCRIPT)
+        self.assertIn("text.textContent = running ? counter : (label || counter)", web.SCRIPT)
+        # the card must be refreshed before any early return, scan or not
+        self.assertIn("if (d.running) { abQBar(d); return; }", web.SCRIPT)
+        self.assertNotIn("abScanUI(d.scan, d.scan_label); return;", web.SCRIPT)
         # the button still reads "Scanning..." and is disabled for the whole pass
         self.assertIn("btn.disabled = true; btn.textContent = 'Scanning…'", web.SCRIPT)
 
