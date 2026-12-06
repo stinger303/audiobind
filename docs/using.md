@@ -278,9 +278,10 @@ characters is refused (a session cookie is one long value, usually a few hundred
 half-copied paste is never saved. The Watcher's **Connection** row shows what the last real tracker request
 or Test showed - signed in, session rejected, or not checked yet - and never what the tracker sees of your address,
 which has its own **Address seen** row. A Test updates the Session block when it returns, with no reload, from what the last request showed. A
-pasted value that passes but is not the one saved is told to you by the Test's own line, *That cookie works,
-but it is not the one saved - press Save to use it*; nothing is stored about which value a Test used, and the
-block never turns amber because of a Test. Saving anything else about the tracker, or the same value again,
+pasted value that is not byte-identical to the one saved (a stray space counts) is a Test of a cookie the
+app is not using: its own line says *That cookie works, but it is not the one saved - press Save to use it*
+(or, if it failed, that it is not the one saved), and it records nothing, so the block cannot move because of
+it. Only a Test of the saved value - a blank field, or the same text - records a verdict. Saving anything else about the tracker, or the same value again,
 never erases a verdict; a different cookie (even one you just tested), a reset to the container value that
 changes it, or **Clear** does, and the block then reads *not checked yet* until the next real request or Test.
 
