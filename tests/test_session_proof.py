@@ -14,6 +14,7 @@ import unittest
 from unittest import mock
 
 from audiobind import watcher, web
+from audiobind.config import CONFIG
 
 try:
     from live import LiveServerCase
@@ -272,6 +273,7 @@ class TestsRecordOnlyTheVerdict(ProofCase):
     def press(self, session=""):
         status, body = self.request("/api/watcher/test-session", {"session": session})
         self.assertEqual(status, 200, body)
+        return body
 
     def test_a_typed_value_that_is_not_saved_leaves_the_stored_verdict_as_ok(self):
         self.save(tracker_session=COOKIE_A)
@@ -303,6 +305,65 @@ class TestsRecordOnlyTheVerdict(ProofCase):
         self.assertTrue(ok)
         self.assertNotIn("session_fp", self.state.get_meta(watcher.META_SESSION))
         self.assertEqual(watcher.session_state(self.state), "signed_in")
+
+    def test_a_typed_value_that_differs_from_the_saved_one_answers_unsaved(self):
+        self.save(tracker_session=COOKIE_A)
+        answer = self.press(COOKIE_B)
+        self.assertTrue(answer["ok"])
+        self.assertIs(answer["unsaved"], True)
+        self.assertNotIn(NOT_SAVED, answer["message"])  # the page words it, the server only says so
+
+    def test_a_typed_value_equal_to_the_saved_one_is_not_unsaved(self):
+        self.save(tracker_session=COOKIE_A)
+        answer = self.press(COOKIE_A)
+        self.assertTrue(answer["ok"])
+        self.assertIs(answer["unsaved"], False)
+
+    def test_a_blank_field_is_not_unsaved(self):
+        self.save(tracker_session=COOKIE_A)
+        self.assertIs(self.press("")["unsaved"], False)
+
+    def test_with_no_saved_value_at_all_unsaved_is_false(self):
+        with mock.patch.object(CONFIG, "tracker_session", ""):
+            self.assertEqual(watcher._setting("tracker_session"), "")
+            answer = self.press(COOKIE_B)
+            self.assertTrue(answer["ok"])
+            self.assertIs(answer["unsaved"], False)
+
+    def test_unsaved_is_always_present_and_false_when_the_test_did_not_pass(self):
+        from audiobind import wizard
+
+        self.save(tracker_session=COOKIE_A)
+        self.net.answer = (403, {}, b"")
+        answer = wizard.test_tracker(self.state, "", session=COOKIE_B, settings_page=True)
+        self.assertFalse(answer["ok"])
+        self.assertIs(answer["unsaved"], False)
+        with mock.patch.object(CONFIG, "tracker_url", ""):
+            answer = wizard.test_tracker(self.state, "", session=COOKIE_B, settings_page=True)
+        self.assertEqual((answer["ok"], answer["sent"], answer["unsaved"]), (False, False, False))
+
+    def test_a_test_with_a_typed_value_stores_nothing_that_says_unsaved(self):
+        self.save(tracker_session=COOKIE_A)
+        self.press(COOKIE_B)
+        rec = self.state.get_meta(watcher.META_SESSION)
+        self.assertEqual(sorted(rec), sorted(proof()))  # ok / rejected / at, exactly what a cycle stores
+        self.assertNotIn("unsaved", json.dumps(rec))
+
+    def test_a_page_after_a_passing_test_on_the_saved_cookie_says_signed_in_not_unsaved(self):
+        self.save(tracker_session=COOKIE_A)
+        self.assertTrue(self.press(COOKIE_A)["ok"])
+        html = web.render_watcher_section(self.state)
+        (status, sub), row = tile_of(html), connection_of(html)
+        self.assertEqual((status, row), ("green", "signed in"))
+        self.assertIn("signed in", sub)
+        self.assertNotIn(NOT_SAVED, html_lib.unescape(html))
+
+    def test_a_page_after_a_passing_test_on_a_typed_cookie_reads_the_stored_verdict_only(self):
+        self.save(tracker_session=COOKIE_A)
+        self.press(COOKIE_B)
+        html = web.render_watcher_section(self.state)
+        self.assertEqual(connection_of(html), "signed in")
+        self.assertNotIn(NOT_SAVED, html_lib.unescape(html))  # no amber, no sentence: the Test said it
 
     def test_no_stored_record_ever_contains_session_fp_after_a_write(self):
         self.save(tracker_session=COOKIE_A)
@@ -443,6 +504,19 @@ setTimeout(() => console.log(JSON.stringify({{
         self.assertEqual(out["fb"], "Signed in. The search answered with 25 results.")
         self.assertEqual(out["other"], ["ab-ov-tile", "ab-ov-amber"])  # no other block is touched
         self.assertFalse(out["btnDisabled"])
+
+    @unittest.skipUnless(NODE, "node is not installed")
+    def test_a_typed_cookie_that_works_but_is_not_saved_says_so_in_the_feedback_only(self):
+        card = {"state": "signed_in", "status": "green", "word": "Ready", "warn": False,
+                "subtitle": "signed in · the last tracker request was accepted", "connection": "signed in"}
+        said = {"ok": True, "unsaved": True, "message": "Signed in. The search answered with 25 results."}
+        out = self.run_js(said, 200, card)
+        self.assertEqual(out["fb"], "That cookie works, but it is not the one saved \u2014 press Save to use it.")
+        self.assertIn("ab-good", out["fbClass"])
+        self.assertEqual((out["status"], out["conn"], out["sub"]), ("green", "signed in", card["subtitle"]))
+        self.assertEqual(out["calls"], ["POST /api/watcher/test-session", "GET /api/watcher"])
+        plain = self.run_js({**said, "unsaved": False}, 200, card)
+        self.assertEqual(plain["fb"], said["message"])  # the saved value: a plain success
 
     @unittest.skipUnless(NODE, "node is not installed")
     def test_a_failure_shows_the_failure_state_the_same_way(self):

@@ -383,12 +383,23 @@ def _settings_failure(exc, status: int) -> str:
 
 
 def test_tracker(state, query: str = "", session: str = "", settings_page: bool = False) -> dict:
+    """``_test_tracker``'s answer, with ``unsaved`` always present (False unless a typed cookie passed and
+    is not the saved one)."""
+    answer = _test_tracker(state, query, session, settings_page)
+    answer.setdefault("unsaved", False)
+    return answer
+
+
+def _test_tracker(state, query: str, session: str, settings_page: bool) -> dict:
     """Step 4's Test: ONE search on the saved settings - the configured search request, the endpoint the
     tracker allows for this - through the watcher's own client (so its spacing and backoff hold, and a
     backoff in force means nothing is sent) and behind its egress guard. ``{"ok", "sent", "message"}``.
 
     ``session`` tests a cookie value that is not saved (the Settings page's Test button): it is sent on a
     one-off client that shares the watcher's spacing but not its backoff - a new value is new information.
+    ``unsaved`` is True when that typed value passed and is not the saved one: compared here, in this call,
+    with the effective ``tracker_session``, and stored nowhere (AB-SESSION-PROOF-2). The page then tells the
+    owner to press Save. It is False for the saved value, a blank field, and when nothing is saved.
     ``settings_page`` answers in that page's words. A success clears the watcher's backoff (AB-AUTH-4).
 
     The message is built from the parsed results and the status code: never the cookie, the address, a
@@ -414,6 +425,8 @@ def test_tracker(state, query: str = "", session: str = "", settings_page: bool 
     if verdict in ("blocked", "unknown"):
         return {"ok": False, "sent": False, "message": _guard_refusal(state, verdict, observed)}
     title = watcher.clean_test_query(query)
+    saved = route.settings["tracker_session"]
+    unsaved = bool(session) and bool(saved) and session != saved
     if session:
         typed = MappingProxyType({**route.settings, "tracker_session": session})
         route = watcher.TrackerRoute(typed, route.id)
@@ -449,16 +462,16 @@ def test_tracker(state, query: str = "", session: str = "", settings_page: bool 
     watcher.WATCHER.reset_backoff(state)  # it answered: the next cycle runs normally
     if settings_page:
         n = len(found)
-        return {"ok": True, "sent": True, "message": (
+        return {"ok": True, "sent": True, "unsaved": unsaved, "message": (
             f"Signed in. The search answered with {n} {'result' if n == 1 else 'results'}.")}
     if not found:
-        return {"ok": True, "sent": True, "message": (
+        return {"ok": True, "sent": True, "unsaved": unsaved, "message": (
             f"Your tracker answered the search, but found nothing for “{watcher._short(title, 80)}”. "
             "Try a title you know is there; if that finds nothing too, check the search request and "
             "category.")}
     n, first = len(found), found[0]
     who = ", ".join(a for a in first.authors[:2] if a)
     name = watcher._short(first.name) or "(no title)"
-    return {"ok": True, "sent": True, "message": (
+    return {"ok": True, "sent": True, "unsaved": unsaved, "message": (
         f"Your tracker answered: {n} {'result' if n == 1 else 'results'}, first: {name}"
         + (f" by {watcher._short(who)}" if who else "") + ".")}
