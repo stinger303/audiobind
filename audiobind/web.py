@@ -1198,6 +1198,41 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 # <=1080 px the rail is an off-canvas drawer; the hamburger in the top strip opens it. Every page
 # carries this. Above 1080 px the rail is the plain sidebar and none of this does anything.
 NAV_SCRIPT = """
+// KEEP YOUR PLACE: every page re-renders when a scan or the background series refresh moves the
+// revision, and a bare reload threw the reader back to the top - mid-panel after "Show the N
+// missing", mid-list after Add to wishlist (2026-12-06). Save where you are, put it back after.
+// Lives in NAV_SCRIPT because every page loads that one script.
+function abPlaceLocked() {
+  const el = document.activeElement;
+  return !!document.querySelector('dialog[open]') ||
+    !!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+}
+function abKeepPlace() {
+  try {
+    sessionStorage.setItem('abPlace', JSON.stringify({
+      y: Math.round(window.scrollY || 0),
+      open: Array.from(document.querySelectorAll('details[open][id]')).map(d => d.id)
+    }));
+  } catch (e) {}
+}
+function abReloadKeepPlace() {
+  if (abPlaceLocked()) return;  // a window is open or a box has focus: never yank it away
+  abKeepPlace();
+  location.reload();
+}
+function abRestorePlace() {
+  let place = null;
+  try { place = JSON.parse(sessionStorage.getItem('abPlace') || 'null'); } catch (e) { place = null; }
+  if (!place) return;
+  try { sessionStorage.removeItem('abPlace'); } catch (e) {}
+  (place.open || []).forEach(id => { const d = document.getElementById(id); if (d) d.open = true; });
+  if (!place.y) return;  // top of the page is where it already is: nothing to put back
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  window.scrollTo(0, place.y);
+  requestAnimationFrame(() => window.scrollTo(0, place.y));  // covers late-arriving covers
+}
+document.addEventListener('DOMContentLoaded', abRestorePlace);
+
 // A session that ends while a page is open makes every API call answer 401 "Your session has ended. Sign in again to continue.".
 // Most buttons would toast that bare phrase (a few already redirect); one wrapper sends them all to the
 // sign-in page instead, so the next step is on screen rather than a status line to decode.
@@ -2317,7 +2352,7 @@ function watch() {
     const sig = JSON.stringify(d.counts) + '|' + d.running + '|' + (d.rev || '') + '|' + (d.scan && d.scan.scanning ? 'S' : '')
       + '|' + JSON.stringify(d.waiting || []);
     if (lastCounts === null) { lastCounts = sig; return; }
-    if (sig !== lastCounts && !abBusy() && !(d.scan && d.scan.scanning)) { location.reload(); }
+    if (sig !== lastCounts && !abBusy() && !(d.scan && d.scan.scanning)) { abReloadKeepPlace(); }
   }).catch(() => {});
 }
 setInterval(watch, 5000);
@@ -3351,7 +3386,7 @@ function abSeriesWantAll(btn) {
       abSeriesWanted(out.res.count);
       abToast(n ? (n === 1 ? 'Added 1 book to your wishlist' : 'Added ' + n + ' books to your wishlist')
                 : 'They are all on your wishlist already');
-      setTimeout(() => location.reload(), 700);
+      setTimeout(abReloadKeepPlace, 700);
     })
     .catch(() => {
       abToast(AB_DOWN);
@@ -3396,7 +3431,7 @@ function abSeriesWatch() {
     if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
     return r.json();
   }).then(d => {
-    if (d.rev && d.rev !== abSeriesRev && !abSeriesBusy()) location.reload();
+    if (d.rev && d.rev !== abSeriesRev && !abSeriesBusy()) abReloadKeepPlace();
   }).catch(() => {});
 }
 setInterval(abSeriesWatch, 5000);
