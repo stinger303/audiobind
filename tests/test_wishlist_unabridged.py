@@ -67,6 +67,25 @@ class TestPickIsUnabridged(unittest.TestCase):
         torrent, _why = pick(row(hours_source="unknown"), book(1, "World War Z", hours=5.98))
         self.assertIsNotNone(torrent)
 
+    def test_the_graphicaudio_abbreviation_is_another_edition(self):
+        """Live 2026-12-06: "The Rose and the Thorn [GA]" won for the plain reading's row and,
+        being already snatched, was adopted - so re-downloading the book fetched nothing."""
+        plain = {"title": "The Rose and the Thorn", "authors": ["Michael J. Sullivan"],
+                 "hours": 11.9, "hours_source": "catalog"}
+        torrent, why = pick(plain, book(1, "The Rose and the Thorn [GA]", authors=("Michael J. Sullivan",)))
+        self.assertIsNone(torrent)
+        self.assertIn("GraphicAudio", why)
+        ok, _why = pick(plain, book(2, "The Rose and the Thorn", authors=("Michael J. Sullivan",)))
+        assert ok is not None
+        self.assertEqual(ok.tid, "2")
+
+    def test_a_bare_ga_is_not_a_marker(self):
+        plain = {"title": "The Rose and the Thorn", "authors": ["Michael J. Sullivan"],
+                 "hours": 11.9, "hours_source": "catalog"}
+        torrent, _why = pick(plain, book(1, "The Rose and the Thorn GA", authors=("Michael J. Sullivan",)))
+        assert torrent is not None
+        self.assertEqual(torrent.tid, "1")
+
     def test_the_abridged_named_release_is_still_rejected(self):
         torrent, why = pick(row(), book(1, "World War Z (Abridged)"))
         self.assertIsNone(torrent)

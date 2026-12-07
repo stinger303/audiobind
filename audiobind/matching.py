@@ -470,6 +470,10 @@ _ADAPTATION_MARKERS = (
     (re.compile(r"(?<![a-z0-9])dramati[sz]ed[\W_]+adaptation(?![a-z0-9])", re.IGNORECASE),
      "a Dramatized Adaptation"),
     (re.compile(r"(?<![a-z0-9])graphic[\W_]*audio(?![a-z0-9])", re.IGNORECASE), "a GraphicAudio production"),
+    #: the scene's abbreviation for GraphicAudio, in brackets only: "The Rose and the Thorn [GA]".
+    #: Bracketed because a bare GA is two letters of ordinary prose; the group form is the convention
+    #: every rip of a dramatization uses and no plain reading does.
+    (re.compile(r"[\[({]\s*ga\s*[\])}]", re.IGNORECASE), "a GraphicAudio production"),
     (re.compile(r"(?<![a-z0-9])full[\W_]+cast(?![a-z0-9])", re.IGNORECASE), "a full-cast production"),
     (re.compile(r"(?<![a-z0-9])audio[\W_]+dramas?(?![a-z0-9])", re.IGNORECASE), "an audio drama"),
 )

@@ -325,6 +325,26 @@ def _first_component(content_path: str, save_path: str) -> str:
     return "" if name in ("", ".", "..") or "/" in name else name
 
 
+def _book_present(state, name: str) -> bool:
+    """True when Audiobind still holds a book for a completed download's on-disk name.
+
+    The owner can delete a book while its torrent keeps seeding; the ingest folder is then dismissed
+    and no unit row exists, so the torrent is complete with nothing behind it. Adopting that torrent
+    would report a download that produced no book.
+    """
+    wanted = (name or "").strip().rstrip("/")
+    if not wanted:
+        return True  # the client did not say where it saved: nothing to contradict, keep the old path
+    base = wanted.rsplit("/", 1)[-1].strip().lower()
+    for row in state.series_rows():
+        path = str(row.get("path") or "").strip().lower()
+        if path.startswith(INGEST_KEY_PREFIX):
+            path = path[len(INGEST_KEY_PREFIX):]
+        if path.rstrip("/").rsplit("/", 1)[-1] == base:
+            return True
+    return False
+
+
 def _progress_and_names(client, hashes) -> tuple[dict[str, float], dict[str, str]]:
     """AB-WISHLIST-HELD: ``({hash: progress}, {hash: download name})`` in the ONE read-only request the
     progress check already makes. A client that reports where it saved (qBittorrent's ``places``)
@@ -1467,6 +1487,18 @@ class Watcher:
         if done is None:
             gone = f"only match(es) already snatched but not in {label} (#{pick.tid}) - skipped"
             return self._not_found(state, row, gone, when)
+        if done >= DONE_PROGRESS and not _book_present(state, name):
+            # Complete in the client, but Audiobind has no book for it: the book was deleted (or
+            # removed while its torrent kept seeding, which dismisses the folder). Calling that
+            # "downloaded" claims an arrival that never happened and re-adopts it every cycle.
+            note = (f"the only match (#{pick.tid} {pick.name!r}) is already complete in {label} ({when}) "
+                    f"but Audiobind has no book for it - delete that torrent in {label}, then press Retry")
+            state.wishlist_record_check(asin, note, miss=False)
+            state.wishlist_set_status(asin, WISHLIST_NOT_FOUND, expect=WISHLIST_WANTED, checked=True,
+                                      note=note)
+            log.info("wishlist watcher: %s (%s) - its torrent is complete in %s but the book is not in "
+                     "Audiobind; not adopted", asin, row["title"], label)
+            return "not_found"
         if done < DONE_PROGRESS:
             note = f"already in {label} at {int(done * 100)}% ({when}) - adopted its existing torrent: {why}"
             moved = state.wishlist_set_status(asin, WISHLIST_DOWNLOADING, expect=WISHLIST_WANTED, note=note,

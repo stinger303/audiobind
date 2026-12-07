@@ -219,13 +219,19 @@ class TestAdaptationLabel(unittest.TestCase):
             ("Full.Cast", "a full-cast production"),
             ("The BBC Audio Drama", "an audio drama"),
             ("Audio Dramas Collection", "an audio drama"),
+            # the scene's abbreviation, in brackets only (live: "02 The Rose and the Thorn [GA]")
+            ("02 The Rose and the Thorn [GA]", "a GraphicAudio production"),
+            ("The Rose and the Thorn (GA)", "a GraphicAudio production"),
+            ("The Rose and the Thorn [ga] [Unabridged]", "a GraphicAudio production"),
         ]:
             with self.subTest(text):
                 self.assertEqual(matching.adaptation_label(text), label)
 
     def test_not_markers(self):
         for text in ["Rise of Empire", "The Graphic Novel", "Castaway", "Broadcast News",
-                     "Dramatic Audio", "Full Castle", "The Adaptation", "Audio Dramatics"]:
+                     "Dramatic Audio", "Full Castle", "The Adaptation", "Audio Dramatics",
+                     # a bare GA is two letters of prose, never a marker on its own
+                     "GA", "Gatsby", "The Ganges", "Rise of Empire GA"]:
             with self.subTest(text):
                 self.assertEqual(matching.adaptation_label(text), "")
 
