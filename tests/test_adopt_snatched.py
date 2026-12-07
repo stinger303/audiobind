@@ -308,5 +308,77 @@ class TestNothingElseMoved(unittest.TestCase):
         self.assertFalse([n for n in dir(CONFIG) if "adopt" in n.lower() or "snatched" in n.lower()])
 
 
+class TestACompleteTorrentNeedsABook(AdoptCase):
+    """2026-12-06 AB-GA-ADOPT: a finished torrent whose book is gone must not be adopted.
+
+    Live: the owner deleted "02 The Rose and the Thorn [GA]" - its ingest folder was dismissed while
+    the torrent kept seeding - and pressed re-download. The only match was that same complete
+    torrent, so the row flipped to *downloaded*, nothing was fetched, and every later cycle would
+    have adopted it again.
+    """
+
+    NAME = "02 The Rose and the Thorn [GA]"
+
+    def with_name(self, name=NAME, progress=1.0):
+        patch = mock.patch.object(watcher, "_progress_and_names",
+                                  return_value=({DIGEST: progress}, {DIGEST: name}))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_complete_torrent_with_no_book_is_not_adopted(self):
+        self.with_name()
+        summary = self.snatched_cycle(1.0)
+        row = self.row()
+        assert row is not None
+        self.assertEqual(row["status"], "not_found")
+        self.assertIn("Audiobind has no book for it", row["note"])
+        self.assertIn("delete that torrent", row["note"])
+        self.assertEqual(self.add_calls, [], "nothing is added to the client")
+        self.assertEqual((summary.get("adopted", 0), summary["not_found"]), (0, 1))
+
+    def test_the_same_torrent_is_adopted_when_the_book_is_there(self):
+        self.state.connection.execute("INSERT INTO units (path, status) VALUES (?, 'review')",
+                                      ("ingest:" + self.NAME,))
+        self.with_name()
+        self.snatched_cycle(1.0)
+        row = self.row()
+        assert row is not None
+        self.assertEqual(row["status"], "downloaded")
+
+    def test_a_library_row_with_the_same_name_also_counts(self):
+        self.state.connection.execute("INSERT INTO units (path, status) VALUES (?, 'converted')",
+                                      ("Michael J. Sullivan/" + self.NAME,))
+        self.with_name()
+        self.snatched_cycle(1.0)
+        row = self.row()
+        assert row is not None
+        self.assertEqual(row["status"], "downloaded")
+
+    def test_an_in_progress_torrent_is_still_adopted(self):
+        """Below complete is a download in flight: there is no book yet, and none is expected."""
+        self.with_name(progress=0.4)
+        self.snatched_cycle(0.4)
+        row = self.row()
+        assert row is not None
+        self.assertEqual(row["status"], "downloading")
+
+    def test_a_client_that_reports_no_name_keeps_the_old_behaviour(self):
+        patch = mock.patch.object(watcher, "_progress_and_names",
+                                  return_value=({DIGEST: 1.0}, {}))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.snatched_cycle(1.0)
+        row = self.row()
+        assert row is not None
+        self.assertEqual(row["status"], "downloaded")
+
+    def test_book_present_matches_the_folder_not_the_whole_path(self):
+        self.state.connection.execute("INSERT INTO units (path, status) VALUES (?, 'review')",
+                                      ("ingest:" + self.NAME,))
+        self.assertTrue(watcher._book_present(self.state, "/downloads/" + self.NAME))
+        self.assertTrue(watcher._book_present(self.state, self.NAME + "/"))
+        self.assertFalse(watcher._book_present(self.state, "Some Other Book [GA]"))
+
+
 if __name__ == "__main__":
     unittest.main()

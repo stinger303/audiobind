@@ -9,6 +9,22 @@ All notable changes to this project are documented here. This project follows
 
 ## [0.26.10] - 2026-12-06
 
+**A complete torrent with no book behind it is not a download (0.26.10-dev3, AB-GA-ADOPT).** Adoption
+read only qBittorrent's progress, so a book the owner had deleted (its ingest folder dismissed while
+the torrent kept seeding) was reported *downloaded* on the next search: nothing was fetched, no book
+appeared, and every later cycle adopted the same torrent again. A complete adoption now needs a book
+Audiobind still holds for that download's folder name; when there is none the row is parked as
+*not found* with the remedy in its note (*delete that torrent, then press Retry*). A download still in
+flight, and a client that reports no name, behave exactly as before.
+
+**"[GA]" is a GraphicAudio production, and no longer looks like the plain reading (0.26.10-dev3,
+AB-GA-ADOPT).** The scene's abbreviation was not in the adaptation vocabulary, so *The Rose and the
+Thorn [GA]* passed every gate as the ordinary edition - and because that torrent was still seeding,
+the watcher **adopted** it and marked the row *downloaded* while nothing was fetched and no book
+entered the library. Bracketed `[GA]` / `(GA)` now reads as *a GraphicAudio production*; a bare "GA"
+still does not (two letters of ordinary prose, never a marker on their own). A row for the plain
+reading now refuses the dramatization by name instead of adopting it.
+
 **The tracker will not fetch an abridged reading (0.26.10-dev2, WISHLIST-UNABRIDGED).** A search
 result whose name says *Abridged* was already refused, but a stated runtime was only weighed when the
 TITLE fell short of the bar - so a well-titled abridged rip won at the strongest rank with its own
