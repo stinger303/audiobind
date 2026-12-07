@@ -35,6 +35,33 @@ class TestPageAssets(unittest.TestCase):
         self.assertIn("styles", placeholders)
         self.assertIn("script", placeholders)
 
+    def test_automatic_reloads_keep_the_reading_position(self):
+        """Live, 2026-12-06: "Show the 1 missing" opened the right panel and the page jumped away a
+        few seconds later, and Add to wishlist threw the reader back to the top. Both were the
+        auto-reload that follows a revision bump, which used to be a bare location.reload()."""
+        page = web.SCRIPT + web.SERIES_SCRIPT
+        self.assertNotIn(
+            "!abBusy() && !(d.scan && d.scan.scanning)) { location.reload(); }", page,
+            "the main watcher must not reload without keeping the scroll position")
+        self.assertNotIn(
+            "!abSeriesBusy()) location.reload();", page,
+            "the series watcher must not reload without keeping the scroll position")
+        self.assertIn("abReloadKeepPlace()", web.SCRIPT)
+        self.assertIn("abReloadKeepPlace", web.SERIES_SCRIPT)
+        shared = web.NAV_SCRIPT
+        self.assertIn("function abReloadKeepPlace", shared, "every page loads NAV_SCRIPT")
+        self.assertIn("function abRestorePlace", shared)
+        self.assertIn("document.addEventListener('DOMContentLoaded', abRestorePlace)", shared)
+        self.assertIn("history.scrollRestoration = 'manual'", shared)
+        self.assertIn("details[open][id]", shared, "an open panel is part of the place to keep")
+        self.assertNotIn("if (location.hash) return;", shared,
+                         "a reload must land where the reader was, hash or not")
+
+    def test_a_reload_never_fires_out_from_under_an_open_window(self):
+        shared = web.NAV_SCRIPT
+        self.assertIn("function abPlaceLocked", shared)
+        self.assertIn("if (abPlaceLocked()) return;", shared)
+
     def test_scan_line_does_not_repeat_the_encode(self):
         """0.26.10: one encode, one line.
 

@@ -9,6 +9,14 @@ All notable changes to this project are documented here. This project follows
 
 ## [0.26.10] - 2026-12-06
 
+**An automatic reload no longer throws you back to the top of the page (0.26.10-dev6,
+KEEP-YOUR-PLACE).** Two live complaints, one cause: the page reloads itself when a scan or the
+background series refresh moves the revision, and every reload started at the top. "Show the 1
+missing" landed on the right panel and left a few seconds later; Add to wishlist jumped the reader to
+the top mid-list. The reload now saves the scroll position and any open panel, and puts both back;
+it also refuses to fire at all while a book window is open or a box has focus. The one script every
+page loads (`NAV_SCRIPT`) carries it, so the library, series and discover pages all behave the same.
+
 **The author's series annotation is not part of the author (0.26.10-dev5, AB-AUTHOR-ANNOTATION).**
 The watcher sends `"Michael J. Sullivan (Riyria Chronicles)"` so the tracker can separate series; the
 catalogue answers `"Michael J. Sullivan"`. Whole-string similarity scored a perfect author 0.667,
