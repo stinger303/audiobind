@@ -9,6 +9,22 @@ All notable changes to this project are documented here. This project follows
 
 ## [0.26.10] - 2026-12-06
 
+**A dramatization that hides behind a plain name is caught by its narrator line (0.26.10-dev4,
+AB-GA-ADOPT).** The tracker lists *The Rose and the Thorn* twice under one identical name - one
+"Narrated by: GraphicAudio" (9 h 28 m, Dramatization/Full Cast), one "Narrated by: Tim Gerard
+Reynolds" (11 h 53 m, Unabridged). Every gate passed both, because the name is the same. The
+narrator line is now read with the same adaptation vocabulary, so a plain row refuses the
+dramatization and takes the plain reading. A row that asks for the dramatization still gets it.
+
+**The edition a download's own folder names is read before it is adopted (0.26.10-dev4,
+AB-GA-ADOPT).** 0.26.10-dev3 taught the search that `[GA]` means GraphicAudio, but a torrent can hide
+it: *The Rose and the Thorn* is published under that plain name and unpacks to
+`02 The Rose and the Thorn [GA]`. After the adoption guard refused it, deleting the torrent and
+pressing Retry would have fetched the same dramatization again. Adoption now reads the download's own
+folder name (and the name recorded on the row) and refuses an adaptation the wishlist title does not
+ask for, saying so: *no plain reading is on offer for this search*. A row that does ask for the
+dramatization still adopts it.
+
 **A complete torrent with no book behind it is not a download (0.26.10-dev3, AB-GA-ADOPT).** Adoption
 read only qBittorrent's progress, so a book the owner had deleted (its ingest folder dismissed while
 the torrent kept seeding) was reported *downloaded* on the next search: nothing was fetched, no book
