@@ -15,10 +15,16 @@ import logging
 import urllib.error
 import urllib.request
 
+from .http_redirect import SameOriginRedirects
+
 log = logging.getLogger(__name__)
 
 #: ABS answers slowly when it is indexing; this is a courtesy call, not a step in the pipeline
 TIMEOUT = 5.0
+#: AUDIT-TOP5-4: every request carries the ABS token, and urllib's default redirect handler copies
+#: Authorization onto whatever host a redirect names. A redirect off the configured origin is refused
+#: (CrossOriginRedirect, an HTTPError) before any second request is made.
+_opener = urllib.request.build_opener(SameOriginRedirects)
 
 
 def configured() -> bool:
@@ -33,7 +39,7 @@ def _call(url: str, token: str, method: str = "GET") -> dict | list | None:
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
     })
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+    with _opener.open(request, timeout=TIMEOUT) as response:
         body = response.read()
     if not body:
         return None

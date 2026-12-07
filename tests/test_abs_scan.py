@@ -52,7 +52,7 @@ class ScanRequestTests(unittest.TestCase):
                 return _answer({"libraries": [{"id": "one"}, {"id": "two"}]})
             return _answer({"ok": True})
 
-        with mock.patch.object(absscan.urllib.request, "urlopen", side_effect=fake):
+        with mock.patch.object(absscan._opener, "open", side_effect=fake):
             self.assertEqual(absscan.request_scan(), "")
         methods = [(method, url.rsplit("/", 1)[-1]) for method, url, _auth in seen]
         self.assertEqual(methods, [("GET", "libraries"), ("POST", "scan"), ("POST", "scan")])
@@ -65,13 +65,13 @@ class ScanRequestTests(unittest.TestCase):
         def fake(request, timeout=None):
             raise absscan.urllib.error.HTTPError(request.full_url, 401, "nope", {}, None)
 
-        with mock.patch.object(absscan.urllib.request, "urlopen", side_effect=fake):
+        with mock.patch.object(absscan._opener, "open", side_effect=fake):
             self.assertIn("refused the API token", absscan.request_scan())
 
     def test_an_outage_is_not_a_crash(self):
         config.CONFIG.abs_url = "http://abs.local:13378"
         config.CONFIG.abs_token = "tok"
-        with mock.patch.object(absscan.urllib.request, "urlopen", side_effect=OSError("down")):
+        with mock.patch.object(absscan._opener, "open", side_effect=OSError("down")):
             self.assertIn("Could not reach", absscan.request_scan())
             absscan.scan_quietly()  # and the pipeline's hook stays silent
 
