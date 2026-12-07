@@ -518,7 +518,7 @@ def _sequence_positions(sequence: str) -> set[str]:
     return series_positions(sequence)[0] if sequence else set()
 
 
-def wrong_product(row: dict, name: str) -> str:
+def wrong_product(row: dict, name: str, narrators: list[str] | None = None) -> str:
     """Why a result whose title cleared TITLE_MATCH is still another product than the row wants,
     else "". title_score drops bracketed groups, so "[Summary]", "(Book 1)" or "(Box Set)" never
     weigh on it: they are read here from the result's ORIGINAL name, with the vocabulary matching
@@ -536,7 +536,9 @@ def wrong_product(row: dict, name: str) -> str:
             return f"it is {markers.LABELS[marker]} and the wishlist title is not"
         if marker in wanted and marker not in found:
             return f"the wishlist title is {markers.LABELS[marker]} and it is not"
-    has, asks = adaptation_label(name), adaptation_label(*titles)
+    # A dramatization often hides in the narrator line: "The Rose and the Thorn" comes twice, one
+    # narrated by GraphicAudio and one by Tim Gerard Reynolds, with identical names.
+    has, asks = adaptation_label(name, *(narrators or ())), adaptation_label(*titles)
     if has and not asks:
         return f"it is {has} and the wishlist title is not"
     if asks and not has:
@@ -733,7 +735,7 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
             if best_miss[0] < score < TITLE_MATCH:
                 best_miss = (score, torrent.name)
             continue
-        wrong = wrong_product(row, torrent.name)
+        wrong = wrong_product(row, torrent.name, torrent.narrators)
         if wrong:
             # a confident title score on another product is a wrong book, never a near miss
             rejected.append(f"#{torrent.tid} {torrent.name!r} rejected: {wrong}")

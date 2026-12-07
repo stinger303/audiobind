@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from uuid import uuid4
 
-from . import egress, ipupdate, qbit, tracker
+from . import egress, ipupdate, matching, qbit, tracker
 from .clients.base import ClientError, DownloadClient
 from . import config as _config
 from .config import (
@@ -1487,6 +1487,19 @@ class Watcher:
         if done is None:
             gone = f"only match(es) already snatched but not in {label} (#{pick.tid}) - skipped"
             return self._not_found(state, row, gone, when)
+        asked = matching.adaptation_label(str(row.get("title") or ""), str(row.get("search_title") or ""))
+        found = matching.adaptation_label(name, str(row.get("download_name") or ""))
+        if found and not asked:
+            # The tracker's name hid it, but the download's own folder says it: this torrent IS a
+            # dramatization under a plain title, so it can never be the reading the row wants.
+            note = (f"the only match (#{pick.tid} {pick.name!r}) downloads as {name!r} - {found}, and the "
+                    f"wishlist title does not ask for one - no plain reading is on offer for this search. "
+                    "Change the search title, or keep the dramatization on purpose")
+            state.wishlist_record_check(asin, note, miss=False)
+            state.wishlist_set_status(asin, WISHLIST_NOT_FOUND, expect=WISHLIST_WANTED, checked=True, note=note)
+            log.info("wishlist watcher: %s (%s) - the only match downloads as %r, %s; not adopted",
+                     asin, row["title"], name, found)
+            return "not_found"
         if done >= DONE_PROGRESS and not _book_present(state, name):
             # Complete in the client, but Audiobind has no book for it: the book was deleted (or
             # removed while its torrent kept seeding, which dismisses the folder). Calling that

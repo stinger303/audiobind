@@ -59,6 +59,31 @@ class TestSelectAdoptsSnatched(unittest.TestCase):
             self.assertIn("rejected", why, f"{name}: reported as a wrong product, not as an adoptable snatch")
             self.assertEqual((pick, why), tracker.select_candidate(ROW, found), "same with adoption off")
 
+    def test_a_dramatization_marker_in_the_narrator_line_is_a_wrong_product(self):
+        """Live: two torrents share one name; only the narrator line tells them apart.
+
+        #1005162 "The Rose and the Thorn" is "Narrated by: GraphicAudio" (dramatization); the plain
+        reading is "Narrated by: Tim Gerard Reynolds". The name matches perfectly on both, so the
+        narrator line is the only evidence there is. Both are already snatched.
+        """
+        for tid, narrators in ((1005162, '["GraphicAudio"]'), (1005163, '["Tim Gerard Reynolds"]')):
+            row = butcher(tid, snatched=1)
+            row["narrator_info"] = narrators
+            pick, why = tracker.select_candidate(ROW, torrents(row), adopt_snatched=True)
+            if tid == 1005162:
+                self.assertIsNone(pick, "the dramatization must not be adopted by a plain row")
+                self.assertIn("GraphicAudio", why)
+            else:
+                self.assertIsNotNone(pick, why)
+                self.assertEqual(pick.tid, "1005163")
+
+    def test_a_narrator_line_is_not_invented_for_a_row_that_asks_for_it(self):
+        row = ROW | {"title": TITLE + " [Dramatized Adaptation]"}
+        found = butcher(name=TITLE + " [Dramatized Adaptation]", snatched=1)
+        found["narrator_info"] = '["GraphicAudio"]'
+        pick, why = tracker.select_candidate(row, torrents(found), adopt_snatched=True)
+        self.assertIsNotNone(pick, why)
+
     def test_a_078_title_is_not_adopted_and_the_threshold_is_unchanged(self):
         name = "Butcher's Masquerade Novel"  # scores 0.79 against the row: a near miss
         self.assertEqual(tracker.TITLE_MATCH, 0.90)
@@ -317,7 +342,7 @@ class TestACompleteTorrentNeedsABook(AdoptCase):
     have adopted it again.
     """
 
-    NAME = "02 The Rose and the Thorn [GA]"
+    NAME = "02 The Rose and the Thorn"
 
     def with_name(self, name=NAME, progress=1.0):
         patch = mock.patch.object(watcher, "_progress_and_names",
@@ -368,6 +393,37 @@ class TestACompleteTorrentNeedsABook(AdoptCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.snatched_cycle(1.0)
+        row = self.row()
+        assert row is not None
+        self.assertEqual(row["status"], "downloaded")
+
+    def test_the_graphicaudio_folder_for_a_plain_row_is_refused(self):
+        """The tracker name says nothing; the download's own folder is "02 ... [GA]".
+
+        Live 2026-12-06 (B00F5BVQQQ): after the adoption guard, deleting the torrent and pressing
+        Retry would find the same torrent again and fetch the dramatization a second time.
+        """
+        self.with_name("02 The Rose and the Thorn [GA]")
+        summary = self.snatched_cycle(1.0)
+        row = self.row()
+        assert row is not None
+        self.assertEqual(row["status"], "not_found")
+        self.assertIn("GraphicAudio", row["note"])
+        self.assertIn("no plain reading is on offer", row["note"])
+        self.assertNotIn("delete that torrent", row["note"])
+        self.assertEqual((summary.get("adopted", 0), summary["not_found"]), (0, 1))
+
+    def test_a_row_that_asks_for_the_dramatization_still_adopts_it(self):
+        """The refusal is about an unasked edition, not about dramatizations in general."""
+        self.state.connection.execute("UPDATE wishlist SET title = ? WHERE asin = ?",
+                                      ("The Rose and the Thorn [Dramatized Adaptation]", ASIN))
+        self.state.connection.execute("INSERT INTO units (path, status) VALUES (?, 'review')",
+                                      ("ingest:02 The Rose and the Thorn [GA]",))
+        self.with_name("02 The Rose and the Thorn [GA]")
+        FakeQbit.progress_map = {DIGEST: 1.0}
+        self.fake_tracker(answer(butcher(name="The Rose and the Thorn [GA]", snatched=1)),
+                          (200, {}, TORRENT))
+        self.cycle()
         row = self.row()
         assert row is not None
         self.assertEqual(row["status"], "downloaded")
