@@ -774,8 +774,17 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace
                 if publication_folder_quarantined(state, out_path.parent):
                     audit.output_collision = "The output folder has a quarantined publication."
                     return None
-                return _publish_recorded(state, audit, todo, results, paths, book,
-                                         plan.chapters, duration, log)
+                published = _publish_recorded(state, audit, todo, results, paths, book,
+                                              plan.chapters, duration, log)
+            # AUDIT-TOP5-3: ABS looks once every file is placed and durable and the publication lock is
+            # released - never mid-swap, with the old files already backed up and the new ones not yet
+            # placed, and never holding the lock across its HTTP calls. Best-effort, as it always was.
+            if published is not None:
+                try:
+                    absscan.scan_quietly()
+                except Exception:  # noqa: BLE001 - a courtesy call never fails a published book
+                    logging.getLogger("audiobind").debug("Audiobookshelf scan hook failed", exc_info=True)
+            return published
         finally:
             # a stopped encode leaves only the work directory, which is deleted here, so the
             # library never sees a partial file and the book is simply retried next scan
@@ -1027,9 +1036,6 @@ def _publish_recorded(state: State, audit: Audit, formats: list[str], results: d
                 return None
             os.rename(name, backup)
         _sync_directory(folder)
-        # a published book is exactly the moment ABS should look: the file is on disk and complete,
-        # so its scan can never catch a half-written state
-        absscan.scan_quietly()
 
         def record_copy(temp: Path, path: Path) -> None:
             # Persist the copy's identity before its rename. Recovery can recognize the
