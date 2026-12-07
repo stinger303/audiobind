@@ -171,6 +171,36 @@ class TestCatalogParentheticals(unittest.TestCase):
         self.assertLess(matching.title_score("Lee Child", decoy), 0.60)
 
 
+class TestAuthorAnnotationsAreNotEvidence(unittest.TestCase):
+    """The watcher annotates the author so the tracker can separate series: "Name (Series)".
+
+    Live, 2026-12-06: a certain match (ASIN pinned, exact title, 11.88 h vs 11.89 h, the same
+    narrator, unabridged) was graded MEDIUM with author_sim 0.667 - the only reason it wasn't
+    converted. The catalogue never carries that annotation, so the comparison must not either.
+    """
+
+    PRODUCT = Product(asin="B00F5BVQQQ", title="The Rose and the Thorn", authors=["Michael J. Sullivan"],
+                      narrators=["Tim Gerard Reynolds"], hours=11.88)
+
+    def test_the_annotation_is_dropped_before_comparing(self):
+        self.assertEqual(matching._author_name("Michael J. Sullivan (Riyria Chronicles)"),
+                         "Michael J. Sullivan")
+        self.assertEqual(matching._author_name("Michael J. Sullivan [Riyria]"), "Michael J. Sullivan")
+        self.assertEqual(matching._author_name("Michael J. Sullivan"), "Michael J. Sullivan")
+
+    def test_a_series_annotation_no_longer_costs_author_similarity(self):
+        plain = matching._score_product(self.PRODUCT, "The Rose and the Thorn", "Michael J. Sullivan", 11.89)
+        noted = matching._score_product(self.PRODUCT, "The Rose and the Thorn",
+                                        "Michael J. Sullivan (Riyria Chronciles)", 11.89)
+        self.assertEqual(plain["author_sim"], 1.0)
+        self.assertEqual(noted["author_sim"], 1.0, "a typo inside the annotation is not the author")
+        self.assertEqual(noted["score"], plain["score"])
+
+    def test_a_different_author_is_still_a_different_author(self):
+        other = matching._score_product(self.PRODUCT, "The Rose and the Thorn", "Brandon Sanderson (Stormlight)", 11.89)
+        self.assertLess(other["author_sim"], 0.6)
+
+
 class TestSubtitleCannotCarryTheTitle(unittest.TestCase):
     def test_a_subtitle_that_names_the_query_earns_nothing(self):
         decoy = Product(asin="B0DECOY001", title="Fall From Grace",
