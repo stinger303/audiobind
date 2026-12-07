@@ -7,6 +7,30 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [Unreleased]
+
+**Five fixes from the 2026-12-07 audit (0.26.10-dev7, AUDIT-TOP5).**
+
+- *The library page no longer re-reads the whole library for every book it lists.* Books without
+  a saved list of their source files used to cost two full walks of the library each, on every
+  render, and the page re-renders itself whenever anything changes. A page now reads the library
+  once. Deleting a book still checks the folder fresh, exactly as before.
+- *A conversion stopped by a restart no longer leaves its scratch folder behind.* `docker stop`
+  now stops the running ffmpeg and lets the conversion clean up before exiting, instead of being
+  ignored until docker kills the app. Scratch folders left by a hard kill (out of memory, power
+  cut) are removed the next time Audiobind starts; one still in use by a running conversion, in
+  this container or a command-line run beside it, is never touched.
+- *Audiobookshelf is asked to scan once the new book is actually in its folder.* The request used
+  to go out mid-swap, while the old files had been moved aside and the new ones were not yet in
+  place, and it held up other publications while it waited for ABS to answer.
+- *The Audiobookshelf API token is never sent to another server.* If ABS, or a proxy in front of
+  it, redirects to a different address, Audiobind now refuses to follow and reports "Audiobookshelf
+  answered 302." instead of passing the token on. Redirects within the same address still work.
+- *Running behind a reverse proxy without `TRUSTED_PROXY` is now visible.* Every visitor then
+  shares the proxy's sign-in lockout, so five wrong passwords from anyone lock everyone out. The
+  log now says so once per proxy address, naming `TRUSTED_PROXY` and `TRUSTED_PROXY_IPS`, and the
+  "doesn't answer to" page mentions both settings for anyone reaching Audiobind through a proxy.
+
 ## [0.26.10] - 2026-12-06
 
 **An automatic reload no longer throws you back to the top of the page (0.26.10-dev6,
