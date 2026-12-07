@@ -55,6 +55,8 @@ class PublicationRecovery(PublishCase):
 
         with mock.patch.object(daemon, "State", return_value=self.state), \
                 mock.patch.object(CONFIG, "ensure_dirs"), mock.patch.object(CONFIG, "web_enabled", False), \
+                mock.patch.object(daemon, "install_sigterm"), \
+                mock.patch.object(daemon.encode, "reclaim_stale_attempts", return_value=[]), \
                 mock.patch.object(daemon, "restore_controls"), mock.patch.object(daemon, "set_effective"), \
                 mock.patch.object(daemon.watcher_mod.WATCHER, "start"), \
                 mock.patch.object(daemon.watcher_mod.WATCHER, "autostart", False), \

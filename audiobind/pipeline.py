@@ -739,7 +739,7 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace
         if cancelled is not None and cancelled():
             log("  removed from Audiobind while waiting for the encoder - not converted")
             return None
-        work_dir.mkdir(parents=True)
+        encode.claim_attempt(work_dir)  # AUDIT-TOP5-2: locked, so a hard kill is reclaimable at start
         CONTROL.begin_unit(unit.state_key, title)
         CONTROL.set_heartbeat(heartbeat)
         try:
@@ -779,7 +779,7 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace
         finally:
             # a stopped encode leaves only the work directory, which is deleted here, so the
             # library never sees a partial file and the book is simply retried next scan
-            shutil.rmtree(work_dir, ignore_errors=True)
+            encode.release_attempt(work_dir)
             CONTROL.set_heartbeat(None)
             CONTROL.end_unit()
 

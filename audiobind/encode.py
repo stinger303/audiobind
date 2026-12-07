@@ -799,6 +799,81 @@ def reclaim_stale_parts(root: Path | None = None) -> list[Path]:
     return removed
 
 
+#: AUDIT-TOP5-2: every live ``attempt-*`` scratch directory holds this file under flock(2) for the
+#: attempt's lifetime, so a hard-killed attempt (whose ``finally`` never ran) is told apart from a live
+#: one in this or any other process. Inside the attempt, unlike _PARTS_OWNER: the attempt directory is
+#: never re-created under the same name, so its owner is always closed before the directory is removed
+_ATTEMPT_OWNER = "attempt.owner"
+#: the attempt directories this process holds, and the descriptor holding each one's lock
+_ATTEMPT_CLAIMS: dict[str, int] = {}
+
+
+def claim_attempt(work_dir: Path) -> None:
+    """Create ``work_dir`` and lock its owner file; held until ``release_attempt``.
+
+    The lock is taken under a private name and only then renamed to ``attempt.owner``, so a reclaimer
+    never finds an owner file that exists but is not yet locked (it sees no owner, and the age grace
+    keeps it away from a directory this young)."""
+    work_dir.mkdir(parents=True)
+    claiming = work_dir / f".{_ATTEMPT_OWNER}.{os.getpid()}"
+    fd = os.open(claiming, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.rename(claiming, work_dir / _ATTEMPT_OWNER)
+    except BaseException:
+        os.close(fd)
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise
+    _ATTEMPT_CLAIMS[str(work_dir)] = fd
+
+
+def release_attempt(work_dir: Path) -> None:
+    """Unlock (closed first: see _PARTS_OWNER) and delete an attempt's scratch directory. Safe twice."""
+    fd = _ATTEMPT_CLAIMS.pop(str(work_dir), None)
+    if fd is not None:
+        os.close(fd)
+    shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def reclaim_stale_attempts(root: Path | None = None) -> list[Path]:
+    """Delete the ``attempt-*`` scratch directories under the work root that no live attempt owns.
+
+    A hard kill (docker's SIGKILL after its grace period, the OOM killer, a power cut) skips the
+    attempt's ``finally``; its scratch would otherwise stay forever. A directory whose owner file is
+    locked - by this process or any other, a CLI run included - is never touched. One with no owner
+    file at all is taken only once it is older than _UNOWNED_PARTS_AGE (created before owner files
+    existed, or killed while claiming). Separate from ``reclaim_stale_parts`` on purpose: that one is
+    not run at start-up. Returns what was removed.
+    """
+    root = Path(CONFIG.work_dir if root is None else root)
+    removed = []
+    for attempt in sorted(root.glob("attempt-*")):
+        if str(attempt) in _ATTEMPT_CLAIMS or attempt.is_symlink() or not attempt.is_dir():
+            continue
+        try:
+            fd = os.open(attempt / _ATTEMPT_OWNER, os.O_RDWR | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            try:
+                if time.time() - attempt.stat().st_mtime < _UNOWNED_PARTS_AGE:
+                    continue
+            except OSError:
+                continue
+            shutil.rmtree(attempt, ignore_errors=True)
+            removed.append(attempt)
+            continue
+        except OSError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)  # a live attempt, in this process or another, holds it
+            continue
+        os.close(fd)  # closed before the removal: see _PARTS_OWNER
+        shutil.rmtree(attempt, ignore_errors=True)
+        removed.append(attempt)
+    return removed
+
+
 def killed_by_signal(returncode: int | None) -> str:
     """B3: "" for an ordinary exit; for an ffmpeg ended by a signal, "was killed by SIGKILL ..."."""
     if returncode is None or returncode >= 0:

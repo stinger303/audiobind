@@ -5,10 +5,11 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
+import signal
 import sqlite3
 import time
 
-from . import abs_layout, catalog_index, drift, ingest, provenance, queue_reconcile, web
+from . import abs_layout, catalog_index, drift, encode, ingest, provenance, queue_reconcile, web
 from . import series as series_mod
 from . import watcher as watcher_mod
 from .config import CONFIG, deprecated_env_lines, effective_val, rejected_env_lines, set_effective
@@ -269,10 +270,29 @@ def paused_tick(state: State, wait_s: float = 60) -> None:
     set_effective(state)
 
 
+def _on_sigterm(signum, frame) -> None:
+    """AUDIT-TOP5-2: ``docker stop`` sends SIGTERM to PID 1, which ignores it by default, then SIGKILLs -
+    and no ``finally`` runs, so the attempt's scratch stayed on disk. Stop the running ffmpeg through
+    CONTROL (killed, not orphaned), then exit by SystemExit: every ``except Exception`` lets it through,
+    so each ``finally`` on the way out runs."""
+    log.info("SIGTERM: stopping the running conversion and exiting")
+    CONTROL.stop()
+    raise SystemExit(0)
+
+
+def install_sigterm() -> None:
+    """Route SIGTERM through _on_sigterm (main thread only, as signal.signal requires). SIGINT stays."""
+    signal.signal(signal.SIGTERM, _on_sigterm)
+
+
 def run() -> None:
     """Loop forever, honouring SCAN_INTERVAL_MIN."""
+    install_sigterm()
     state = State(CONFIG.state_dir)
     CONFIG.ensure_dirs()
+    # AUDIT-TOP5-2: scratch an earlier hard-killed attempt left behind; a locked (live) one is never touched
+    for stale in encode.reclaim_stale_attempts():
+        log.info("reclaimed stranded scratch: %s", stale)
     # WEBAPI-02c: a Delete interrupted between its renames and the removal is undone first, so the
     # first scan finds every book where its row says it is
     with state.layout_writer(blocking=True):

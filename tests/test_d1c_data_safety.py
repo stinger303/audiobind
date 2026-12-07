@@ -221,6 +221,8 @@ class WebApi02cStartupRunsTheRecoveryTests(unittest.TestCase):
         with (
             mock.patch.object(daemon, "State", return_value=state),
             mock.patch.object(daemon.CONFIG, "ensure_dirs"),
+            mock.patch.object(daemon, "install_sigterm"),
+            mock.patch.object(daemon.encode, "reclaim_stale_attempts", return_value=[]),
             mock.patch.object(daemon.web, "recover_deletes", side_effect=lambda j: calls.append(("recover", j))),
             mock.patch.object(daemon, "recover_publications",
                               side_effect=lambda s: calls.append(("publish",))),
