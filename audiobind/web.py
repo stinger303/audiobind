@@ -10192,6 +10192,12 @@ def host_accepted(name: str) -> bool:
 
 _HOSTS_WARNED = False
 _REFUSED_HOSTS: set[str] = set()
+#: AUDIT-TOP5-5: peers whose X-Forwarded-* was ignored and already logged (capped like _REFUSED_HOSTS)
+_UNTRUSTED_FORWARDERS: set[str] = set()
+#: the 403 for a refused host also names the proxy settings: behind an untrusted proxy every client
+#: shares one sign-in limit, and the forwarded host is not the one checked
+PROXY_HOSTS_HINT = (" If you reach Audiobind through a reverse proxy, also set TRUSTED_PROXY and list the "
+                    "proxy's address in TRUSTED_PROXY_IPS.")
 
 
 def warn_default_hosts() -> None:
@@ -10406,8 +10412,28 @@ class Handler(BaseHTTPRequestHandler):
     def _proxy_trusted(self) -> bool:
         """True when X-Forwarded-* may be believed: TRUSTED_PROXY is on AND this connection's
         peer address is one of TRUSTED_PROXY_IPS. Anyone else's forwarded headers are ignored."""
-        return CONFIG.trusted_proxy and peer_is_trusted(
-            self.client_address[0] if self.client_address else "", CONFIG.trusted_proxy_ips)
+        peer = self.client_address[0] if self.client_address else ""
+        trusted = CONFIG.trusted_proxy and peer_is_trusted(peer, CONFIG.trusted_proxy_ips)
+        if not trusted:
+            self._note_untrusted_forward(peer)
+        return trusted
+
+    def _note_untrusted_forward(self, peer: str) -> None:
+        """AUDIT-TOP5-5: forwarded headers from an untrusted peer are ignored - say so, once per peer.
+        A reverse proxy without TRUSTED_PROXY puts every client behind one sign-in limit (the proxy's
+        address), so five wrong passwords from anyone lock everyone out."""
+        headers = getattr(self, "headers", None) or {}
+        if not (headers.get("X-Forwarded-For") or headers.get("X-Forwarded-Host")):
+            return
+        key = peer[:64]
+        if key in _UNTRUSTED_FORWARDERS or len(_UNTRUSTED_FORWARDERS) >= 64:  # once per peer: no log flood
+            return
+        _UNTRUSTED_FORWARDERS.add(key)
+        logging.getLogger("audiobind").warning(
+            "ignored X-Forwarded-For/X-Forwarded-Host from %s: it is not a trusted proxy, so every client "
+            "it forwards shares its sign-in limit. If Audiobind is behind a reverse proxy, set TRUSTED_PROXY "
+            "and list the proxy's address in TRUSTED_PROXY_IPS.", key or "?"
+        )
 
     def _request_host(self) -> str:
         """The host this request was addressed to: X-Forwarded-Host behind a trusted proxy,
@@ -10436,14 +10462,14 @@ class Handler(BaseHTTPRequestHandler):
             message = (
                 f"Audiobind doesn't answer to '{name[:100]}'. Allowed hosts (ALLOWED_HOSTS) in the container settings lists "
                 f"exactly the names it answers to: add '{name[:100]}' to that list and keep the names you "
-                "already use."
+                "already use." + PROXY_HOSTS_HINT
             )
         elif requested:
             message = (
                 f"Audiobind doesn't answer to '{name[:100]}' yet. It does answer at its IP address (the one you "
                 f"use for the Unraid web UI). To use '{name[:100]}' as well, set Allowed hosts (ALLOWED_HOSTS) in the "
                 f"container settings to every name you use, e.g. 192.168.1.10,{name[:100]}. A list replaces the default, "
-                "so include the IP."
+                "so include the IP." + PROXY_HOSTS_HINT
             )
         else:
             message = "Requests must name a Host (HTTP/1.1)."
