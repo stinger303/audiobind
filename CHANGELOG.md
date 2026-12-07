@@ -7,7 +7,7 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
-## [Unreleased]
+## [0.26.10] - 2026-12-06
 
 **Five fixes from the 2026-12-07 audit (0.26.10-dev7, AUDIT-TOP5).**
 
@@ -30,8 +30,6 @@ All notable changes to this project are documented here. This project follows
   shares the proxy's sign-in lockout, so five wrong passwords from anyone lock everyone out. The
   log now says so once per proxy address, naming `TRUSTED_PROXY` and `TRUSTED_PROXY_IPS`, and the
   "doesn't answer to" page mentions both settings for anyone reaching Audiobind through a proxy.
-
-## [0.26.10] - 2026-12-06
 
 **An automatic reload no longer throws you back to the top of the page (0.26.10-dev6,
 KEEP-YOUR-PLACE).** Two live complaints, one cause: the page reloads itself when a scan or the
