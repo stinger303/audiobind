@@ -1106,12 +1106,22 @@ def search_queries(title: str, author: str) -> tuple[list[dict], int, str]:
     return titled + tail, min(n_variants, len(titled)), cleaned
 
 
+def _author_name(text: str) -> str:
+    """An author string without a trailing annotation.
+
+    The watcher sends "Michael J. Sullivan (Riyria Chronicles)" so the tracker can tell series apart;
+    the catalogue answers "Michael J. Sullivan". Whole-string similarity against the annotated form
+    scored 0.667 for a perfect author, which alone held a certain match at MEDIUM.
+    """
+    return re.sub(r"\s*[\(\[][^)\]]*[\)\]]\s*$", "", str(text or "")).strip()
+
+
 def _score_product(product: Product, title: str, author: str, local_hours: float) -> dict:
     # whole-string over a few normalised readings of the folder title: release tags and a
     # "Series NN - Title" echo are dropped, but a catalog title that is only one window of
     # the folder name ("Dune" in "Dune Messiah") never scores as an exact match
     t_sim = title_score(title, product)
-    a_sim = max([sim(author, a) for a in product.authors] or [0.0]) if author else 0.0
+    a_sim = max([sim(_author_name(author), _author_name(a)) for a in product.authors] or [0.0]) if author else 0.0
     # without a known author the title is the only evidence we have
     total = 0.60 * t_sim + 0.40 * a_sim if author else t_sim
     penalized = language_penalized(product.language)

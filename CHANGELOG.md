@@ -9,6 +9,13 @@ All notable changes to this project are documented here. This project follows
 
 ## [0.26.10] - 2026-12-06
 
+**The author's series annotation is not part of the author (0.26.10-dev5, AB-AUTHOR-ANNOTATION).**
+The watcher sends `"Michael J. Sullivan (Riyria Chronicles)"` so the tracker can separate series; the
+catalogue answers `"Michael J. Sullivan"`. Whole-string similarity scored a perfect author 0.667,
+which alone held a certain match (ASIN pinned, exact title, same narrator, 11.88 h vs 11.89 h,
+unabridged) at MEDIUM - the reason *The Rose and the Thorn* had to be converted by hand. A trailing
+parenthetical is now dropped on both sides before comparing.
+
 **A dramatization that hides behind a plain name is caught by its narrator line (0.26.10-dev4,
 AB-GA-ADOPT).** The tracker lists *The Rose and the Thorn* twice under one identical name - one
 "Narrated by: GraphicAudio" (9 h 28 m, Dramatization/Full Cast), one "Narrated by: Tim Gerard
