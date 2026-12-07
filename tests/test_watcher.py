@@ -549,6 +549,8 @@ class TestOffSwitch(unittest.TestCase):
         with mock.patch.object(daemon.watcher_mod.WATCHER, "start", side_effect=Started) as start, \
                 mock.patch.object(daemon, "State", return_value=self.state), \
                 mock.patch.object(daemon.CONFIG, "ensure_dirs"), \
+                mock.patch.object(daemon, "install_sigterm"), \
+                mock.patch.object(daemon.encode, "reclaim_stale_attempts", return_value=[]), \
                 mock.patch.object(daemon.CONFIG, "web_enabled", False), \
                 mock.patch.object(daemon, "scan_once", side_effect=AssertionError("not reached")):
             with self.assertRaises(Started):
