@@ -8643,6 +8643,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
 
     #: path -> the number in its book window's tab ids (ab-bwt-<n>-overview ...), unique per page
     section_ids: dict[str, int] = {}
+    #: AUDIT-TOP5-1: one library walk per render for every row's delete wording, not two per row
+    ownership_memo: dict = {}
 
     def detail_panel(unit) -> str:
         ingest_row = is_ingest_row(unit)
@@ -8912,7 +8914,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
             "Passes your confidence setting &rarr; converts automatically. Still "
             "too unsure &rarr; this panel re-opens with the reason.</span>" + "</div>"
         )
-        delete_title = _delete_confirmation(unit, ingest_row, output_counts)
+        delete_title = _delete_confirmation(unit, ingest_row, output_counts, ownership_memo)
         delete_source_attr = f' data-source="{SOURCE_INGEST}"' if ingest_row else ""
         delete_label = "Remove from library" if ingest_row else "Delete"
         reopen_attr = (
@@ -9673,13 +9675,28 @@ SOURCE_UNCHECKED = (b'{"error":"There is no saved list of the source files. '
 SOURCE_OUTSIDE = b'{"error":"source path escapes library root"}'
 
 
-def current_source_ownership(unit_state, lib_root: Path) -> dict:
+#: memo key for the one discover_units() walk a page render shares (unit paths are always str)
+_MEMO_UNITS = ("discover_units",)
+
+
+def current_source_ownership(unit_state, lib_root: Path, memo: dict | None = None) -> dict:
     """Ownership for a row whose audit predates the recorded-inventory change.
 
     The owner asked for the files, so a row with nothing recorded authorises **what its folder
     holds now**: the inventory is taken immediately before staging, and the delete dialog names the
     folder, so the confirmation is about real files rather than a remembered list.
+
+    ``memo`` (AUDIT-TOP5-1) is one page render's cache: the answer per unit path, and the one
+    library walk every row shares. ``None`` walks live - the delete executor never passes one.
     """
+    if memo is None:
+        return _current_source_ownership(unit_state, lib_root, None)
+    if unit_state.path not in memo:
+        memo[unit_state.path] = _current_source_ownership(unit_state, lib_root, memo)
+    return memo[unit_state.path]
+
+
+def _current_source_ownership(unit_state, lib_root: Path, memo: dict | None) -> dict:
     try:
         raw = lib_root / unit_state.path.split("#", 1)[0]
         target = pipeline_mod.source_target(lib_root, raw)
@@ -9694,7 +9711,12 @@ def current_source_ownership(unit_state, lib_root: Path) -> dict:
     try:
         from .units import discover_units
 
-        others = discover_units(lib_root, CONFIG.ignore_globs)
+        if memo is None:
+            others = discover_units(lib_root, CONFIG.ignore_globs)
+        else:
+            if _MEMO_UNITS not in memo:
+                memo[_MEMO_UNITS] = discover_units(lib_root, CONFIG.ignore_globs)
+            others = memo[_MEMO_UNITS]
     except (OSError, RuntimeError, ValueError):
         return {"blocked": "Audiobind cannot check what else is inside that folder"}
     # The path must BE a book folder, not a folder that happens to contain books: an author or
@@ -9704,9 +9726,9 @@ def current_source_ownership(unit_state, lib_root: Path) -> dict:
     return {"targets": [rel], "entries": entries, "current": True}
 
 
-def source_inventory_summary(lib_root: Path, rel: str) -> dict:
+def source_inventory_summary(lib_root: Path, rel: str, memo: dict | None = None) -> dict:
     """(files, bytes, other_audio) for the folder a delete would take, or {} when unreadable."""
-    ownership = current_source_ownership(type("R", (), {"path": rel})(), lib_root)
+    ownership = current_source_ownership(type("R", (), {"path": rel})(), lib_root, memo)
     if not ownership:
         return {}
     files = size = 0
@@ -9745,7 +9767,7 @@ def _delete_source_kind(targets: list[Path], src_path: Path | None) -> str:
     return "file" if targets or (src_path and src_path.is_file()) else "folder"
 
 
-def _delete_source_confirmation(unit) -> str:
+def _delete_source_confirmation(unit, memo: dict | None = None) -> str:
     root = Path(CONFIG.library_root).resolve()
     source = root / unit.path.split("#", 1)[0]
     ownership = source_ownership_for(unit)
@@ -9758,9 +9780,9 @@ def _delete_source_confirmation(unit) -> str:
     if not targets:
         if not source.exists():
             return "There is no source to remove."
-        if current_source_ownership(unit, root).get("blocked"):
+        if current_source_ownership(unit, root, memo).get("blocked"):
             return "That folder also holds other books, so Audiobind will not delete it. Remove them one at a time."
-        summary = source_inventory_summary(root, unit.path)
+        summary = source_inventory_summary(root, unit.path, memo)
         if not summary:
             return "Audiobind cannot read the source folder, so nothing can be removed."
         size = f"{summary['mb']:.0f} MB" if summary["mb"] >= 1 else "under 1 MB"
@@ -9807,10 +9829,10 @@ def _delete_output_confirmation(unit, output_counts: Counter) -> str:
     return "Only unchanged files Audiobind can verify it wrote will be deleted from the output folder."
 
 
-def _delete_confirmation(unit, ingest_row: bool, output_counts: Counter) -> str:
+def _delete_confirmation(unit, ingest_row: bool, output_counts: Counter, memo: dict | None = None) -> str:
     try:
         source = ("The torrent and its files stay in qBittorrent and keep seeding."
-                  if ingest_row else _delete_source_confirmation(unit))
+                  if ingest_row else _delete_source_confirmation(unit, memo))
     except (OSError, RuntimeError):
         source = "Source files stay unless Audiobind can verify their ownership and permissions."
     try:
