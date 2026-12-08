@@ -119,6 +119,11 @@ class Match:
         return self.product.asin if self.product else ""
 
 
+#: AB-STALE-NOTE: the closing clause of every note that holds a match at LOW. One string, so the
+#: notes cannot drift apart and the pipeline has exactly one thing to replace when the operator
+#: converts the book anyway (see pipeline.FORCED_CLAUSE)
+NOT_AUTO = ", not converted automatically"
+
 #: The best candidate must clear this admission score to be suggested.
 TITLE_FLOOR = 0.60
 
@@ -946,7 +951,7 @@ def _collection_note(entry: dict) -> str:
     if not entry.get("collection_conflict") or entry.get("edition_conflict"):
         return ""
     return (f"your folder holds several books and the catalog hit '{entry['product'].title}' is one of "
-            "them - graded LOW, not converted automatically")
+            f"them - graded LOW{NOT_AUTO}")
 
 
 #: AB-MATCH-L23: a promoted candidate's author must agree with the folder's this closely - the same
@@ -1043,7 +1048,7 @@ def _series_promotion(ranked: list[dict], best: dict, floor_ok: bool, series_gue
                f"{round(tolerance * 100)}%" if known else "runtime could not be compared")
     note = (f"published on series evidence{over}, not on its title: catalog series '{product.series}' "
             f"Book {position} matches your folder, author {pick['author_sim']:.2f}, "
-            f"{product.language}, {runtime} - graded LOW, not converted automatically")
+            f"{product.language}, {runtime} - graded LOW{NOT_AUTO}")
     return pick, note
 
 
@@ -1554,12 +1559,12 @@ def runtime_gate(local_hours: float, catalog_hours: float, tolerance: float) -> 
         mine = f"{local}h" if local > 0 else "unknown"
         theirs = f"{cat}h" if cat > 0 else "unknown"
         return (f"runtime could not be compared (your files {mine}, catalog {theirs}) - "
-                "graded LOW, not converted automatically")
+                f"graded LOW{NOT_AUTO}")
     if runtime_ok(local, cat, tolerance):
         return ""
     gap = round(abs(local - cat) / cat * 100)
     return (f"runtime {local}h vs catalog {cat}h ({gap}% apart, over the {round(tolerance * 100)}% "
-            "tolerance) - graded LOW, not converted automatically")
+            f"tolerance) - graded LOW{NOT_AUTO}")
 
 
 def author_gate(author: str, author_from_series: bool) -> str:

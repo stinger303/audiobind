@@ -41,6 +41,10 @@ CONVERT_LOCK = threading.Lock()
 NAME_SOURCE_FOLDER = "folder"
 NAME_SOURCE_EMBEDDED = "embedded"
 
+#: AB-STALE-NOTE: what matching.NOT_AUTO becomes on a row Convert anyway actually converted - the
+#: book's other reasons (runtime mismatch, collection conflict...) are still true and stay
+FORCED_CLAUSE = ", converted because you asked"
+
 
 class SourceContainmentError(ValueError):
     """A source path points outside the configured library."""
@@ -211,6 +215,9 @@ class Audit:
     #: confidently (catalog_index.lookup, at most 5). EVIDENCE ONLY: written after the grade and the action
     #: are final and read by nothing but the detail panel. Empty while the index is off or has nothing
     index_candidates: list = field(default_factory=list)
+    #: AB-STALE-NOTE: Convert anyway took this book past its tier/hold (_process_unit's forced branch).
+    #: Read only when a ``converted`` row is written, to drop the note's "not converted" claim
+    forced: bool = False
 
     @property
     def runtime_matches(self) -> bool:
@@ -306,11 +313,11 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
             "not graded HIGH"
         )
     if audit.match.product and audit.match.edition_conflict:
-        audit.notes.append(f"{audit.match.edition_conflict} - graded LOW, not converted automatically")
+        audit.notes.append(f"{audit.match.edition_conflict} - graded LOW{matching.NOT_AUTO}")
     if audit.match.product and audit.match.veto:
-        audit.notes.append(f"{audit.match.veto} - graded LOW, not converted automatically")
+        audit.notes.append(f"{audit.match.veto} - graded LOW{matching.NOT_AUTO}")
     if audit.match.product and audit.match.hint_conflict:
-        audit.notes.append(f"{audit.match.hint_conflict} - graded LOW, not converted automatically")
+        audit.notes.append(f"{audit.match.hint_conflict} - graded LOW{matching.NOT_AUTO}")
     if audit.match.product and audit.match.collection_note:
         audit.notes.append(audit.match.collection_note)
     if audit.confidence == "NONE" and audit.match.rejected:
@@ -1494,7 +1501,7 @@ def _record_row(
         # SELF-CORRECT-1: a fresh publish (it has a result) was written under today's output folder,
         # even when the file name matches what the row already recorded under an older one
         output_root=str(CONFIG.output_root) if output and result else "",
-        note=note or "; ".join(audit.notes),
+        note=note or _notes_for(audit, status),
         src_mb=audit.src_mb,
         out_mb=round(result.size / 1e6, 1) if result else (previous.out_mb if previous else 0.0),
         chapters=result.chapters if result else (previous.chapters if previous else 0),
@@ -1503,6 +1510,15 @@ def _record_row(
         alternates=json.dumps(audit.match.alternates),
         detail=detail,
     )
+
+
+def _notes_for(audit: Audit, status: str) -> str:
+    """The audit's notes as one row note. AB-STALE-NOTE: on a book Convert anyway converted, the
+    clause saying it was not converted is replaced, and nothing else in the note changes."""
+    joined = "; ".join(audit.notes)
+    if status == "converted" and audit.forced:
+        return joined.replace(matching.NOT_AUTO, FORCED_CLAUSE)
+    return joined
 
 
 def kept_conversion(state: State, unit: BookUnit) -> str:
@@ -1733,6 +1749,7 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         rec("review", note=f"{audit.unreadable} unreadable source file(s); not converted")
     elif force and audit.match.product:
         log("  forced by operator - converting regardless of tier/hold")
+        audit.forced = True
         convert()
     elif (audit.action in ("merge+convert", "convert", "remux") and audit.confidence in effective_auto_tiers()
           and not audit.match.pin_abandoned):

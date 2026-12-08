@@ -84,6 +84,10 @@ check, the one read by your narrator is ranked first. The note says so, and the 
 on title, author and runtime. A narrator match never raises a grade. If either side names no narrator,
 nothing changes.
 
+A book graded Low says why, and the reason ends *graded LOW, not converted automatically*. When you
+use **Convert anyway** and the book is converted, that ending becomes *graded LOW, converted because
+you asked*. The reason itself (the runtime gap, the collection, the series evidence) stays on the row.
+
 The status page is also the control panel:
 
 | Button | What it does |

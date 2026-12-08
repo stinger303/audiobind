@@ -9,6 +9,13 @@ All notable changes to this project are documented here. This project follows
 
 ## [0.26.10] - 2026-12-06
 
+**A book you converted anyway no longer says it was not converted (0.26.10-dev9, AB-STALE-NOTE).** A
+book graded LOW (its length disagrees with the catalog, its folder holds several books, and so on)
+carries a note ending "graded LOW, not converted automatically". After **Convert anyway** the book was
+converted, but its row kept that note word for word. It now ends "graded LOW, converted because you
+asked", and every other reason in the note is still shown. A book that was not converted, including
+one where Convert anyway failed, was held or hit an output collision, keeps the note it had.
+
 **Five fixes from the 2026-12-07 audit (0.26.10-dev7, AUDIT-TOP5).**
 
 - *The library page no longer re-reads the whole library for every book it lists.* Books without
