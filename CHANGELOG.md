@@ -31,6 +31,20 @@ All notable changes to this project are documented here. This project follows
   log now says so once per proxy address, naming `TRUSTED_PROXY` and `TRUSTED_PROXY_IPS`, and the
   "doesn't answer to" page mentions both settings for anyone reaching Audiobind through a proxy.
 
+**A finished download is not "missing" until the scan has actually looked (0.26.10-dev8,
+WAITING-NOT-MISSING).** The watcher adopts a complete torrent only when a book exists for it, which is
+right - but it ran before ingest had seen the files, so every download that finished between two
+30-minute scans was parked as *not found* with "delete that torrent and press Retry" (live
+2026-12-07: Private Dublin). A complete torrent whose folder is still in the ingest folder and was
+never dismissed is now *downloaded - the next scan converts them*. Only a dismissed or missing folder
+keeps the delete-the-torrent note.
+
+**A Recheck that starts an encode says so at once (0.26.10-dev8, CONVERTING-IS-VISIBLE).** The row
+sat on *Review* until the file was published, so a Recheck looked like it did nothing for the whole
+encode. The page now marks the encoding book's row *Converting* from the same `/api/state` poll that
+drives the Now-encoding card. It is read, never written: a stored mirror would survive a crash and
+claim the book was still encoding.
+
 **A book with no measured length no longer takes the whole page down (0.26.10-dev7,
 NO-HOURS-NO-CRASH).** Two ingests that were interrupted mid-audit had no match and therefore no
 hours; the book window formatted `{hr:.2f}` on that `None` and every request to the library returned

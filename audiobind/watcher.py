@@ -37,13 +37,14 @@ import hashlib
 import logging
 import threading
 import time
+from pathlib import Path
 from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from uuid import uuid4
 
-from . import egress, ipupdate, matching, qbit, tracker
+from . import egress, ingest, ipupdate, matching, qbit, tracker
 from .clients.base import ClientError, DownloadClient
 from . import config as _config
 from .config import (
@@ -1501,9 +1502,28 @@ class Watcher:
                      asin, row["title"], name, found)
             return "not_found"
         if done >= DONE_PROGRESS and not _book_present(state, name):
-            # Complete in the client, but Audiobind has no book for it: the book was deleted (or
-            # removed while its torrent kept seeding, which dismisses the folder). Calling that
-            # "downloaded" claims an arrival that never happened and re-adopts it every cycle.
+            # Complete in the client but no book yet. Two very different cases, and telling them
+            # apart is the whole point (live 2026-12-07: every finished download read as an error
+            # for up to the scan interval, because this guard ran before ingest had seen it):
+            #   - the files are on disk in the ingest folder and nobody removed them -> waiting for
+            #     the next pass; say so and leave the row as a download
+            #   - the folder was dismissed / is not there -> the book was deleted while the torrent
+            #     kept seeding; adopting it would claim an arrival that never happened
+            root = ingest.ingest_root()
+            folder = Path(root) / name if (root and name) else None
+            waiting = bool(folder and folder.exists() and not state.is_dismissed(f"ingest:{name}"))
+            if waiting:
+                note = (f"already downloaded in {label} ({when}) - the files are in the ingest folder, "
+                        f"so the next scan converts them")
+                moved = state.wishlist_set_status(asin, WISHLIST_DOWNLOADING, expect=WISHLIST_WANTED,
+                                                  note=note, tracker_tid=pick.tid, torrent_hash=digest,
+                                                  checked=True)
+                if moved:
+                    state.wishlist_set_status(asin, WISHLIST_DOWNLOADED, expect=WISHLIST_DOWNLOADING,
+                                              note=note, download_name=name or None)
+                log.info("wishlist watcher: %s (%s) is complete in %s and its files are in %s - "
+                         "waiting for the next scan", asin, row["title"], label, root)
+                return "adopted" if moved else "skipped"
             note = (f"the only match (#{pick.tid} {pick.name!r}) is already complete in {label} ({when}) "
                     f"but Audiobind has no book for it - delete that torrent in {label}, then press Retry")
             state.wishlist_record_check(asin, note, miss=False)

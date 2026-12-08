@@ -2319,9 +2319,33 @@ function abQBar(d) {
   const name = d.current_title || d.current_unit;
   if (qt && name && qt.textContent !== name) qt.textContent = name;
 }
+// CONVERTING-IS-VISIBLE: the row of the book being encoded says so at once. Read from /api/state
+// (the same poll that drives the Now-encoding card), never written to the row: a mirror of a real
+// status would survive a crash and lie about it. Live 2026-12-07: a Recheck that started a long
+// encode left the row reading "Check matches", so the click looked like it did nothing.
+let abEncodedPath = '';
+function abMarkEncoding(d) {
+  const path = (d && d.current_unit) || '';
+  if (path === abEncodedPath) return;
+  document.querySelectorAll('tr.urow.ab-converting').forEach(row => {
+    row.classList.remove('ab-converting');
+    const pill = row.querySelector('.ab-statuscell .pill');
+    if (pill && row.dataset.prevStatus) pill.textContent = row.dataset.prevStatus;
+    delete row.dataset.prevStatus;
+  });
+  abEncodedPath = path;
+  if (!path) return;
+  const row = [...document.querySelectorAll('tr.urow')].find(r => r.dataset.path === path);
+  const pill = row && row.querySelector('.ab-statuscell .pill');
+  if (!pill) return;
+  row.dataset.prevStatus = pill.textContent;
+  pill.textContent = 'Converting';
+  row.classList.add('ab-converting');
+}
 function tick() {
   fetch('/api/state').then(abAuthed).then(d => {
     abScanFinishedToast(d);
+    abMarkEncoding(d);
     const scanning = !!(d.scan && d.scan.scanning);
     if (scanning) abScanUI(d.scan, d.scan_label, d.running); else abScanIdle();
     const bar = document.getElementById('ab-qfill');
