@@ -31,6 +31,12 @@ All notable changes to this project are documented here. This project follows
   log now says so once per proxy address, naming `TRUSTED_PROXY` and `TRUSTED_PROXY_IPS`, and the
   "doesn't answer to" page mentions both settings for anyone reaching Audiobind through a proxy.
 
+**A book with no measured length no longer takes the whole page down (0.26.10-dev7,
+NO-HOURS-NO-CRASH).** Two ingests that were interrupted mid-audit had no match and therefore no
+hours; the book window formatted `{hr:.2f}` on that `None` and every request to the library returned
+500 - the app was unreachable until the row was fixed. A row whose length is unknown now says
+*length not measured yet*.
+
 **An automatic reload no longer throws you back to the top of the page (0.26.10-dev6,
 KEEP-YOUR-PLACE).** Two live complaints, one cause: the page reloads itself when a scan or the
 background series refresh moves the revision, and every reload started at the top. "Show the 1
