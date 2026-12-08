@@ -69,6 +69,15 @@ class TestIngestRows(IngestWebCase):
         self.assertIn(".ab-ingest-badge{", web.STYLES)
         self.assertEqual(web.STYLES.count(".ab-ingest-badge{"), 1)
 
+    def test_a_row_with_no_measured_length_still_renders(self):
+        """Live, 2026-12-07: two interrupted ingests had no match and no hours, and the book window
+        crashed the whole library page with a TypeError on {hr:.2f} - the app was unreachable."""
+        self.state.save(UnitState(path=KEY, status="review", note="", hours=None))
+        html = web.render(self.state)
+        panel = self.row_html(html, KEY)
+        self.assertIn("length not measured yet", panel)
+        self.assertNotIn("hours of audio", panel)
+
     def test_detail_panel_shows_the_container_source_dir(self):
         html = web.render(self.state)
         expected = web._html(str(self.ingest_root / TORRENT))

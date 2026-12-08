@@ -8669,7 +8669,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
             "{nf} audio file{fs} in {np} part{ps}".format(
                 nf=n_files, fs="" if n_files == 1 else "s", np=n_parts, ps="" if n_parts == 1 else "s"
             ),
-            "{sz}{hr:.2f} hours of audio".format(sz=size, hr=src.get("hours") or unit.hours),
+            # a row with no match yet has no hours at all: say so instead of crashing the page
+            ("{sz}{hr:.2f} hours of audio".format(sz=size, hr=src.get("hours") or unit.hours)
+             if (src.get("hours") or unit.hours) else f"{size}length not measured yet"),
             ("Audio format: " + codecs if codecs else "Audio format not detected in the files")
             + (" &middot; {} ch".format(", ".join(src.get("channels") or [])) if src.get("channels") else ""),
             (
