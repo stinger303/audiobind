@@ -283,8 +283,9 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
     abandoned = audit.match.pin_abandoned
     if abandoned:
         audit.notes.append(
+            # AB-STALE-NOTE-B: the shared clause, so a forced conversion replaces it like every other
             f"ASIN {abandoned} you set had no catalog data on {pin_failures + 1} checks in a row - "
-            "matched without it; not converted automatically"
+            f"matched without it{matching.NOT_AUTO}"
         )
     searched = not asin_override or bool(abandoned)
     if unit.source == SOURCE_INGEST and searched and audit.match.confidence in ("NONE", "LOW"):
