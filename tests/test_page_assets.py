@@ -62,6 +62,15 @@ class TestPageAssets(unittest.TestCase):
         self.assertIn("function abPlaceLocked", shared)
         self.assertIn("if (abPlaceLocked()) return;", shared)
 
+    def test_the_row_says_converting_while_it_encodes(self):
+        """CONVERTING-IS-VISIBLE: read from /api/state, never written to the row (a stored mirror
+        would survive a crash and lie about it)."""
+        script = web.SCRIPT
+        self.assertIn("function abMarkEncoding", script)
+        self.assertIn("abMarkEncoding(d);", script)
+        self.assertIn("d.current_unit", script)
+        self.assertNotIn("status = 'converting'", script)
+
     def test_scan_line_does_not_repeat_the_encode(self):
         """0.26.10: one encode, one line.
 

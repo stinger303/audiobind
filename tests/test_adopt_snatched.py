@@ -9,10 +9,12 @@ nothing here can reach the network.
 """
 
 import json
+import pathlib
 import unittest
 from unittest import mock
 
 from audiobind import qbit, tracker, watcher, web
+from audiobind.config import CONFIG
 
 try:
     from test_watcher import TORRENT, FakeQbit, WatcherCase, answer, entry
@@ -360,6 +362,41 @@ class TestACompleteTorrentNeedsABook(AdoptCase):
         self.assertIn("delete that torrent", row["note"])
         self.assertEqual(self.add_calls, [], "nothing is added to the client")
         self.assertEqual((summary.get("adopted", 0), summary["not_found"]), (0, 1))
+
+    def with_ingest_folder(self):
+        """A real ingest root holding this download's folder, the way a finished torrent looks."""
+        root = pathlib.Path(self.dir.name) / "ingest"
+        (root / self.NAME).mkdir(parents=True)
+        ingest_dir = mock.patch.object(CONFIG, "ingest_dir", str(root))
+        ingest_dir.start()
+        self.addCleanup(ingest_dir.stop)
+        disabled = mock.patch.object(watcher.ingest, "_DISABLED_AT_START", "")
+        disabled.start()
+        self.addCleanup(disabled.stop)
+        return root
+
+    def test_a_complete_torrent_whose_files_are_on_disk_is_waiting_not_missing(self):
+        """Live 2026-12-07: Private Dublin finished, its files sat in /ingest, and the row told the
+        owner to delete the torrent - the scan simply had not run yet."""
+        self.with_ingest_folder()
+        self.with_name()
+        self.snatched_cycle(1.0)
+        row = self.row()
+        assert row is not None
+        self.assertEqual(row["status"], "downloaded")
+        self.assertIn("next scan converts them", row["note"])
+        self.assertNotIn("delete that torrent", row["note"])
+
+    def test_a_dismissed_folder_still_reads_as_missing(self):
+        """The folder was removed on purpose: that is the deleted-book case, and its note is right."""
+        self.with_ingest_folder()
+        self.state.dismiss("ingest:" + self.NAME)
+        self.with_name()
+        self.snatched_cycle(1.0)
+        row = self.row()
+        assert row is not None
+        self.assertEqual(row["status"], "not_found")
+        self.assertIn("delete that torrent", row["note"])
 
     def test_the_same_torrent_is_adopted_when_the_book_is_there(self):
         self.state.connection.execute("INSERT INTO units (path, status) VALUES (?, 'review')",
