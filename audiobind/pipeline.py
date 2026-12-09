@@ -280,6 +280,9 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
     if audit.match.edition_resolved:
         # the pin process_unit writes; the note says what was replaced, with both lengths
         audit.notes.append(provenance.resolved_note(audit.match.edition_resolved))
+    if audit.match.edition_abridged:
+        # AB-EDITION-GUARD: the abridged edition fit and the pin was kept; says which and what to do
+        audit.notes.append(provenance.abridged_hold_note(audit.match.edition_abridged))
     abandoned = audit.match.pin_abandoned
     if abandoned:
         audit.notes.append(
@@ -445,12 +448,16 @@ def _provenance_notes(audit: Audit, asin: str) -> None:
         stop = provenance.gone_note(asin)
     elif product and (audit.unreadable or not audit.hours):
         stop = provenance.unreadable_note(product.title, asin, audit.unreadable)
+    elif product and not audit.runtime_matches and audit.match.edition_abridged:
+        # AB-EDITION-GUARD: the held row shows only the stop, so the abridged note IS the stop - it
+        # carries the contradiction's two lengths and adds the edition that fits and what to do
+        stop = provenance.abridged_hold_note(audit.match.edition_abridged)
     elif product and not audit.runtime_matches:
         stop = provenance.contradiction_note(product.title, asin, audit.hours, product.hours)
     else:
         return
     generic = (f"runtime {audit.hours}h vs catalog {product.hours if product else 0}h",
-               f"{audit.unreadable} unreadable file(s)")
+               f"{audit.unreadable} unreadable file(s)", stop)
     audit.notes = [stop] + [n for n in audit.notes if n not in generic]
     audit.provenance_stop = stop
 
@@ -1403,6 +1410,10 @@ def _record_row(
                 # file's (absent otherwise, so every other stored detail is unchanged)
                 **({"edition_resolved": audit.match.edition_resolved}
                    if audit.match.edition_resolved else {}),
+                # AB-EDITION-GUARD: the abridged edition the download pin was NOT moved to, with both
+                # lengths and the file's (absent otherwise, so every other stored detail is unchanged)
+                **({"edition_abridged": audit.match.edition_abridged}
+                   if audit.match.edition_abridged else {}),
                 # AB-NARRATOR-MATCH: the files' narrator and the pick's, when they disagree and the unit
                 # was held for it (absent otherwise, so every other stored detail is unchanged)
                 **({"narrator_conflict": audit.narrator_conflict} if audit.narrator_conflict else {}),
