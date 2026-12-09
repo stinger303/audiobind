@@ -5,6 +5,11 @@ pinned the unabridged B002V8KKTK (11.55 h); the rip was the abridged reading, so
 fit was B002V0Q7SG (5.97 h, Audible format_type "abridged"), and AB-EDITION-RESOLVE moved the pin onto
 it. The book was published as the abridgement. Now the pin stays, the editions are listed, the row is
 held by the runtime gate and the note says to delete the file and fetch the full reading.
+
+AB-EDITION-GUARD-B: catalog.search never asks Audible for format_type, so on live data every candidate
+arrives unlabelled and plainly titled; the guard decides by length (matching.is_short_edition). World War
+Z: The Complete Edition (B00BIKAVHS, 12.15 h) carries format_type "abridged" in Audible's own data and must
+keep replacing a 5.98 h pin: length overrules a label on an edition longer than the pin.
 """
 
 import json
@@ -77,7 +82,7 @@ class TestTheGuard(MatchingCase):
         self.assertEqual(match.edition_abridged, {
             "from_asin": FULL, "from_title": "Divine Justice", "from_hours": 11.55,
             "asin": SHORT, "title": "Divine Justice", "hours": 5.97,
-            "file_hours": FILE_HOURS, "author": AUTHOR,
+            "file_hours": FILE_HOURS, "author": AUTHOR, "signal": "label",
         })
         # the abridged edition is still offered, and the pipeline's runtime gate holds the row
         self.assertEqual([a["asin"] for a in match.alternates], [SHORT])
@@ -122,17 +127,99 @@ class TestTheGuard(MatchingCase):
         self.assertEqual(match.edition_resolved, {})
 
     def test_an_unlabelled_edition_with_no_marker_is_not_abridged(self):
-        editions = {FULL: EDITIONS[FULL], SHORT: ("Divine Justice", 5.97, "")}
-        match = self.run_match(FULL, editions)
-        self.assertEqual(match.asin, SHORT)
-        self.assertEqual(match.edition_abridged, {})
-        self.assertEqual(match.edition_resolved["from_asin"], FULL)
+        # the label alone: no format_type and no marker is not abridged (length decides the guard)
+        self.assertFalse(matching.is_abridged(Product(title="Divine Justice", format_type="")))
 
     def test_unabridged_in_a_title_is_not_abridged(self):
         self.assertFalse(matching.is_abridged(Product(title="Divine Justice (Unabridged)")))
         self.assertFalse(matching.is_abridged(Product(title="Divine Justice", format_type="unabridged")))
         self.assertTrue(matching.is_abridged(Product(title="Divine Justice", subtitle="Abridged")))
         self.assertTrue(matching.is_abridged(Product(title="Divine Justice", format_type=" ABRIDGED ")))
+
+
+WWZ_PIN = "B002V8DH36"
+WWZ = "B00BIKAVHS"
+
+
+class TestLengthDecides(MatchingCase):
+    """AB-EDITION-GUARD-B: the shapes measured against the live Audible API on 2026-12-08."""
+
+    def test_the_live_shape_label_free_is_refused_on_length(self):
+        editions = {FULL: ("Divine Justice", 11.55, ""), SHORT: ("Divine Justice", 5.97, "")}
+        match = self.run_match(FULL, editions)
+        self.assertEqual(match.asin, FULL)
+        self.assertEqual(match.edition_resolved, {})
+        self.assertEqual(match.edition_abridged["asin"], SHORT)
+        self.assertEqual(match.edition_abridged["signal"], "length")
+        self.assertEqual(match.edition_abridged["hours"], 5.97)
+        self.assertEqual(match.edition_abridged["from_hours"], 11.55)
+        self.assertEqual([a["asin"] for a in match.alternates], [SHORT])
+
+    def test_world_war_z_complete_edition_labelled_abridged_still_resolves(self):
+        # the regression that matters: Audible labels the 12.15h Complete Edition "abridged"; it is
+        # twice the pin's length, so it is no cut-down reading of it and the pin moves exactly as today
+        editions = {WWZ_PIN: ("World War Z", 5.98, ""),
+                    WWZ: ("World War Z: The Complete Edition", 12.15, "abridged")}
+        base = record(editions)
+
+        def books(asin):
+            return {**base(asin), "authors": [{"name": "Max Brooks"}]}
+
+        with (
+            mock.patch.object(catalog, "search", return_value=[
+                Product(asin=a, title=t, authors=["Max Brooks"], language="english", hours=h, format_type=f)
+                for a, (t, h, f) in editions.items()]),
+            mock.patch.object(catalog, "book", side_effect=books),
+            mock.patch.object(catalog, "book_strict", side_effect=books),
+            mock.patch.object(catalog, "cached_book", return_value=None),
+        ):
+            wwz = BookUnit(path="/ingest/w", name="Max Brooks - World War Z", parent="/ingest",
+                           parts=[Part(name="w", files=["a.mp3"])], author_guess="Max Brooks",
+                           title_guess="World War Z", rel_path="Max Brooks - World War Z",
+                           source=SOURCE_INGEST)
+            match = matching.match_unit(wwz, WWZ_PIN, local_hours=12.2, strict_pin=True, resolve_edition=True)
+        self.assertEqual(match.asin, WWZ)
+        self.assertEqual(match.edition_abridged, {})
+        self.assertEqual(match.edition_resolved["from_asin"], WWZ_PIN)
+        self.assertEqual(match.edition_resolved["hours"], 12.15)
+
+    def test_a_labelled_shorter_abridgement_is_refused_with_signal_label(self):
+        match = self.run_match(FULL, EDITIONS)  # 5.97h labelled abridged against 11.55h
+        self.assertEqual(match.asin, FULL)
+        self.assertEqual(match.edition_abridged["signal"], "label")
+        # a label on an edition shorter than the pin but not short by length (0.796) holds, as "label"
+        editions = {FULL: ("Divine Justice", 7.5, ""), SHORT: ("Divine Justice", 5.97, "abridged")}
+        match = self.run_match(FULL, editions)
+        self.assertEqual(match.asin, FULL)
+        self.assertEqual(match.edition_abridged["signal"], "label")
+
+    def test_a_pick_exactly_at_the_fraction_is_not_short(self):
+        self.assertEqual(matching.SHORT_EDITION_FRACTION, 0.75)
+        self.assertFalse(matching.is_short_edition(6.0, 8.0))  # exactly 0.75: boundary is exclusive
+        self.assertTrue(matching.is_short_edition(5.99, 8.0))
+        self.assertTrue(matching.is_short_edition(5.97, 11.55))
+        self.assertFalse(matching.is_short_edition(12.15, 5.98))
+        editions = {FULL: ("Divine Justice", 8.0, ""), SHORT: ("Divine Justice", 6.0, "")}
+        match = self.run_match(FULL, editions, hours=6.0)
+        self.assertEqual(match.asin, SHORT)
+        self.assertEqual(match.edition_abridged, {})
+        self.assertEqual(match.edition_resolved["from_asin"], FULL)
+
+    def test_a_pin_with_no_known_runtime_never_refuses_on_length_alone(self):
+        self.assertFalse(matching.is_short_edition(5.97, 0))
+        self.assertFalse(matching.is_short_edition(5.97, None))
+        self.assertFalse(matching.is_short_edition(0, 11.55))
+        pin = Product(asin=FULL, title="Divine Justice", hours=0)
+        pick = {"product": Product(asin=SHORT, title="Divine Justice"), "edition_hours": 5.97}
+        self.assertEqual(matching._cut_down_signal(pick, pin), "")
+        # the label still counts when length cannot decide (pass A's tie-break)
+        pick["product"] = Product(asin=SHORT, title="Divine Justice", format_type="abridged")
+        self.assertEqual(matching._cut_down_signal(pick, pin), "label")
+
+    def test_an_abridged_pin_never_refuses_on_length(self):
+        pin = Product(asin=FULL, title="Divine Justice (Abridged)", hours=11.55)
+        pick = {"product": Product(asin=SHORT, title="Divine Justice"), "edition_hours": 3.0}
+        self.assertEqual(matching._cut_down_signal(pick, pin), "")
 
 
 class TestNoteAndProduct(unittest.TestCase):
@@ -184,8 +271,20 @@ class TestScanHolds(ProvenanceCase):
         self.assertNotIn("edition_resolved", detail)
         self.assertEqual(row.note.count(SHORT), 2)  # once in the sentence, once in "not re-pinned to"
 
-    def test_an_unlabelled_fit_resolves_and_stores_no_edition_abridged(self):
+    def test_divine_justice_label_free_is_held_by_length(self):
+        # AB-EDITION-GUARD-B: the live shape - search carries no format_type and the titles are equal
         self.scan({FULL: EDITIONS[FULL], SHORT: ("Divine Justice", 5.97, "")})
+        row = self.row(KEY)
+        self.assertEqual((row.status, row.asin), ("held", FULL))
+        self.assertEqual(self.state.get_asin_override(KEY), FULL)
+        self.assertEqual(self.encode_calls, [])
+        detail = json.loads(row.detail)["match"]
+        self.assertEqual(detail["edition_abridged"]["asin"], SHORT)
+        self.assertEqual(detail["edition_abridged"]["signal"], "length")
+        self.assertNotIn("edition_resolved", detail)
+
+    def test_an_unlabelled_fit_of_comparable_length_resolves_and_stores_no_edition_abridged(self):
+        self.scan({FULL: ("Divine Justice", 7.5, ""), SHORT: ("Divine Justice", 5.97, "")})
         row = self.row(KEY)
         self.assertEqual((row.status, row.asin), ("converted", SHORT))
         detail = json.loads(row.detail)["match"]
