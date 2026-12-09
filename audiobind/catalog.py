@@ -208,6 +208,10 @@ class Product:
     summary: str = ""
     #: catalog cover art, kept with the match so the UI never has to search again
     image: str = ""
+    #: AB-EDITION-GUARD: Audible's own edition label ("unabridged", "abridged", ...), as given; "" when
+    #: the answer carries none. A plain str so asdict and the stored detail stay JSON-safe. Labels lie
+    #: (the complete World War Z is labelled abridged), so nothing ranks or rejects on it alone
+    format_type: str = ""
 
     @staticmethod
     def from_audible(raw: dict) -> Product:
@@ -227,6 +231,7 @@ class Product:
             publisher=raw.get("publisher_name", ""),
             summary=summary,
             image=product_image(raw),
+            format_type=str(raw.get("format_type") or ""),
         )
 
 
