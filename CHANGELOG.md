@@ -9,6 +9,19 @@ All notable changes to this project are documented here. This project follows
 
 ## [0.26.10] - 2026-12-06
 
+**A download is never adopted as the abridged edition (0.26.10-dev10, AB-EDITION-GUARD).** A wishlist
+download whose rip turned out to be the abridged reading was re-pinned onto the abridged product and
+published: its shorter length fit that edition, and nothing asked what kind of edition it was. The pin
+now stays on the book that was requested and the row is held with a note naming both editions, both
+lengths and the file's, ending "Delete the file and Retry to fetch the full reading".
+
+Abridgement is decided by **length**, not by Audible's `format_type`: the abridged and full readings of a
+book are titled identically (measured: both "Divine Justice", 5.97h and 11.55h), the search never
+requests that field, and the one edition that must keep resolving — *World War Z: The Complete Edition* —
+is labelled `abridged` in Audible's own data. An edition at least as long as the pin is never refused, so
+that resolve is unchanged. The label is still read when a source supplies it, and the note says which
+signal fired, so it never claims a label that is not there.
+
 **A book you converted anyway no longer says it was not converted (0.26.10-dev9, AB-STALE-NOTE).** A
 book graded LOW (its length disagrees with the catalog, its folder holds several books, and so on)
 carries a note ending "graded LOW, not converted automatically". After **Convert anyway** the book was
