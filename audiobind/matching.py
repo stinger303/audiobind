@@ -845,6 +845,17 @@ def _alternate(s: dict, hours: float | None = None, local_hours: float = 0.0) ->
 #: AB-EDITION-RESOLVE: the most editions listed beside a disagreeing pin (the panel shows four)
 PIN_EDITIONS_MAX = 4
 
+#: AB-EDITION-GUARD-B: an edition shorter than this fraction of the pin's runtime is a cut-down reading
+#: of it, whatever the catalogue calls it (Divine Justice 5.97h against 11.55h is 0.517)
+SHORT_EDITION_FRACTION = 0.75
+
+
+def is_short_edition(candidate_hours, pin_hours) -> bool:
+    """AB-EDITION-GUARD-B: ``candidate_hours`` is materially shorter than ``pin_hours`` - below
+    SHORT_EDITION_FRACTION of it, exclusive. An unknown runtime on either side is never short."""
+    candidate, pin = float(candidate_hours or 0), float(pin_hours or 0)
+    return candidate > 0 and pin > 0 and candidate < pin * SHORT_EDITION_FRACTION
+
 
 def _edition_head(text: str) -> str:
     """The normalised head of a title: the part before the first colon or spaced dash (the split
@@ -860,6 +871,23 @@ def is_abridged(product: Product) -> bool:
     if (getattr(product, "format_type", "") or "").strip().lower() == markers.ABRIDGED:
         return True
     return markers.ABRIDGED in markers.edition_markers(product.title, product.subtitle)
+
+
+def _cut_down_signal(pick: dict, pin: Product) -> str:
+    """AB-EDITION-GUARD-B: why the one fitting edition ``pick`` is a cut-down reading of ``pin``, or "".
+
+    Never when the pin is itself abridged. "label": the catalogue or the title calls the pick abridged
+    and its runtime does not prove otherwise. "length": no label, but the pick is a short edition
+    (is_short_edition) against the pin. Length overrules the label: an edition at least as long as the
+    pin cannot be a cut-down reading of it, so World War Z: The Complete Edition (12.15h, Audible
+    format_type "abridged") still replaces a 5.98h pin. Search results carry no format_type, so on
+    live data length is the signal that fires."""
+    if is_abridged(pin):
+        return ""
+    hours, pin_hours = float(pick["edition_hours"] or 0), float(pin.hours or 0)
+    if is_abridged(pick["product"]) and not (hours > 0 and pin_hours > 0 and hours >= pin_hours):
+        return "label"
+    return "length" if is_short_edition(hours, pin_hours) else ""
 
 
 def _pin_editions(unit: BookUnit, pinned: Match, local_hours: float, resolve: bool, strict: bool) -> Match:
@@ -920,14 +948,15 @@ def _pin_editions(unit: BookUnit, pinned: Match, local_hours: float, resolve: bo
         and not pick["knockoff"] and not pick["language_penalized"]
     ):
         pick = None
-    if resolve and pick is not None and is_abridged(pick["product"]) and not is_abridged(pin):
-        # AB-EDITION-GUARD: a download is never adopted as the abridged edition unless the pin itself
+    signal = _cut_down_signal(pick, pin) if resolve and pick is not None else ""
+    if signal:
+        # AB-EDITION-GUARD(-B): a download is never adopted as a cut-down reading unless the pin itself
         # is abridged. The pin stays, the editions are still listed, the runtime gate holds the row
         picked = pick["product"]
         pinned.edition_abridged = {
             "from_asin": pin.asin, "from_title": pin.title, "from_hours": pin.hours,
             "asin": picked.asin, "title": picked.title, "hours": pick["edition_hours"],
-            "file_hours": local_hours, "author": author,
+            "file_hours": local_hours, "author": author, "signal": signal,
         }
         pick = None
     if not resolve or pick is None:
