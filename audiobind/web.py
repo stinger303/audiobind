@@ -860,6 +860,8 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 a.ab-series-tile{text-decoration:none;color:inherit;cursor:pointer}
 a.ab-series-tile:hover{box-shadow:0 0 0 2px var(--ab-accent-bright)}
 a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:2px}
+.ab-series-edition{display:flex;flex-direction:column;align-items:center;gap:3px}
+.ab-series-edition .ab-series-pill{font-size:10px;white-space:nowrap}
 .ab-series-tile img{width:100%;height:100%;object-fit:cover;display:block}
 .ab-series-tile img.ab-gone, .ab-series-row img.ab-gone{visibility:hidden}
 .ab-series-n{position:absolute;left:0;right:0;bottom:0;font-family:var(--ab-mono);font-size:9.5px;
@@ -4622,8 +4624,17 @@ def _series_tile(tile: dict) -> str:
     if path:
         # an owned rip is a link to its own row in the library; the page script opens it (?book=)
         href = "/?book=" + quote(path, safe="")
-        return f'<a class="ab-series-tile" href="{_attr(href)}" title="{_attr(words)}">{inner}</a>'
-    return f'<div class="ab-series-tile" title="{_attr(words)}">{inner}</div>'
+        tile_html = f'<a class="ab-series-tile" href="{_attr(href)}" title="{_attr(words)}">{inner}</a>'
+    else:
+        tile_html = f'<div class="ab-series-tile" title="{_attr(words)}">{inner}</div>'
+    if tile.get("short_copy"):
+        tip = (f'Your copy is {tile["copy_hours"]:.1f}h; the full reading is {tile["full_hours"]:.1f}h. '
+               'Delete it and re-add to get the full one.')
+        return (
+            f'<div class="ab-series-edition">{tile_html}'
+            f'<span class="ab-series-pill ab-series-missing" title="{_attr(tip)}">abridged copy</span></div>'
+        )
+    return tile_html
 
 
 def _plural(n: int, one: str, many: str) -> str:

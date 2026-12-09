@@ -551,6 +551,7 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
         view["name"] = payload["title"]
     view["fetched_at"] = payload.get("fetched_at")
     view["last_error"] = str(payload.get("last_error") or "")
+    alts = payload.get("alts") or {}
     numbered = {}
     for entry in entries:
         number = seq_number(entry.get("sequence"))
@@ -559,6 +560,8 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
     view["catalog_numbered"] = len(numbered)
     view["catalog_entries"] = len(entries)
     by_asin = {e["asin"]: n for n, e in numbered.items()}
+    for n in numbered:
+        by_asin.update((e["asin"], n) for e in alts.get(str(n), ()))
     by_title = {norm(e.get("title")): n for n, e in numbered.items() if norm(e.get("title"))}
 
     owned_by_number: dict[int, dict] = {}
@@ -605,10 +608,14 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
         if n in owned_by_number:
             book = owned_by_number[n]
             title = numbered[n]["title"] if n in numbered else book["title"]
-            view["tiles"].append(
-                {"n": n, "kind": "owned", "title": title, "path": book["path"],
-                 "asin": book["asin"], "has_output": book["has_output"]}
-            )
+            tile = {"n": n, "kind": "owned", "title": title, "path": book["path"],
+                    "asin": book["asin"], "has_output": book["has_output"]}
+            slot = alts.get(str(n)) or []
+            for entry in slot[1:]:
+                if book["asin"] == entry["asin"] and _shorter_edition(entry, slot[0]):
+                    tile.update(short_copy=True, copy_hours=entry["hours"], full_hours=slot[0]["hours"])
+                    break
+            view["tiles"].append(tile)
         elif n in marked:
             view["tiles"].append(
                 {"n": n, "kind": "marked", "title": numbered[n]["title"], "path": "",
@@ -723,6 +730,7 @@ def public(view: dict) -> dict:
             "fetched_at",
             "source", "last_error")
     out = {k: view.get(k) for k in keep}
+    out["tiles"] = [dict(tile) for tile in view["tiles"]]
     out["missing"] = [{k: m.get(k) for k in ("n", "asin", "title", "hours")} for m in view["missing"]]
     out["marked"] = [{k: m.get(k) for k in ("n", "asin", "title")} for m in view["marked"]]
     out["uncertain"] = [{k: m.get(k) for k in ("n", "asin", "title", "hours", "index_hours")}
