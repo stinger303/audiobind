@@ -12406,7 +12406,10 @@ class Handler(BaseHTTPRequestHandler):
         slug = str(payload.get("series") or "").strip().lower()
         view = next((v for v in _series_shelf(self.state)["series"] if v["slug"] == slug), None)
         if view is None:
-            self._send(404, b'{"error":"No series by that name on your shelf."}', "application/json")
+            self._send(
+                404, b'{"error":"No series by that name on your shelf. Reload Series and choose a card."}',
+                "application/json",
+            )
             return
         preference = payload.get("preference")
         try:
@@ -12446,6 +12449,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
             body = {"ok": True, **result, "count": self.state.wishlist_count()}
             self._send(200, json.dumps(body).encode(), "application/json")
+            return
+        asin = str(payload.get("asin") or "").strip().upper()
+        full = series_mod.full_reading_for_wish(self.state, asin) if valid_asin(asin) else None
+        if full is not None:
+            body = {
+                "error": ("That is the abridged reading. "
+                          "Choose the full reading or change the series preference."),
+                "full_asin": full["asin"],
+                "full_title": full["title"],
+                "full_hours": float(full["hours"]),
+            }
+            self._send(409, json.dumps(body).encode(), "application/json")
             return
         row, added, error = discover_mod.add(self.state, payload)
         if row is None:

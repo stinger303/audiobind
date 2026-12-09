@@ -54,18 +54,26 @@ def series_entry(state, asin: str) -> dict | None:
     except Exception:  # noqa: BLE001 - a series problem must not break an add
         log.exception("series shelf could not be read for a wishlist add")
         return None
-    for view in shelf["series"]:
-        for entry in list(view.get("missing") or []) + list(view.get("marked") or []) + list(view.get("extras") or []):
-            if entry.get("asin") == asin:
-                return {
-                    "asin": asin,
-                    "title": str(entry.get("title") or ""),
-                    "authors": [view["author"]] if view.get("author") else [],
-                    "series": str(view.get("name") or ""),
-                    "sequence": str(entry.get("sequence") or entry.get("n") or ""),
-                    "hours": entry.get("hours") or 0,
-                }
-    return None
+    views = {view["key"]: view for view in shelf["series"]}
+    entries = (
+        (view["key"], entry) for view in views.values()
+        for section in ("missing", "marked", "extras") for entry in view[section] if entry["asin"] == asin
+    )
+    known = next(entries, None)
+    if known is None:
+        known = next(((key, entry) for key, entry, _ in series_mod.cached_alternatives(state, asin)), None)
+    if known is None:
+        return None
+    key, entry = known
+    view = views.get(key, {})
+    return {
+        "asin": asin,
+        "title": str(entry.get("title") or ""),
+        "authors": [view["author"]] if view.get("author") else [],
+        "series": str(view.get("name") or ""),
+        "sequence": str(entry.get("sequence") or entry.get("n") or ""),
+        "hours": entry.get("hours") or 0,
+    }
 
 
 def known_product(state, asin: str) -> dict | None:

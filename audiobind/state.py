@@ -1102,7 +1102,9 @@ class State:
 
     def series_pref_get(self, key: str) -> str:
         with self._lock:
-            row = self.connection.execute("SELECT preference FROM series_prefs WHERE key = ?", (key,)).fetchone()
+            row = self.connection.execute(
+                "SELECT preference FROM series_prefs WHERE key = ?", (key,),
+            ).fetchone()
         return row["preference"] if row else "unabridged"
 
     def series_pref_set(self, key: str, value: str) -> None:
@@ -1111,7 +1113,8 @@ class State:
         with self._lock, self._txn():
             self.connection.execute(
                 "INSERT INTO series_prefs (key, preference, updated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET preference=excluded.preference, updated_at=excluded.updated_at",
+                "ON CONFLICT(key) DO UPDATE SET preference=excluded.preference, "
+                "updated_at=excluded.updated_at",
                 (key, value, time.time()),
             )
             self._bump_series_rev_locked()

@@ -497,9 +497,10 @@ class TestIndexOff(IndexSlotCase):
 
 class TestIndexOffGolden(IndexMixin, StateCase):
     def test_off_without_defects_renders_byte_identically_to_the_base_release(self):
-        """GOLDEN_JACK was captured from 0.26.8-dev1 (1cf8eac) for this very fixture. AB-SERIES-TILE-LINK
-        changed exactly one thing: the three owned tiles (card and hook) are now
-        <a class="ab-series-tile" href="/?book=j%2FN"> instead of <div>, inner markup unchanged."""
+        """GOLDEN_JACK was captured from 0.26.8-dev1 (1cf8eac) for this very fixture. Two passes changed
+        exactly two things: AB-SERIES-TILE-LINK made the three owned tiles (card and hook)
+        <a class="ab-series-tile" href="/?book=j%2FN"> instead of <div>, and AB-EDITION-SELECT adds the
+        single edition control before the count line. Inner tile markup is unchanged."""
         self.off()
         for n in (1, 2, 3):
             self.hold(f"j/{n}", f"Book {n}", f"B0000000J{n}", str(n), name="Jack Reacher", author="Lee Child")
@@ -512,7 +513,14 @@ class TestIndexOffGolden(IndexMixin, StateCase):
         with mock.patch.object(web, "rel_age", return_value="3h ago"):
             view = self.view("Jack Reacher")
             html = web._series_card(view) + web._series_panel(view) + web.series_hook_html(view)
-        self.assertEqual(html, GOLDEN_JACK)
+        control = (
+            '<label class="ab-series-preference">Edition '
+            '<select data-saved="unabridged" onchange="abSeriesPrefer(this)">'
+            '<option value="unabridged" selected>Unabridged</option>'
+            '<option value="abridged">Abridged</option><option value="any">Any</option></select></label>'
+        )
+        old_count = '<div class="ab-series-count">'
+        self.assertEqual(html, GOLDEN_JACK.replace(old_count, control + old_count, 1))
 
 
 # card + panel + detail hook for the fixture above, rendered by 0.26.8-dev1 (1cf8eac), JSON-encoded

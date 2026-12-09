@@ -69,7 +69,10 @@ def seq_number(sequence) -> int | None:
 def series_key(name: str) -> str:
     """'A Lincoln Lawyer Novel' and 'Lincoln Lawyer' are the same series."""
     # Match the tag before norm removes the punctuation that distinguishes it.
-    tag = re.search(r"\s*(?:\((?:un)?abridged\)|\[(?:un)?abridged\]|-\s*(?:un)?abridged)\s*$", name or "", re.I)
+    tag = re.search(
+        r"\s*(?:\((?:un)?abridged\)|\[(?:un)?abridged\]|-\s*(?:un)?abridged)\s*$",
+        name or "", re.I,
+    )
     key = norm(name[:tag.start()] if tag else name)
     key = re.sub(r"^(a|an|the) ", "", key)
     key = re.sub(r" (series|novels?|saga|books?)$", "", key)
@@ -296,6 +299,25 @@ def _rank_slot(entries, owned_asins: set[str]) -> list[dict]:
 
 def _shorter_edition(entry: dict, full: dict) -> bool:
     return matching.is_short_edition(_entry_minutes(entry) / 60, _entry_minutes(full) / 60)
+
+
+def cached_alternatives(state, asin: str):
+    """Yield (series key, alternative, winner) for an ASIN in stored numbered slots."""
+    for key, record in state.series_cache_all().items():
+        if not record["ok"]:
+            continue
+        for slot in (record["payload"].get("alts") or {}).values():
+            for entry in slot[1:]:
+                if entry["asin"] == asin:
+                    yield key, entry, slot[0]
+
+
+def full_reading_for_wish(state, asin: str) -> dict | None:
+    """The full reading to offer when a plain ASIN add conflicts with a saved preference."""
+    for key, entry, winner in cached_alternatives(state, asin):
+        if state.series_pref_get(key) == "unabridged" and _shorter_edition(entry, winner):
+            return winner
+    return None
 
 
 def fetch_series(name: str, author: str, owned_asins: set[str]) -> dict | None:

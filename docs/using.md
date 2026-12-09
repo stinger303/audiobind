@@ -187,6 +187,8 @@ data as JSON.
 Use the **Edition** control on a series card to choose **Unabridged** (the default),
 **Abridged**, or **Any**. Abridged uses a shorter reading when the cached listing has one.
 Under Unabridged, an owned cut-down reading gets an **abridged copy** pill with both runtimes.
+Adding a cached cut-down edition to the wishlist under Unabridged returns the ASIN of the full
+reading. **Want all missing** uses the editions shown in the missing list.
 
 A book is shelved under the series its converted file is tagged with: the one Audnex lists for
 it, or yours if you set a series in the book's panel. The panel and the Match column show the
@@ -202,11 +204,12 @@ the series in one click. Books already on the wishlist are skipped, and nothing 
 Want all uses the server's current missing list, so a book you got after the page loaded isn't
 added.
 
-**Which entry fills a number.** When Audible lists two products at one number, the card names the one you own,
-else the longest, else the unabridged one, else the first listed. A title that is a part of a book
-(`(1 of 3)`) or a separate production (Dramatized Adaptation, Full Cast, Graphic Audio, Audio Drama, Radio
-Drama) goes under the not-numbered entries and is never counted as missing. The word "Abridged" is not used,
-because Audible's own labels for it are unreliable. "Owned X of Y" counts distinct numbers you hold, so two
+**Which entry fills a number.** If a recording runs for less than 75% of the longest known runtime,
+the card uses the longest recording under Unabridged or Any. Otherwise, it prefers a recording you
+own, then the longest, then the unabridged label as a tie-break, then the first listed. A title that
+is a part of a book (`(1 of 3)`) or a separate production (Dramatized Adaptation, Full Cast, Graphic
+Audio, Audio Drama, Radio Drama) goes under the not-numbered entries and never counts as missing.
+"Owned X of Y" counts distinct numbers you hold, so two
 rows of one book count once. With **Enhanced matching** on, a missing number whose length is more than 5% away
 from every recording the local index has for that series position is marked uncertain: it leaves the missing list
 and **Want all**, and a line under the card says *check which edition: index says Xh*. The index never adds a
