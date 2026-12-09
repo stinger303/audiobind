@@ -218,6 +218,19 @@ def resolved_note(resolved: dict) -> str:
             "pinned to it instead.")
 
 
+def abridged_hold_note(blocked: dict) -> str:
+    """AB-EDITION-GUARD: the only edition that fits the files is the abridged one and the download pin
+    is not - the pin was kept. Both editions with their lengths, the file's length and both ASINs,
+    then the action."""
+    return (f"{_label(blocked.get('from_title', ''), blocked.get('from_asin', ''))} - that edition is "
+            f"{float(blocked.get('from_hours') or 0):.2f}h and this file is "
+            f"{float(blocked.get('file_hours') or 0):.2f}h. The only edition that fits is the abridged "
+            f"\"{blocked.get('title', '')}\" ({blocked.get('asin', '')}) at "
+            f"{float(blocked.get('hours') or 0):.2f}h, so this download looks like the abridged reading "
+            f"and was not re-pinned to {blocked.get('asin', '')}. Delete the file and Retry to fetch "
+            "the full reading.")
+
+
 def narrator_conflict_note(file_narrator: str, asin: str, catalog_narrators) -> str:
     """AB-NARRATOR-MATCH: the files name a narrator and the HIGH pick is read by someone else - the
     owner decides which recording this is. Both names, the way each side spells them."""
