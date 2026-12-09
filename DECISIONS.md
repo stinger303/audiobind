@@ -8,6 +8,13 @@ Append-only log of choices that had an alternative and a reason. Newest first.
 
 ---
 
+## 2026-12-08 · Abridgement is decided by length, not by Audible's format_type (AB-EDITION-GUARD-B)
+
+- **Decision:** a download pin is never moved onto an edition whose runtime is below `matching.SHORT_EDITION_FRACTION` (0.75) of the pin's, unless the pin is itself abridged. Both runtimes have to be known for this, and the boundary is exclusive. Such an edition is a cut-down reading of the pinned book, whatever it is called. An "abridged" label (`format_type`, or a marker in the title) still refuses, but only when the length does not contradict it: an edition at least as long as the pin cannot be a cut-down reading of it. The refusal records `signal: length | label`, and the held note says "cut-down reading" with both numbers on a length signal. It says "abridged" only when a label exists.
+- **Why:** measured against the live Audible API on 2026-12-08: `B002V0Q7SG` "Divine Justice" is format_type abridged at 358 min (5.97 h). `B002V8KKTK` "Divine Justice" is format_type unabridged at 693 min (11.55 h). `B00BIKAVHS` "World War Z: The Complete Edition" is format_type **abridged** at 729 min (12.15 h). The abridged Divine Justice has the same title as the unabridged one, and only `format_type` tells them apart. `catalog.search` never requests that field, so every live candidate arrives unlabelled and AB-EDITION-GUARD never fired on the case it was written for. Length needs no new field and cannot be mislabelled: 5.97 against 11.55 is 0.517.
+- **Rejected:** filtering on `format_type`. Audible labels World War Z: The Complete Edition, which must keep resolving, as abridged, so trusting the label would refuse it. Also rejected: adding `product_attrs` to `catalog.search`'s response groups. That changes every search URL, forces a full match-bench re-record, and would switch on the label that breaks World War Z. `Product.format_type` stays parsed as the tie-break when a source does supply it.
+- **Known limit:** an abridgement longer than 0.75 of the full reading, with no label, still resolves. A pin with no known runtime is never refused on length alone.
+
 ## 2026-12-05 · A duplicate delete is answered as done; the claim release is not reordered (AB-CLAIM-RACE-PROD)
 
 - **Decision:** `/api/unit` answers a delete of a book whose delete is already in flight with `200 {"ok": true, "already": "deleting"}`. It answers a delete of a book that is not in the database with `200 {"ok": true, "already": "gone"}`. `control.DELETE_IN_FLIGHT` names the in-flight case, and its wording is unchanged. Every other refusal (encoding, queued, auditing) stays a 409. Every non-delete action keeps its 404.
