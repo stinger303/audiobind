@@ -132,3 +132,113 @@ FAILURES: none
 checked every added line in the diff against 110 columns: none are over (one 114-column test line
 was found and wrapped before commit). New imports are all used. No baseline comparison was possible;
 run `ruff check .` before merging.
+
+
+---
+
+# Pass B - length decides (AB-EDITION-GUARD-B)
+
+## Why
+
+Pass A's guard read `format_type` or an "(Abridged)" title marker. `catalog.search` never requests
+`format_type` (no `product_attrs`), so every live candidate arrives with it empty. The abridged Divine
+Justice (`B002V0Q7SG`, 5.97 h) is titled exactly like the unabridged one, so the guard never fired on
+the live case. Switching the field on would break World War Z: The Complete Edition (`B00BIKAVHS`,
+12.15 h), which Audible labels abridged. `catalog.search` and `series.py` are untouched.
+
+## The rule as built (`audiobind/matching.py`)
+
+- `SHORT_EDITION_FRACTION = 0.75`, beside `PIN_EDITIONS_MAX`.
+- `is_short_edition(candidate_hours, pin_hours)`: both > 0 and `candidate < pin * 0.75` (exclusive).
+- `_cut_down_signal(pick, pin)` is the guard inside `_pin_editions`. It returns `""` if the pin is
+  itself abridged. Otherwise it returns:
+  - `"label"`: `is_abridged(pick)`, unless both runtimes are known and the pick is at least as long
+    as the pin.
+  - `"length"`: `is_short_edition(pick hours, pin hours)`.
+  - `""`: neither of the above, so the pick may resolve.
+- On a refusal, `Match.edition_abridged` carries the new key `signal` (`label` / `length`). The
+  pin stays, the editions stay listed, and the existing runtime gate holds the row. There is no new
+  status.
+- The other three agreements in `_pin_editions` (single fit, title head, author/knockoff/language)
+  are unchanged.
+
+## Deviation from the brief - owner please confirm
+
+The brief says to refuse when "either signal fires" and also requires World War Z, *labelled
+abridged*, to keep resolving. Both cannot be true: the label alone would refuse WWZ. I made **length
+overrule the label** when the pick is at least as long as the pin. A longer edition cannot be a
+cut-down reading of it. When the pin's runtime is unknown, the label still refuses, as in pass A.
+A labelled pick that is shorter but not short by length (e.g. 5.97 vs 7.5 = 0.796) refuses as
+`label`. When both signals fire, `label` is recorded, because it is the more specific fact.
+
+## The note (`provenance.abridged_hold_note`)
+
+- `signal: length`: "... The only edition this file fits is "Divine Justice" (B002V0Q7SG) at 5.97h
+  against the 11.55h this book is listed at - a cut-down reading, not another edition of the same
+  book, so it was not re-pinned to B002V0Q7SG. Delete the file and Retry to fetch the full reading."
+  The word "abridged" never appears, and a test asserts that.
+- `signal: label`, or a pass-A detail with no `signal`: "... at 5.97h, which the catalogue labels
+  abridged, so this download looks like a cut-down reading ..." with the same ending.
+
+## WWZ regression proof
+
+`TestLengthDecides.test_world_war_z_complete_edition_labelled_abridged_still_resolves`: pin
+`B002V8DH36` 5.98 h, file 12.2 h, sole fit `B00BIKAVHS` "World War Z: The Complete Edition" 12.15 h
+with `format_type="abridged"`. Result: `match.asin == B00BIKAVHS`, `edition_abridged == {}`,
+`edition_resolved.from_asin == B002V8DH36`. Under pass A's rule this same input was refused.
+
+## Tests (`tests/test_edition_abridged.py`, 12 -> 21)
+
+New: live shape label-free (signal length), WWZ, labelled shorter (signal label, including the
+0.796 case), the 0.75 boundary (exactly 6.0 / 8.0 resolves), pin with unknown runtime, abridged pin,
+both note wordings, and a scan of the label-free shape (held on `B002V8KKTK`, never encoded, no
+"abridged" in the note).
+Changed: two pass A tests asserted that an unlabelled 5.97 h edition *resolves* against an 11.55 h
+pin. The brief now reverses that. One was replaced with a label-only check of `is_abridged`. The
+other was replaced by the held-by-length scan, plus a comparable-length (7.5 h pin) scan that still
+resolves. The pass A dict assertion gained `"signal": "label"`. `tests/test_edition_resolve.py` is
+untouched and green.
+
+## Commits
+
+- `a8139d3` the length rule + matching tests
+- `b812802` the note branch + note tests
+- `618bea4` DECISIONS.md entry + docs/using.md paragraph
+- this report
+
+## Gate (code at 618bea4)
+
+### Full suite - `python3 -m unittest discover -s tests -v` (exit 0)
+
+```
+Ran 3732 tests in 707.256s
+OK
+```
+
+No `FAIL:`/`ERROR:` lines in the log. The count is pass A's 3723 + 9 new.
+
+### Match bench - `python3 -m tests.matchbench` (exit 0)
+
+```
+MATCH BENCH  audiobind 0.26.10-dev9  ·  corpus 123 real rows + 55 adversarial cases  ·  frozen catalog 349 responses (323 used, 0 missing)
+F decision          would_convert_wrong 0   would_hold_wrong 0   held a wrong pick 0   unverified writes 0   runtime unknown 0   (if AUTO_CONVERT=medium: wrong writes 0)
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+```
+
+No bench case reaches an edition re-pin onto a shorter edition, so there are 0 decision changes. As
+in pass A, this is not proof that the rule works; the unit and scan tests are.
+
+### verify-page - `python3 docs/verify-page.py` (VERIFY_PORT=8153 via runpy)
+
+```
+  ok   no password, hash or salt in any served page
+
+FAILURES: none
+```
+
+### ruff - **not run**
+
+`ruff` is not installed in this sandbox. A script checked every added line in the diff against 110
+columns and found none over. No new imports. Run `ruff check .` before merging.
