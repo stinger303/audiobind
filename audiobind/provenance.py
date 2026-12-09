@@ -219,16 +219,29 @@ def resolved_note(resolved: dict) -> str:
 
 
 def abridged_hold_note(blocked: dict) -> str:
-    """AB-EDITION-GUARD: the only edition that fits the files is the abridged one and the download pin
+    """AB-EDITION-GUARD: the only edition that fits the files is a cut-down reading and the download pin
     is not - the pin was kept. Both editions with their lengths, the file's length and both ASINs,
-    then the action."""
-    return (f"{_label(blocked.get('from_title', ''), blocked.get('from_asin', ''))} - that edition is "
-            f"{float(blocked.get('from_hours') or 0):.2f}h and this file is "
-            f"{float(blocked.get('file_hours') or 0):.2f}h. The only edition that fits is the abridged "
-            f"\"{blocked.get('title', '')}\" ({blocked.get('asin', '')}) at "
-            f"{float(blocked.get('hours') or 0):.2f}h, so this download looks like the abridged reading "
-            f"and was not re-pinned to {blocked.get('asin', '')}. Delete the file and Retry to fetch "
-            "the full reading.")
+    then the action.
+
+    AB-EDITION-GUARD-B: ``signal`` says what is known. "length": the edition is materially shorter than
+    the pin, and the note says "cut-down reading" with both numbers - never "abridged", which nothing
+    said. "label" (or a detail stored before pass B, which has no signal): the catalogue or the title
+    calls that edition abridged."""
+    label = _label(blocked.get('from_title', ''), blocked.get('from_asin', ''))
+    asin, title = blocked.get('asin', ''), blocked.get('title', '')
+    hours = float(blocked.get('hours') or 0)
+    from_hours = float(blocked.get('from_hours') or 0)
+    file_hours = float(blocked.get('file_hours') or 0)
+    if blocked.get("signal") == "length":
+        return (f"{label} - that edition is {from_hours:.2f}h and this file is {file_hours:.2f}h. "
+                f"The only edition this file fits is \"{title}\" ({asin}) at {hours:.2f}h against the "
+                f"{from_hours:.2f}h this book is listed at - a cut-down reading, not another edition of "
+                f"the same book, so it was not re-pinned to {asin}. Delete the file and Retry to fetch "
+                "the full reading.")
+    return (f"{label} - that edition is {from_hours:.2f}h and this file is {file_hours:.2f}h. The only "
+            f"edition that fits is \"{title}\" ({asin}) at {hours:.2f}h, which the catalogue labels "
+            f"abridged, so this download looks like a cut-down reading and was not re-pinned to {asin}. "
+            "Delete the file and Retry to fetch the full reading.")
 
 
 def narrator_conflict_note(file_narrator: str, asin: str, catalog_narrators) -> str:
