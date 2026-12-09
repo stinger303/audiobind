@@ -54,10 +54,13 @@ class TestPreferFullest(unittest.TestCase):
         self.assertEqual(slot(pick([WHOLE, product("B0SHOR0001", "Light Bringer", 6, 603)]), 6)["asin"],
                          "B0C28WLQP1")
 
-    def test_owned_short_edition_beats_longer_unowned(self):
+    def test_owned_short_edition_stays_available_behind_full_reading(self):
         short = product("B0SHOR0001", "Light Bringer", 6, 603)
         for order in ([short, WHOLE], [WHOLE, short]):
-            self.assertEqual(slot(pick(order, owned={"B0SHOR0001"}), 6)["asin"], "B0SHOR0001")
+            picked = pick(order, owned={"B0SHOR0001"})
+            self.assertEqual(slot(picked, 6)["asin"], "B0C28WLQP1")
+            full, abridged = picked["alts"]["6"]
+            self.assertTrue(series.prefer_entry(abridged, full, {"B0SHOR0001"}))
 
     def test_equal_runtime_falls_to_unabridged_in_both_orders(self):
         abr = product("B0ABRIGED1", "Light Bringer", 6, 900, fmt="abridged")

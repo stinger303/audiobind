@@ -34,9 +34,10 @@ import re
 import threading
 import time
 from collections import Counter
+from functools import cmp_to_key
 from pathlib import Path
 
-from . import catalog, catalog_index
+from . import catalog, catalog_index, matching
 from . import overrides as overrides_mod
 from .config import CONFIG
 from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, key_source
@@ -243,7 +244,7 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
         return None
     series_asin = votes.most_common(1)[0][0]
 
-    numbered: dict[int, dict] = {}
+    numbered: dict[int, dict[str, dict]] = {}
     extras: dict[str, dict] = {}
     for product in products:
         language = str(product.get("language") or "")
@@ -273,13 +274,28 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
             if number is None:
                 extras.setdefault(norm(item["title"]) or item["asin"], item)
                 continue
-            current = numbered.get(number)
-            if current is None or prefer_entry(item, current, owned_asins):
-                numbered[number] = item
+            numbered.setdefault(number, {}).setdefault(item["asin"], item)
     if not numbered and not extras:
         return None
-    entries = [numbered[n] for n in sorted(numbered)] + sorted(extras.values(), key=lambda e: e["title"])
-    return {"series_asin": series_asin, "title": titles.get(series_asin, name), "entries": entries}
+    alts = {str(n): _rank_slot(numbered[n].values(), owned_asins) for n in sorted(numbered)}
+    entries = [slot[0] for slot in alts.values()] + sorted(extras.values(), key=lambda e: e["title"])
+    return {"series_asin": series_asin, "title": titles.get(series_asin, name), "entries": entries,
+            "alts": alts}
+
+
+def _rank_slot(entries, owned_asins: set[str]) -> list[dict]:
+    """Keep the full reading first when runtimes establish an abridged alternative."""
+    longest = max(entries, key=_entry_minutes)
+    owned = set() if any(_shorter_edition(entry, longest) for entry in entries) else owned_asins
+
+    def compare(left: dict, right: dict) -> int:
+        return prefer_entry(right, left, owned) - prefer_entry(left, right, owned)
+
+    return sorted(entries, key=cmp_to_key(compare))
+
+
+def _shorter_edition(entry: dict, full: dict) -> bool:
+    return matching.is_short_edition(_entry_minutes(entry) / 60, _entry_minutes(full) / 60)
 
 
 def fetch_series(name: str, author: str, owned_asins: set[str]) -> dict | None:
@@ -325,6 +341,14 @@ def is_stale(record: dict | None, now: float | None = None) -> bool:
     return now - float(record.get("fetched_at") or 0) > (TTL_OK_SECONDS if good else TTL_FAIL_SECONDS)
 
 
+def _listing_images(payload: dict) -> list[tuple[str, str]]:
+    """Allow cover proxying and ownership marks for listings and their alternatives."""
+    entries = list(payload.get("entries") or [])
+    for slot in (payload.get("alts") or {}).values():
+        entries.extend(slot[1:])  # the winner is already in entries
+    return [(e["asin"], e.get("image", "")) for e in entries if e.get("asin")]
+
+
 def refresh_one(state, job: dict) -> None:
     """Fetch one series and store the outcome. A failure never discards a good old listing."""
     try:
@@ -334,16 +358,14 @@ def refresh_one(state, job: dict) -> None:
         result = None
     previous = job.get("previous") or {}
     if result and result.get("entries"):
-        entries = result["entries"]
         payload = {**result, "fetched_at": time.time()}
-        state.series_cache_put(job["key"], True, payload, [(e["asin"], e.get("image", "")) for e in entries])
+        state.series_cache_put(job["key"], True, payload, _listing_images(payload))
         return
     reason = "unreachable" if result is None else "not_found"
     if previous.get("ok"):
         old = dict(previous.get("payload") or {})
         old["last_error"] = reason
-        asins = [(e["asin"], e.get("image", "")) for e in old.get("entries") or [] if e.get("asin")]
-        state.series_cache_put(job["key"], True, old, asins)
+        state.series_cache_put(job["key"], True, old, _listing_images(old))
     else:
         state.series_cache_put(job["key"], False, {"reason": reason}, [])
 
