@@ -232,6 +232,29 @@ class TestNoteAndProduct(unittest.TestCase):
             self.assertIn(figure, note)
         self.assertTrue(note.endswith("Delete the file and Retry to fetch the full reading."))
 
+    BLOCKED = {"from_asin": FULL, "from_title": "Divine Justice", "from_hours": 11.55,
+               "asin": SHORT, "title": "Divine Justice", "hours": 5.97, "file_hours": 5.98, "author": AUTHOR}
+
+    def test_the_length_note_gives_both_numbers_and_never_claims_a_label(self):
+        note = provenance.abridged_hold_note({**self.BLOCKED, "signal": "length"})
+        for figure in (FULL, SHORT, "5.97h against the 11.55h this book is listed at", "5.98h",
+                       "a cut-down reading, not another edition of the same book"):
+            self.assertIn(figure, note)
+        self.assertNotIn("abridged", note.lower())
+        self.assertNotIn("label", note.lower())
+        self.assertEqual(note.count(SHORT), 2)
+        self.assertTrue(note.endswith("Delete the file and Retry to fetch the full reading."))
+
+    def test_the_label_note_says_the_catalogue_labels_it_abridged(self):
+        note = provenance.abridged_hold_note({**self.BLOCKED, "signal": "label"})
+        for figure in (FULL, SHORT, "11.55h", "5.97h", "5.98h", "which the catalogue labels abridged",
+                       "cut-down reading"):
+            self.assertIn(figure, note)
+        self.assertEqual(note.count(SHORT), 2)
+        self.assertTrue(note.endswith("Delete the file and Retry to fetch the full reading."))
+        # a detail stored by pass A has no signal: it was a label, and reads as one
+        self.assertEqual(provenance.abridged_hold_note(self.BLOCKED), note)
+
     def test_from_audible_reads_format_type_and_defaults_to_empty(self):
         labelled = Product.from_audible({"asin": SHORT, "format_type": "abridged"})
         self.assertEqual(labelled.format_type, "abridged")
@@ -282,6 +305,10 @@ class TestScanHolds(ProvenanceCase):
         self.assertEqual(detail["edition_abridged"]["asin"], SHORT)
         self.assertEqual(detail["edition_abridged"]["signal"], "length")
         self.assertNotIn("edition_resolved", detail)
+        for figure in (FULL, SHORT, "5.97h against the 11.55h", "5.98h", "cut-down reading",
+                       "Retry to fetch the full reading"):
+            self.assertIn(figure, row.note)
+        self.assertNotIn("abridged", row.note.lower())
 
     def test_an_unlabelled_fit_of_comparable_length_resolves_and_stores_no_edition_abridged(self):
         self.scan({FULL: ("Divine Justice", 7.5, ""), SHORT: ("Divine Justice", 5.97, "")})
