@@ -184,6 +184,10 @@ missing. **Copy Audible link** copies the book's Audible page address. Series li
 fetched in the background, at most once a day per series. `/api/series` returns the same
 data as JSON.
 
+Use the **Edition** control on a series card to choose **Unabridged** (the default),
+**Abridged**, or **Any**. Abridged uses a shorter reading when the cached listing has one.
+Under Unabridged, an owned cut-down reading gets an **abridged copy** pill with both runtimes.
+
 A book is shelved under the series its converted file is tagged with: the one Audnex lists for
 it, or yours if you set a series in the book's panel. The panel and the Match column show the
 same name, so they never disagree with the file. When Audnex lists no series for a book, the

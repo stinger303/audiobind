@@ -854,6 +854,9 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   letter-spacing:.6px;padding:2px 8px;border-radius:4px}
 .ab-series-complete{color:var(--ab-green);background:var(--ab-green-soft);font-size:11.5px;font-weight:600;
   letter-spacing:.6px;padding:2px 8px;border-radius:4px}
+.ab-series-preference{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:13px}
+.ab-series-preference select{color:var(--ab-text);background:var(--ab-surface2);
+  border:1px solid var(--ab-border);border-radius:4px;padding:3px 6px}
 .ab-series-strip{display:flex;flex-wrap:wrap;gap:5px}
 .ab-series-tile{width:34px;height:51px;border-radius:3px;overflow:hidden;position:relative;
   background:var(--ab-surface2);flex:none}
@@ -3506,12 +3509,26 @@ function abSeriesMark(btn, on) {
     });
 }
 // Want / Want all missing: onto the wishlist (the Wishlist tab); nothing is downloaded
-function abSeriesPost(body) {
-  return fetch('/api/wishlist', {method:'POST', headers:{'Content-Type':'application/json'},
+function abSeriesPost(body, url = '/api/wishlist') {
+  return fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
                                  body: JSON.stringify(body)})
     .then(r => {
       if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
       return r.json().then(res => ({ok: r.ok, res: res}));
+    });
+}
+function abSeriesPrefer(select) {
+  select.disabled = true;
+  const series = select.closest('[data-slug]').dataset.slug;
+  abSeriesPost({series, preference: select.value}, '/api/series/prefer')
+    .then(out => {
+      if (!out.ok) throw new Error(out.res.error || 'Could not save the edition preference.');
+      location.reload();
+    })
+    .catch(error => {
+      select.value = select.dataset.saved;
+      select.disabled = false;
+      abToast(error.message);
     });
 }
 function abSeriesWanted(count) {
@@ -3591,7 +3608,8 @@ window.addEventListener('hashchange', abSeriesFocus);
 // a scan changed the library) - but never while you have something open or in progress
 function abSeriesBusy() {
   if (document.querySelector('details.ab-series-extra[open]')) return true;
-  if (document.querySelector('.ab-series-row button:disabled, .ab-series-marks button:disabled')) return true;
+  if (document.querySelector('.ab-series-row button:disabled, .ab-series-marks button:disabled, '+
+                             '.ab-series-preference select:disabled')) return true;
   const el = document.activeElement;
   if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return true;
   return false;
@@ -4709,9 +4727,18 @@ def _series_card(view: dict) -> str:
         f" &mdash; check which edition: index says {_num(u.get('index_hours')):.1f}h</span></div>"
         for u in (view.get("uncertain") or [])
     )
+    preference = view.get("preference", "unabridged")
+    options = "".join(
+        f'<option value="{value}"{" selected" if value == preference else ""}>{value.title()}</option>'
+        for value in ("unabridged", "abridged", "any")
+    )
+    control = (
+        '<label class="ab-series-preference">Edition '
+        f'<select data-saved="{_attr(preference)}" onchange="abSeriesPrefer(this)">{options}</select></label>'
+    )
     return (
         f'<article class="ab-series-card" id="ab-series-{slug}" data-slug="{slug}">'
-        f'{name_html}{sub}'
+        f'{name_html}{sub}{control}'
         f'<div class="ab-series-count">{count}</div>{strip}'
         f'<div class="ab-series-foot">{foot}</div>{checks}</article>'
     )
@@ -8700,6 +8727,7 @@ POST_ONLY_ROUTES = {
     "/api/account": "account changes are a POST",
     "/api/unit": "unit actions are a POST",
     "/api/settings": "settings are saved with a POST",
+    "/api/series/prefer": "series preferences are saved with a POST",
     "/api/wishlist/remove": "this wishlist action is a POST",
     "/api/wishlist/retry": "this wishlist action is a POST",
     "/api/wishlist/requeue": "this wishlist action is a POST",
@@ -12371,6 +12399,24 @@ class Handler(BaseHTTPRequestHandler):
             "application/json",
         )
 
+    def _handle_series_prefer(self) -> None:
+        payload = self._read_json()
+        if payload is None:
+            return
+        slug = str(payload.get("series") or "").strip().lower()
+        view = next((v for v in _series_shelf(self.state)["series"] if v["slug"] == slug), None)
+        if view is None:
+            self._send(404, b'{"error":"No series by that name on your shelf."}', "application/json")
+            return
+        preference = payload.get("preference")
+        try:
+            self.state.series_pref_set(view["key"], preference)
+        except ValueError as exc:
+            self._send(400, json.dumps({"error": str(exc)}).encode(), "application/json")
+            return
+        answer = {"ok": True, "preference": preference}
+        self._send(200, json.dumps(answer).encode(), "application/json")
+
     def _handle_wishlist(self, remove: bool = False) -> None:
         """POST /api/wishlist adds one book (idempotent); POST /api/wishlist/remove takes one off.
         Every add is one click on a page (or one API call) - nothing adds rows on its own."""
@@ -12810,6 +12856,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/settings"):
             self._handle_settings()
+            return
+        if path == "/api/series/prefer":
+            self._handle_series_prefer()
             return
         if self.path.startswith("/api/series"):
             self._handle_series()

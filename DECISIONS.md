@@ -8,6 +8,12 @@ Append-only log of choices that had an alternative and a reason. Newest first.
 
 ---
 
+## 2026-12-08 · The owner chooses an edition per series (AB-EDITION-SELECT)
+
+- **Decision:** store the edition choice per series, with Unabridged as the default. Judge abridgement by runtime against the slot's own longest entry. The listing name and `format_type` do not establish whether a recording is cut down.
+- **Why:** the plain and abridged Camel Club listings include different lengths of the same book. Audible also labels the complete World War Z as abridged. Keeping both editions in the cache lets the shelf apply the preference at view time, with no catalog fetch when it changes.
+- **Rejected:** filtering the catalog by `format_type` and re-fetching the series on every toggle.
+
 ## 2026-12-08 · Abridgement is decided by length, not by Audible's format_type (AB-EDITION-GUARD-B)
 
 - **Decision:** a download pin is never moved onto an edition whose runtime is below `matching.SHORT_EDITION_FRACTION` (0.75) of the pin's, unless the pin is itself abridged. Both runtimes have to be known for this, and the boundary is exclusive. Such an edition is a cut-down reading of the pinned book, whatever it is called. An "abridged" label (`format_type`, or a marker in the title) still refuses, but only when the length does not contradict it: an edition at least as long as the pin cannot be a cut-down reading of it. The refusal records `signal: length | label`, and the held note says "cut-down reading" with both numbers on a length signal. It says "abridged" only when a label exists.

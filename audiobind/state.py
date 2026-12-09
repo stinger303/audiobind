@@ -72,6 +72,11 @@ CREATE TABLE IF NOT EXISTS series_cache (
     ok          INTEGER,
     payload     TEXT
 );
+CREATE TABLE IF NOT EXISTS series_prefs (
+    key         TEXT PRIMARY KEY,
+    preference  TEXT,
+    updated_at  REAL
+);
 CREATE TABLE IF NOT EXISTS series_asins (
     asin        TEXT PRIMARY KEY,
     series_key  TEXT,
@@ -1095,6 +1100,22 @@ class State:
                 )
             self._bump_series_rev_locked()
 
+    def series_pref_get(self, key: str) -> str:
+        with self._lock:
+            row = self.connection.execute("SELECT preference FROM series_prefs WHERE key = ?", (key,)).fetchone()
+        return row["preference"] if row else "unabridged"
+
+    def series_pref_set(self, key: str, value: str) -> None:
+        if value not in ("unabridged", "abridged", "any"):
+            raise ValueError("Choose Unabridged, Abridged or Any.")
+        with self._lock, self._txn():
+            self.connection.execute(
+                "INSERT INTO series_prefs (key, preference, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET preference=excluded.preference, updated_at=excluded.updated_at",
+                (key, value, time.time()),
+            )
+            self._bump_series_rev_locked()
+
     def series_image(self, asin: str) -> str | None:
         """The catalog image URL for an ASIN in a fetched series list; None when it is in none."""
         if not asin:
@@ -1128,7 +1149,7 @@ class State:
         )
 
     def series_rev(self) -> int:
-        """Moves on every series-list store and every "I have this" change (part of /api/state rev)."""
+        """Moves on listing, preference and ownership changes (part of /api/state rev)."""
         with self._lock:
             row = self.connection.execute("SELECT value FROM meta WHERE key = 'series_rev'").fetchone()
         try:

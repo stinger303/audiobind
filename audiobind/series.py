@@ -512,11 +512,14 @@ def index_verdict(name: str, number: int, entry: dict) -> dict | None:
         return None
 
 
-def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
+def compute(
+    group: dict, record: dict | None, marks: set[str], preference: str = "unabridged",
+) -> dict:
     """One series card: owned, total (only when known), missing, the cover strip, the extras."""
     books = group["books"]
     view = {
         "key": group["key"],
+        "preference": preference,
         "name": group["name"],
         "author": group["author"],
         "owned": len(books),  # known listing: replaced below by the distinct numbered entries you hold
@@ -557,6 +560,10 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
         number = seq_number(entry.get("sequence"))
         if number is not None and not entry.get("part"):
             numbered.setdefault(number, entry)
+    if preference == "abridged":
+        for n, winner in numbered.items():
+            slot = alts.get(str(n)) or []
+            numbered[n] = next((e for e in slot[1:] if _shorter_edition(e, winner)), winner)
     view["catalog_numbered"] = len(numbered)
     view["catalog_entries"] = len(entries)
     by_asin = {e["asin"]: n for n, e in numbered.items()}
@@ -610,7 +617,7 @@ def compute(group: dict, record: dict | None, marks: set[str]) -> dict:
             title = numbered[n]["title"] if n in numbered else book["title"]
             tile = {"n": n, "kind": "owned", "title": title, "path": book["path"],
                     "asin": book["asin"], "has_output": book["has_output"]}
-            slot = alts.get(str(n)) or []
+            slot = (alts.get(str(n)) or []) if preference == "unabridged" else []
             for entry in slot[1:]:
                 if book["asin"] == entry["asin"] and _shorter_edition(entry, slot[0]):
                     tile.update(short_copy=True, copy_hours=entry["hours"], full_hours=slot[0]["hours"])
@@ -680,7 +687,12 @@ def aggregate(state, refresh: bool = True) -> dict:
     cache = state.series_cache_all()
     marks = state.owned_marks()
     shelf = list(groups.values())
-    views = [v for v in (compute(g, cache.get(g["key"]), marks) for g in shelf) if on_shelf(v)]
+    views = []
+    for group in shelf:
+        key = group["key"]
+        view = compute(group, cache.get(key), marks, state.series_pref_get(key))
+        if on_shelf(view):
+            views.append(view)
     views.sort(key=_order)
 
     used: set[str] = set()
@@ -725,7 +737,7 @@ def missing_total(state) -> int:
 
 def public(view: dict) -> dict:
     """A series card as the /api/series JSON shows it."""
-    keep = ("slug", "name", "author", "owned", "known", "total", "have", "missing", "marked",
+    keep = ("slug", "name", "author", "preference", "owned", "known", "total", "have", "missing", "marked",
             "uncertain", "confirmed", "extras", "unnumbered", "between", "other", "next_gap", "avg_hours",
             "fetched_at",
             "source", "last_error")
