@@ -67,7 +67,9 @@ def seq_number(sequence) -> int | None:
 
 def series_key(name: str) -> str:
     """'A Lincoln Lawyer Novel' and 'Lincoln Lawyer' are the same series."""
-    key = norm(name)
+    # Match the tag before norm removes the punctuation that distinguishes it.
+    tag = re.search(r"\s*(?:\((?:un)?abridged\)|\[(?:un)?abridged\]|-\s*(?:un)?abridged)\s*$", name or "", re.I)
+    key = norm(name[:tag.start()] if tag else name)
     key = re.sub(r"^(a|an|the) ", "", key)
     key = re.sub(r" (series|novels?|saga|books?)$", "", key)
     return key.strip()
@@ -223,7 +225,7 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
     """From raw catalog products, the entries of the one series called ``name``.
 
     The series ASIN is chosen by vote among products whose series title matches; a product
-    you own counts extra, so a same-named series by someone else loses. One entry per whole
+    you own counts extra. Entries come from all listings with the same key. One entry per whole
     number, chosen by ``prefer_entry``. An entry whose title says it is a part of a book or a
     separate production (``is_part_title``) is listed in the extras, never in a numbered slot.
     """
@@ -248,7 +250,7 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
         if language and not language.lower().startswith("english"):
             continue
         for entry in product.get("series") or []:
-            if str(entry.get("asin") or "") != series_asin:
+            if str(entry.get("asin") or "") not in votes:
                 continue
             minutes = float(product.get("runtime_length_min") or 0)
             item = {
