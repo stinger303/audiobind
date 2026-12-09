@@ -109,6 +109,10 @@ class Match:
     #: that fits the files: {"from_asin", "from_title", "from_hours", "asin", "title", "hours",
     #: "file_hours", "author", "tolerance"}. Empty otherwise
     edition_resolved: dict = field(default_factory=dict)
+    #: AB-EDITION-GUARD: set only when the one fitting edition was abridged and the pin was not, so the
+    #: pin was kept instead of moved (see _pin_editions): {"from_asin", "from_title", "from_hours",
+    #: "asin", "title", "hours", "file_hours", "author"}. Empty otherwise
+    edition_abridged: dict = field(default_factory=dict)
     #: AB-NARRATOR-MATCH: set when the narrator decided the order between two recordings of the same
     #: work - the pick is read by the folder's narrator and the candidate it was ranked above is not.
     #: Names both; evidence for the panel, never a grade input. "" whenever either side names nobody
@@ -584,6 +588,8 @@ def _product_from_book(book: dict, default_language: str = "english") -> Product
         year=(book.get("releaseDate") or "")[:4],
         publisher=book.get("publisherName") or "",
         image=book.get("image") or "",
+        # AB-EDITION-GUARD: only when the record carries one (Audnex normally does not) - never guessed
+        format_type=str(book.get("format_type") or ""),
     )
 
 
@@ -848,6 +854,14 @@ def _edition_head(text: str) -> str:
     return norm(strip_brackets(head))
 
 
+def is_abridged(product: Product) -> bool:
+    """AB-EDITION-GUARD: the catalogue labels ``product`` abridged, or its title or subtitle says so
+    (markers.ABRIDGED - the one vocabulary). A product that carries neither is not abridged."""
+    if (getattr(product, "format_type", "") or "").strip().lower() == markers.ABRIDGED:
+        return True
+    return markers.ABRIDGED in markers.edition_markers(product.title, product.subtitle)
+
+
 def _pin_editions(unit: BookUnit, pinned: Match, local_hours: float, resolve: bool, strict: bool) -> Match:
     """AB-EDITION-RESOLVE: a pin whose known runtime contradicts the files.
 
@@ -905,6 +919,16 @@ def _pin_editions(unit: BookUnit, pinned: Match, local_hours: float, resolve: bo
         and author and norm(author) in {norm(a) for a in pick["product"].authors or []}
         and not pick["knockoff"] and not pick["language_penalized"]
     ):
+        pick = None
+    if resolve and pick is not None and is_abridged(pick["product"]) and not is_abridged(pin):
+        # AB-EDITION-GUARD: a download is never adopted as the abridged edition unless the pin itself
+        # is abridged. The pin stays, the editions are still listed, the runtime gate holds the row
+        picked = pick["product"]
+        pinned.edition_abridged = {
+            "from_asin": pin.asin, "from_title": pin.title, "from_hours": pin.hours,
+            "asin": picked.asin, "title": picked.title, "hours": pick["edition_hours"],
+            "file_hours": local_hours, "author": author,
+        }
         pick = None
     if not resolve or pick is None:
         pinned.alternates = listed(pool)
