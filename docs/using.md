@@ -255,6 +255,11 @@ fit are marked, and each has **Use this edition**. A runtime that fits is never 
 with another title or author is never chosen. A pin you set yourself is never moved, but it lists the editions
 the same way when your files disagree with it.
 
+The pin is never moved onto a cut-down reading of the book it names. That means an edition shorter than
+three quarters of the pinned edition's runtime, or one the catalogue labels abridged that is not longer
+than the pin. The book is held instead, and the note gives both lengths and both ASINs. Delete the file
+and **Retry** to fetch the full reading.
+
 Each row's runtime line says where the number came from: **catalog** (Audible's listing), **user** (a number
 you gave through the API) or **unknown** (nobody can say - rows from before Audiobind recorded this stay
 unknown until the catalogue gives the same number). An unknown runtime is never used to accept or refuse a
