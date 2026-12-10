@@ -17,7 +17,7 @@ import zlib
 from collections import Counter
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urlsplit
 
 from . import __version__, absscan, matching
@@ -8819,12 +8819,11 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             data = parsed_details[unit.path] = _detail_dict(unit)
         return data
 
+    # F13: from the stored strings - resolve() here lstat'ed every parent of every converted book's
+    # output on each render, not just the <= MAX_ROWS rows shown
     output_counts = Counter()
     for _, output in state.outputs():
-        try:
-            folder = Path(output).resolve().parent
-        except (OSError, RuntimeError):
-            continue
+        folder = _output_folder_key(output)
         output_counts.update((folder, *folder.parents))
 
     #: path -> the number in its book window's tab ids (ab-bwt-<n>-overview ...), unique per page
@@ -9993,6 +9992,11 @@ def _delete_source_confirmation(unit, memo: dict | None = None) -> str:
     return f"Audiobind will delete the source {kind} if it still matches the last scan."
 
 
+def _output_folder_key(output: str) -> PurePosixPath:
+    """The folder of a stored output path, normalised as text: no disk access (F13)."""
+    return PurePosixPath(os.path.normpath(str(output))).parent
+
+
 def _delete_output_confirmation(unit, output_counts: Counter) -> str:
     if not unit.output:
         return "There is no converted copy to remove."
@@ -10003,7 +10007,7 @@ def _delete_output_confirmation(unit, output_counts: Counter) -> str:
     root = Path(CONFIG.output_root).resolve()
     if root not in folder.parents:
         return "The output stays because its folder cannot be safely removed."
-    if output_counts[folder] > 1:
+    if output_counts[_output_folder_key(unit.output)] > 1:
         return "The output stays because another book uses it."
     if not folder.is_dir():
         return "There is no converted copy to remove."
