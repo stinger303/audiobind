@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .http_redirect import SameOriginRedirects
@@ -79,10 +80,21 @@ VIA_HOST = ("This container shares the VPN's network namespace, which blocks the
             "Audiobookshelf on this same NAS use http://172.17.0.1:<its port>.")
 
 
+def _same_address(a: str, b: str) -> bool:
+    """The same ABS origin and path, whatever the case of the scheme/host or a trailing slash."""
+    one, two = (urllib.parse.urlsplit(x.strip().rstrip("/")) for x in (a, b))
+    return (one.scheme.lower(), one.netloc.lower(), one.path) == (two.scheme.lower(), two.netloc.lower(),
+                                                                  two.path)
+
+
 def check(url: str = "", token: str = "") -> tuple[bool, str]:
     """(works, message). Tests what was typed, or what is saved when a box is left blank."""
     saved_url, saved_token = _saved()
     base = (url or saved_url).strip().rstrip("/")
+    # F10: the saved token only ever goes to the saved address - a typo or "let me try this other
+    # host" must not ship it to a machine it was never meant for
+    if not token.strip() and saved_token and base and not _same_address(base, saved_url):
+        return False, "Enter the token again to test a new address."
     secret = (token or saved_token).strip()
     if not base or not secret:
         return False, "Add the address and an API token first."
