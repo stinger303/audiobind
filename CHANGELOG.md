@@ -9,6 +9,17 @@ All notable changes to this project are documented here. This project follows
 
 ## [0.26.10] - 2026-12-06
 
+**Discover search reads a series in order, and one click wants the whole series (0.26.10-dev12,
+DIS-COVER-SERIES).** A search for a series came back in Audible's relevance order — #1 of one sub-series,
+then #2 of another, then #21 of the first — and each book had to be wishlisted one at a time. Results are
+now grouped per series listing, in reading order, with a header that says how many you already own and a
+button that puts every missing book of that group on your wishlist in one action (books you own or already
+want are left out; nothing downloads from that button, and the wishlist budget still gates every download).
+
+Audible splits these sagas into separate listings — a search for one series returned four of them, each
+numbering from 1 — so a "part" in the series name decides the group's place, and a one-book part still gets
+its own section instead of being buried. A search shows up to 50 results, the catalog's own page size.
+
 **An owned cover in a series card opens that book in your library (0.26.10-dev11, AB-SERIES-TILE-LINK).**
 The covers in a series card were inert: you could see the book you own and clicking it did nothing. Each
 one is now a link that lands on the Library with that row scrolled into view and lit up for a moment, then
