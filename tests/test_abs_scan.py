@@ -136,6 +136,23 @@ class SavedInSettingsTests(LiveServerCase):
         self.assertTrue(all(auth == "Bearer saved-token-0123" for _m, _u, auth in seen), seen)
 
 
+class AbsTestRouteTests(LiveServerCase):
+    """F07: a body that was already refused is the end of the request - not a test call with the token."""
+
+    def test_a_malformed_body_is_refused_and_nothing_is_called(self):
+        with mock.patch.object(absscan, "check", return_value=(True, "ok")) as check:
+            status, body = self.request("/api/abs/test", b"{not json")
+        self.assertEqual(status, 400)
+        self.assertEqual(body, {"error": "bad request"})
+        check.assert_not_called()
+
+    def test_a_good_body_is_still_tested(self):
+        with mock.patch.object(absscan, "check", return_value=(True, "Connected")) as check:
+            status, body = self.request("/api/abs/test", {"url": "http://abs.local:13378", "token": "t"})
+        self.assertEqual((status, body), (200, {"ok": True, "message": "Connected"}))
+        check.assert_called_once_with("http://abs.local:13378", "t")
+
+
 class SettingsFieldTests(unittest.TestCase):
     """The token needs a place to live, and it must never come back out."""
 
