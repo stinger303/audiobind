@@ -168,8 +168,9 @@ the account needs a one-time setup code, which Audiobind prints in the container
 first starts (`docker logs audiobind | grep 'setup code'`), so someone who can merely reach the
 port cannot claim your install. The code stays the same across restarts until the account is
 created, then it is used up. For an unattended install, set `AUDIOBIND_SETUP_CODE` to choose
-the code yourself; it is then not generated or printed. It must be at most 64 characters of
-`A-Z`, `0-9` and `-` (case does not matter). One that breaks that rule is not used: the log says
+the code yourself; it is then not generated or printed. It must be 8 to 64 characters of
+`A-Z`, `0-9` and `-` (case does not matter): wrong codes are never rate-limited, so a short one
+could simply be guessed. One that breaks that rule is not used: the log says
 so and prints a generated code instead. A wrong setup code is refused and logged with the address
 it came from; it never locks anyone out, so the right code always works.
 
