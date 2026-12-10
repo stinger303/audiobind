@@ -136,6 +136,46 @@ class SavedInSettingsTests(LiveServerCase):
         self.assertTrue(all(auth == "Bearer saved-token-0123" for _m, _u, auth in seen), seen)
 
 
+class TestButtonTokenTests(unittest.TestCase):
+    """F10: Test with the token box blank uses the saved token - only ever against the saved address."""
+
+    def setUp(self):
+        self.saved = (config.CONFIG.abs_url, config.CONFIG.abs_token)
+        config.CONFIG.abs_url = "http://abs.local:13378"
+        config.CONFIG.abs_token = "saved-token"
+        config._EFFECTIVE.clear()
+        self.sent = []
+
+    def tearDown(self):
+        config.CONFIG.abs_url, config.CONFIG.abs_token = self.saved
+        config._EFFECTIVE.clear()
+
+    def check(self, url, token=""):
+        def fake(request, timeout=None):
+            self.sent.append((request.full_url, request.headers.get("Authorization")))
+            return _answer({"libraries": [{"name": "Books"}]})
+
+        with mock.patch.object(absscan._opener, "open", side_effect=fake):
+            return absscan.check(url, token)
+
+    def test_a_new_address_does_not_get_the_saved_token(self):
+        works, message = self.check("http://other-host:13378")
+        self.assertFalse(works)
+        self.assertIn("Enter the token again", message)
+        self.assertEqual(self.sent, [])
+
+    def test_the_saved_address_still_tests_with_the_saved_token(self):
+        for typed in ("", "http://abs.local:13378", "HTTP://ABS.local:13378/"):
+            self.sent.clear()
+            self.assertEqual(self.check(typed)[0], True, typed)
+            self.assertEqual([(url.lower(), auth) for url, auth in self.sent],
+                             [("http://abs.local:13378/api/libraries", "Bearer saved-token")], typed)
+
+    def test_a_typed_token_may_go_to_a_typed_address(self):
+        self.assertTrue(self.check("http://other-host:13378", "typed-token")[0])
+        self.assertEqual(self.sent, [("http://other-host:13378/api/libraries", "Bearer typed-token")])
+
+
 class AbsTestRouteTests(LiveServerCase):
     """F07: a body that was already refused is the end of the request - not a test call with the token."""
 
