@@ -554,6 +554,8 @@ button.ab-kebab:hover, button.ab-kebab[aria-expanded="true"]{color:var(--ab-text
 .ab-books[data-view="list"] .ab-tbl tbody tr.ab-more-row>td,
 .ab-books[data-view="list"] .ab-tbl tbody tr.ab-empty>td{display:block}
 tr.urow{scroll-margin-top:40px}
+tr.urow.ab-row-flash{outline:2px solid var(--ab-accent-bright);outline-offset:-2px;
+  box-shadow:0 0 0 3px var(--ab-accent-line)}
 /* LIBRARY-REDESIGN: the book window - one dialog over a scrim; the list behind never reflows */
 .ab-bookwin{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;
   padding:24px}
@@ -854,6 +856,9 @@ a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-series-strip{display:flex;flex-wrap:wrap;gap:5px}
 .ab-series-tile{width:34px;height:51px;border-radius:3px;overflow:hidden;position:relative;
   background:var(--ab-surface2);flex:none}
+a.ab-series-tile{text-decoration:none;color:inherit;cursor:pointer}
+a.ab-series-tile:hover{box-shadow:0 0 0 2px var(--ab-accent-bright)}
+a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:2px}
 .ab-series-tile img{width:100%;height:100%;object-fit:cover;display:block}
 .ab-series-tile img.ab-gone, .ab-series-row img.ab-gone{visibility:hidden}
 .ab-series-n{position:absolute;left:0;right:0;bottom:0;font-family:var(--ab-mono);font-size:9.5px;
@@ -1803,21 +1808,37 @@ function abFocusAsin(row) {
 function abFindRow(path) {
   return [...document.querySelectorAll('tr.urow')].find(r => r.dataset.path === path) || null;
 }
+function abRevealRow(row) {
+  if (!row.hidden) return;
+  // hidden by the search box or past its group's first rows: show it
+  if (row.dataset.group) {
+    const head = document.querySelector('tr.ab-group[data-group="' + row.dataset.group + '"]');
+    if (head) head.dataset.open = '1';
+  }
+  abResetFilters();
+  try { sessionStorage.setItem(SEARCH_KEY, ''); } catch (e) {}
+  abApplyView();
+}
+// ?book=<path> (an owned tile on the Series page): bring that row into view, light it up for a
+// moment so the eye lands on it, then open its book window. No row (deleted, renamed): nothing.
+function abOpenBookFromLink(path) {
+  const row = path ? abFindRow(path) : null;
+  if (!row) return false;
+  abRevealRow(row);
+  row.scrollIntoView({block: 'center', behavior: 'smooth'});
+  row.classList.remove('ab-row-flash');
+  void row.offsetWidth;
+  row.classList.add('ab-row-flash');
+  setTimeout(() => row.classList.remove('ab-row-flash'), 2400);
+  abOpenBook(row, null);
+  return true;
+}
 function abEditAsin(btn) {
   const el = btn.closest('[data-path]');
   if (!el) return;
   const path = el.dataset.path;
   const row = abFindRow(path);
-  if (row && row.hidden) {
-    // hidden by the search box or past its group's first rows: show it
-    if (row.dataset.group) {
-      const head = document.querySelector('tr.ab-group[data-group="' + row.dataset.group + '"]');
-      if (head) head.dataset.open = '1';
-    }
-    abResetFilters();
-    try { sessionStorage.setItem(SEARCH_KEY, ''); } catch (e) {}
-    abApplyView();
-  }
+  if (row) abRevealRow(row);
   if (row && abFocusAsin(row)) return;
   // the table may not have this one (another status filter, past the row limit):
   // reload on a view that does, panel open
@@ -2359,10 +2380,25 @@ function tick() {
 document.addEventListener('DOMContentLoaded', () => {
   // ?open=<path> (Use this ASIN for a book another view held) opens its window at the ASIN box;
   // otherwise a manual re-check that still needs a decision re-opens its book's window
-  let want = '';
-  try { want = new URLSearchParams(location.search).get('open') || ''; } catch (e) {}
+  let want = '', book = '';
+  try {
+    const qs = new URLSearchParams(location.search);
+    want = qs.get('open') || '';
+    book = qs.get('book') || '';
+  } catch (e) {}
   const row = want ? abFindRow(want) : null;
   if (row) { abFocusAsin(row); return; }
+  // ?book= after ?open=, so Use this ASIN still wins over a stale book; dropped from the address
+  // once read, so the page's own reloads do not reopen the window
+  if (book) {
+    try {
+      const qs = new URLSearchParams(location.search);
+      qs.delete('book');
+      const rest = qs.toString();
+      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    } catch (e) {}
+    if (abOpenBookFromLink(book)) return;
+  }
   const again = document.querySelector('#ab-bookstore section.dd[data-reopen]');
   const back = again ? abFindRow(again.dataset.path) : null;
   if (back) abOpenBook(back, null);
@@ -4467,7 +4503,13 @@ def _series_tile(tile: dict) -> str:
         words += " (you marked this as yours)"
     src = _series_cover_src(tile)
     img = f'<img src="{_attr(src)}" alt="" loading="lazy" onerror="abCoverFail(this)">' if src else ""
-    return f'<div class="ab-series-tile" title="{_attr(words)}">{img}<span class="ab-series-n">{label}</span></div>'
+    inner = f'{img}<span class="ab-series-n">{label}</span>'
+    path = tile.get("path") or ""
+    if path:
+        # an owned rip is a link to its own row in the library; the page script opens it (?book=)
+        href = "/?book=" + quote(path, safe="")
+        return f'<a class="ab-series-tile" href="{_attr(href)}" title="{_attr(words)}">{inner}</a>'
+    return f'<div class="ab-series-tile" title="{_attr(words)}">{inner}</div>'
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -8529,9 +8571,11 @@ def queue_reconcile_control(count: int) -> str:
     )
 
 
-def render(state, status: str = "", query: str = "", view_mode: str = "") -> str:
+def render(state, status: str = "", query: str = "", view_mode: str = "", book: str = "") -> str:
     """The library page. ``view_mode`` is ?view= (grid / list / table); anything else is grid, and the
-    page script then applies the mode remembered in localStorage unless the address names one."""
+    page script then applies the mode remembered in localStorage unless the address names one.
+    ``book`` is ?book=<path> (an owned tile on the Series page): with no status it opens on All, not
+    Needs you, and that book's row is on the page even past MAX_ROWS, so the page script can open it."""
     mode = (view_mode or "").strip().lower()
     mode = mode if mode in VIEW_MODES else VIEW_MODES[0]
     counts = state.counts()
@@ -8553,7 +8597,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
     # 0.21.0: "Needs you" is the default view whenever something needs you; with nothing
     # to do the default is All plus a one-line all-clear. ?status=all is the old All view.
     # A server-side search (?q=) with no status looks through the whole library.
-    if status in ATTENTION_ALIASES or (not status and not query and (attention_count or gone_notices)):
+    if status in ATTENTION_ALIASES or (
+        not status and not query and not book and (attention_count or gone_notices)
+    ):
         view = "attention"
     elif status in counts:
         view = status
@@ -8621,7 +8667,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "") -> str
     # status is a column; the series cell exists for the list renderer and has no table column)
     total_columns = len(columns) + 3
     shown = len(units)
-    units = units[:MAX_ROWS]
+    target = next((u for u in units[MAX_ROWS:] if u.path == book), None) if book else None
+    units = units[:MAX_ROWS] + ([target] if target else [])
     state.hydrate_unit_blobs(units)
     capped = shown > MAX_ROWS
     if not capped:
@@ -10978,7 +11025,7 @@ class Handler(BaseHTTPRequestHandler):
             # an API client asked for something that does not exist: JSON, never the page shell
             self._send(404, b'{"error":"That is not here any more. Reload the page."}', "application/json")
             return
-        body = render(self.state, status, params.get("q", ""), params.get("view", ""))
+        body = render(self.state, status, params.get("q", ""), params.get("view", ""), params.get("book", ""))
         self._send(200, body.encode(), "text/html; charset=utf-8")
 
     def _refuse_get_on_post_only(self, path: str) -> bool:
