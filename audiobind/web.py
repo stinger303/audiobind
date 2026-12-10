@@ -1379,10 +1379,11 @@ function abSettleUnit(path, done) {
   let before = null;
   let ticks = 0;
   const started = Date.now();
-  const poll = () => fetch('/api/units')
+  // F03: /api/units answers {count, units}; it never was a bare list, so .find threw every time
+  const poll = () => fetch('/api/units?path=' + encodeURIComponent(path))
     .then(r => r.json())
-    .then(list => {
-      const u = (list || []).find(item => item.path === path);
+    .then(body => {
+      const u = ((body && body.units) || []).find(item => item.path === path);
       const key = u ? u.status + '|' + (u.note || '') : 'gone';
       if (before === null) { before = key; }
       else if (u && key !== before) { abToast(abUnitOutcome(u)); done(); return; }
@@ -11098,7 +11099,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_cover(params.get("asin", ""), params.get("path", ""))
             return
         if path.startswith("/api/units"):
-            units = self.state.all(status or None, blobs=False)  # the listing carries no detail/alternates
+            if "path" in params:  # F03: one book, for a manual action's outcome poll - not the whole library
+                one = self.state.get(params["path"])
+                units = [one] if one is not None else []
+            else:
+                units = self.state.all(status or None, blobs=False)  # the listing: no detail/alternates
             payload = [
                 {
                     "path": u.path,

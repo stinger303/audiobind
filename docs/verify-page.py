@@ -29,6 +29,7 @@ PORT = os.environ["WEB_PORT"]
 # a fresh install with no legacy token: the page must walk through first-run setup
 os.environ.pop("AUTH_TOKEN", None)
 
+import dataclasses                                           # noqa: E402
 import json                                                  # noqa: E402
 import time                                                  # noqa: E402
 import urllib.parse                                          # noqa: E402
@@ -302,6 +303,45 @@ check("/api/units filter works", '"61 Hours"' in units and "Burning" not in unit
 api_units = {u["path"]: u for u in json.loads(get("/api/units"))["units"]}
 check("/api/units carries source per unit",
       api_units[INGEST_KEY]["source"] == "ingest" and api_units["Child/61 Hours"]["source"] == "library")
+# F03: a manual action's outcome poll asks for one book and reads the {count, units} body the server sends
+SETTLE = "Child/61 Hours"
+settle_url = "/api/units?path=" + urllib.parse.quote(SETTLE, safe="")
+settle_before = json.loads(get(settle_url))
+check("/api/units?path= answers that one book",
+      [u["path"] for u in settle_before["units"]] == [SETTLE] and settle_before["count"] == 1)
+check("/api/units?path= of an unknown book answers none",
+      json.loads(get("/api/units?path=nobody%2Fnothing")) == {"count": 0, "units": []})
+_settle_row = state.get(SETTLE)
+state.save(dataclasses.replace(_settle_row, status="held", note="Runtime is 40% off. Check it"))
+settle_after = json.loads(get(settle_url))
+state.save(_settle_row)
+
+
+def _js_function(source: str, name: str) -> str:
+    start = source.index(f"function {name}(")
+    return source[start:source.index("\n}\n", start) + 2]
+
+
+if script and shutil.which("node"):
+    harness = pathlib.Path(TMP) / "settle.js"
+    harness.write_text("\n".join([
+        _js_function(script[0], "abUnitOutcome"), _js_function(script[0], "abSettleUnit"),
+        f"const answers = [{json.dumps(settle_before)}, {json.dumps(settle_after)}];",
+        "const calls = [], toasts = [];",
+        "function abToast(m) { toasts.push(m); }",
+        "globalThis.fetch = url => { const a = answers[Math.min(calls.length, 1)]; calls.push(url);",
+        "  return Promise.resolve({ok: true, json: () => Promise.resolve(a)}); };",
+        "const realTimeout = setTimeout; globalThis.setTimeout = fn => realTimeout(fn, 0);",
+        f"abSettleUnit({json.dumps(SETTLE)}, () => console.log(JSON.stringify({{calls, toasts}})));",
+    ]), encoding="utf-8")
+    proc = subprocess.run(["node", str(harness)], capture_output=True, text=True, timeout=30)
+    try:
+        ran = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        ran = {"calls": [], "toasts": [], "stderr": proc.stderr[:300]}
+    check("abSettleUnit polls the one book and names what happened (real /api/units JSON)",
+          ran["calls"][:1] == [settle_url] and ran["toasts"] == ["held - Runtime is 40% off."],
+          str(ran)[:400])
 api_state = json.loads(get("/api/state"))
 check("/api/state reports the ingest dir", api_state.get("ingest_dir") == "/ingest" and "counts" in api_state)
 def post_unit(payload: dict) -> tuple[int, dict]:

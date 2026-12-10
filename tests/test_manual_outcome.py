@@ -12,8 +12,15 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import quote
 
 from audiobind import web
+from audiobind.state import UnitState
+
+try:
+    from live import LiveServerCase
+except ImportError:
+    from tests.live import LiveServerCase
 
 HARNESS = """
 function abToast(text) { TOASTS.push(text); }
@@ -89,6 +96,60 @@ class WiringTests(unittest.TestCase):
     def test_a_daemon_that_is_down_still_reloads(self):
         source = function_source(web.SCRIPT, "abSettleUnit")
         self.assertIn(".catch(() => done());", source)
+
+
+SETTLE_HARNESS = """
+%s
+%s
+const ANSWERS = %s;
+const CALLS = [], TOASTS = [];
+function abToast(text) { TOASTS.push(text); }
+globalThis.fetch = url => { const a = ANSWERS[Math.min(CALLS.length, ANSWERS.length - 1)]; CALLS.push(url);
+  return Promise.resolve({ok: true, json: () => Promise.resolve(a)}); };
+const realTimeout = setTimeout;
+globalThis.setTimeout = fn => realTimeout(fn, 0);
+abSettleUnit(%s, () => console.log(JSON.stringify({calls: CALLS, toasts: TOASTS})));
+"""
+
+
+class SettleAgainstTheRealApiTests(LiveServerCase):
+    """F03: abSettleUnit read /api/units as a bare list; the server answers {count, units}, so
+    .find threw, the catch reloaded at once, and no outcome was ever shown."""
+
+    PATH = "Author/A Book"
+
+    def answer(self):
+        status, body = self.request("/api/units?path=" + quote(self.PATH, safe=""))
+        self.assertEqual(status, 200)
+        return body
+
+    def test_one_book_is_answered_by_path(self):
+        self.state.save(UnitState(path=self.PATH, status="queued", title="A Book"))
+        self.state.save(UnitState(path="Author/Another", status="review", title="Another"))
+        body = self.answer()
+        self.assertEqual([u["path"] for u in body["units"]], [self.PATH])
+        status, none = self.request("/api/units?path=nobody")
+        self.assertEqual((status, none), (200, {"count": 0, "units": []}))
+
+    def test_the_poll_names_the_outcome_from_the_real_answer(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required to run the page-script tests")
+        self.state.save(UnitState(path=self.PATH, status="queued", title="A Book"))
+        before = self.answer()
+        self.state.save(UnitState(path=self.PATH, status="review", title="A Book",
+                                  note="Output collision: the file is someone else's. Choose one"))
+        after = self.answer()
+        harness = SETTLE_HARNESS % (function_source(web.SCRIPT, "abUnitOutcome"),
+                                    function_source(web.SCRIPT, "abSettleUnit"),
+                                    json.dumps([before, after]), json.dumps(self.PATH))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settle.js"
+            path.write_text(harness)
+            result = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ran = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(ran["calls"][0], "/api/units?path=Author%2FA%20Book")
+        self.assertEqual(ran["toasts"], ["review - Output collision: the file is someone else's."])
 
 
 if __name__ == "__main__":
