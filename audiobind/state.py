@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 import threading
 import time
@@ -280,6 +281,19 @@ class WriterBusy(Exception):
         super().__init__(message)
 
 
+def _owner_only(db: Path) -> None:
+    """F02: the DB and its WAL/shared-memory files readable by their owner only (an older install
+    made them 0644). Best effort: a file owned by someone else is left as it is, and logged."""
+    for path in (db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm")):
+        try:
+            if path.stat().st_mode & 0o077:
+                os.chmod(path, 0o600)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logging.getLogger("audiobind").warning("state: could not make %s owner-only: %s", path, exc)
+
+
 @contextmanager
 def file_claim(path: Path, *, shared: bool = False, blocking: bool = False):
     """Lock a stable inode. The kernel releases the claim when the last descriptor closes."""
@@ -300,6 +314,10 @@ class State:
         # transactions on one of them ("cannot start a transaction within a transaction")
         self._lock = threading.RLock()
         self._writer = threading.local()
+        # F02: the DB holds the tracker session, client passwords and API tokens in plain JSON.
+        # Create it owner-only before SQLite does (it would honour the umask: 0644 by default)
+        if not self.path.exists():
+            os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
         self.connection = sqlite3.connect(
             self.path, check_same_thread=False, timeout=30, isolation_level=None
         )
@@ -309,6 +327,7 @@ class State:
         # database converts once, here, and stays WAL. The RLock stays: it is what keeps the
         # threads sharing this one connection from interleaving transactions
         self.connection.execute("PRAGMA journal_mode=WAL")
+        _owner_only(self.path)
         self.connection.execute("PRAGMA synchronous=NORMAL")
         self.connection.execute("PRAGMA busy_timeout=30000")
         self.connection.executescript(SCHEMA)
