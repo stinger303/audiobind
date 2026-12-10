@@ -225,12 +225,15 @@ wishlist. That's all it does: nothing is downloaded, and no tracker is contacted
 [wishlist watcher](acquisition.md#the-wishlist-watcher-private-tracker) picks books up from there when it is
 on.
 
-A search that finds a series reads in series order. Each series string the catalog gives
-(*Frontiers Saga*, *Frontiers Saga, Part 2: Rogue Castes*, ...) with at least two results, one of them
-numbered, gets its own section: its name, how many of those results you own ("1 of 16 in your library"),
-and the books by number (unnumbered ones last, by title). Sections run in part order (a series with no
-"Part N" is part 1), then by name. Everything else (books outside a series, a series with one result)
-follows under **More results** in the catalog's own order, so a search across authors is not reshuffled.
+A search shows up to 50 results (the catalog's largest page) and, when it finds a series, reads in series
+order. Each series string the catalog gives (*Frontiers Saga*, *Frontiers Saga, Part 2: Rogue Castes*, ...)
+gets its own section when it has at least two results, one of them numbered, or when it is one part of a
+saga whose other parts are also in the results (*Frontiers Saga - Part 4: Leviathan* with one book still
+gets a section after Part 3). A section shows its name, how many of those results you own ("1 of 16 in
+your library"), and the books by number (unnumbered ones last, by title). Sections run in part order (a
+series with no "Part N" is part 1), then by name. Everything else (books outside a series, an unrelated
+series with one result) follows under **More results** in the catalog's own order, so a search across
+authors is not reshuffled.
 With the watcher on, a section with books you neither own nor want has **Add all K missing to
 wishlist**: one click puts those K books on the wishlist, and still downloads nothing. The server adds
 only books a search on this server showed (it reads its own record of each, not the page), skips any you
