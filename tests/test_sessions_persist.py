@@ -144,7 +144,7 @@ class RememberWebTests(AccountCase):
         self.assertNotIn(b"checked", body)
 
     def test_username_cookie_set_prefills_and_is_escaped(self):
-        _, headers, _ = self.login()
+        _, headers, _ = self.form("/login", {"username": USER, "password": PASSWORD, "remember": "1"})
         user_cookie = next(c for c in set_cookies(headers) if c.startswith(REMEMBERED + "="))
         for part in ("Max-Age=2592000", "Path=/", "HttpOnly", "SameSite=Strict"):
             self.assertIn(part, user_cookie)
@@ -153,6 +153,12 @@ class RememberWebTests(AccountCase):
         evil = urllib.parse.quote('"><script>alert(1)</script>', safe="")
         page = self.raw("/login", headers=jar(**{REMEMBERED: evil}))[2]
         self.assertNotIn(b"<script>alert", page)
+
+    def test_no_username_cookie_without_keep_me_signed_in(self):
+        """F09: on a shared computer an unticked box must not leave the username behind for a month."""
+        _, headers, _ = self.login()
+        self.assertTrue(any(c.startswith(SESSION + "=") for c in set_cookies(headers)))
+        self.assertFalse(any(c.startswith(REMEMBERED + "=") for c in set_cookies(headers)))
 
     def test_explicit_username_beats_the_cookie(self):
         page = web.render_login("nope", "typed", remembered="fromcookie")
