@@ -11301,7 +11301,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_abs_test(self) -> None:
         """POST /api/abs/test: {"url", "token"} - blank boxes mean "test what is saved"."""
-        payload = self._read_json() or {}
+        payload = self._read_json()
+        if payload is None:  # F07: already answered (400/413/408) - no second response, no outbound call
+            return
         works, message = absscan.check(str(payload.get("url") or ""), str(payload.get("token") or ""))
         body = {"ok": works, "message": message}
         self._send(200 if works else 400, json.dumps(body).encode(), "application/json")
