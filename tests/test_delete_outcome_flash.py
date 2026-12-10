@@ -29,6 +29,7 @@ const toastEl = {textContent: '', classList: {add() {}, remove() {}}};
 const button = {textContent: 'DELETE PERMANENTLY', disabled: false, dataset: {}};
 const document = {getElementById: id => id === 'ab-toast' ? toastEl : button, addEventListener() {}};
 let abHoldReload = false;
+let abLegacyChoice = null;  // F15: the page declares it beside abDeleteBusy
 let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library'}, focus() {}};
 const RESULT = %s;
 const JSON_OK = {status: 200, headers: {get: () => 'application/json'}};  // a JSON answer (F14)

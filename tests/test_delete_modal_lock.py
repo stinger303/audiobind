@@ -32,6 +32,7 @@ function abSearchBox() { return null; }
 function abBookOpen() { return false; }
 function abMenuOpen() { return false; }
 function abToast() {}
+let abLegacyChoice = null;  // F15: the page declares it beside abDeleteBusy
 let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library'}, focus() {}};
 function fetch() { return new Promise(() => {}); }  // the delete is still in flight
 %s

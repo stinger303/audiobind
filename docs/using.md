@@ -369,8 +369,10 @@ parent inside the library and refuses paths that escape the library. Special ent
 named pipes stay in place and are listed after the other source files are deleted.
 A delete that detects a late arrival during staging restores the staged files and keeps the row.
 
-If Audiobind cannot verify the published files of an older row, it lists the exact paths for a separate
-confirmation. Declining that confirmation keeps those files. Removing an ingest row keeps its torrent
+If Audiobind cannot verify the published files of an older row, it lists the exact paths before
+deleting anything and asks once more: **Delete book and these files**, **Delete book, keep these
+files**, or **Stop - delete nothing** (Escape and clicking outside the window also stop). Removing an
+ingest row keeps its torrent
 seeding and dismisses the row so scans skip it.
 
 ## Dismissing a publication quarantine
