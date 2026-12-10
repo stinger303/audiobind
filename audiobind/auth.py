@@ -184,7 +184,10 @@ def _setup_code_override() -> tuple[str, bool]:
     forced = os.environ.get(SETUP_CODE_ENV, "").strip()
     if not forced:
         return "", False
-    ok = len(forced) <= SETUP_CODE_MAX and forced.isascii() and set(forced.upper()) <= _SETUP_CODE_CHARS
+    # F08: at least as long as a generated code - /setup guesses are never metered (SEC-01c), which
+    # is only safe for a code that cannot be walked through, so a short override is not used
+    ok = (SETUP_CODE_LENGTH <= len(forced) <= SETUP_CODE_MAX and forced.isascii()
+          and set(forced.upper()) <= _SETUP_CODE_CHARS)
     return (forced, False) if ok else ("", True)
 
 
@@ -221,8 +224,8 @@ def announce_setup_code(state) -> None:
     forced, invalid = _setup_code_override()
     if invalid:
         log.error(
-            "%s is not used: it must be 1-%d characters of A-Z, 0-9 and '-' (case does not matter); "
-            "using a generated setup code instead", SETUP_CODE_ENV, SETUP_CODE_MAX,
+            "%s is not used: it must be %d-%d characters of A-Z, 0-9 and '-' (case does not matter); "
+            "using a generated setup code instead", SETUP_CODE_ENV, SETUP_CODE_LENGTH, SETUP_CODE_MAX,
         )
     if forced:
         log.warning("setup code: set by %s  (required to create the first account)", SETUP_CODE_ENV)

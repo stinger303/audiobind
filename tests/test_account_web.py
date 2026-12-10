@@ -314,7 +314,8 @@ class SetupCodeTests(AccountCase):
         self.assertEqual(self.state.get_credentials().username, USER)
 
     def test_an_override_the_form_cannot_take_is_refused_at_start(self):
-        for bad in ("A" * 65, "two words", "bad_code!", "café-42"):
+        # F08: "1" and "ABC-123" are too short - guesses are not metered, so a short code is guessable
+        for bad in ("A" * 65, "two words", "bad_code!", "café-42", "1", "ABC-123"):
             fresh = type(self.state)(self.root / f"state-bad-{len(bad)}-{bad[:3]}")
             try:
                 with mock.patch.dict(os.environ, {"AUDIOBIND_SETUP_CODE": bad}), \
@@ -329,8 +330,17 @@ class SetupCodeTests(AccountCase):
             self.assertEqual(used, generated, bad)  # the generated code takes over, and is logged
             self.assertIn(f"setup code: {generated}", out, bad)
             self.assertIn("AUDIOBIND_SETUP_CODE", out, bad)
-            self.assertIn("64", out, bad)
+            self.assertIn("8-64", out, bad)
             self.assertNotIn(bad, out, bad)
+
+    def test_a_short_override_is_not_used(self):
+        """F08: /setup guesses are never metered, so a code shorter than a generated one is refused."""
+        for short in ("1", "AB-1234"):
+            with mock.patch.dict(os.environ, {"AUDIOBIND_SETUP_CODE": short}):
+                self.assertEqual(auth_mod._setup_code_override(), ("", True), short)
+                self.assertNotEqual(auth_mod.setup_code(self.state), short)
+        with mock.patch.dict(os.environ, {"AUDIOBIND_SETUP_CODE": "AB-12345"}):
+            self.assertEqual(auth_mod._setup_code_override(), ("AB-12345", False))
 
     def test_the_longest_valid_override_fits_the_form(self):
         longest = ("AB-12" * 13)[:64]
