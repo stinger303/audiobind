@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections import Counter
@@ -334,6 +335,122 @@ def mark(state, products: list[dict], index: LibraryIndex | None = None, wanted:
     return out
 
 
+# ------------------------------------------------------------------ series order (DIS-COVER-SERIES)
+#: "Frontiers Saga, Part 2: Rogue Castes" / "Frontiers Saga - Part 4: Leviathan" - the separator varies
+SERIES_PART = re.compile(r"Part\s+(\d+)", re.IGNORECASE)
+_SEQUENCE = re.compile(r"\s*(\d+(?:\.\d+)?)")
+
+
+def series_part(name: str) -> int:
+    """The part number a series string carries; a series string with no part is part 1."""
+    found = SERIES_PART.search(str(name or ""))
+    return int(found.group(1)) if found else 1
+
+
+def sequence_number(value) -> float | None:
+    """A catalog sequence ("1", "2.5", "3-4") as a number to sort by, or None when it carries none."""
+    found = _SEQUENCE.match(str(value or ""))
+    return float(found.group(1)) if found else None
+
+
+def _reading_key(member: tuple[int, dict]) -> tuple:
+    """Sequence ascending; a row with none last, then by title; the catalog's order breaks a tie."""
+    i, row = member
+    seq = sequence_number(row.get("sequence"))
+    return (seq is None, seq or 0.0, str(row.get("title") or "").casefold(), i)
+
+
+def series_buckets(rows: list[dict]) -> tuple[list[tuple[str, list[dict]]], list[dict]]:
+    """(buckets, the rest). A bucket is one distinct ``series`` string with at least 2 results, at least
+    one of which carries a sequence; buckets come in (part, series name) order and their rows by sequence
+    ascending, rows without one last by title. The rest keeps the catalog's own relevance order. Pure and
+    stable: nothing is dropped and the same rows always come back in the same order."""
+    groups: dict[str, list[tuple[int, dict]]] = {}
+    for i, row in enumerate(rows):
+        name = str(row.get("series") or "")
+        if name:
+            groups.setdefault(name, []).append((i, row))
+    bucketed: set[int] = set()
+    buckets: list[tuple[str, list[dict]]] = []
+    for name, members in groups.items():
+        if len(members) < 2 or all(sequence_number(r.get("sequence")) is None for _, r in members):
+            continue
+        bucketed.update(i for i, _ in members)
+        buckets.append((name, [r for _, r in sorted(members, key=_reading_key)]))
+    buckets.sort(key=lambda b: (series_part(b[0]), b[0].casefold(), b[0]))
+    rest = [r for i, r in enumerate(rows) if i not in bucketed]
+    return buckets, rest
+
+
+def series_order(rows: list[dict]) -> list[dict]:
+    """The rows with every series bucket first, in reading order, then the rest in relevance order."""
+    buckets, rest = series_buckets(rows)
+    return [r for _, members in buckets for r in members] + rest
+
+
+def series_missing(members: list[dict]) -> list[dict]:
+    """The marked rows of a series bucket that are neither in the library nor already wanted: the K
+    of "Add all K missing to wishlist"."""
+    return [r for r in members if not r.get("in_library") and not r.get("wishlisted")]
+
+
+#: one "Add all missing" click takes at most this many ASINs
+MAX_SERIES_ADD = 60
+
+
+def add_series(state, asins) -> tuple[dict | None, int, str]:
+    """"Add all missing to wishlist" on a Discover search: (result, http status, error).
+
+    The server never trusts the page: an ASIN counts only when this server's own ``catalog_seen``
+    record has it (a search really showed it), and its metadata comes from that record. ASINs already
+    on the wishlist or already owned (LibraryIndex) are skipped; the rest are stored in one transaction.
+    Nothing is downloaded - the watcher and its budgets still gate every download."""
+    if not isinstance(asins, list):
+        return None, 400, 'send "asins" as a list of ASINs'
+    if len(asins) > MAX_SERIES_ADD:
+        return None, 400, f"That is {len(asins)} books - one click adds at most {MAX_SERIES_ADD}."
+    out: dict[str, list[str]] = {"added": [], "already": [], "owned": [], "unknown": []}
+    seen_asins: set[str] = set()
+    wanted = state.wishlist_asins()
+    index: LibraryIndex | None = None
+    items: list[dict] = []
+    for raw in asins:
+        asin = str(raw or "").strip().upper()
+        if asin in seen_asins:
+            continue
+        seen_asins.add(asin)
+        record = state.catalog_seen(asin) if valid_asin(asin) else None
+        if not record or not _text(record.get("title"), MAX_TITLE):
+            out["unknown"].append(asin)
+            continue
+        if asin in wanted:
+            out["already"].append(asin)
+            continue
+        index = index or LibraryIndex.from_state(state)
+        if index.owns({**record, "asin": asin}):
+            out["owned"].append(asin)
+            continue
+        try:
+            hours = max(0.0, round(float(record.get("hours") or 0), 2))
+        except (TypeError, ValueError):
+            hours = 0.0
+        items.append({
+            "asin": asin,
+            "title": _text(record.get("title"), MAX_TITLE),
+            "authors": _names(record.get("authors")) or catalog_authors(asin),
+            "series": _text(record.get("series"), MAX_TITLE),
+            "sequence": _text(record.get("sequence"), 20),
+            "hours": hours,
+            "hours_source": HOURS_CATALOG,  # the catalog's own search result, never the page's word
+            "origin": "series",
+        })
+    if items:
+        state.wishlist_add_many(items)  # one transaction: all of them or none
+        log.info("wishlist: added %d from a series on Discover", len(items))
+    out["added"] = [i["asin"] for i in items]
+    return out, 200, ""
+
+
 #: one search page shows at most this many results
 SEARCH_LIMIT = 25
 MAX_QUERY = 200
@@ -356,7 +473,7 @@ def search(state, title: str = "", author: str = "", limit: int = SEARCH_LIMIT) 
         out["ok"] = False
         out["error"] = "The Audible catalog could not be reached - try again in a minute."
         return out
-    rows = [product_dict(p) for p in products if p.asin]
+    rows = series_order([product_dict(p) for p in products if p.asin])
     state.catalog_seen_put(rows)
     out["results"] = mark(state, rows)
     return out
