@@ -19,7 +19,8 @@ except ImportError:
 
 ANSWERS = """
 function answer(status, type, body) {
-  return {status, ok: status < 400, headers: {get: name => (name.toLowerCase() === 'content-type' ? type : null)},
+  return {status, ok: status < 400,
+          headers: {get: name => (name.toLowerCase() === 'content-type' ? type : null)},
           json: () => (type && type.indexOf('json') !== -1 ? Promise.resolve(JSON.parse(body))
                                                           : Promise.reject(new SyntaxError('not JSON')))};
 }
@@ -38,7 +39,8 @@ DELETE = ANSWERS + """
 const AB_DOWN = 'Could not reach the daemon.';
 const toasts = [];
 function abToast(text) { toasts.push(text); }
-const els = {'ab-modal': {hidden: false}, 'ab-modal-confirm': {textContent: 'DELETE PERMANENTLY', disabled: false},
+const els = {'ab-modal': {hidden: false},
+             'ab-modal-confirm': {textContent: 'DELETE PERMANENTLY', disabled: false},
              'ab-modal-cancel': {disabled: false}};
 const document = {getElementById: id => els[id] || {}};
 let abHoldReload = false;
@@ -61,7 +63,8 @@ class NonJsonRefusalTests(unittest.TestCase):
     def run_js(self, template: str, *names: str):
         with tempfile.TemporaryDirectory() as tmp:
             js = Path(tmp) / "refusal.js"
-            js.write_text(template % "\n".join(function_source(web.SCRIPT, n) for n in names), encoding="utf-8")
+            source = "\n".join(function_source(web.SCRIPT, n) for n in names)
+            js.write_text(template % source, encoding="utf-8")
             proc = subprocess.run([self.node, str(js)], capture_output=True, text=True, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout.strip().splitlines()[-1])

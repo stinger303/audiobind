@@ -56,7 +56,8 @@ class OneStatePollTests(unittest.TestCase):
         parts = [function_source(web.SCRIPT, "abWatchState"), function_source(web.SCRIPT, "tick")]
         with tempfile.TemporaryDirectory() as tmp:
             js = Path(tmp) / "poll.js"
-            js.write_text(HARNESS % (json.dumps(answers), json.dumps(busy), "\n".join(parts)), encoding="utf-8")
+            harness = HARNESS % (json.dumps(answers), json.dumps(busy), "\n".join(parts))
+            js.write_text(harness, encoding="utf-8")
             proc = subprocess.run([node, str(js)], capture_output=True, text=True, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout.strip().splitlines()[-1])
