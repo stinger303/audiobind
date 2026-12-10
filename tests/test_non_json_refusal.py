@@ -42,6 +42,7 @@ const els = {'ab-modal': {hidden: false}, 'ab-modal-confirm': {textContent: 'DEL
              'ab-modal-cancel': {disabled: false}};
 const document = {getElementById: id => els[id] || {}};
 let abHoldReload = false;
+let abLegacyChoice = null;  // F15: the page declares it beside abDeleteBusy
 let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library'}, focus() {}};
 function fetch() { return Promise.resolve(answer(503, null, '')); }
 const location = {reload() {}};

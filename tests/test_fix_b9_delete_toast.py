@@ -23,6 +23,7 @@ let reloaded = false;
 function abToast(text) { toasts.push(text); }
 const btn = {textContent: 'Delete permanently', disabled: false};
 const document = {getElementById: () => btn};
+let abLegacyChoice = null;  // F15: the page declares it beside abDeleteBusy
 let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library'}};
 const location = {reload() { reloaded = true; }};
 function setTimeout(fn) { fn(); }

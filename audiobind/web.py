@@ -1516,7 +1516,48 @@ function abOpenDeleteModal(trigger, summary) {
 // F06: set from DELETE PERMANENTLY until the outcome: Cancel, Escape and the backdrop cannot back out
 // of a delete the server is already doing, so they do nothing rather than pretend to
 let abDeleteBusy = false;
+// F15: while the modal asks about output files Audiobind cannot verify, this is the answer's
+// resolver. Nothing has been deleted at that point, so Cancel, Escape and the backdrop all mean Stop.
+let abLegacyChoice = null;
+function abAskLegacy(paths) {
+  const title = document.getElementById('ab-modal-title');
+  const warning = document.getElementById('ab-modal-warning');
+  const btn = document.getElementById('ab-modal-confirm');
+  const keep = document.getElementById('ab-modal-keep');
+  const cancel = document.getElementById('ab-modal-cancel');
+  const was = {title: title.textContent, warning: warning.textContent, confirm: btn.textContent};
+  title.textContent = 'Delete these files too?';
+  warning.textContent = 'Audiobind cannot verify who wrote these files in the output folder. ' +
+    'Nothing has been deleted yet.\\n\\n' + paths.join('\\n');
+  if (warning.style) warning.style.whiteSpace = 'pre-line';
+  btn.textContent = 'Delete book and these files';
+  cancel.textContent = 'Stop - delete nothing';
+  keep.hidden = false;
+  keep.disabled = false;
+  btn.disabled = false;
+  cancel.disabled = false;
+  cancel.focus();
+  return new Promise(resolve => {
+    abLegacyChoice = choice => {
+      abLegacyChoice = null;
+      title.textContent = was.title;
+      warning.textContent = was.warning;
+      if (warning.style) warning.style.whiteSpace = '';
+      btn.textContent = was.confirm;
+      cancel.textContent = 'Cancel';
+      keep.hidden = true;
+      keep.disabled = true;
+      btn.disabled = true;
+      cancel.disabled = true;
+      resolve(choice);
+    };
+  });
+}
+function abLegacyKeep() {
+  if (abLegacyChoice) abLegacyChoice('keep');
+}
 function abModalCancel() {
+  if (abLegacyChoice) { abLegacyChoice('stop'); return; }
   if (abDeleteBusy) return;
   document.getElementById('ab-modal').hidden = true;
   if (abDeleteTrigger) delete abDeleteTrigger.dataset.redownload;
@@ -1524,6 +1565,7 @@ function abModalCancel() {
 }
 
 function abModalConfirm() {
+  if (abLegacyChoice) { abLegacyChoice('remove'); return; }  // F15: "Delete book and these files"
   const path = abDeleteTrigger ? abDeleteTrigger.dataset.path : '';
   if (!path) return;
   const ingest = abDeleteTrigger.dataset.source === 'ingest';
@@ -1550,14 +1592,25 @@ function abModalConfirm() {
   sendDelete({})
     .then(result => {
       if (!result.legacy_output_paths) return result;
-      const remove = window.confirm(
-        'Audiobind cannot verify who wrote these files in the output folder.\\n\\n' +
-        result.legacy_output_paths.join('\\n') +
-        '\\n\\nOK deletes these files permanently. Cancel keeps these files and continues deleting the book.'
-      );
-      return sendDelete({legacy_output: remove ? result.legacy_output_snapshot : 'keep'});
+      // F15: three explicit answers in the app's own modal, not a browser confirm() whose Cancel
+      // went on deleting the book. Stop sends no second request: nothing was removed yet.
+      return abAskLegacy(result.legacy_output_paths).then(choice => {
+        if (choice === 'stop') return {stopped: true};
+        btn.textContent = 'deleting…';
+        return sendDelete({legacy_output: choice === 'remove' ? result.legacy_output_snapshot : 'keep'});
+      });
     })
     .then(result => {
+      if (result.stopped) {
+        document.getElementById('ab-modal').hidden = true;
+        btn.disabled = false;
+        btn.textContent = label;
+        busy(false);
+        delete trigger.dataset.redownload;
+        if (trigger.focus) trigger.focus();
+        abToast('Stopped - nothing was deleted.');
+        return;
+      }
       if (!result.ok) {
         abToast(result.error || 'delete failed');
         btn.disabled = false;
@@ -2788,6 +2841,8 @@ PAGE = """<!doctype html>
     <p id="ab-modal-warning"></p>
     <div class="ab-modal-actions">
       <button class="btn danger" id="ab-modal-confirm" onclick="abModalConfirm()">DELETE PERMANENTLY</button>
+      <button class="btn" id="ab-modal-keep" onclick="abLegacyKeep()" hidden disabled>
+        Delete book, keep these files</button>
       <button class="btn" id="ab-modal-cancel" onclick="abModalCancel()">Cancel</button>
     </div>
   </div>

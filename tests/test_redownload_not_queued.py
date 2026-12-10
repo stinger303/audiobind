@@ -27,6 +27,7 @@ const document = {getElementById: id => els[id] || {classList: {add() {}, remove
 const toasts = [];
 function abToast(text) { toasts.push(text); }
 let abHoldReload = false;
+let abLegacyChoice = null;  // F15: the page declares it beside abDeleteBusy
 let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library', redownload: '1', asin: 'B00TEST001',
                                  title: 'The Book'}, focus() {}};
 const QUEUE = %s;
