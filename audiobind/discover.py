@@ -347,6 +347,15 @@ def series_part(name: str) -> int:
     return int(found.group(1)) if found else 1
 
 
+def series_base(name: str) -> str:
+    """The series string up to its part, casefolded: "Frontiers Saga, Part 2: Rogue Castes" and
+    "Frontiers Saga - Part 4: Leviathan" are both "frontiers saga". A string with no part is its own base."""
+    text = str(name or "")
+    found = SERIES_PART.search(text)
+    head = text[:found.start()] if found else text
+    return head.strip(" \t,;:-–—").casefold()
+
+
 def sequence_number(value) -> float | None:
     """A catalog sequence ("1", "2.5", "3-4") as a number to sort by, or None when it carries none."""
     found = _SEQUENCE.match(str(value or ""))
@@ -361,19 +370,29 @@ def _reading_key(member: tuple[int, dict]) -> tuple:
 
 
 def series_buckets(rows: list[dict]) -> tuple[list[tuple[str, list[dict]]], list[dict]]:
-    """(buckets, the rest). A bucket is one distinct ``series`` string with at least 2 results, at least
-    one of which carries a sequence; buckets come in (part, series name) order and their rows by sequence
-    ascending, rows without one last by title. The rest keeps the catalog's own relevance order. Pure and
-    stable: nothing is dropped and the same rows always come back in the same order."""
+    """(buckets, the rest). A bucket is one distinct ``series`` string that EITHER has at least 2 results,
+    at least one of which carries a sequence, OR is a part-sibling: its base name (``series_base``) is
+    shared with another series string in the same results, so a saga's one-book Part 4 still reads after
+    Part 3 instead of falling into the rest. Buckets come in (part, series name) order and their rows by
+    sequence ascending, rows without one last by title. The rest keeps the catalog's own relevance order.
+    Pure and stable: nothing is dropped and the same rows always come back in the same order."""
     groups: dict[str, list[tuple[int, dict]]] = {}
     for i, row in enumerate(rows):
         name = str(row.get("series") or "")
         if name:
             groups.setdefault(name, []).append((i, row))
+    siblings: dict[str, int] = {}
+    for name in groups:
+        base = series_base(name)
+        if base:  # an empty base ("Part 2" alone) names nothing to be a sibling of
+            siblings[base] = siblings.get(base, 0) + 1
     bucketed: set[int] = set()
     buckets: list[tuple[str, list[dict]]] = []
     for name, members in groups.items():
-        if len(members) < 2 or all(sequence_number(r.get("sequence")) is None for _, r in members):
+        sequenced = len(members) >= 2 and any(
+            sequence_number(r.get("sequence")) is not None for _, r in members
+        )
+        if not sequenced and siblings.get(series_base(name), 0) < 2:
             continue
         bucketed.update(i for i, _ in members)
         buckets.append((name, [r for _, r in sorted(members, key=_reading_key)]))
