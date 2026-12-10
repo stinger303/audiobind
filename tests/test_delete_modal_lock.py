@@ -59,7 +59,7 @@ class ReloadLockTests(unittest.TestCase):
         if "function abModalOpen(" in nav:
             parts.append(function_source(nav, "abModalOpen"))
         parts += [function_source(nav, "abPlaceLocked"), function_source(web.SCRIPT, "abBusy"),
-                  function_source(web.SCRIPT, "abModalConfirm")]
+                  function_source(web.SCRIPT, "abJson"), function_source(web.SCRIPT, "abModalConfirm")]
         with tempfile.TemporaryDirectory() as tmp:
             js = Path(tmp) / "lock.js"
             js.write_text(HARNESS % "\n".join(parts), encoding="utf-8")

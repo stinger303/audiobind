@@ -29,12 +29,13 @@ let abHoldReload = false;
 let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library', redownload: '1', asin: 'B00TEST001',
                                  title: 'Book'}, focus() {}};
 const posts = [];
+const JSON_OK = {status: 200, headers: {get: () => 'application/json'}};  // a JSON answer (F14)
 let answerDelete = null;
 function fetch(url, init) {
   const body = JSON.parse(init.body);
   posts.push(body);
   if (body.action === 'delete') return new Promise(res => { answerDelete = res; });
-  return Promise.resolve({json: () => Promise.resolve({ok: true, message: 'Queued.'})});
+  return Promise.resolve({...JSON_OK, json: () => Promise.resolve({ok: true, message: 'Queued.'})});
 }
 const location = {reload() {}};
 const realTimeout = setTimeout;
@@ -44,8 +45,8 @@ abModalConfirm();
 abModalCancel();  // Escape / Cancel / backdrop, while the delete is still running
 const during = {modalHidden: els['ab-modal'].hidden, cancelDisabled: els['ab-modal-cancel'].disabled,
                 redownload: abDeleteTrigger.dataset.redownload || null};
-answerDelete({json: () => Promise.resolve({ok: true, deleted: 'Author/Book', source_removed: true,
-                                           output: 'removed'})});
+answerDelete({...JSON_OK, json: () => Promise.resolve({ok: true, deleted: 'Author/Book', source_removed: true,
+                                                         output: 'removed'})});
 realTimeout(() => {
   console.log(JSON.stringify({during, actions: posts.map(p => p.action), asin: (posts[1] || {}).asin || null}));
 }, 30);
@@ -58,7 +59,8 @@ class InFlightDeleteTests(unittest.TestCase):
         self.assertIsNotNone(self.node, "node is required to run the page-script tests")
 
     def run_harness(self) -> dict:
-        parts = [function_source(web.SCRIPT, "abModalCancel"), function_source(web.SCRIPT, "abModalConfirm")]
+        parts = [function_source(web.SCRIPT, "abModalCancel"), function_source(web.SCRIPT, "abJson"),
+                 function_source(web.SCRIPT, "abModalConfirm")]
         with tempfile.TemporaryDirectory() as tmp:
             js = Path(tmp) / "inflight.js"
             js.write_text(HARNESS % "\n".join(parts), encoding="utf-8")
