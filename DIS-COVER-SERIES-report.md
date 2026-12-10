@@ -188,3 +188,160 @@ The owner should run `ruff check .` where ruff exists.
 ### `python3 -m tests.matchbench`
 
 Not required. Matching, tiering and unit selection were not touched.
+
+---
+
+# Pass B — the whole search is shown, and a one-book sub-series still gets its group
+
+Branch `pass/discover-series-b`, stacked on `pass/discover-series` @ 1915d08. Commits:
+
+```
+42d41ae DIS-COVER-SERIES-B: SEARCH_LIMIT 25 -> 50, the catalog's own page size, still one catalog call
+3ff3947 DIS-COVER-SERIES-B: a part-sibling is a bucket even with one row
+962c6e5 DIS-COVER-SERIES-B: using.md - 50 results per search, a one-book saga part keeps its section
+```
+
+No version bump, no CHANGELOG, no tag, no push, no deploy.
+
+## The limit: 25 -> 50
+
+`discover.SEARCH_LIMIT = 50`, with the brief's measurement in the comment: on api.audible.com
+`num_results=50` returns 50 products and `num_results=60` is refused with HTTP 400. `catalog.QUERY_MAX_RESULTS`
+was already 50, so the value is not silently clamped. A test asserts this. The request did not change: one
+`catalog.query` call with the same response groups. Tests assert `call_count == 1` for both `discover.search`
+and the rendered page.
+
+**Measured today, and it differs from the brief.** The brief says the catalog returned 29 products for this
+search. 29 was only the cap from Pass A's `num_results=30`. The live answer is bigger:
+
+| `catalog.query(..., limit=N)` | products kept | note |
+|---|---|---|
+| 25 | 24 | B00JELPJ0W dropped (invalid `runtime_length_min`) |
+| 30 | 29 | the frozen `FRONTIERS` vector |
+| 50 | 49 | `total_results` = **52** |
+
+So even at 50, two of the catalog's 52 products for this search are never returned. Showing them would need
+a second page, which means a second call. The brief rules that out, so this pass does not do it.
+
+## The bucket rule
+
+`series_buckets` makes a series string a bucket when **either**:
+
+- it has ≥ 2 rows and at least one of them carries a sequence (Pass A's rule, unchanged), **or**
+- it is a **part-sibling**: its base name is shared with another distinct series string in the same results.
+
+`series_base(name)` is the string up to the `SERIES_PART` match (`Part\s+(\d+)`, the same expression
+`series_part` uses), with separators `, ; : - – —` stripped, then casefolded. "Frontiers Saga, Part 2: Rogue
+Castes", "Frontiers Saga - Part 4: Leviathan" and "Frontiers Saga" all have the base `frontiers saga`. An empty
+base ("Part 2: X" alone) is never a sibling. "Frontiers Saga (Polish Edition)" has its own base, so it is not
+a sibling of the English saga. It is still a bucket under the two-row rule.
+
+The order did not change: buckets by (part, name), rows by sequence then title, the rest in relevance order.
+A sibling bucket gets the same header and the same "Add all N missing" button as any other bucket. That
+button is "Add all 1 missing to wishlist" for Part 4.
+
+## The same real search, before and after
+
+Live through the app's `catalog.query(title="frontiers saga", author="ryk brown", ...)` on 2026-12-09.
+Pass A's rule is reproduced by patching `series_base` to the identity, which leaves no siblings.
+
+**Before: limit 25, Pass A rule** (24 rows)
+
+| bucket | rows |
+|---|---|
+| Frontiers Saga | 12: #1, 4, 5, 8, 9, 11, 12, 13, 15, 21, 27, 28 |
+| Part 2: Rogue Castes | 3: #2 Rescue, #7 Who Takes No Risk, #11 A Rock and a Hard Place |
+| Part 3: Fringe Worlds | 8: #1, 2, 5, 8, 9, 10, 11, 12 |
+| More results | **Rise of the Alpha (Part 4 #1)** |
+
+**After: limit 50, Pass B rule** (49 rows)
+
+| bucket | rows |
+|---|---|
+| Frontiers Saga | 23: #1–15, 19, 21, 23, 27–30, then Fall of the Core (no sequence) |
+| Frontiers Saga (Polish Edition) | 2: #4, #10 |
+| Part 2: Rogue Castes | 8: #1 Escalation, 2 Rescue, 3, 5, 7, 9, 10, 11 |
+| Part 3: Fringe Worlds | 14: #1–14 |
+| **Frontiers Saga - Part 4: Leviathan** | **1: #1 Rise of the Alpha** (Add all 1) |
+| More results | The Frontiers Saga (Polish edition): no series |
+
+Effect of each change on its own:
+
+- Limit 50 with Pass A's rule still leaves Rise of the Alpha in More results.
+- Pass B's rule at limit 25 already gives Part 4 its own bucket.
+
+Both changes are needed for the result above.
+
+**Observations for the owner (not changed in this pass):**
+
+1. **The catalog's `series` order for one book is not stable between requests.** "Who Takes No Risk" belongs to
+   both "Part 2" (#7) and "Frontiers Saga" (#22). `Product.from_audible` keeps `series[0]`. In Pass A's
+   limit-30 capture that was the plain saga, and today it is Part 2. "A Rock and a Hard Place" (Part 2 #11 /
+   plain #26) behaves the same way. This is why today's limit-25 answer has three Part 2 rows, where the brief
+   saw only Rescue. Both vectors are frozen exactly as answered (`FRONTIERS` and `FRONTIERS_50`).
+2. Bucket order is (part, name), so the Polish Edition (part 1) sorts between the plain saga and Part 2.
+   This follows the rule as written.
+3. `SERIES_PART` has no word boundary, so a string like "Counterpart 2" parses as part 2 with base "Counter".
+   This is unchanged from Pass A. A false sibling would need two such strings with the same base in one
+   search.
+
+## Tests added or changed (`tests/test_discover_series.py`)
+
+- The frozen `FRONTIERS`, searched through `discover.search` with the limit asserted as 50, gives buckets
+  P1, P2, P3, P4. Part 4 is Rise of the Alpha on its own, and Part 2 keeps both of its rows (Rescue, Balance).
+- `test_buckets_and_rest` now expects 16 / 2 / 10 / 1 and an empty rest. It used to assert that Part 4 was
+  in the rest.
+- `series_base` handles both separators, an en dash, a lowercase "part 12", the Polish Edition and the empty
+  base.
+- An unrelated single-row series (The Expanse beside Dune) stays in More results. This is also checked on
+  the page: FRONTIERS + Leviathan Wakes.
+- A single-row sibling ("Saga - Part 2: Tide" beside "Saga") is a bucket after its part-1 sibling. Two lone
+  "Part N:" strings with no base are not siblings.
+- Page: headers are P1, P2, P3, P4 with no More results. The Part 4 section reads "0 of 1 in your library"
+  and "Add all 1 missing to wishlist", with `data-asins="B0HPHSKCL6"`.
+- The real 49-row limit-50 vector gives buckets 23 / 2 / 8 / 14 / 1 and one row in the rest. The unnumbered
+  row sorts last, and nothing is dropped.
+- `SEARCH_LIMIT == 50`, it is ≤ `QUERY_MAX_RESULTS`, and both `search()` and the page make exactly one
+  catalog call.
+
+The endpoint contract, `want_missing`, the single-book add flow, the row markup and `catalog.query`'s request
+shape are untouched. Their existing tests still pass unchanged.
+
+## Gate (Pass B)
+
+### Full suite
+
+`python3 -m unittest discover -s tests -v` on the committed code (`3ff3947`; `962c6e5` after it touches only
+`docs/using.md`). The log lists 34 `test_discover_series` tests (25 in Pass A, plus 9), with no FAIL or ERROR
+lines. Exit code 0. It ends:
+
+```
+Ran 3772 tests in 623.081s
+
+OK
+```
+
+That is 3763 (Pass A) + 9 new = 3772.
+
+### `python3 docs/verify-page.py`
+
+Run on `3ff3947`, with `VERIFY_PORT=8117` set in-process via runpy. The last line is:
+
+```
+FAILURES: none
+```
+
+### `ruff check .` — not run
+
+ruff is not installed in this sandbox (`python3 -m ruff` gives "No module named ruff"), so I could not make the
+baseline comparison (1072 E501 / 23 F401 / 14 B905 / 4 F541). Checked by hand instead:
+
+- `git diff -U0 pass/discover-series -- '*.py'` has **0** added lines over 110 columns;
+- both touched Python files pass `ast.parse`;
+- there are no new imports.
+
+The owner should run `ruff check .` where ruff exists.
+
+### `python3 -m tests.matchbench`
+
+Not required. Matching, tiering and unit selection were not touched.
