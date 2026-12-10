@@ -223,7 +223,26 @@ Books already in your library are marked **In your library**: same ASIN, same ti
 author, or marked "I have this" on the Series page. **Add to wishlist** puts a book on your
 wishlist. That's all it does: nothing is downloaded, and no tracker is contacted. The
 [wishlist watcher](acquisition.md#the-wishlist-watcher-private-tracker) picks books up from there when it is
-on. The **Wishlist** tab (`/wishlist`, right below Discover books in the rail, watcher only) lists it with
+on.
+
+A search that finds a series reads in series order. Each series string the catalog gives
+(*Frontiers Saga*, *Frontiers Saga, Part 2: Rogue Castes*, ...) with at least two results, one of them
+numbered, gets its own section: its name, how many of those results you own ("1 of 16 in your library"),
+and the books by number (unnumbered ones last, by title). Sections run in part order (a series with no
+"Part N" is part 1), then by name. Everything else (books outside a series, a series with one result)
+follows under **More results** in the catalog's own order, so a search across authors is not reshuffled.
+With the watcher on, a section with books you neither own nor want has **Add all K missing to
+wishlist**: one click puts those K books on the wishlist, and still downloads nothing. The server adds
+only books a search on this server showed (it reads its own record of each, not the page), skips any you
+own or already want, and adds the rest in one step. At most 60 per click.
+
+```bash
+curl -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+     -d '{"asins":["B00CBXCSZY","B00DC3XD60"]}' localhost:8080/api/discover/want-series
+# {"ok": true, "added": [...], "already": [...], "owned": [...], "unknown": [...], "count": 12}
+```
+
+The **Wishlist** tab (`/wishlist`, right below Discover books in the rail, watcher only) lists it with
 each book's state and when it was last checked; **Retry** and **Remove** act on one book. The number
 on the Wishlist tab is the wishlist size.
 
