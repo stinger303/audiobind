@@ -9,7 +9,7 @@
 | `LIBRARY_ROOT` | `/library` | Source library (writable so Delete can fully remove a book) |
 | `OUTPUT_ROOT` | `/output` | Where finished books go |
 | `OUTPUT_FALLBACK_ROOTS` | *(empty)* | Comma-separated output folders this install **no longer writes to**, for books published there before. See [Older output folders](#older-output-folders) |
-| `STATE_DIR` | `/config` | SQLite manifest + `audit.csv` |
+| `STATE_DIR` | `/config` | SQLite manifest + `audit.csv`. The manifest (`audiobind.db` and its `-wal`/`-shm`) holds the saved tracker session, client passwords and API tokens, so it is kept owner-only (0600) whatever `UMASK` says |
 | `LOG_FILE` | `<STATE_DIR>/audiobind.log` | Rotating log file (5 MB x 3 backups) written alongside stdout, so it survives a container recreate. Set to an empty string to turn the file log off. An unwritable path logs one warning and carries on with stdout only |
 | `AUTO_CONVERT` | `high` | `high`, `medium` or `off` |
 | `SCAN_INTERVAL_MIN` | `30` | Poll interval |
