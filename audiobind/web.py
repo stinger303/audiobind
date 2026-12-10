@@ -10946,7 +10946,7 @@ class Handler(BaseHTTPRequestHandler):
         ttl = auth_mod.REMEMBER_TTL if remember else auth_mod.SESSION_TTL
         sid = auth_mod.SESSIONS.create(version, ttl=ttl)
         cookies = [auth_mod.session_cookie(sid, ttl, self._https())]
-        if username:
+        if username and remember:  # F09: an unticked "Keep me signed in" leaves no 30-day username behind
             cookies.append(auth_mod.username_cookie(username, self._https()))
         cookie = {"Set-Cookie": cookies}
         logging.getLogger("audiobind").info("signed in from %s", ip)

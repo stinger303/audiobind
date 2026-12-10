@@ -186,8 +186,9 @@ API call needs the account.
   sign you out. Only a hash of each session id is stored. Changing the password or username
   still ends every other session. Five failed sign-ins from one IP lock that IP out
   for 10 minutes. A wrong username and a wrong password get the same answer.
-* **Remembered username:** after a successful sign-in the browser keeps a small `ab_user`
-  cookie (30 days, `HttpOnly`, `SameSite=Strict`) that only pre-fills the username box. It is
+* **Remembered username:** after a successful sign-in with **Keep me signed in** ticked, the
+  browser keeps a small `ab_user` cookie (30 days, `HttpOnly`, `SameSite=Strict`) that only
+  pre-fills the username box; unticked, none is set. It is
   a convenience, never a credential: a request carrying just that cookie is still signed out.
   Signing out keeps it.
 * **Scripts:** send the account password as a Bearer token:
