@@ -14,6 +14,11 @@ from unittest import mock
 from audiobind import absscan, config, web
 from audiobind.state import State
 
+try:
+    from live import LiveServerCase
+except ImportError:
+    from tests.live import LiveServerCase
+
 
 class _Response(io.BytesIO):
     def __enter__(self):
@@ -33,9 +38,11 @@ class ScanRequestTests(unittest.TestCase):
         self.saved = (config.CONFIG.abs_url, config.CONFIG.abs_token)
         config.CONFIG.abs_url = ""
         config.CONFIG.abs_token = ""
+        config._EFFECTIVE.clear()
 
     def tearDown(self):
         config.CONFIG.abs_url, config.CONFIG.abs_token = self.saved
+        config._EFFECTIVE.clear()
 
     def test_unconfigured_is_a_sentence_not_an_error(self):
         self.assertFalse(absscan.configured())
@@ -78,6 +85,55 @@ class ScanRequestTests(unittest.TestCase):
     def test_the_hook_swallows_everything(self):
         with mock.patch.object(absscan, "request_scan", side_effect=RuntimeError("boom")):
             absscan.scan_quietly()
+
+
+class SavedInSettingsTests(LiveServerCase):
+    """F01: what the owner saves in Settings is what the scan uses - not only the ABS_* env vars."""
+
+    def setUp(self):
+        super().setUp()
+        self.abs_saved = (config.CONFIG.abs_url, config.CONFIG.abs_token)
+        config.CONFIG.abs_url = ""
+        config.CONFIG.abs_token = ""
+        config._EFFECTIVE.clear()
+        self.addCleanup(config._EFFECTIVE.clear)
+
+    def tearDown(self):
+        config.CONFIG.abs_url, config.CONFIG.abs_token = self.abs_saved
+        super().tearDown()
+
+    def scan_calls(self):
+        seen = []
+
+        def fake(request, timeout=None):
+            seen.append((request.get_method(), request.full_url, request.headers.get("Authorization")))
+            if request.full_url.endswith("/api/libraries"):
+                return _answer({"libraries": [{"id": "one"}]})
+            return _answer({"ok": True})
+
+        with mock.patch.object(absscan._opener, "open", side_effect=fake):
+            self.assertEqual(absscan.request_scan(), "")
+        return seen
+
+    def test_a_url_and_token_saved_on_the_page_are_the_ones_used(self):
+        status, _body = self.request("/api/settings", {"settings": {
+            "abs_url": "http://saved-abs:13378", "abs_token": "saved-token-0123"}})
+        self.assertEqual(status, 200)
+        self.assertTrue(absscan.configured())
+        self.assertEqual(self.scan_calls(), [
+            ("GET", "http://saved-abs:13378/api/libraries", "Bearer saved-token-0123"),
+            ("POST", "http://saved-abs:13378/api/libraries/one/scan", "Bearer saved-token-0123"),
+        ])
+
+    def test_a_saved_value_wins_over_the_env(self):
+        config.CONFIG.abs_url = "http://env-abs:13378"
+        config.CONFIG.abs_token = "env-token"
+        status, _body = self.request("/api/settings", {"settings": {
+            "abs_url": "http://saved-abs:13378", "abs_token": "saved-token-0123"}})
+        self.assertEqual(status, 200)
+        seen = self.scan_calls()
+        self.assertTrue(all(url.startswith("http://saved-abs:13378/") for _m, url, _a in seen), seen)
+        self.assertTrue(all(auth == "Bearer saved-token-0123" for _m, _u, auth in seen), seen)
 
 
 class SettingsFieldTests(unittest.TestCase):

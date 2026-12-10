@@ -27,11 +27,21 @@ TIMEOUT = 5.0
 _opener = urllib.request.build_opener(SameOriginRedirects)
 
 
+def _saved() -> tuple[str, str]:
+    """(address, token) as Settings has them: a value saved in the UI, else the ABS_* env var.
+
+    F01: CONFIG.abs_* is the env only, so reading it ignored everything saved in Settings.
+    """
+    from .config import setting_effective
+
+    return (str(setting_effective("abs_url") or "").strip().rstrip("/"),
+            str(setting_effective("abs_token") or "").strip())
+
+
 def configured() -> bool:
     """True when both the address and a token are set."""
-    from .config import CONFIG
-
-    return bool(str(CONFIG.abs_url or "").strip() and str(CONFIG.abs_token or "").strip())
+    base, token = _saved()
+    return bool(base and token)
 
 
 def _call(url: str, token: str, method: str = "GET") -> dict | list | None:
@@ -54,10 +64,7 @@ def libraries() -> list[dict]:
 
     Raises on a bad address, a refused token or an outage - ``request_scan`` turns that into words.
     """
-    from .config import CONFIG
-
-    base = str(CONFIG.abs_url or "").strip().rstrip("/")
-    token = str(CONFIG.abs_token or "").strip()
+    base, token = _saved()
     if not base or not token:
         raise RuntimeError("Audiobookshelf is not set up: add its address and an API token in Settings.")
     found = _call(f"{base}/api/libraries", token) or {}
@@ -74,10 +81,9 @@ VIA_HOST = ("This container shares the VPN's network namespace, which blocks the
 
 def check(url: str = "", token: str = "") -> tuple[bool, str]:
     """(works, message). Tests what was typed, or what is saved when a box is left blank."""
-    from .config import CONFIG
-
-    base = (url or str(CONFIG.abs_url or "")).strip().rstrip("/")
-    secret = (token or str(CONFIG.abs_token or "")).strip()
+    saved_url, saved_token = _saved()
+    base = (url or saved_url).strip().rstrip("/")
+    secret = (token or saved_token).strip()
     if not base or not secret:
         return False, "Add the address and an API token first."
     if not base.lower().startswith(("http://", "https://")):
@@ -112,10 +118,7 @@ def request_scan() -> str:
         return "Could not reach Audiobookshelf. " + VIA_HOST
     if not found:
         return "Audiobookshelf has no libraries to scan."
-    from .config import CONFIG
-
-    base = str(CONFIG.abs_url or "").strip().rstrip("/")
-    token = str(CONFIG.abs_token or "").strip()
+    base, token = _saved()
     scanned = 0
     for library in found:
         try:
