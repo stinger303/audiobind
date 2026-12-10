@@ -9,6 +9,12 @@ All notable changes to this project are documented here. This project follows
 
 ## [0.26.10] - 2026-12-06
 
+**An owned cover in a series card opens that book in your library (0.26.10-dev11, AB-SERIES-TILE-LINK).**
+The covers in a series card were inert: you could see the book you own and clicking it did nothing. Each
+one is now a link that lands on the Library with that row scrolled into view and lit up for a moment, then
+opened as a book window — including when a status filter or the search box would have hidden the row, which
+is cleared first. A tile for a book you "have this" without a rip, and a missing tile, stay inert.
+
 **A download is never adopted as the abridged edition (0.26.10-dev10, AB-EDITION-GUARD).** A wishlist
 download whose rip turned out to be the abridged reading was re-pinned onto the abridged product and
 published: its shorter length fit that edition, and nothing asked what kind of edition it was. The pin
