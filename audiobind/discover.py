@@ -451,8 +451,11 @@ def add_series(state, asins) -> tuple[dict | None, int, str]:
     return out, 200, ""
 
 
-#: one search page shows at most this many results
-SEARCH_LIMIT = 25
+#: one search page shows at most this many results. 50 is the catalog's own page size, measured against
+#: api.audible.com on 2026-12-09: num_results=50 returns 50 products, num_results=60 is refused with HTTP
+#: 400. At 25, "frontiers saga" by "ryk brown" cut off rows the page needed (a part left with one book).
+#: Still one catalog.query call; catalog.QUERY_MAX_RESULTS clamps to the same 50.
+SEARCH_LIMIT = 50
 MAX_QUERY = 200
 
 

@@ -190,6 +190,21 @@ class TestSearchAppliesTheOrder(StateCase):
         self.assertEqual(result["results"][0]["title"], "Aurora: CV-01")
         self.assertIn("in_library", result["results"][0])  # ordered, then marked
 
+    def test_search_asks_for_fifty_in_exactly_one_catalog_call(self):
+        self.assertEqual(discover.SEARCH_LIMIT, 50)
+        self.assertGreaterEqual(catalog.QUERY_MAX_RESULTS, discover.SEARCH_LIMIT)  # not silently clamped
+        with mock.patch.object(catalog, "query", return_value=frontiers_products()) as query:
+            discover.search(self.state, title="frontiers saga", author="ryk brown")
+        self.assertEqual(query.call_count, 1)
+        query.assert_called_once_with(title="frontiers saga", author="ryk brown", limit=50)
+
+    def test_the_page_makes_exactly_one_catalog_call(self):
+        with mock.patch.object(catalog, "query", return_value=frontiers_products()) as query, \
+                tracker_cfg("x"):
+            web.render_discover(self.state, "search", title="frontiers saga", author="ryk brown")
+        self.assertEqual(query.call_count, 1)
+        self.assertEqual(query.call_args.kwargs["limit"], 50)
+
     def test_catalog_seen_is_stored_for_every_result(self):
         self.search()
         for asin, *_ in FRONTIERS:
