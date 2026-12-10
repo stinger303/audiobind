@@ -2414,6 +2414,7 @@ function abMarkEncoding(d) {
 }
 function tick() {
   fetch('/api/state').then(abAuthed).then(d => {
+    abWatchState(d);
     abScanFinishedToast(d);
     abMarkEncoding(d);
     const scanning = !!(d.scan && d.scan.scanning);
@@ -2454,17 +2455,16 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 setInterval(tick, 2000);
 let lastCounts = null;
-function watch() {
-  fetch('/api/state').then(abAuthed).then(d => {
-    // rev moves even when a re-check ends in the same status, so a manual
-    // Retry now / Choose the exact Audible edition always gets its fresh detail rendered
-    const sig = JSON.stringify(d.counts) + '|' + d.running + '|' + (d.rev || '') + '|' + (d.scan && d.scan.scanning ? 'S' : '')
-      + '|' + JSON.stringify(d.waiting || []);
-    if (lastCounts === null) { lastCounts = sig; return; }
-    if (sig !== lastCounts && !abBusy() && !(d.scan && d.scan.scanning)) { abReloadKeepPlace(); }
-  }).catch(() => {});
+// F12: reads the /api/state answer tick() already fetched - it used to fetch its own every 5 s, so
+// each open tab asked twice for the same snapshot, both times through the State lock
+function abWatchState(d) {
+  // rev moves even when a re-check ends in the same status, so a manual
+  // Retry now / Choose the exact Audible edition always gets its fresh detail rendered
+  const sig = JSON.stringify(d.counts) + '|' + d.running + '|' + (d.rev || '') + '|'
+    + (d.scan && d.scan.scanning ? 'S' : '') + '|' + JSON.stringify(d.waiting || []);
+  if (lastCounts === null) { lastCounts = sig; return; }
+  if (sig !== lastCounts && !abBusy() && !(d.scan && d.scan.scanning)) { abReloadKeepPlace(); }
 }
-setInterval(watch, 5000);
 """
 
 # ---------------------------------------------------------------------------- Settings page: numbered tiles
