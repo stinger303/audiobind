@@ -1602,6 +1602,19 @@ function abModalConfirm() {
       }
       const outcome = messages.join(' ');
       keep(outcome);
+      // F11: the book and its Re-download button are gone, so "press Re-download again" was a step
+      // nobody could take. Name one that still exists, with what it needs, and do not reload it away.
+      const notQueued = reason => {
+        const title = trigger.dataset.title || '';
+        const asin = trigger.dataset.asin || '';
+        keep(outcome + ' The fresh download was not queued (' + reason + '). To get it again, open ' +
+          'Discover, search for ' + (title ? '\u201c' + title + '\u201d' : 'the book') + ' and press ' +
+          'Add to wishlist' + (asin ? ' on the edition with ASIN ' + asin : '') + '.');
+        document.getElementById('ab-modal').hidden = true;
+        btn.disabled = false;
+        btn.textContent = label;
+        busy(false);
+      };
       if (again) {
         // the files are gone; now ask the tracker for a fresh copy. If this fails the book is still
         // on the wishlist screen's reach - the message names that instead of pretending it worked.
@@ -1610,17 +1623,11 @@ function abModalConfirm() {
             asin: trigger.dataset.asin || '', title: trigger.dataset.title || ''})})
           .then(r => r.json())
           .then(queued => {
-            keep(queued.ok
-              ? outcome + ' ' + (queued.message || 'Queued for a fresh download.')
-              : 'Deleted, but the fresh download could not be queued: ' +
-                (queued.error || 'unknown error') + '. Press Re-download again.');
+            if (!queued.ok) { notQueued(queued.error || 'unknown error'); return; }
+            keep(outcome + ' ' + (queued.message || 'Queued for a fresh download.'));
             setTimeout(() => location.reload(), 1800);
           })
-          .catch(() => {
-            keep('Deleted, but the daemon could not be reached to queue the new download. ' +
-                'Press Re-download again once it is back.');
-            setTimeout(() => location.reload(), 1800);
-          });
+          .catch(() => notQueued('the daemon could not be reached'));
         return;
       }
       setTimeout(() => location.reload(), 500);
