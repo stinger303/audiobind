@@ -4,6 +4,7 @@ Nothing here touches the network: the catalog is faked at ``catalog.series_produ
 ``series.FETCH``, and the background refresher is stubbed wherever a page is rendered.
 """
 
+import html as htmlmod
 import json
 import pathlib
 import re
@@ -12,6 +13,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import urllib.parse
 from unittest import mock
 
 from audiobind import catalog, covers, series, web
@@ -403,6 +405,81 @@ class TestPages(StateCase):
         self.owned(1, 2, name="Dune {Saga}", author="Frank {Herbert}")
         self.assertIn("Dune {Saga}", web.render_series(self.state))
         web.render(self.state)
+
+    def test_hook_strip_tiles_carry_the_same_hrefs_as_the_card(self):
+        """AB-SERIES-TILE-LINK: the hook strip renders the same _series_tile, so it links the same way."""
+        card = re.search(r'<article class="ab-series-card" id="ab-series-jack-reacher".*?</article>',
+                         web.render_series(self.state), re.S).group(0)
+        hooks = re.findall(r'<div class="ab-series-hook">.*?</a></div>', web.render(self.state), re.S)
+        hook = next(h for h in hooks if "Jack Reacher" in h)
+        card_hrefs = re.findall(r'<a class="ab-series-tile" href="([^"]*)"', card)
+        hook_hrefs = re.findall(r'<a class="ab-series-tile" href="([^"]*)"', hook)
+        self.assertEqual(len(hook_hrefs), 8)
+        self.assertEqual(hook_hrefs, card_hrefs[:8])
+        self.assertEqual(hook_hrefs[0], "/?book=" + urllib.parse.quote("Lee Child/Jack Reacher/1", safe=""))
+
+
+class TestTileLink(StateCase):
+    """AB-SERIES-TILE-LINK: an owned tile is a link to that book's row in the library."""
+
+    PATH = "ingest:David Baldacci - Divine Justice"
+
+    def test_owned_tile_is_an_anchor_whose_href_round_trips_the_path(self):
+        tile = {"n": 4, "kind": "owned", "title": "Divine Justice", "path": self.PATH, "asin": "B0000000D4"}
+        html = web._series_tile(tile)
+        m = re.fullmatch(r'<a class="ab-series-tile" href="([^"]*)" title="#4 Divine Justice">(.*)</a>', html)
+        self.assertIsNotNone(m, html)
+        href = m.group(1)
+        self.assertEqual(href, "/?book=ingest%3ADavid%20Baldacci%20-%20Divine%20Justice")
+        query = urllib.parse.urlsplit(htmlmod.unescape(href)).query
+        self.assertEqual(urllib.parse.parse_qs(query)["book"], [self.PATH])
+        # the inside is byte-identical to the inert tile's
+        inert = web._series_tile({**tile, "path": ""})
+        self.assertEqual(inert, f'<div class="ab-series-tile" title="#4 Divine Justice">{m.group(2)}</div>')
+
+    def test_an_ampersand_in_the_path_cannot_break_the_query(self):
+        html = web._series_tile({"n": 1, "kind": "owned", "title": "T", "path": "A & B/x?y=1#z"})
+        href = htmlmod.unescape(re.search(r'href="([^"]*)"', html).group(1))
+        self.assertEqual(urllib.parse.parse_qs(urllib.parse.urlsplit(href).query)["book"], ["A & B/x?y=1#z"])
+
+    def test_marked_and_gap_tiles_stay_inert(self):
+        for tile in ({"n": 2, "kind": "marked", "title": "Owned without a rip", "asin": "B0000000M2"},
+                     {"n": 3, "kind": "gap", "title": "Missing one"},
+                     {"n": 5, "kind": "uncertain", "title": "Which edition", "path": "never/linked"}):
+            html = web._series_tile(tile)
+            self.assertTrue(html.startswith("<div "), html)
+            self.assertNotIn("<a", html)
+            self.assertNotIn("href", html)
+        gap = web._series_tile({"n": 3, "kind": "gap", "title": "Missing one"})
+        self.assertIn('title="Missing #3 Missing one"', gap)  # the gap wording is untouched
+
+    def test_page_script_reads_book_after_open(self):
+        script = web.SCRIPT
+        ready = script.index("// ?open=<path> (Use this ASIN")
+        handler = script[ready:script.index("});", ready)]
+        self.assertIn("qs.get('book')", handler)
+        self.assertLess(handler.index("abFocusAsin(row); return;"), handler.index("abOpenBookFromLink(book)"))
+        body = script[script.index("function abOpenBookFromLink"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("if (!row) return false;", body)  # no row: nothing at all
+        order = [body.index(s) for s in ("scrollIntoView({block: 'center'", "ab-row-flash", "2400",
+                                         "abOpenBook(row, null)")]
+        self.assertEqual(order, sorted(order))
+
+    def test_book_link_opens_on_all_and_keeps_the_row_past_the_cap(self):
+        self.state.save(book("Needs/You", "Held one", status="review"))
+        for n in range(1, 5):
+            self.state.save(book(f"Shelf/{n}", f"Book {n}"))
+        target = 'data-path="Shelf/4"'
+        self.assertNotIn(target, web.render(self.state))  # the default is Needs your review
+        self.assertIn(target, web.render(self.state, book="Shelf/4"))
+        with mock.patch.object(web, "MAX_ROWS", 2):
+            capped = web.render(self.state, status="all")
+            dropped = [f"Shelf/{n}" for n in range(1, 5) if f'data-path="Shelf/{n}"' not in capped]
+            self.assertTrue(dropped)  # the cap really hid some rows
+            linked = web.render(self.state, status="all", book=dropped[0])
+        self.assertIn(f'data-path="{dropped[0]}"', linked)
+        self.assertIn("showing the first 2 of", linked)
 
 
 class TestAssets(unittest.TestCase):

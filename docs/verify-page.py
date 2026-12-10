@@ -355,6 +355,15 @@ check("series: row copy", "Not in your library" in page and "I have this" in pag
 check("series: unnumbered entries hidden behind a toggle", '<details class="ab-series-extra">' in page)
 check("series: deep-link target present", 'id="ab-series-jack-reacher"' in page)
 check("series: covers go through the local proxy", '/cover?asin=B0000000J4' in page)
+tile_hrefs = re.findall(r'<a class="ab-series-tile" href="([^"]+)"', page)
+check("series: each owned tile links to its book in the library (AB-SERIES-TILE-LINK)",
+      tile_hrefs[:3] == ["/?book=" + urllib.parse.quote(f"Lee Child/Jack Reacher/{n}", safe="")
+                         for n in (1, 2, 3)]
+      and '<a class="ab-series-tile ab-series-gap' not in page, str(tile_hrefs)[:300])
+if tile_hrefs:
+    linked = get(tile_hrefs[0])
+    check("series: a tile's link lands on a library page that holds that row",
+          '<tr class="urow" onclick="abOpenBook(this, event)" data-path="Lee Child/Jack Reacher/1"' in linked)
 external = set(re.findall(r"https?://[^\"' <>]+", page))
 check("series: the only external URLs are Audible book links",
       all(u.startswith("https://www.audible.com/pd/") for u in external), str(sorted(external))[:300])
