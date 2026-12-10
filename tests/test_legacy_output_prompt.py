@@ -18,9 +18,11 @@ except ImportError:
 
 HARNESS = """
 const JSON_OK = {status: 200, headers: {get: () => 'application/json'}};
-const el = (text, extra) => ({textContent: text, disabled: false, hidden: false, style: {}, focus() {}, ...extra});
+const el = (text, extra) => ({textContent: text, disabled: false, hidden: false, style: {}, focus() {},
+                              ...extra});
 const els = {
-  'ab-modal': el('', {}), 'ab-modal-title': el('Delete this book?'), 'ab-modal-warning': el('Removes the book.'),
+  'ab-modal': el('', {}), 'ab-modal-title': el('Delete this book?'),
+  'ab-modal-warning': el('Removes the book.'),
   'ab-modal-confirm': el('DELETE PERMANENTLY'), 'ab-modal-cancel': el('Cancel'),
   'ab-modal-keep': el('Delete book, keep these files', {hidden: true, disabled: true}),
 };
@@ -32,13 +34,15 @@ const window = {confirm};
 let abHoldReload = false;
 let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library'}, focus() {}};
 const posts = [];
-const LEGACY = {error: 'Audiobind could not verify these output files.', legacy_output_paths: ['Author/Book/cover.jpg'],
+const LEGACY = {error: 'Audiobind could not verify these output files.',
+                legacy_output_paths: ['Author/Book/cover.jpg'],
                 legacy_output_snapshot: '{"Author/Book/cover.jpg": [1, 2]}'};
 const DONE = {ok: true, deleted: 'Author/Book', source_removed: true, output: 'removed'};
 function fetch(url, init) {
   posts.push(JSON.parse(init.body));
-  const answer = posts.length === 1 ? {...JSON_OK, status: 409, ok: false, json: () => Promise.resolve(LEGACY)}
-                                    : {...JSON_OK, json: () => Promise.resolve(DONE)};
+  const answer = posts.length === 1
+    ? {...JSON_OK, status: 409, ok: false, json: () => Promise.resolve(LEGACY)}
+    : {...JSON_OK, json: () => Promise.resolve(DONE)};
   return Promise.resolve(answer);
 }
 let reloads = 0;
@@ -53,7 +57,8 @@ realTimeout(() => {
                    .filter(id => !els[id].hidden && !els[id].disabled).map(id => els[id].textContent)};
   %s
   realTimeout(() => {
-    console.log(JSON.stringify({asked, posts: posts.map(p => p.legacy_output === undefined ? null : p.legacy_output),
+    const sent = posts.map(p => p.legacy_output === undefined ? null : p.legacy_output);
+    console.log(JSON.stringify({asked, posts: sent,
                                 modalHidden: !!els['ab-modal'].hidden, last: toasts[toasts.length - 1],
                                 keepHidden: els['ab-modal-keep'].hidden, held: abHoldReload,
                                 title: els['ab-modal-title'].textContent}));
@@ -105,7 +110,8 @@ class LegacyOutputPromptTests(unittest.TestCase):
         self.assertEqual(out["posts"], [None, '{"Author/Book/cover.jpg": [1, 2]}'])
 
     def test_the_library_page_has_the_third_button_hidden(self):
-        self.assertIn('<button class="btn" id="ab-modal-keep" onclick="abLegacyKeep()" hidden disabled>', web.PAGE)
+        self.assertIn('<button class="btn" id="ab-modal-keep" onclick="abLegacyKeep()" hidden disabled>',
+                      web.PAGE)
         self.assertNotIn("window.confirm(", function_source(web.SCRIPT, "abModalConfirm"))
 
 

@@ -49,7 +49,8 @@ const during = {modalHidden: els['ab-modal'].hidden, cancelDisabled: els['ab-mod
 answerDelete({...JSON_OK, json: () => Promise.resolve({ok: true, deleted: 'Author/Book', source_removed: true,
                                                          output: 'removed'})});
 realTimeout(() => {
-  console.log(JSON.stringify({during, actions: posts.map(p => p.action), asin: (posts[1] || {}).asin || null}));
+  const asin = (posts[1] || {}).asin || null;
+  console.log(JSON.stringify({during, actions: posts.map(p => p.action), asin}));
 }, 30);
 """
 
