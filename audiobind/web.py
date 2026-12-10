@@ -1513,7 +1513,11 @@ function abOpenDeleteModal(trigger, summary) {
   document.getElementById('ab-modal-cancel').focus();
 }
 
+// F06: set from DELETE PERMANENTLY until the outcome: Cancel, Escape and the backdrop cannot back out
+// of a delete the server is already doing, so they do nothing rather than pretend to
+let abDeleteBusy = false;
 function abModalCancel() {
+  if (abDeleteBusy) return;
   document.getElementById('ab-modal').hidden = true;
   if (abDeleteTrigger) delete abDeleteTrigger.dataset.redownload;
   if (abDeleteTrigger) abDeleteTrigger.focus();
@@ -1523,10 +1527,20 @@ function abModalConfirm() {
   const path = abDeleteTrigger ? abDeleteTrigger.dataset.path : '';
   if (!path) return;
   const ingest = abDeleteTrigger.dataset.source === 'ingest';
+  // F06: what was confirmed, read now - a Cancel pressed while the delete runs used to clear
+  // data-redownload, so the book was deleted and the re-download silently dropped
+  const trigger = abDeleteTrigger;
+  const again = trigger.dataset.redownload === '1';
   const btn = document.getElementById('ab-modal-confirm');
+  const cancelBtn = document.getElementById('ab-modal-cancel');
   const label = btn.textContent;
+  const busy = on => {
+    abDeleteBusy = on;
+    abHoldReload = on;  // F04: no background reload until this delete has done its own
+    if (cancelBtn) cancelBtn.disabled = on;
+  };
   btn.disabled = true;
-  abHoldReload = true;  // F04: no background reload until this delete has done its own
+  busy(true);
   btn.textContent = ingest ? 'removing\u2026' : 'deleting\u2026';
   abToast(ingest ? 'removing from Audiobind\u2026' : 'deleting permanently\u2026');
   const sendDelete = extra => fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
@@ -1548,7 +1562,7 @@ function abModalConfirm() {
         abToast(result.error || 'delete failed');
         btn.disabled = false;
         btn.textContent = label;
-        abHoldReload = false;  // the modal is still open, and it holds the page on its own
+        busy(false);  // the modal is still open, and it holds the page on its own
         return;
       }
       if (result.already === 'deleting' || result.already === 'gone') {
@@ -1588,13 +1602,12 @@ function abModalConfirm() {
       }
       const outcome = messages.join(' ');
       keep(outcome);
-      if (abDeleteTrigger && abDeleteTrigger.dataset.redownload === '1') {
+      if (again) {
         // the files are gone; now ask the tracker for a fresh copy. If this fails the book is still
         // on the wishlist screen's reach - the message names that instead of pretending it worked.
         fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
           body: JSON.stringify({action:'redownload', path: path,
-            asin: abDeleteTrigger ? (abDeleteTrigger.dataset.asin || '') : '',
-            title: abDeleteTrigger ? (abDeleteTrigger.dataset.title || '') : ''})})
+            asin: trigger.dataset.asin || '', title: trigger.dataset.title || ''})})
           .then(r => r.json())
           .then(queued => {
             keep(queued.ok
@@ -1616,7 +1629,7 @@ function abModalConfirm() {
       abToast(AB_DOWN);
       btn.disabled = false;
       btn.textContent = label;
-      abHoldReload = false;
+      busy(false);
     });
 }
 
