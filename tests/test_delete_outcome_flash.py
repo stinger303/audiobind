@@ -31,7 +31,8 @@ const document = {getElementById: id => id === 'ab-toast' ? toastEl : button, ad
 let abHoldReload = false;
 let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library'}, focus() {}};
 const RESULT = %s;
-function fetch() { return Promise.resolve({json: () => Promise.resolve(RESULT)}); }
+const JSON_OK = {status: 200, headers: {get: () => 'application/json'}};  // a JSON answer (F14)
+function fetch() { return Promise.resolve({...JSON_OK, json: () => Promise.resolve(RESULT)}); }
 let reloaded = false;
 const location = {reload() { reloaded = true; }};
 const realTimeout = setTimeout;
@@ -61,7 +62,8 @@ class DeleteOutcomeSurvivesReloadTests(unittest.TestCase):
 
     def run_harness(self, result: dict) -> dict:
         nav = web.NAV_SCRIPT
-        parts = [function_source(web.SCRIPT, "abToast"), function_source(web.SCRIPT, "abModalConfirm")]
+        parts = [function_source(web.SCRIPT, "abToast"), function_source(web.SCRIPT, "abJson"),
+                 function_source(web.SCRIPT, "abModalConfirm")]
         parts.append(function_source(nav, "abShowFlash") if "function abShowFlash(" in nav
                      else "function abShowFlash() {}")
         with tempfile.TemporaryDirectory() as tmp:

@@ -1347,7 +1347,7 @@ function abControl(payload, delay, btn) {
                         body: JSON.stringify(payload)})
     .then(r => {
       if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
-      return r.json().then(res => ({ok: r.ok, res: res}));
+      return abJson(r).then(res => ({ok: r.ok, res: res}));
     })
     .then(out => {
       if (!out.ok) { undo(); abToast(out.res.error || 'that did not work'); return; }
@@ -1453,7 +1453,7 @@ its audio.`)) return;
   abToast(note);
   fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
                      body: JSON.stringify(body)})
-    .then(r => r.json().then(res => ({ok: r.ok, res: res})))
+    .then(r => abJson(r).then(res => ({ok: r.ok, res: res})))
     .then(out => {
       if (!out.ok) {
         abToast(out.res.error || 'that did not work');
@@ -1544,7 +1544,7 @@ function abModalConfirm() {
   btn.textContent = ingest ? 'removing\u2026' : 'deleting\u2026';
   abToast(ingest ? 'removing from Audiobind\u2026' : 'deleting permanently\u2026');
   const sendDelete = extra => fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({action:'delete', path: path, confirm: true, ...extra})}).then(r => r.json());
+    body: JSON.stringify({action:'delete', path: path, confirm: true, ...extra})}).then(abJson);
   // F05: an outcome a reload follows is saved too, so the next page shows it again (abShowFlash)
   const keep = text => { abToast(text); try { sessionStorage.setItem('abFlash', text); } catch (e) {} };
   sendDelete({})
@@ -1621,7 +1621,7 @@ function abModalConfirm() {
         fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
           body: JSON.stringify({action:'redownload', path: path,
             asin: trigger.dataset.asin || '', title: trigger.dataset.title || ''})})
-          .then(r => r.json())
+          .then(abJson)
           .then(queued => {
             if (!queued.ok) { notQueued(queued.error || 'unknown error'); return; }
             keep(outcome + ' ' + (queued.message || 'Queued for a fresh download.'));
@@ -1649,6 +1649,16 @@ window.addEventListener('keydown', function(e) {
 // single sentence that ends with the next step. A toast that says only what broke leaves the
 // operator reloading an app that is genuinely down.
 const AB_DOWN = 'Could not reach the daemon. Check the Audiobind container is running, then reload this page.';
+// F14: a refusal with no JSON body (503 at the connection cap, a Host refusal, a body timeout) comes
+// from a running server, so it must not read as AB_DOWN - that sent the owner off to restart the
+// container mid-encode. Every action that toasts AB_DOWN on a network failure reads its answer here.
+function abJson(r) {
+  const type = (r.headers && r.headers.get('Content-Type')) || '';
+  if (type.indexOf('json') !== -1) return r.json();
+  return Promise.resolve({ok: false, error: r.status === 503
+    ? 'Audiobind is busy - try again in a few seconds.'
+    : 'Audiobind refused that (HTTP ' + r.status + ').'});
+}
 function abToast(text) {
   const el = document.getElementById('ab-toast');
   if (!el) return;
@@ -1670,7 +1680,7 @@ function abUseEdition(btn) {
   abToast('setting ASIN ' + asin + ' - re-checking\\u2026');
   fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
                      body: JSON.stringify({action:'set_asin', path: path, asin: asin})})
-    .then(r => r.json().then(res => ({ok: r.ok, res: res})))
+    .then(r => abJson(r).then(res => ({ok: r.ok, res: res})))
     .then(out => {
       if (!out.ok) {
         abToast(out.res.error || 'that did not work');
@@ -1920,7 +1930,7 @@ function abSaveMeta(btn) {
   feedback.textContent = 'saving...';
   fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
                      body: JSON.stringify({action:'set_meta', path: path, fields: fields})})
-    .then(r => r.json().then(body => ({ok: r.ok, body: body})))
+    .then(r => abJson(r).then(body => ({ok: r.ok, body: body})))
     .then(res => {
       btn.disabled = false;
       if (!res.ok) {
@@ -1980,7 +1990,7 @@ function abLockChip(chip) {
   chip.disabled = true;
   fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
                      body: JSON.stringify({action:'unlock', path: scope.dataset.path, field: field})})
-    .then(r => r.json().then(body => ({ok: r.ok, body: body})))
+    .then(r => abJson(r).then(body => ({ok: r.ok, body: body})))
     .then(res => {
       chip.disabled = false;
       if (!res.ok) { abToast(res.body.error || 'could not unlock'); return; }

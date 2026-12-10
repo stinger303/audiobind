@@ -48,7 +48,7 @@ class DuplicateDeleteToast(unittest.TestCase):
         self.assertIsNotNone(self.node, "node is required to run the delete-toast tests")
 
     def run_modal(self, result: dict) -> dict:
-        source = function_source(web.SCRIPT, "abModalConfirm")
+        source = function_source(web.SCRIPT, "abJson") + "\n" + function_source(web.SCRIPT, "abModalConfirm")
         harness = HARNESS.replace(
             "process.on('exit', () => console.log(JSON.stringify({toasts, reloaded})));",
             "process.on('exit', () => console.log(JSON.stringify({toasts, reloaded, btn})));",

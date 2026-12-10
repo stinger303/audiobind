@@ -32,7 +32,7 @@ def render_toast(case: unittest.TestCase, result: dict) -> str:
     # hard requirement: a missing node fails the test instead of skipping the proof
     case.assertIsNotNone(node, "node is required to render the delete toast")
     assert node is not None  # narrows the type for static checkers; no-op at runtime
-    source = function_source(web.SCRIPT, "abModalConfirm")
+    source = function_source(web.SCRIPT, "abJson") + "\n" + function_source(web.SCRIPT, "abModalConfirm")
     with tempfile.TemporaryDirectory() as tmp:
         js = Path(tmp) / "modal.js"
         js.write_text(HARNESS % (json.dumps(result), source), encoding="utf-8")

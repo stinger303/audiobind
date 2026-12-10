@@ -27,7 +27,8 @@ let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library'}};
 const location = {reload() { reloaded = true; }};
 function setTimeout(fn) { fn(); }
 const RESULT = %s;
-function fetch() { return Promise.resolve({json: () => Promise.resolve(RESULT)}); }
+const JSON_OK = {status: 200, headers: {get: () => 'application/json'}};  // a JSON answer (F14)
+function fetch() { return Promise.resolve({...JSON_OK, json: () => Promise.resolve(RESULT)}); }
 %s
 process.on('exit', () => console.log(JSON.stringify({toasts, reloaded})));
 abModalConfirm();
@@ -53,7 +54,7 @@ class TestB9DeleteToastReadsSourceRemoved(unittest.TestCase):
         self.assertIsNotNone(self.node, "node is required to run the delete-toast tests")
 
     def run_modal(self, result: dict) -> dict:
-        source = function_source(web.SCRIPT, "abModalConfirm")
+        source = function_source(web.SCRIPT, "abJson") + "\n" + function_source(web.SCRIPT, "abModalConfirm")
         with tempfile.TemporaryDirectory() as tmp:
             js = Path(tmp) / "modal.js"
             js.write_text(HARNESS % (json.dumps(result), source), encoding="utf-8")

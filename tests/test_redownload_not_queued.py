@@ -30,14 +30,15 @@ let abHoldReload = false;
 let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library', redownload: '1', asin: 'B00TEST001',
                                  title: 'The Book'}, focus() {}};
 const QUEUE = %s;
+const JSON_OK = {status: 200, headers: {get: () => 'application/json'}};  // a JSON answer (F14)
 function fetch(url, init) {
   const body = JSON.parse(init.body);
   if (body.action === 'delete') {
-    return Promise.resolve({json: () => Promise.resolve({ok: true, deleted: 'Author/Book',
-                                                         source_removed: true, output: 'removed'})});
+    const deleted = {ok: true, deleted: 'Author/Book', source_removed: true, output: 'removed'};
+    return Promise.resolve({...JSON_OK, json: () => Promise.resolve(deleted)});
   }
   if (QUEUE === 'down') return Promise.reject(new TypeError('Failed to fetch'));
-  return Promise.resolve({json: () => Promise.resolve(QUEUE)});
+  return Promise.resolve({...JSON_OK, json: () => Promise.resolve(QUEUE)});
 }
 let reloads = 0;
 const location = {reload() { reloads += 1; }};
@@ -58,7 +59,8 @@ class RedownloadNotQueuedTests(unittest.TestCase):
         self.assertIsNotNone(self.node, "node is required to run the page-script tests")
 
     def run_harness(self, queue) -> dict:
-        parts = [function_source(web.SCRIPT, "abModalCancel"), function_source(web.SCRIPT, "abModalConfirm")]
+        parts = [function_source(web.SCRIPT, "abModalCancel"), function_source(web.SCRIPT, "abJson"),
+                 function_source(web.SCRIPT, "abModalConfirm")]
         with tempfile.TemporaryDirectory() as tmp:
             js = Path(tmp) / "notqueued.js"
             js.write_text(HARNESS % (json.dumps(queue), "\n".join(parts)), encoding="utf-8")
