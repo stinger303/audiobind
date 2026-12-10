@@ -1,0 +1,85 @@
+"""F06: Escape, Cancel or a backdrop click while "Delete and re-download" runs must not look like a
+cancel. The delete was not aborted, so the book went anyway - and the cancel had cleared
+data-redownload, so the re-download the owner confirmed was silently never sent.
+"""
+
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from audiobind import web
+
+try:
+    from test_manual_outcome import function_source
+except ImportError:
+    from tests.test_manual_outcome import function_source
+
+HARNESS = """
+const els = {
+  'ab-modal': {hidden: false},
+  'ab-modal-confirm': {textContent: 'DELETE AND RE-DOWNLOAD', disabled: false},
+  'ab-modal-cancel': {textContent: 'Cancel', disabled: false},
+};
+const document = {getElementById: id => els[id] || {classList: {add() {}, remove() {}}}};
+function abToast() {}
+let abHoldReload = false;
+let abDeleteTrigger = {dataset: {path: 'Author/Book', source: 'library', redownload: '1', asin: 'B00TEST001',
+                                 title: 'Book'}, focus() {}};
+const posts = [];
+let answerDelete = null;
+function fetch(url, init) {
+  const body = JSON.parse(init.body);
+  posts.push(body);
+  if (body.action === 'delete') return new Promise(res => { answerDelete = res; });
+  return Promise.resolve({json: () => Promise.resolve({ok: true, message: 'Queued.'})});
+}
+const location = {reload() {}};
+const realTimeout = setTimeout;
+globalThis.setTimeout = () => 0;  // the page's own reload timers: not needed here
+%s
+abModalConfirm();
+abModalCancel();  // Escape / Cancel / backdrop, while the delete is still running
+const during = {modalHidden: els['ab-modal'].hidden, cancelDisabled: els['ab-modal-cancel'].disabled,
+                redownload: abDeleteTrigger.dataset.redownload || null};
+answerDelete({json: () => Promise.resolve({ok: true, deleted: 'Author/Book', source_removed: true,
+                                           output: 'removed'})});
+realTimeout(() => {
+  console.log(JSON.stringify({during, actions: posts.map(p => p.action), asin: (posts[1] || {}).asin || null}));
+}, 30);
+"""
+
+
+class InFlightDeleteTests(unittest.TestCase):
+    def setUp(self):
+        self.node = shutil.which("node")
+        self.assertIsNotNone(self.node, "node is required to run the page-script tests")
+
+    def run_harness(self) -> dict:
+        parts = [function_source(web.SCRIPT, "abModalCancel"), function_source(web.SCRIPT, "abModalConfirm")]
+        with tempfile.TemporaryDirectory() as tmp:
+            js = Path(tmp) / "inflight.js"
+            js.write_text(HARNESS % "\n".join(parts), encoding="utf-8")
+            proc = subprocess.run([self.node, str(js)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def test_cancel_during_the_delete_does_not_close_the_window(self):
+        during = self.run_harness()["during"]
+        self.assertFalse(during["modalHidden"], "the window closed as if the delete were cancelled")
+        self.assertTrue(during["cancelDisabled"], "Cancel must say it cannot stop a running delete")
+
+    def test_the_confirmed_redownload_is_still_sent(self):
+        out = self.run_harness()
+        self.assertEqual(out["actions"], ["delete", "redownload"])
+        self.assertEqual(out["asin"], "B00TEST001")
+
+    def test_escape_and_the_backdrop_go_through_the_same_guard(self):
+        self.assertIn("if (e.key === 'Escape' && modal && !modal.hidden) abModalCancel();", web.SCRIPT)
+        self.assertIn('<div class="ab-modal-backdrop" onclick="abModalCancel()"></div>', web.PAGE)
+
+
+if __name__ == "__main__":
+    unittest.main()
