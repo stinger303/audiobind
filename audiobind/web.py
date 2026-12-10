@@ -1211,9 +1211,17 @@ NAV_SCRIPT = """
 // revision, and a bare reload threw the reader back to the top - mid-panel after "Show the N
 // missing", mid-list after Add to wishlist (2026-12-06). Save where you are, put it back after.
 // Lives in NAV_SCRIPT because every page loads that one script.
+// F04: the delete / layout-move confirmation is <div id="ab-modal" hidden>, not a <dialog>, and its
+// focus sits on a button, so neither test below saw it. abHoldReload is set by a confirmed action and
+// holds every background reload off until that action has done its own.
+let abHoldReload = false;
+function abModalOpen() {
+  const modal = document.getElementById('ab-modal');
+  return abHoldReload || !!(modal && !modal.hidden);
+}
 function abPlaceLocked() {
   const el = document.activeElement;
-  return !!document.querySelector('dialog[open]') ||
+  return abModalOpen() || !!document.querySelector('dialog[open]') ||
     !!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
 function abKeepPlace() {
@@ -1510,6 +1518,7 @@ function abModalConfirm() {
   const btn = document.getElementById('ab-modal-confirm');
   const label = btn.textContent;
   btn.disabled = true;
+  abHoldReload = true;  // F04: no background reload until this delete has done its own
   btn.textContent = ingest ? 'removing\u2026' : 'deleting\u2026';
   abToast(ingest ? 'removing from Audiobind\u2026' : 'deleting permanently\u2026');
   const sendDelete = extra => fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
@@ -1529,6 +1538,7 @@ function abModalConfirm() {
         abToast(result.error || 'delete failed');
         btn.disabled = false;
         btn.textContent = label;
+        abHoldReload = false;  // the modal is still open, and it holds the page on its own
         return;
       }
       if (result.already === 'deleting' || result.already === 'gone') {
@@ -1595,6 +1605,7 @@ function abModalConfirm() {
       abToast(AB_DOWN);
       btn.disabled = false;
       btn.textContent = label;
+      abHoldReload = false;
     });
 }
 
@@ -2257,6 +2268,7 @@ function abBusy() {
   if (box && (document.activeElement === box || box.value.trim() !== '')) return true;
   if (abBookOpen()) return true;
   if (abMenuOpen()) return true;
+  if (abModalOpen()) return true;  // F04: the delete confirmation, opened from the row's menu
   const el = document.activeElement;
   if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return true;
   return false;
