@@ -992,6 +992,9 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-panel h3 .ab-disc-why{font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ab-text4)}
 .ab-disc-panel h4{font-size:14px;font-weight:600;color:var(--ab-text2);margin:12px 0 4px}
 .ab-disc-panel h4 span{font-weight:400;color:var(--ab-text4);font-size:12.5px;margin-left:6px}
+.ab-disc-shead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 4px}
+.ab-disc-shead h4{margin:0}
+.ab-disc-shead button{height:28px;padding:0 11px;font-size:12.5px;font-weight:600;flex:none}
 .ab-disc-row{display:flex;gap:12px;align-items:center;padding:7px 10px;border-radius:8px}
 .ab-disc-row:nth-child(even){background:var(--ab-surface2)}
 .ab-disc-row img{width:30px;height:45px;border-radius:3px;object-fit:cover;flex:none;background:var(--ab-surface2)}
@@ -4931,6 +4934,38 @@ function abWant(btn, origin) {
       speak();
     });
 }
+// Add all missing: every book of one series bucket the page drew as missing, in one click. The server
+// re-checks each ASIN against its own records; nothing is downloaded.
+function abWantAll(btn) {
+  const box = btn.closest('.ab-disc-series');
+  const asins = (btn.dataset.asins || '').split(',').filter(Boolean);
+  if (!box || !asins.length) return;
+  btn.disabled = true;
+  btn.textContent = 'adding\\u2026';
+  const failed = text => { btn.disabled = false; btn.textContent = text; };
+  abPost('/api/discover/want-series', {asins: asins})
+    .then(out => {
+      if (!out.ok) {
+        failed('Not added: ' + (out.res.error || 'that did not work') + ' - try again');
+        return;
+      }
+      const added = out.res.added || [];
+      const on = new Set(added.concat(out.res.already || []));
+      box.querySelectorAll('[data-asin]').forEach(row => {
+        if (!on.has(row.dataset.asin)) return;
+        const old = row.querySelector('button');
+        if (!old) return;
+        const pill = document.createElement('span');
+        pill.className = 'ab-disc-pill ab-disc-want';
+        pill.textContent = 'On your wishlist';
+        old.replaceWith(pill);
+      });
+      btn.removeAttribute('aria-label');
+      btn.textContent = added.length ? 'Added ' + added.length + ' to your wishlist' : 'Nothing to add';
+      abRailWanted(out.res.count);
+    })
+    .catch(() => failed('Not added: Audiobind could not be reached - try again'));
+}
 // A book the watcher has already handed to qBittorrent: what removing or re-queuing it does to the torrent
 function abWishlistInFlight(row) {
   return row.dataset.status === 'downloading' || row.dataset.status === 'downloaded';
@@ -5184,8 +5219,9 @@ def _discover_search_body(result: dict) -> str:
     if watcher_mod.configured():
         intro = (
             '<p class="ab-disc-intro">Search the Audible catalog by title, with an author to narrow it. '
-            "<b>Add to wishlist</b> puts a book on your wishlist &#8212; nothing is downloaded, and books "
-            "already in your library are marked.</p>"
+            "<b>Add to wishlist</b> puts a book on your wishlist, and <b>Add all missing</b> puts the rest "
+            "of a series there in one click &#8212; nothing is downloaded by either, every download still "
+            "waits on the watcher and its budgets, and books already in your library are marked.</p>"
         )
     else:
         intro = (
@@ -5214,11 +5250,43 @@ def _discover_search_body(result: dict) -> str:
         owned = sum(1 for r in results if r.get("in_library"))
         why = f'<span class="ab-disc-why">{owned} already in your library</span>' if owned else ""
         n = len(results)
-        body = (
-            f"<h3>{n} {_plural(n, 'result', 'results')} for {asked}{why}</h3>"
-            + "".join(_disc_row(r, "search") for r in results)
-        )
+        buckets, rest = discover_mod.series_buckets(results)
+        if not buckets:
+            rows = "".join(_disc_row(r, "search") for r in results)
+        else:
+            rows = "".join(_disc_series_section(name, members) for name, members in buckets)
+            if rest:
+                rows += (
+                    '<div class="ab-disc-series ab-disc-more">'
+                    '<div class="ab-disc-shead"><h4>More results</h4></div>'
+                    + "".join(_disc_row(r, "search") for r in rest) + "</div>"
+                )
+        body = f"<h3>{n} {_plural(n, 'result', 'results')} for {asked}{why}</h3>" + rows
     return f'{intro}{form}<section class="ab-disc-panel" aria-label="Search results">{body}</section>'
+
+
+def _disc_series_section(name: str, members: list[dict]) -> str:
+    """One series bucket of a search: its name as the catalog gives it, how many you own, an
+    "Add all K missing" button (watcher configured and K > 0), then its rows in reading order."""
+    have = sum(1 for r in members if r.get("in_library"))
+    missing = discover_mod.series_missing(members)
+    button = ""
+    if missing and watcher_mod.configured():
+        k = len(missing)
+        asins = ",".join(str(r.get("asin") or "") for r in missing)
+        button = (
+            f'<button class="btn" data-asins="{_attr(asins)}" '
+            f'aria-label="Add all {k} missing from {_attr(name)} to your wishlist" '
+            f'onclick="abWantAll(this)">Add all {k} missing to wishlist</button>'
+        )
+    head = (
+        f'<div class="ab-disc-shead"><h4>{_html(name)}'
+        f"<span>{have} of {len(members)} in your library</span></h4>{button}</div>"
+    )
+    return (
+        f'<div class="ab-disc-series" data-series="{_attr(name)}">{head}'
+        + "".join(_disc_row(r, "search") for r in members) + "</div>"
+    )
 
 
 RECS_SEED_WORDS = {
@@ -8514,6 +8582,7 @@ POST_ONLY_ROUTES = {
     "/api/wishlist/retry": "this wishlist action is a POST",
     "/api/wishlist/requeue": "this wishlist action is a POST",
     "/api/wishlist/title": "this wishlist action is a POST",
+    "/api/discover/want-series": "adding a series to the wishlist is a POST",
     "/api/library/abs-layout": "the layout tool is a POST",
     "/api/control": "control actions are a POST",
     wizard_mod.API: "the setup guide's answers are a POST",
@@ -12109,6 +12178,19 @@ class Handler(BaseHTTPRequestHandler):
                 "count": self.state.wishlist_count()}
         self._send(200, json.dumps(body).encode(), "application/json")
 
+    def _handle_want_series(self) -> None:
+        """POST /api/discover/want-series {"asins": [...]}: a Discover search's "Add all missing" click.
+        At most discover.MAX_SERIES_ADD ASINs; each is checked against the server's own records."""
+        payload = self._read_json()
+        if payload is None:
+            return
+        result, status, error = discover_mod.add_series(self.state, payload.get("asins"))
+        if result is None:
+            self._send(status, json.dumps({"error": error}).encode(), "application/json")
+            return
+        body = {"ok": True, **result, "count": self.state.wishlist_count()}
+        self._send(200, json.dumps(body).encode(), "application/json")
+
     def _handle_wishlist_retry(self) -> None:
         """POST /api/wishlist/retry: a not_found / error row goes back to wanted."""
         payload = self._read_json()
@@ -12515,6 +12597,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/wishlist/title":
             self._handle_wishlist_title()
+            return
+        if path == "/api/discover/want-series":
+            self._handle_want_series()
             return
         if path in WATCHER_TEST_ROUTES:
             self._handle_watcher_test(WATCHER_TEST_ROUTES[path])
