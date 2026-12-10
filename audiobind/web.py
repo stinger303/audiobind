@@ -1249,6 +1249,14 @@ function abRestorePlace() {
   requestAnimationFrame(() => window.scrollTo(0, place.y));  // covers late-arriving covers
 }
 document.addEventListener('DOMContentLoaded', abRestorePlace);
+// F05: an outcome a reload follows (a delete's "what was kept, and why") was shown for 500 ms and
+// lost; the action saves it as abFlash and the next page shows it again
+function abShowFlash() {
+  let text = '';
+  try { text = sessionStorage.getItem('abFlash') || ''; sessionStorage.removeItem('abFlash'); } catch (e) {}
+  if (text && typeof abToast === 'function') abToast(text);
+}
+document.addEventListener('DOMContentLoaded', abShowFlash);
 
 // A session that ends while a page is open makes every API call answer 401 "Your session has ended. Sign in again to continue.".
 // Most buttons would toast that bare phrase (a few already redirect); one wrapper sends them all to the
@@ -1523,6 +1531,8 @@ function abModalConfirm() {
   abToast(ingest ? 'removing from Audiobind\u2026' : 'deleting permanently\u2026');
   const sendDelete = extra => fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({action:'delete', path: path, confirm: true, ...extra})}).then(r => r.json());
+  // F05: an outcome a reload follows is saved too, so the next page shows it again (abShowFlash)
+  const keep = text => { abToast(text); try { sessionStorage.setItem('abFlash', text); } catch (e) {} };
   sendDelete({})
     .then(result => {
       if (!result.legacy_output_paths) return result;
@@ -1543,7 +1553,7 @@ function abModalConfirm() {
       }
       if (result.already === 'deleting' || result.already === 'gone') {
         // AB-CLAIM-RACE-PROD-2: a duplicate delete is a finished job, not a second deletion
-        abToast(result.already === 'deleting'
+        keep(result.already === 'deleting'
           ? 'This book is already being deleted in another tab.'
           : 'This book was already deleted.');
         btn.disabled = false;
@@ -1576,7 +1586,8 @@ function abModalConfirm() {
       } else {
         messages.push('There was no converted copy to remove.');
       }
-      abToast(messages.join(' '));
+      const outcome = messages.join(' ');
+      keep(outcome);
       if (abDeleteTrigger && abDeleteTrigger.dataset.redownload === '1') {
         // the files are gone; now ask the tracker for a fresh copy. If this fails the book is still
         // on the wishlist screen's reach - the message names that instead of pretending it worked.
@@ -1586,14 +1597,14 @@ function abModalConfirm() {
             title: abDeleteTrigger ? (abDeleteTrigger.dataset.title || '') : ''})})
           .then(r => r.json())
           .then(queued => {
-            abToast(queued.ok
-              ? 'Deleted. ' + (queued.message || 'Queued for a fresh download.')
+            keep(queued.ok
+              ? outcome + ' ' + (queued.message || 'Queued for a fresh download.')
               : 'Deleted, but the fresh download could not be queued: ' +
                 (queued.error || 'unknown error') + '. Press Re-download again.');
             setTimeout(() => location.reload(), 1800);
           })
           .catch(() => {
-            abToast('Deleted, but the daemon could not be reached to queue the new download. ' +
+            keep('Deleted, but the daemon could not be reached to queue the new download. ' +
                 'Press Re-download again once it is back.');
             setTimeout(() => location.reload(), 1800);
           });
@@ -1624,7 +1635,8 @@ function abToast(text) {
   el.textContent = text;
   el.classList.add('on');
   clearTimeout(abToast.t);
-  abToast.t = setTimeout(() => el.classList.remove('on'), 5000);
+  // F05: a long outcome (what a delete kept, and why) needs longer than 5 s to be read
+  abToast.t = setTimeout(() => el.classList.remove('on'), String(text).length > 120 ? 15000 : 5000);
 }
 function abUseEdition(btn) {
   const panel = btn.closest('.dd');
