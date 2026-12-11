@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import gzip
 import ipaddress
 import json
 import logging
@@ -10368,6 +10369,35 @@ SECURITY_HEADERS = (
 )
 #: the largest JSON body any endpoint accepts
 MAX_BODY = 64 * 1024
+#: PERF-HTTP11: response compression. Only these text types, only between these sizes; level 6 is
+#: zlib's default speed/ratio point (a 200 KB page compresses in a couple of milliseconds)
+GZIP_TYPES = frozenset({"text/html", "application/json", "text/css", "application/javascript"})
+GZIP_MIN = 1024
+GZIP_MAX = 5 * 1024 * 1024
+GZIP_LEVEL = 6
+
+
+def accepts_gzip(header: str) -> bool:
+    """True when an Accept-Encoding value accepts gzip (by name or ``*``) with a non-zero q."""
+    star = False
+    for item in (header or "").split(","):
+        name, _, params = item.partition(";")
+        name = name.strip().lower()
+        if name not in ("gzip", "x-gzip", "*"):
+            continue
+        q = 1.0
+        for param in params.split(";"):
+            key, _, value = param.partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    q = float(value.strip())
+                except ValueError:
+                    q = 0.0
+        if name == "*":
+            star = q > 0
+        else:
+            return q > 0
+    return star
 
 
 def peer_is_trusted(peer: str, allowed: list[str]) -> bool:
@@ -10521,6 +10551,16 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return True
 
+    def _wants_gzip(self, body: bytes, content_type: str) -> bool:
+        """PERF-HTTP11: compress a text body of GZIP_MIN..GZIP_MAX bytes for a client that accepts
+        gzip. Covers, icons and anything else binary are never compressed (the type allowlist)."""
+        if not GZIP_MIN <= len(body) <= GZIP_MAX:
+            return False
+        if content_type.split(";", 1)[0].strip().lower() not in GZIP_TYPES:
+            return False
+        headers = getattr(self, "headers", None)
+        return headers is not None and accepts_gzip(headers.get("Accept-Encoding", ""))
+
     def do_HEAD(self):  # noqa: N802
         """The GET answer's status and headers (Content-Length included), without the body."""
         self._head = True
@@ -10593,9 +10633,15 @@ class Handler(BaseHTTPRequestHandler):
         if self._body_unread():
             # PERF-HTTP11: whatever is left of the request body would be read as the next request
             self.close_connection = True
+        gzipped = self._wants_gzip(body, content_type)
+        if gzipped:
+            body = gzip.compress(body, compresslevel=GZIP_LEVEL, mtime=0)
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if gzipped:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         for name, value in (headers or {}).items():
             for one in value if isinstance(value, list) else [value]:  # Set-Cookie may repeat
                 self.send_header(name, one)

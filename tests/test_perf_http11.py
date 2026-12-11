@@ -1,6 +1,7 @@
 """PERF-HTTP11: the UI is served over HTTP/1.1 keep-alive, framed by Content-Length, and gzip-compressed
 for clients that ask. Transport only: what a page says does not change."""
 
+import gzip
 import http.client
 import json
 import pathlib
@@ -45,7 +46,17 @@ def read_response(sock: socket.socket) -> tuple[bytes, dict, bytes]:
     return lines[0], headers, rest[:length]
 
 
-class ProtocolTests(unittest.TestCase):
+class GzipHelperTests(unittest.TestCase):
+    def test_accept_encoding_parsing(self):
+        self.assertTrue(web.accepts_gzip("gzip, deflate, br, zstd"))
+        self.assertTrue(web.accepts_gzip("deflate, GZIP;q=0.5"))
+        self.assertTrue(web.accepts_gzip("*"))
+        self.assertFalse(web.accepts_gzip(""))
+        self.assertFalse(web.accepts_gzip("br, deflate"))
+        self.assertFalse(web.accepts_gzip("gzip;q=0"))
+        self.assertFalse(web.accepts_gzip("*, gzip;q=0"))
+        self.assertFalse(web.accepts_gzip("gzip;q=bogus"))
+
     def test_protocol_is_http11(self):
         self.assertEqual(web.Handler.protocol_version, "HTTP/1.1")
 
@@ -98,6 +109,26 @@ class Http11LiveTests(LiveServerCase):
             self.assertNotEqual(headers.get("connection"), "close", path)
             self.assertIn(status.split()[1], (b"200", b"404"), path)
 
+    def test_gzip_when_asked_and_identical_bytes_after_decompression(self):
+        sock = self.connect()
+        _, plain_headers, plain = self.raw(sock, "GET", "/series")
+        _, gz_headers, packed = self.raw(sock, "GET", "/series", {"Accept-Encoding": "gzip, deflate, br"})
+        self.assertNotIn("content-encoding", plain_headers)
+        self.assertEqual(gz_headers.get("content-encoding"), "gzip")
+        self.assertEqual(gz_headers.get("vary"), "Accept-Encoding")
+        self.assertEqual(int(gz_headers["content-length"]), len(packed))
+        self.assertLess(len(packed), len(plain))
+        self.assertEqual(gzip.decompress(packed), plain)
+        _, json_headers, packed_json = self.raw(sock, "GET", "/api/state", {"Accept-Encoding": "gzip"})
+        if len(gzip.decompress(packed_json) if json_headers.get("content-encoding") else packed_json) >= 1024:
+            self.assertEqual(json_headers.get("content-encoding"), "gzip")
+
+    def test_small_bodies_are_not_compressed(self):
+        sock = self.connect()
+        _, headers, body = self.raw(sock, "GET", "/api/nothing-here", {"Accept-Encoding": "gzip"})
+        self.assertLess(len(body), web.GZIP_MIN)
+        self.assertNotIn("content-encoding", headers)
+
     def test_no_gzip_client_gets_todays_response(self):
         """Without Accept-Encoding the response is what the server sent before: the same body bytes and
         the same header set. (The status line now names HTTP/1.1 - that is the protocol change itself.)"""
@@ -124,6 +155,17 @@ class Http11LiveTests(LiveServerCase):
         self.assertNotIn(b"Content-Encoding", head)
         self.assertNotIn(b"Connection:", head)
         self.assertEqual(body, web.render_series(self.state).encode())
+
+    def test_cover_is_never_compressed(self):
+        cover = self.root / "cover.jpg"
+        cover.write_bytes(b"\xff\xd8" + b"A" * 20000)  # very compressible, and still not gzipped
+        with mock.patch.object(web, "resolve_cover", return_value=pathlib.Path(cover)):
+            sock = self.connect()
+            _, headers, body = self.raw(sock, "GET", "/cover?asin=B005EHN61O", {"Accept-Encoding": "gzip"})
+        self.assertEqual(headers["content-type"], "image/jpeg")
+        self.assertNotIn("content-encoding", headers)
+        self.assertEqual(headers["cache-control"], "public, max-age=86400")
+        self.assertEqual(body, cover.read_bytes())
 
     def test_every_page_path_response_carries_content_length(self):
         sock = self.connect()
