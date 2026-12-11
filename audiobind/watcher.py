@@ -19,7 +19,9 @@ One cycle, every WATCH_INTERVAL_MIN (or on "Run a cycle now"):
    The one exception to "nothing to download" is an *adopted* match: when the only good match is a
    torrent this account already snatched (select_candidate(adopt_snatched=True)), nothing is added.
    Its .torrent is read for the info hash and the download client is asked about it: complete ->
-   ``downloaded``, below DONE_PROGRESS -> ``downloading``, unknown to the client -> a normal miss.
+   ``downloaded``, below DONE_PROGRESS -> ``downloading``. Unknown to the client (WATCHER-RE-SNATCH):
+   the book in the library -> ``in_library``, nothing added; otherwise it is downloaded again down
+   step 4's ordinary path - a past snatch is never a reason to refuse.
 4. A match: the freeleech decision (tracker.freeleech_decision) is written into the row's note. In dry
    run that is all - nothing is downloaded. Otherwise qBittorrent is logged into FIRST (a
    qBittorrent that is down must never cost a freeleech credit), the .torrent is downloaded and
@@ -90,6 +92,10 @@ AUTHOR_REPAIR_MAX = 25
 FIRST_CYCLE_DELAY = 120.0
 #: a torrent at or above this progress counts as finished
 DONE_PROGRESS = 0.999
+#: WATCHER-RE-SNATCH: what _adopt answers when the account snatched the only match before but the
+#: download client no longer has it and the book is not in the library - _one then downloads it again
+#: down its ordinary path. Never a summary key: _one turns it into "sent" (or the path's own outcome).
+RE_ADD = "re_add"
 DOWNLOADED_NOTE = "downloaded - waiting for the converted book"
 #: unit statuses that mean the book is in the library: converted here, or found already
 #: published ("ready" with an output file - a dry-run "ready" has none)
@@ -784,6 +790,29 @@ def _decision_note(word: str, unit) -> str:
     return f"{head}\n{own}" if own else head
 
 
+def _library_units(rows: list[dict]) -> list[dict]:
+    """The units resolve_library pairs rows against: converted books, and ready ones with an output."""
+    return [
+        u for u in rows
+        if u.get("status") == "converted" or (u.get("status") == "ready" and u.get("output"))
+    ]
+
+
+def _library_index(state):
+    """resolve_library's index, built for one row's check (WATCHER-RE-SNATCH)."""
+    from .discover import LibraryIndex  # discover pulls in the catalog; only needed here
+
+    return LibraryIndex(_library_units(state.series_rows()), set())
+
+
+def _owns(index, row: dict) -> bool:
+    """resolve_library's test for a row that is not ``downloaded``: (1) its ASIN is in the library, or
+    (4) its title and first author are."""
+    by_asin = {"asin": row["asin"], "title": "", "authors": []}
+    product = {"asin": row["asin"], "title": row["title"], "authors": row["authors"]}
+    return bool(index.owner(by_asin) or index.owner(product))
+
+
 def resolve_library(state) -> list[str]:
     """Every wishlist row whose book is now in the library is taken off the wishlist (a want-list
     holds nothing you already have): a converted (or already-published) book with the same ASIN,
@@ -813,10 +842,7 @@ def resolve_library(state) -> list[str]:
     if not pending:
         return moved
     rows = state.series_rows()
-    units = [
-        u for u in rows
-        if u.get("status") == "converted" or (u.get("status") == "ready" and u.get("output"))
-    ]
+    units = _library_units(rows)
     downloaded = [r for r in pending if r["status"] == WISHLIST_DOWNLOADED]
     # units waiting on the owner: only a downloaded row reads them, and only for its note
     waiting = [u for u in rows if u.get("status") in ("held", "review")] if downloaded else []
@@ -830,10 +856,10 @@ def resolve_library(state) -> list[str]:
         product = {"asin": row["asin"], "title": row["title"], "authors": row["authors"]}
         by_asin = {"asin": row["asin"], "title": "", "authors": []}
         verdict, unit = "", None
-        if index.owner(by_asin):  # 1. the ASIN, in the library
+        if row["status"] != WISHLIST_DOWNLOADED:  # not downloaded: (1) the ASIN, then the title test
+            verdict = WISHLIST_IN_LIBRARY if _owns(index, row) else ""
+        elif index.owner(by_asin):  # 1. the ASIN, in the library
             verdict = WISHLIST_IN_LIBRARY
-        elif row["status"] != WISHLIST_DOWNLOADED:  # not downloaded: the title test only, as before
-            verdict = WISHLIST_IN_LIBRARY if index.owner(product) else ""
         else:
             if row.get("download_name"):  # 2. the unit the download became (survives a re-pin)
                 verdict, unit = _download_verdict(_download_units(state, row["download_name"], paths))
@@ -1449,16 +1475,23 @@ class Watcher:
                when: str, dry_run: bool, holder: dict) -> str:
         """The only match is a torrent this account already snatched: the book is (or was) in the
         download client, so the row follows that torrent instead of reporting "not found". Nothing is
-        added to the client and no freeleech credit is considered: the .torrent is read through the
-        tracker's ordinary download endpoint only to learn its info hash, which is then looked up in
-        the client. A hash the client does not know is a normal not-found - no hash is invented."""
+        added to the client here and no freeleech credit is considered: the .torrent is read through
+        the tracker's ordinary download endpoint only to learn its info hash, which is then looked up
+        in the client.
+
+        WATCHER-RE-SNATCH: a hash the client does not know is not a dead end. A past snatch is no
+        reason to refuse - the client may have been reset, pruned or replaced. When the book is in the
+        library (resolve_library's own test) the row is resolved as in the library and nothing is
+        added; otherwise this returns RE_ADD and _one downloads it again down its ordinary path (same
+        freeleech decision, budget gate and handoff). A .torrent with no readable hash stays a miss."""
         asin = row["asin"]
         label = client_label()
         if dry_run:
             state.wishlist_record_check(
-                asin, f"dry run ({when}): would adopt the torrent already in {label} - {why}", miss=False)
-            log.info("wishlist watcher [dry run]: %s (%s) - would adopt an already-snatched torrent: %s",
-                     asin, row["title"], why)
+                asin, f"dry run ({when}): would adopt the torrent already in {label}, or download "
+                      f"#{pick.tid} again if {label} no longer has it - {why}", miss=False)
+            log.info("wishlist watcher [dry run]: %s (%s) - would adopt an already-snatched torrent, or "
+                     "re-download it if %s no longer has it: %s", asin, row["title"], label, why)
             return "would_adopt"
         current = state.wishlist_get(asin)
         if not current or current["status"] != WISHLIST_WANTED:
@@ -1485,9 +1518,21 @@ class Watcher:
             state.wishlist_record_check(
                 asin, f"already snatched ({when}): {label} could not be asked about it: {exc}", miss=False)
             return "skipped"
-        if done is None:
+        if done is None and not digest:
             gone = f"only match(es) already snatched but not in {label} (#{pick.tid}) - skipped"
             return self._not_found(state, row, gone, when)
+        if done is None:
+            if _owns(_library_index(state), current):  # 1. you have the book: never download it again
+                note = (f"already in the library ({when}) - you snatched #{pick.tid} before and it is no "
+                        f"longer in {label}; nothing downloaded")
+                moved = state.wishlist_set_status(asin, WISHLIST_IN_LIBRARY, expect=WISHLIST_WANTED,
+                                                  checked=True, note=note)
+                log.info("wishlist watcher: %s (%s) - snatched before, not in %s, but the book is in the "
+                         "library; nothing downloaded", asin, row["title"], label)
+                return "resolved" if moved else "skipped"
+            log.info("wishlist watcher: %s (%s) - snatched #%s before and %s no longer has it; downloading "
+                     "it again", asin, row["title"], pick.tid, label)
+            return RE_ADD  # 2. the ordinary download path, in _one
         asked = matching.adaptation_label(str(row.get("title") or ""), str(row.get("search_title") or ""))
         found = matching.adaptation_label(name, str(row.get("download_name") or ""))
         if found and not asked:
@@ -1590,7 +1635,11 @@ class Watcher:
         if pick is None:
             return self._not_found(state, row, why, when, "refused" if refusals else "not_found")
         if pick.snatched:
-            return self._adopt(state, client, row, pick, why, when, dry_run, holder)
+            outcome = self._adopt(state, client, row, pick, why, when, dry_run, holder)
+            if outcome != RE_ADD:
+                return outcome
+            why = (f"you snatched #{pick.tid} before and it is no longer in {client_label()}, so it was "
+                   f"downloaded again - {why}")
 
         use_credit, credit_why = tracker.freeleech_decision(pick.raw, client.can_spend)
         decision = f"{why}; {credit_why}"
