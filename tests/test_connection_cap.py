@@ -79,8 +79,9 @@ class TestConnectionCap(unittest.TestCase):
             t.join()
         self.assertLessEqual(self.server.peak_open, 3)
         self.assertTrue(wait_for(lambda: self.server.open_connections() == 0))
-        self.assertTrue(all(r.startswith((b"HTTP/1.0 200", b"HTTP/1.1 503", b"err")) for r in results), results)
-        self.assertGreater(sum(r.startswith(b"HTTP/1.0 200") for r in results), 0)
+        # PERF-HTTP11: the status line names HTTP/1.1 even for an HTTP/1.0 request
+        self.assertTrue(all(r.startswith((b"HTTP/1.1 200", b"HTTP/1.1 503", b"err")) for r in results), results)
+        self.assertGreater(sum(r.startswith(b"HTTP/1.1 200") for r in results), 0)
         # all slots are free again: the cap's worth of connections are accepted
         held = [self.conn() for _ in range(3)]
         self.assertTrue(wait_for(lambda: self.server.open_connections() == 3))
