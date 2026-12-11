@@ -10,11 +10,13 @@ nothing here can reach the network.
 
 import json
 import pathlib
+import time
 import unittest
 from unittest import mock
 
 from audiobind import qbit, tracker, watcher, web
 from audiobind.config import CONFIG
+from audiobind.state import UnitState
 
 try:
     from test_watcher import TORRENT, FakeQbit, WatcherCase, answer, entry
@@ -196,15 +198,16 @@ class TestWatcherAdopts(AdoptCase):
         self.cycle()
         self.assertEqual(self.row()["status"], "downloaded")
 
-    def test_a_hash_the_client_does_not_know_is_a_normal_not_found(self):
-        summary = self.snatched_cycle(None)
+    def test_a_hash_the_client_does_not_know_is_downloaded_again(self):
+        # WATCHER-RE-SNATCH: this used to be a "not found" miss; TestReSnatch covers it in full
+        FakeQbit.progress_map = {}
+        self.fake_tracker(answer(butcher(snatched=1)), (200, {}, TORRENT), (200, {}, TORRENT))
+        summary = self.cycle()
         row = self.row()
-        self.assertEqual(row["status"], "wanted")
-        self.assertFalse(row["torrent_hash"], "no hash is invented")
-        self.assertIn("not found on the tracker", row["note"])
-        self.assertIn("not in", row["note"])
-        self.assertEqual(self.add_calls, [])
-        self.assertEqual((summary["not_found"], summary.get("adopted", 0)), (1, 0))
+        self.assertEqual((row["status"], row["torrent_hash"]), ("downloading", "f" * 40))
+        self.assertNotIn("not found on the tracker", row["note"])
+        self.assertEqual(len(self.add_calls), 1)
+        self.assertEqual((summary["sent"], summary["not_found"], summary.get("adopted", 0)), (1, 0, 0))
 
     def test_a_client_that_cannot_be_asked_leaves_the_row_alone(self):
         FakeQbit.fail_progress = True
@@ -471,6 +474,126 @@ class TestACompleteTorrentNeedsABook(AdoptCase):
         self.assertTrue(watcher._book_present(self.state, "/downloads/" + self.NAME))
         self.assertTrue(watcher._book_present(self.state, self.NAME + "/"))
         self.assertFalse(watcher._book_present(self.state, "Some Other Book [GA]"))
+
+
+class TestReSnatch(WatcherCase):
+    """WATCHER-RE-SNATCH: the only match was snatched before, and the download client no longer has it.
+
+    Live 2026-12-10: "Retaliation" (Ryk Brown, Frontiers Saga #25) read NOT FOUND - "only match(es)
+    already snatched but not in qBittorrent (#557757) - skipped" - and Retry could only repeat it. A
+    past snatch is no reason to refuse: unless the book is in the library, it is downloaded again down
+    the ordinary path (freeleech decision, budget, handoff)."""
+
+    ASIN = "B0RETALI25"
+    TID = 557757
+    SEARCH = "https://tracker.example/download.php?tid=557757"
+
+    def setUp(self):
+        super().setUp()
+        FakeQbit.progress_map = {}  # the client was reset: it knows no hash
+        self.addCleanup(lambda: setattr(FakeQbit, "progress_map", {}))
+        self.want(self.ASIN, title="Retaliation", authors=("Ryk Brown",), series="The Frontiers Saga",
+                  sequence="25")
+        self.add_calls = []
+        patch = mock.patch.object(FakeQbit, "add_torrent", autospec=True,
+                                  side_effect=lambda _self, *a, **k: self.add_calls.append(a) or "f" * 40)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def match(self, **kw):
+        row = entry(self.TID, "Retaliation", author="Ryk Brown", snatched=1, **kw)
+        row["series_info"] = json.dumps({"7": ["The Frontiers Saga", "25"]})
+        return answer(row)
+
+    def downloads(self):
+        return [c for c in self.transport.calls if "download.php" in c[1]]
+
+    def handoffs(self):
+        return len(self.state.tracker_handoffs())
+
+    def test_the_live_shape_downloads_it_again_down_the_ordinary_path(self):
+        self.fake_tracker(self.match(free=True), (200, {}, TORRENT), (200, {}, TORRENT))
+        summary = self.cycle()
+        row = self.row(self.ASIN)
+        self.assertEqual(len(self.add_calls), 1, "add_torrent called once")
+        self.assertEqual(self.add_calls[0][0], TORRENT, "the fetched .torrent is what is added")
+        self.assertEqual(self.add_calls[0][1], f"tracker-{self.TID}.torrent")
+        self.assertEqual((row["status"], row["torrent_hash"], row["tracker_tid"]),
+                         ("downloading", "f" * 40, str(self.TID)))
+        self.assertIn(f"#{self.TID}", row["note"])
+        self.assertIn("downloaded again", row["note"])
+        self.assertIn("no longer in", row["note"])
+        self.assertIn("already freeleech", row["note"], "the ordinary freeleech decision is in the note")
+        self.assertNotIn("not found", row["note"])
+        self.assertEqual((summary["sent"], summary["not_found"], summary.get("adopted", 0)), (1, 0, 0))
+        self.assertEqual(self.downloads(), [("GET", self.SEARCH)] * 2,
+                         "one read for the hash, one ordinary download - free, so no freeleech parameter")
+        self.assertEqual(self.handoffs(), 0, "the handoff is settled")
+
+    def test_a_book_already_in_the_library_is_resolved_and_nothing_is_added(self):
+        # converted after the cycle's own library match ran (a scan finished mid-cycle)
+        def converted_meanwhile(state):
+            state.save(UnitState(path="Ryk Brown/Retaliation", status="converted", title="Retaliation",
+                                 author="Ryk Brown", asin="B0OTHERED1", output="/output/r.m4b"))
+            return []
+        self.fake_tracker(self.match(), (200, {}, TORRENT))
+        with mock.patch.object(watcher, "resolve_library", side_effect=converted_meanwhile):
+            summary = self.cycle()
+        row = self.row(self.ASIN)
+        self.assertEqual(self.add_calls, [])
+        self.assertEqual(len(self.downloads()), 1, "only the hash read - nothing downloaded again")
+        self.assertEqual(row["status"], "in_library")
+        self.assertIn("already in the library", row["note"])
+        self.assertIn(f"#{self.TID}", row["note"])
+        self.assertIn("nothing downloaded", row["note"])
+        self.assertEqual((summary["resolved"], summary["sent"]), (1, 0))
+        self.assertEqual(self.state.wedges_spent_since(0), 0)
+        self.assertEqual(watcher.resolve_library(self.state), [self.ASIN], "the next cycle removes it")
+
+    def test_a_credit_the_budget_refuses_adds_nothing_and_leaves_no_handoff(self):
+        patches = [mock.patch.object(CONFIG, "wedge_per_day", 1),
+                   mock.patch.object(CONFIG, "wedge_reserve", 0),
+                   mock.patch.object(CONFIG, "wedge_per_cycle", 0),
+                   mock.patch.object(CONFIG, "watch_max_unsatisfied", 0)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.want("B0SPENT001", title="Already Bought")
+        self.state.wishlist_set_status("B0SPENT001", "downloading", tracker_tid="900", torrent_hash="1" * 40)
+        self.state.mark_wedge_spent("900", time.time())
+        self.fake_tracker(self.match(), (200, {}, TORRENT))  # not freeleech: it would cost a credit
+        summary = self.cycle()
+        row = self.row(self.ASIN)
+        self.assertEqual(self.add_calls, [])
+        self.assertEqual(len(self.downloads()), 1, "only the hash read; the credit download is never asked")
+        self.assertEqual(row["status"], "wanted")
+        self.assertIn("1 freeleech credit spent in the last 24 hours", row["note"])
+        self.assertEqual(summary["skipped_budget"], 1)
+        self.assertEqual(self.handoffs(), 0, "no handoff left open")
+        self.assertEqual(self.state.wedges_spent_since(0), 1, "no new credit")
+
+    def test_complete_in_the_client_is_still_adopted_unchanged(self):
+        FakeQbit.progress_map = {DIGEST: 1.0}
+        self.fake_tracker(self.match(), (200, {}, TORRENT))
+        summary = self.cycle()
+        row = self.row(self.ASIN)
+        self.assertEqual((row["status"], row["torrent_hash"]), ("downloaded", DIGEST))
+        self.assertIn("already downloaded in", row["note"])
+        self.assertEqual(self.add_calls, [])
+        self.assertEqual(len(self.downloads()), 1)
+        self.assertEqual((summary.get("adopted", 0), summary["sent"]), (1, 0))
+
+    def test_a_dry_run_adds_nothing_and_says_it_would_download_it_again(self):
+        self.fake_tracker(self.match())
+        with mock.patch.object(watcher.CONTROL, "_watcher_dry_run", True):
+            summary = self.cycle()
+        row = self.row(self.ASIN)
+        self.assertEqual((row["status"], row["torrent_hash"]), ("wanted", ""))
+        self.assertIn("dry run", row["note"])
+        self.assertIn(f"download #{self.TID} again", row["note"])
+        self.assertEqual(self.add_calls, [])
+        self.assertEqual(self.downloads(), [], "a dry run makes no download request")
+        self.assertEqual((summary.get("would_adopt", 0), summary["sent"]), (1, 0))
 
 
 if __name__ == "__main__":
