@@ -210,6 +210,13 @@ cycle with no restart):
    is written in the book's note. The book becomes **downloading**, then **downloaded** once the
    torrent finishes in qBittorrent, and its row is removed once ingest has converted it and the
    book is in your library.
+5. The only match is one your account **already snatched**: its `.torrent` is read for the info hash
+   and qBittorrent is asked about it. Still in qBittorrent (complete, downloading or paused): the row
+   follows that torrent and nothing is added. **No longer in qBittorrent** (reset, pruned, replaced):
+   a past snatch is no reason to refuse. If the book is in your library the row is marked in the
+   library and nothing is downloaded; otherwise it is **downloaded again** exactly as in step 4 -
+   same freeleech decision, same credit budget - and the note reads "you snatched #<id> before and
+   it is no longer in qBittorrent, so it was downloaded again".
 
 The watcher only ever calls the two configured endpoints, never parses HTML and never follows a
 redirect. It sends one request at a time, at least 3 s apart, and after any error it backs off
