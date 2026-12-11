@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import gzip
 import ipaddress
 import json
 import logging
@@ -10368,6 +10369,35 @@ SECURITY_HEADERS = (
 )
 #: the largest JSON body any endpoint accepts
 MAX_BODY = 64 * 1024
+#: PERF-HTTP11: response compression. Only these text types, only between these sizes; level 6 is
+#: zlib's default speed/ratio point (a 200 KB page compresses in a couple of milliseconds)
+GZIP_TYPES = frozenset({"text/html", "application/json", "text/css", "application/javascript"})
+GZIP_MIN = 1024
+GZIP_MAX = 5 * 1024 * 1024
+GZIP_LEVEL = 6
+
+
+def accepts_gzip(header: str) -> bool:
+    """True when an Accept-Encoding value accepts gzip (by name or ``*``) with a non-zero q."""
+    star = False
+    for item in (header or "").split(","):
+        name, _, params = item.partition(";")
+        name = name.strip().lower()
+        if name not in ("gzip", "x-gzip", "*"):
+            continue
+        q = 1.0
+        for param in params.split(";"):
+            key, _, value = param.partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    q = float(value.strip())
+                except ValueError:
+                    q = 0.0
+        if name == "*":
+            star = q > 0
+        else:
+            return q > 0
+    return star
 
 
 def peer_is_trusted(peer: str, allowed: list[str]) -> bool:
@@ -10448,13 +10478,25 @@ class BoundedServer(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     state = None
     server_version = f"audiobind/{__version__}"
+    #: PERF-HTTP11: keep-alive. A page with 200 covers reuses a handful of connections instead of
+    #: opening (and queueing behind) one per image. Every response is framed by Content-Length.
+    protocol_version = "HTTP/1.1"
+    #: PERF-HTTP11: headers and body are two writes; on a kept-alive socket Nagle would hold the
+    #: body's last segment for the peer's delayed ACK (~40 ms) instead of closing it out
+    disable_nagle_algorithm = True
     #: a client that stops sending (slowloris, Content-Length larger than the body) is cut off
     timeout = 15
     #: total seconds allowed to deliver the request line and headers (``timeout`` is per recv,
-    #: so a peer sending one byte every few seconds would otherwise hold a thread for ever)
+    #: so a peer sending one byte every few seconds would otherwise hold a thread for ever).
+    #: On a kept-alive connection this is also the idle limit between two requests.
     HEADER_DEADLINE = 10.0
     BODY_DEADLINE = 10.0
     _header_timer = None
+    #: per request: bytes of the request body read so far, whether this is a HEAD, whether a
+    #: response has been started
+    _body_consumed = 0
+    _head = False
+    _responded = False
 
     def _header_deadline_hit(self) -> None:
         try:
@@ -10463,6 +10505,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def handle_one_request(self) -> None:
+        self._body_consumed, self._head, self._responded = 0, False, False
         timer = threading.Timer(self.HEADER_DEADLINE, self._header_deadline_hit)
         timer.daemon = True
         self._header_timer = timer
@@ -10471,13 +10514,57 @@ class Handler(BaseHTTPRequestHandler):
             super().handle_one_request()
         finally:
             timer.cancel()
+        if not self._responded and not self.close_connection:
+            # PERF-HTTP11: a handler that returned without answering would leave a 1.1 client
+            # waiting on a kept-alive socket; closing it is what HTTP/1.0 did implicitly
+            self.close_connection = True
 
     def parse_request(self) -> bool:
         try:
-            return super().parse_request()
+            ok = super().parse_request()
         finally:  # the headers are in (or the request was refused): the deadline has done its job
             if self._header_timer is not None:
                 self._header_timer.cancel()
+        if ok and self.request_version != "HTTP/1.1":
+            # PERF-HTTP11: an HTTP/1.0 client is answered exactly as before - one request, then close
+            self.close_connection = True
+        return ok
+
+    def send_response(self, code, message=None) -> None:
+        self._responded = True
+        super().send_response(code, message)
+
+    def _body_unread(self) -> bool:
+        """True when request-body bytes may still be on the socket, so the next request on this
+        connection could not be parsed: a body nobody read (a refusal answered before reading it),
+        a body read only in part, a Content-Length that is not a number, or a chunked body."""
+        headers = getattr(self, "headers", None)
+        if headers is None:
+            return False
+        if headers.get("Transfer-Encoding"):
+            return True
+        raw = headers.get("Content-Length")
+        if raw in (None, ""):
+            return False
+        try:
+            return int(raw) != self._body_consumed
+        except ValueError:
+            return True
+
+    def _wants_gzip(self, body: bytes, content_type: str) -> bool:
+        """PERF-HTTP11: compress a text body of GZIP_MIN..GZIP_MAX bytes for a client that accepts
+        gzip. Covers, icons and anything else binary are never compressed (the type allowlist)."""
+        if not GZIP_MIN <= len(body) <= GZIP_MAX:
+            return False
+        if content_type.split(";", 1)[0].strip().lower() not in GZIP_TYPES:
+            return False
+        headers = getattr(self, "headers", None)
+        return headers is not None and accepts_gzip(headers.get("Accept-Encoding", ""))
+
+    def do_HEAD(self):  # noqa: N802
+        """The GET answer's status and headers (Content-Length included), without the body."""
+        self._head = True
+        self.do_GET()
 
     def end_headers(self) -> None:
         for name, value in SECURITY_HEADERS:
@@ -10508,6 +10595,7 @@ class Handler(BaseHTTPRequestHandler):
             code, message = 408, b"request body timed out"
         else:
             if len(body) == length:
+                self._body_consumed = length
                 return bytes(body)
             code, message = 400, b"incomplete request body"
         finally:
@@ -10542,14 +10630,26 @@ class Handler(BaseHTTPRequestHandler):
         return payload
 
     def _send(self, code: int, body: bytes, content_type: str, headers: dict | None = None) -> None:
+        if self._body_unread():
+            # PERF-HTTP11: whatever is left of the request body would be read as the next request
+            self.close_connection = True
+        gzipped = self._wants_gzip(body, content_type)
+        if gzipped:
+            body = gzip.compress(body, compresslevel=GZIP_LEVEL, mtime=0)
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if gzipped:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         for name, value in (headers or {}).items():
             for one in value if isinstance(value, list) else [value]:  # Set-Cookie may repeat
                 self.send_header(name, one)
+        if self.close_connection and self.request_version == "HTTP/1.1":
+            self.send_header("Connection", "close")  # a 1.0 client expects the close already
         self.end_headers()
-        self.wfile.write(body)
+        if not self._head:
+            self.wfile.write(body)
 
     def _proxy_trusted(self) -> bool:
         """True when X-Forwarded-* may be believed: TRUSTED_PROXY is on AND this connection's
