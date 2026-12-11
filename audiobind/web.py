@@ -1592,7 +1592,7 @@ function abModalConfirm() {
   sendDelete({})
     .then(result => {
       if (!result.legacy_output_paths) return result;
-      // F15: three explicit answers in the app's own modal, not a browser confirm() whose Cancel
+      // F15: three explicit answers in the app modal, not a browser confirm whose Cancel
       // went on deleting the book. Stop sends no second request: nothing was removed yet.
       return abAskLegacy(result.legacy_output_paths).then(choice => {
         if (choice === 'stop') return {stopped: true};
