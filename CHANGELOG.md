@@ -9,6 +9,20 @@ All notable changes to this project are documented here. This project follows
 
 ## [0.26.10] - 2026-12-06
 
+**The UI is noticeably quicker: one connection instead of one per request, and compressed pages
+(0.26.10-dev13, PERF-HTTP11).** The web server answered HTTP/1.0 with `Connection: close`, so every page,
+every cover and every poll opened a fresh connection — a series page alone asked for 201 of them, and a
+browser only allows six at a time, so a tab click waited behind the cover fetches. It now speaks HTTP/1.1 and
+reuses the connection: the same page-load takes 6 connections. Text pages are gzipped (the series page goes
+from 171 KB to 26 KB, the units list from 45 KB to 2.3 KB); covers, torrents and anything over 5 MB are
+never compressed. Server render time was never the problem — a page renders in 8-11 ms.
+
+**A torrent you snatched before is downloaded again instead of dead-ending (0.26.10-dev13,
+WATCHER-RE-SNATCH).** When the only match on the tracker was one your account had snatched before and your
+download client no longer has it, the row ended NOT FOUND — "only match(es) already snatched but not in
+qBittorrent" — and Retry could not help. It is downloaded again now. If the book is already in your library
+nothing is downloaded, and the credit budget still applies.
+
 **Discover search reads a series in order, and one click wants the whole series (0.26.10-dev12,
 DIS-COVER-SERIES).** A search for a series came back in Audible's relevance order — #1 of one sub-series,
 then #2 of another, then #21 of the first — and each book had to be wishlisted one at a time. Results are
