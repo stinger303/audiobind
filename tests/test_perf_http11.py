@@ -138,7 +138,8 @@ class Http11LiveTests(LiveServerCase):
         self.assertEqual(body, page)
         self.assertEqual(
             sorted(headers),
-            sorted(["server", "date", "content-type", "content-length"] + [n.lower() for n, _ in web.SECURITY_HEADERS]),
+            sorted(["server", "date", "content-type", "content-length"]
+                   + [n.lower() for n, _ in web.SECURITY_HEADERS]),
         )
 
     def test_http10_client_is_answered_and_closed_as_before(self):
@@ -193,7 +194,8 @@ class Http11LiveTests(LiveServerCase):
         sock = self.connect()
         _, get_headers, body = self.raw(sock, "GET", "/series")
         sock.sendall(
-            f"HEAD /series HTTP/1.1\r\nHost: 127.0.0.1:{CONFIG.web_port}\r\nCookie: {self.cookie}\r\n\r\n".encode()
+            f"HEAD /series HTTP/1.1\r\nHost: 127.0.0.1:{CONFIG.web_port}\r\n"
+            f"Cookie: {self.cookie}\r\n\r\n".encode()
         )
         data = b""
         while b"\r\n\r\n" not in data:
@@ -250,7 +252,9 @@ class Http11LiveTests(LiveServerCase):
 
     def test_unsupported_method_is_framed_and_closed(self):
         sock = self.connect()
-        sock.sendall(f"PUT / HTTP/1.1\r\nHost: 127.0.0.1:{CONFIG.web_port}\r\nContent-Length: 0\r\n\r\n".encode())
+        sock.sendall(
+            f"PUT / HTTP/1.1\r\nHost: 127.0.0.1:{CONFIG.web_port}\r\nContent-Length: 0\r\n\r\n".encode()
+        )
         status, headers, _ = read_response(sock)
         self.assertEqual(status.split()[1], b"501")
         self.assertEqual(headers.get("connection"), "close")
