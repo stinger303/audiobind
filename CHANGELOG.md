@@ -7,6 +7,23 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [Unreleased] — 0.26.10-dev14 (2026-12-11)
+
+**A read-only audit of 15 findings is fixed.** Three of them were the kind that make the page lie:
+the delete confirmation said "what was kept, and why" and the reload wiped it half a second later
+(F04/F05); "wait for the book to move" threw and reloaded immediately, so it never waited (F03); and
+the delete modal's Cancel went on deleting the book (F15). Also fixed: the state DB is created 0600
+instead of world-readable while it holds the tracker cookie and client passwords (F02); the
+Audiobookshelf URL and token saved in Settings are now actually used, which is what the tile always
+claimed (F01); a refused or unreachable re-download keeps the delete outcome and says what happened
+(F11); the setup code needs 8–64 characters (F08); every open library tab no longer polls
+`/api/state` twice, every 2 s and every 5 s (F12); a library page no longer resolves the output path
+of every converted book to render 400 rows (F13); and a non-JSON refusal reads "Audiobind is busy"
+instead of "check the container is running" (F14).
+
+Kept as designed: the username cookie survives sign-out when "Keep me signed in" was ticked
+(F09 — documented and covered by a test), and `/config` stays readable over SMB (F02, second half).
+
 ## [0.26.10] - 2026-12-06
 
 **The UI is noticeably quicker: one connection instead of one per request, and compressed pages
