@@ -7447,7 +7447,7 @@ def render_setup_line(books: int) -> str:
 
 
 def _wizard_indicator(step: int, mode: str) -> str:
-    """0 Your folders · 1 How books arrive · 2 Download client · 3 The address the tracker sees ·
+    """Start · 1 How books arrive · 2 Download client · 3 The address the tracker sees ·
     4 Your tracker · Done. The one shown is marked. After a route is chosen, show only the steps on that
     route."""
     reachable = mode == wizard_mod.MODE_TRACKER
@@ -7460,6 +7460,11 @@ def _wizard_indicator(step: int, mode: str) -> str:
     for number, name in steps:
         glyph = "&#10003;" if number == wizard_mod.DONE else str(number)
         label = f'<span class="ab-wiz-n" aria-hidden="true">{glyph}</span> {_html(name)}'
+        spoken = wizard_mod.INDICATOR_LABELS.get(number)
+        if spoken:
+            # one word stands for the whole step: the bubble is that word (readable, not hidden), so the
+            # visible text, the link text and the accessible name are the same string
+            label = f'<span class="ab-wiz-n">{_html(spoken)}</span>'
         target = "done" if number == wizard_mod.DONE else str(number)
         if number == step == 1 and short:
             items.append(f'<li class="ab-done">{label}</li>')
@@ -7470,7 +7475,9 @@ def _wizard_indicator(step: int, mode: str) -> str:
         elif number in (wizard_mod.FIRST_STEP, 1) or (
                 reachable and (number in wizard_mod.BUILT or number == wizard_mod.DONE)):
             klass = "ab-done" if number < step else "ab-ahead"
-            items.append(f'<li class="{klass}"><a href="{wizard_mod.PATH}?step={target}">{label}</a></li>')
+            name_attr = f' aria-label="{_attr(spoken)}"' if spoken else ""
+            href = f"{wizard_mod.PATH}?step={target}"
+            items.append(f'<li class="{klass}"><a href="{href}"{name_attr}>{label}</a></li>')
         else:
             items.append(f'<li class="ab-later" aria-disabled="true">{label}</li>')
     return f'<nav aria-label="Set up downloading: the steps"><ol class="ab-wiz-steps">{"".join(items)}</ol></nav>'

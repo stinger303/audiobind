@@ -281,7 +281,7 @@ class TestRenumberStaysConsistent(WizardStep0):
         self.state.set_meta(wizard.META_MODE, wizard.MODE_TRACKER)
         bar = self.bar(self.page("2"))
         for number, name in wizard.STEPS:
-            self.assertIn(name, bar)
+            self.assertIn(wizard.INDICATOR_LABELS.get(number, name), bar)  # step 0 prints "Start"
             if number != 2:
                 self.assertIn(f'href="{wizard.PATH}?step={number}"', bar)
         self.assertIn(f'href="{wizard.PATH}?step=done"', bar)

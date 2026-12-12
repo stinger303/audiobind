@@ -51,6 +51,10 @@ STEPS = (
 )
 #: steps that have a page. A step without one is listed, not clickable, and answers with "not built yet".
 BUILT = (0, 1, 2, 3, 4)
+#: what the indicator prints for a step instead of "<number> <name>". Step 0 is the way in, not one of the
+#: four, so its bubble says "Start" rather than "0". Only the printed label: the id, the address
+#: (?step=0), the stored value and the page heading are the ones older builds used.
+INDICATOR_LABELS = {0: "Start"}
 FIRST_STEP = STEPS[0][0]
 LAST_STEP = STEPS[-1][0]
 #: the end state after the last step: not a step of its own (the indicator lists it as "Done"), but a

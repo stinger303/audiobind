@@ -762,7 +762,8 @@ check("wizard: a new install opens on step 0, Your folders, with both checks and
 step1 = get(WIZ + "?step=1")
 check("wizard: step 1 is served with the three answers and the whole step list",
       "Step 1 of 4" in step1 and step1.count('<input type="radio" name="ab-arrive"') == 3
-      and all(n in step1 for n in ("Your folders", "How books arrive", "Download client",
+      and '<span class="ab-wiz-n">Start</span>' in step1 and "0 Your folders" not in step1
+      and all(n in step1 for n in ("How books arrive", "Download client",
                                    "The address the tracker sees", "Your tracker", "Done")))
 check("wizard: no unexpanded {placeholders}", not re.search(r"\{(disc_body|discover_script|page_title|styles)\}", step1))
 check("wizard: no CDN references", not EXTERNAL_LOAD.search(step1))
