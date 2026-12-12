@@ -18,15 +18,18 @@ pass-1 set, kept for its callers and tests.
 A tile's ``status`` is ``green`` (set and its check passed), ``amber`` (set, but a check failed) or ``red``
 (not set). Its ``subtitle`` says what that means for the person, never the variable's name.
 
-The render-time status only looks (``os.access`` / ``is_dir``). The one write is ``check_library``, run when
-the person presses Check: it creates one uniquely named probe file in the output folder with O_EXCL (it can
-never replace a file) and removes it again. Nothing else is created, renamed, moved or deleted anywhere.
+The render-time status only looks (``os.access`` / ``is_dir``). The one write is ``check_library``: it runs
+when the person presses Check, and from the first-run page at most once a minute (``_output_probe_ok``). It
+creates one uniquely named probe file in the output folder with O_EXCL (it can never replace a file) and
+removes it again. Nothing else is created, renamed, moved or deleted anywhere.
 """
 
 from __future__ import annotations
 
 import errno
 import os
+import threading
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -41,6 +44,12 @@ NAMING = "Author/Series/1 - Title"
 
 #: the probe file's name prefix; a random suffix makes every probe a file nobody else owns
 PROBE_PREFIX = ".audiobind-overview-probe-"
+
+#: how long the first-run page reuses its answer to "can finished books be saved here". The empty Library page
+#: is reloaded often (a scan is running, the person is fixing a mount); each render must not write a file.
+OUTPUT_PROBE_SECONDS = 60.0
+_probe_memo: dict[str, tuple[float, bool]] = {}
+_probe_lock = threading.Lock()
 
 
 def _shown_output() -> str:
@@ -280,6 +289,38 @@ def setup_gap(books: int) -> dict | None:
 
 
 # ---------------------------------------------------------------------------- first run: the two folders
+def reset_output_probe() -> None:
+    """Forget the remembered answer (tests; nothing in the app needs it)."""
+    with _probe_lock:
+        _probe_memo.clear()
+
+
+def _output_probe_ok() -> bool:
+    """Whether finished books can be saved in the output folder, for the first-run page.
+
+    Nothing is written when the folder is unset, overlaps the library, or does not exist: ``check_library``
+    would refuse or fail on those without writing, and the page already says which it is. Otherwise the
+    probe runs once per resolved output path and the answer is kept for ``OUTPUT_PROBE_SECONDS``, so a reload
+    inside the minute reuses it. The Settings Check button calls ``check_library`` itself, every time."""
+    if _output_unset() or _output_overlaps_library():
+        return False
+    root = Path(CONFIG.output_root)
+    if not root.is_dir():
+        return False
+    try:
+        key = str(root.resolve())
+    except OSError:
+        key = str(root)
+    with _probe_lock:
+        now = time.monotonic()
+        kept = _probe_memo.get(key)
+        if kept is not None and now - kept[0] < OUTPUT_PROBE_SECONDS:
+            return kept[1]
+        ok = bool(check_library()["ok"])
+        _probe_memo[key] = (time.monotonic(), ok)
+        return ok
+
+
 def first_run_folders() -> dict:
     """The two folders a new install needs, as the first-run checklist and the guide's first step read them.
 
@@ -291,7 +332,8 @@ def first_run_folders() -> dict:
     The library folder is only looked at. The output folder is tested the way the Settings > Library tile's
     Check button tests it - ``check_library``, which writes one uniquely named file and removes it, and which
     refuses to write anything when the output folder overlaps the library - so there is one implementation
-    of "can finished books be saved here"."""
+    of "can finished books be saved here". Unlike the button, this runs on page loads, so it skips the write
+    for a folder that is not there and reuses its answer for a minute (``_output_probe_ok``)."""
     lib_path = CONFIG.host_library or str(CONFIG.library_root)
     lib_raw = str(CONFIG.library_root or "").strip()
     lib_root = Path(CONFIG.library_root)
@@ -303,7 +345,7 @@ def first_run_folders() -> dict:
         library = {"ok": True, "why": "ok"}
     library["path"] = lib_path
 
-    if check_library()["ok"]:
+    if _output_probe_ok():
         why = "ok"
     elif _output_unset():
         why = "unset"
