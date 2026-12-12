@@ -7,6 +7,25 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [Unreleased]
+
+### First run
+
+- **A fresh install now says what is wrong, and what to do about it.** The empty Library page is a
+  short checklist instead of two buttons that did nothing at that point: your library folder, your
+  output folder, and the first scan. A red row carries the exact Unraid click path to the field that
+  fixes it, and **Scan now** appears only once both folders are ready.
+- **The setup guide is one click from a fresh install**, through **Set up downloading** on that page,
+  and it opens on a new **Your folders** step that checks the same two folders before asking how books
+  arrive. The guide's first bubble reads **Start**, not "0".
+- The Library page no longer repeats itself: while the checklist shows, the red settings strip and
+  the grey "set up downloading in Settings" line are gone, since the checklist says both better.
+- The output-folder check is remembered for a minute instead of writing a test file on every page
+  load, and pressing **Check** on Settings > Library now updates what the empty page shows straight
+  away.
+- Following **Back to the Library** from the guide keeps the checklist (a status filter no longer hides
+  it on a library with no books).
+
 ## [0.26.11] - 2026-12-12
 
 **You can now pick the edition, and Audiobind stops handing you the abridged one.** Audible publishes
