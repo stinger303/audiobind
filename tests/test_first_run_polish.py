@@ -8,11 +8,14 @@ import unittest
 from unittest import mock
 
 from audiobind import config as config_mod, series, web
+from audiobind.control import CONTROL
 from audiobind.state import State
 
 try:
+    from test_first_run_checklist import FreshInstall
     from test_series import FIVE, book, entry, store
 except ImportError:
+    from tests.test_first_run_checklist import FreshInstall
     from tests.test_series import FIVE, book, entry, store
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -160,3 +163,45 @@ class TestRowMarkup(unittest.TestCase):
         self.assertIn("' '", key)
         self.assertIn("ev.target !== row", key)  # a key on the kebab does not open the book
         self.assertIn('class="ab-kebabwrap" onclick="event.stopPropagation()"', page)
+
+
+class TestWizardReachableOnAFreshInstall(FreshInstall):
+    """Item 2: the guide is one click from a zero-book Library page, and the Watcher tab is unchanged."""
+
+    def test_no_zero_book_state_renders_neither_the_checklist_nor_the_button(self):
+        for lib in (False, True):
+            for out in (False, True):
+                for scanning in (False, True):
+                    for paused in (False, True):
+                        for finished in (False, True):
+                            case = dict(lib=lib, out=out, scanning=scanning, paused=paused, finished=finished)
+                            with self.subTest(**case):
+                                self.unmount()
+                                self.mount(lib, out)
+                                if finished:
+                                    self.state.finish_run(self.state.start_run(), 0, 0, 0, 0)
+                                prog = {"scanning": scanning, "done": 0, "total": 0}
+                                with mock.patch.object(CONTROL, "scan_progress", return_value=prog), \
+                                        mock.patch.object(type(CONTROL), "scanning", scanning), \
+                                        mock.patch.object(type(CONTROL), "paused", paused):
+                                    page = web.render(self.state)
+                                self.assertIn('id="ab-first"', page)
+                                self.assertRegex(page, r'<a class="btn[^"]*" id="ab-wiz-open" '
+                                                       r'href="/setup/downloading">Set up downloading</a>')
+
+    def test_scan_now_is_never_live_while_a_scan_runs_or_the_queue_is_paused(self):
+        self.mount()
+        for scanning, paused in ((True, False), (False, True)):
+            with mock.patch.object(type(CONTROL), "scanning", scanning), \
+                    mock.patch.object(type(CONTROL), "paused", paused):
+                self.assertRegex(web.render(self.state), r'id="ab-first-scan"[^>]* disabled>Scan now')
+
+    def test_the_watcher_tab_button_is_what_it_was(self):
+        self.assertEqual(
+            web._wizard_open_button(),
+            '<div class="ab-acct-row ab-wiz-open"><a class="btn ab-save" id="ab-wiz-open" '
+            'href="/setup/downloading">Set up downloading</a><span class="ab-acct-who">A short guide, one '
+            "question at a time. It fills in the same fields as below.</span></div>")
+        self.assertIn('ab-wiz-open" hidden>', web._wizard_open_button(hidden=True))
+        watcher = web.render_settings(self.state, tab="watcher")
+        self.assertIn('id="ab-wiz-open"', watcher)
