@@ -89,7 +89,7 @@ REQUIRED_TABLES = {
 }
 
 # ---------------------------------------------------------------------------------------------- queries
-#: the exact statements each rung issues (quoted in AB-INDEX-RETRIEVAL-report.md)
+#: the exact statements each rung issues
 SQL_ASIN = "SELECT work_id, recording_id FROM recording_asins WHERE asin = ?"
 SQL_ISBN_RECORDING = "SELECT work_id, recording_id FROM recording_isbns WHERE isbn = ?"
 SQL_ISBN_WORK = "SELECT work_id FROM work_isbns WHERE isbn = ?"
