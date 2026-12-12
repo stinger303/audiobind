@@ -1,6 +1,6 @@
 # Rolling back a parity feature
 
-Parity work modelled on a reference client lands on `parity/multiclient` as **one contiguous run of commits per feature**,
+MouseSearch parity lands on `parity/multiclient` as **one contiguous run of commits per feature**,
 each behind a setting whose default is today's behaviour. That gives two ways out, and they are not
 interchangeable:
 
@@ -16,7 +16,7 @@ Try the setting first. It is reversible in seconds and needs no build, no image,
 | id | feature | commits (subject range) | off state |
 |---|---|---|---|
 | 1 | multi-client download adapters (qBittorrent, Deluge, Transmission, rTorrent) | `clients: base` … `tests: conformance` | `DOWNLOAD_CLIENT=qbittorrent` (the default) |
-| 3 | allowed-IP updater: drift notice, **Use the current IP**, dynamic seedbox IP write | `parity: ip-updater research` … `parity: ip-updater docs` | `IP_UPDATER=off` (the default) |
+| 3 | allowed-IP updater: drift notice, **Use the current IP**, MAM dynamic seedbox IP write | `parity: ip-updater research` … `parity: ip-updater docs` | `IP_UPDATER=off` (the default) |
 | 4 | Hardcover as an evidence-only metadata source: one detail-panel line, never the grade | `parity: hardcover retrieval` … `parity: hardcover rollback` | `HARDCOVER_EVIDENCE=off` (the default), or no `HARDCOVER_TOKEN` |
 
 Feature 2 is not built yet; it gets a row here when it lands. Feature 4 never touched the matcher, so
