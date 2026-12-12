@@ -73,20 +73,11 @@ class AccountCase(LiveServerCase):
             exc.close()
             return out
 
-    def with_code(self, path, fields):
-        """SEC-01: /setup needs the one-time setup code; these tests send the right one
-        unless they say otherwise (SetupCodeTests posts with self.raw to leave it out)."""
-        code = self.state.get_meta("setup_code")
-        if path == "/setup" and code and "setup_code" not in fields:
-            return {**fields, "setup_code": code}
-        return fields
-
     def form(self, path, fields, headers=None):
-        body = urllib.parse.urlencode(self.with_code(path, fields)).encode()
+        body = urllib.parse.urlencode(fields).encode()
         return self.raw(path, body, {"Content-Type": "application/x-www-form-urlencoded", **(headers or {})})
 
     def json_post(self, path, payload, headers=None):
-        payload = self.with_code(path, payload)
         status, hdrs, body = self.raw(
             path, json.dumps(payload).encode(), {"Content-Type": "application/json", **(headers or {})}
         )
@@ -202,9 +193,8 @@ class FirstRunTests(AccountCase):
         self.assertIsNone(self.state.get_credentials())
 
 
-class SetupCodeTests(AccountCase):
-    """SEC-01: the first reachable peer must not be able to claim a fresh install. /setup
-    needs the one-time code that was logged when the server started."""
+class SetupHasNoCodeTests(AccountCase):
+    """The one-time setup code is gone: /setup takes a username and a password, nothing else."""
 
     FIELDS = {"username": USER, "password": PASSWORD, "confirm": PASSWORD}
 
@@ -215,147 +205,117 @@ class SetupCodeTests(AccountCase):
         body = urllib.parse.urlencode(fields).encode()
         return self.raw("/setup", body, {"Content-Type": "application/x-www-form-urlencoded"})
 
-    def code(self):
-        return auth_mod.setup_code(self.state)
+    def forget_account(self):
+        """Back to a fresh database between rounds of one test."""
+        with self.state._lock:
+            self.state.connection.execute("DELETE FROM credentials")
 
-    def test_setup_without_a_code_is_403_and_creates_nothing(self):
+    def test_setup_succeeds_with_only_username_and_password(self):
         for as_json in (False, True):
+            self.forget_account()
             status, headers, body = self.post_setup(as_json=as_json)
-            self.assertEqual(status, 403, body)
-            self.assertIsNone(headers.get("Set-Cookie"))
-        self.assertIsNone(self.state.get_credentials())
+            self.assertEqual(status, 200 if as_json else 303, body)
+            self.assertIn(f"{auth_mod.COOKIE_NAME}=", headers["Set-Cookie"])
+            self.assertEqual(self.state.get_credentials().username, USER)
 
-    def test_wrong_code_is_403(self):
-        for wrong in ("", "WRONGCDE", self.code() + "X"):
+    def test_setup_page_has_no_code_field_and_never_mentions_one(self):
+        status, _, body = self.raw("/setup")
+        self.assertEqual(status, 200)
+        page = body.decode()
+        self.assertNotIn("setup_code", page)
+        self.assertNotIn("setup-code", page)
+        self.assertNotIn("setup code", page.lower())
+        self.assertNotIn("container log", page.lower())
+        self.assertEqual(re.findall(r'<input[^>]*name="([^"]+)"', page), ["username", "password", "confirm"])
+
+    def test_a_posted_setup_code_is_ignored(self):
+        for wrong in ("WRONGCDE", "", "x" * 200):
+            self.forget_account()
             status, headers, _ = self.post_setup({"setup_code": wrong})
-            self.assertEqual(status, 403, wrong)
-            self.assertIsNone(headers.get("Set-Cookie"))
-        self.assertIsNone(self.state.get_credentials())
+            self.assertEqual(status, 303, wrong)
+            self.assertIn(f"{auth_mod.COOKIE_NAME}=", headers["Set-Cookie"])
+            self.assertEqual(self.state.get_credentials().username, USER)
+        self.forget_account()
+        status, _, _ = self.post_setup({"setup_code": "WRONGCDE"}, as_json=True)
+        self.assertEqual(status, 200)
 
-    def test_right_code_creates_the_account_and_is_used_up(self):
-        code = self.code()
-        self.assertEqual(len(code), 8)
-        self.assertFalse(set(code) & set("0O1I"), code)
-        status, headers, _ = self.post_setup({"setup_code": code})
+    def test_an_existing_account_still_blocks_setup(self):
+        self.setup_account()
+        status, headers, _ = self.post_setup({"username": "mallory", "password": "mallory-pass",
+                                              "confirm": "mallory-pass"})
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/")
+        self.assertIsNone(headers.get("Set-Cookie"))
+        status, _, _ = self.post_setup({"username": "mallory"}, as_json=True)
+        self.assertEqual(status, 409)
+        self.assertEqual(self.state.get_credentials().username, USER)
+
+    def test_a_leftover_setup_code_row_is_never_consulted_or_touched(self):
+        self.state.set_meta("setup_code", "LEFTOVR8")
+        status, headers, _ = self.post_setup()  # no code sent, and the row does not matter
         self.assertEqual(status, 303)
         self.assertIn(f"{auth_mod.COOKIE_NAME}=", headers["Set-Cookie"])
         self.assertEqual(self.state.get_credentials().username, USER)
-        self.assertFalse(self.state.get_meta("setup_code"))  # consumed
+        self.assertEqual(self.state.get_meta("setup_code"), "LEFTOVR8")  # no migration, no consumption
 
-    def test_the_same_code_cannot_be_used_twice(self):
-        code = self.code()
-        self.assertEqual(self.post_setup({"setup_code": code})[0], 303)
-        status, headers, _ = self.post_setup(
-            {"setup_code": code, "username": "mallory", "password": "mallory-pass", "confirm": "mallory-pass"},
-            as_json=True,
-        )
-        self.assertEqual(status, 409)
-        self.assertIsNone(headers.get("Set-Cookie"))
-        self.assertEqual(self.state.get_credentials().username, USER)
-
-    def test_code_is_stable_across_restarts_until_used(self):
-        self.assertEqual(self.code(), self.code())
-        self.assertEqual(self.code(), self.state.get_meta("setup_code"))
-
-    def test_env_override_is_honoured(self):
-        with mock.patch.dict(os.environ, {"AUDIOBIND_SETUP_CODE": "unattended-42"}):
-            stored = self.state.get_meta("setup_code")
-            if stored:
-                self.assertEqual(self.post_setup({"setup_code": stored})[0], 403)  # the env code wins
-            self.assertEqual(self.post_setup({"setup_code": "nope"})[0], 403)
-            self.assertEqual(self.post_setup({"setup_code": "unattended-42"})[0], 303)
-        self.assertEqual(self.state.get_credentials().username, USER)
-
-    def test_env_override_is_not_generated_or_logged(self):
-        fresh = type(self.state)(self.root / "state-env")
-        try:
-            with mock.patch.dict(os.environ, {"AUDIOBIND_SETUP_CODE": "unattended-42"}), \
-                    self.assertLogs("audiobind", logging.WARNING) as logs:
-                auth_mod.announce_setup_code(fresh)
-            self.assertIsNone(fresh.get_meta("setup_code"))
-        finally:
-            fresh.close()
-        self.assertNotIn("unattended-42", "\n".join(logs.output))
-        self.assertIn("setup code", "\n".join(logs.output))
-
-    def test_start_logs_the_generated_code(self):
-        fresh = type(self.state)(self.root / "state-log")
-        try:
-            with mock.patch.dict(os.environ, {}) as env, self.assertLogs("audiobind", logging.WARNING) as logs:
-                env.pop("AUDIOBIND_SETUP_CODE", None)
-                auth_mod.announce_setup_code(fresh)
-            code = fresh.get_meta("setup_code")
-        finally:
-            fresh.close()
-        self.assertTrue(code)
-        self.assertIn(f"setup code: {code}  (required to create the first account)", "\n".join(logs.output))
-
-    def test_wrong_codes_never_lock_out_the_right_one(self):
-        # SEC-01c: a peer on the owner's limiter key (same NAT, proxy or /64) cannot 429 the
-        # owner's correct code - wrong codes are only logged, never metered or delayed
-        code = self.code()
-        wrong = max(6, auth_mod.FAIL_LIMIT + 1)
-        with self.assertLogs("audiobind", logging.WARNING) as logs:
-            for i in range(wrong):
-                self.assertEqual(self.post_setup({"setup_code": f"WRONG{i}"})[0], 403, i)
-        refused = [line for line in logs.output if "wrong setup code" in line]
-        self.assertEqual(len(refused), wrong)
-        self.assertTrue(all("127.0.0.1" in line for line in refused))  # the source address
-        self.assertEqual(self.state.get_meta("setup_code"), code)  # not consumed by guesses
-        status, headers, _ = self.post_setup({"setup_code": code})
+    def test_a_leftover_row_does_not_make_a_wrong_code_matter(self):
+        self.state.set_meta("setup_code", "LEFTOVR8")
+        status, _, _ = self.post_setup({"setup_code": "NOTTHECODE"})
         self.assertEqual(status, 303)
         self.assertEqual(self.state.get_credentials().username, USER)
-        self.assertFalse(self.state.get_meta("setup_code"))  # consumed
-        status, _, _ = self.post_setup(
-            {"setup_code": code, "username": "mallory", "password": "mallory-pass", "confirm": "mallory-pass"},
-            as_json=True,
-        )
-        self.assertEqual(status, 409)  # still single-use
+
+    def _serve_fresh(self, env):
+        """web.serve() on a fresh state with ``env`` added; returns (log lines, stored setup_code)."""
+        lines = []
+
+        class _Keep(logging.Handler):
+            def emit(self, record):
+                lines.append(record.getMessage())
+
+        keep = _Keep(logging.DEBUG)
+        logger = logging.getLogger("audiobind")
+        before = logger.level
+        logger.addHandler(keep)
+        logger.setLevel(logging.DEBUG)
+        fresh = type(self.state)(self.root / "state-fresh")
+        server = None
+        port = CONFIG.web_port
+        CONFIG.web_port = 0  # serve() writes the port it got back into CONFIG
+        try:
+            with mock.patch.dict(os.environ, env):
+                if not env:
+                    os.environ.pop("AUDIOBIND_SETUP_CODE", None)
+                server = web.serve(fresh)
+        finally:
+            if server is not None:
+                server.shutdown()
+                server.server_close()
+            logger.removeHandler(keep)
+            logger.setLevel(before)
+            CONFIG.web_port = port
+            web.Handler.state = self.state
+            auth_mod.SESSIONS.attach(self.state)
+            stored = fresh.get_meta("setup_code")
+            fresh.close()
+        return lines, stored
+
+    def test_start_logs_no_setup_code_line_and_stores_none(self):
+        lines, stored = self._serve_fresh({})
+        self.assertFalse([line for line in lines if "setup code" in line.lower()], lines)
+        self.assertIsNone(stored)
+
+    def test_the_old_environment_variable_is_ignored_silently(self):
+        env = {"AUDIOBIND_SETUP_CODE": "unattended-42"}
+        lines, stored = self._serve_fresh(env)
+        out = "\n".join(lines)
+        self.assertNotIn("unattended-42", out)
+        self.assertNotIn("AUDIOBIND_SETUP_CODE", out)
+        self.assertNotIn("setup code", out.lower())
+        self.assertIsNone(stored)
+        # and it decides nothing: a wrong code and no code both create the account
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(self.post_setup({"setup_code": "nope"})[0], 303)
         self.assertEqual(self.state.get_credentials().username, USER)
-
-    def test_an_override_the_form_cannot_take_is_refused_at_start(self):
-        # F08: "1" and "ABC-123" are too short - guesses are not metered, so a short code is guessable
-        for bad in ("A" * 65, "two words", "bad_code!", "café-42", "1", "ABC-123"):
-            fresh = type(self.state)(self.root / f"state-bad-{len(bad)}-{bad[:3]}")
-            try:
-                with mock.patch.dict(os.environ, {"AUDIOBIND_SETUP_CODE": bad}), \
-                        self.assertLogs("audiobind", logging.WARNING) as logs:
-                    auth_mod.announce_setup_code(fresh)
-                    used = auth_mod.setup_code(fresh)
-                generated = fresh.get_meta("setup_code")
-            finally:
-                fresh.close()
-            out = "\n".join(logs.output)
-            self.assertNotEqual(used, bad, bad)
-            self.assertEqual(used, generated, bad)  # the generated code takes over, and is logged
-            self.assertIn(f"setup code: {generated}", out, bad)
-            self.assertIn("AUDIOBIND_SETUP_CODE", out, bad)
-            self.assertIn("8-64", out, bad)
-            self.assertNotIn(bad, out, bad)
-
-    def test_a_short_override_is_not_used(self):
-        """F08: /setup guesses are never metered, so a code shorter than a generated one is refused."""
-        for short in ("1", "AB-1234"):
-            with mock.patch.dict(os.environ, {"AUDIOBIND_SETUP_CODE": short}):
-                self.assertEqual(auth_mod._setup_code_override(), ("", True), short)
-                self.assertNotEqual(auth_mod.setup_code(self.state), short)
-        with mock.patch.dict(os.environ, {"AUDIOBIND_SETUP_CODE": "AB-12345"}):
-            self.assertEqual(auth_mod._setup_code_override(), ("AB-12345", False))
-
-    def test_the_longest_valid_override_fits_the_form(self):
-        longest = ("AB-12" * 13)[:64]
-        with mock.patch.dict(os.environ, {"AUDIOBIND_SETUP_CODE": longest}):
-            self.assertEqual(auth_mod.setup_code(self.state), longest)
-            page = self.raw("/setup")[2].decode()
-            field = re.search(r'name="setup_code"[^>]*maxlength="(\d+)"', page)
-            self.assertEqual(int(field.group(1)), len(longest))
-            self.assertEqual(self.post_setup({"setup_code": longest.lower()})[0], 303)
-
-    def test_setup_page_asks_for_the_code(self):
-        status, _, body = self.raw("/setup")
-        self.assertEqual(status, 200)
-        self.assertIn(b'name="setup_code"', body)
-        self.assertIn(b"printed in the container log when Audiobind first started", body)
 
 
 class LoginTests(AccountCase):
