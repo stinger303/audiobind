@@ -7,7 +7,7 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
-## [Unreleased] — 0.26.10-dev14 (2026-12-11)
+## [0.26.10] - 2026-12-11
 
 **A read-only audit of 15 findings is fixed.** Three of them were the kind that make the page lie:
 the delete confirmation said "what was kept, and why" and the reload wiped it half a second later
@@ -24,10 +24,8 @@ instead of "check the container is running" (F14).
 Kept as designed: the username cookie survives sign-out when "Keep me signed in" was ticked
 (F09 — documented and covered by a test), and `/config` stays readable over SMB (F02, second half).
 
-## [0.26.10] - 2026-12-06
-
-**The UI is noticeably quicker: one connection instead of one per request, and compressed pages
-(0.26.10-dev13, PERF-HTTP11).** The web server answered HTTP/1.0 with `Connection: close`, so every page,
+**Also in this release: the UI is noticeably quicker — one connection instead of one per request, and
+compressed pages (PERF-HTTP11).** The web server answered HTTP/1.0 with `Connection: close`, so every page,
 every cover and every poll opened a fresh connection — a series page alone asked for 201 of them, and a
 browser only allows six at a time, so a tab click waited behind the cover fetches. It now speaks HTTP/1.1 and
 reuses the connection: the same page-load takes 6 connections. Text pages are gzipped (the series page goes
