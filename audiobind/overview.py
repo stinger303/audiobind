@@ -279,6 +279,43 @@ def setup_gap(books: int) -> dict | None:
     return None
 
 
+# ---------------------------------------------------------------------------- first run: the two folders
+def first_run_folders() -> dict:
+    """The two folders a new install needs, as the first-run checklist and the guide's first step read them.
+
+    ``{"library": {...}, "output": {...}}``, each ``{"ok", "why", "path"}``. ``why`` is ``"ok"`` or the one
+    thing that is wrong (library: ``missing`` / ``unreadable``; output: ``unset`` / ``overlap`` /
+    ``missing`` / ``unwritable``), so the page can say it in words. ``path`` is the folder the way the
+    person knows it.
+
+    The library folder is only looked at. The output folder is tested the way the Settings > Library tile's
+    Check button tests it - ``check_library``, which writes one uniquely named file and removes it, and which
+    refuses to write anything when the output folder overlaps the library - so there is one implementation
+    of "can finished books be saved here"."""
+    lib_path = CONFIG.host_library or str(CONFIG.library_root)
+    lib_raw = str(CONFIG.library_root or "").strip()
+    lib_root = Path(CONFIG.library_root)
+    if lib_raw in ("", ".") or not lib_root.is_dir():
+        library = {"ok": False, "why": "missing"}
+    elif not os.access(lib_root, os.R_OK | os.X_OK):
+        library = {"ok": False, "why": "unreadable"}
+    else:
+        library = {"ok": True, "why": "ok"}
+    library["path"] = lib_path
+
+    if check_library()["ok"]:
+        why = "ok"
+    elif _output_unset():
+        why = "unset"
+    elif _output_overlaps_library():
+        why = "overlap"
+    elif not Path(CONFIG.output_root).is_dir():
+        why = "missing"
+    else:
+        why = "unwritable"
+    return {"library": library, "output": {"ok": why == "ok", "why": why, "path": _shown_output()}}
+
+
 # ---------------------------------------------------------------------------- the Check buttons
 def _write_failure(folder: str, exc: OSError) -> str:
     """One sentence: what was tested, what went wrong, the fix."""

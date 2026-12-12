@@ -51,6 +51,8 @@ class QuickWins(unittest.TestCase):
             self.assertIn(">Resume</button>", web.render(self.state))
 
     def test_labels_and_buttons(self):
+        # with a book: on an empty library the first-run checklist stands where these buttons are
+        self.state.save(UnitState(path="A/1", status="converted", title="T"))
         page = web.render(self.state)
         self.assertIn(">Scan for changes</button>", page)
         self.assertIn("Re-match all&hellip;</button>", page)

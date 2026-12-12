@@ -955,6 +955,18 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-wiz-glyph{position:absolute;left:0;top:0;width:14px;text-align:center}
 .ab-wiz-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .ab-wiz-fix{margin:6px 0 2px}
+.ab-first{flex:none;margin:10px 0;background:var(--ab-surface);border:1px solid var(--ab-accent-a45);
+  border-radius:10px;padding:14px 16px;font-size:14px;color:var(--ab-text3);line-height:1.5;min-width:0}
+.ab-first-title{font-size:16px;font-weight:600;margin:0 0 4px;color:var(--ab-text)}
+.ab-first-lead{margin:0 0 6px}
+.ab-first code{overflow-wrap:anywhere;word-break:break-all}
+.ab-first-checks{margin:8px 0 10px}
+.ab-wiz-word{color:var(--ab-text);font-weight:600}
+.ab-first-fix{display:block;margin-top:2px;color:var(--ab-text2)}
+.ab-first-fix b{color:var(--ab-text);font-weight:600}
+.ab-first-foot{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 14px;min-width:0}
+.ab-first-foot .ab-wiz-open{margin:0;flex:1 1 260px;min-width:0}
+.ab-first-foot>.btn{flex:none}
 .ab-wiz-fix b{color:var(--ab-text)}
 .ab-wiz code{overflow-wrap:anywhere}
 .ab-wiz .ab-in{width:100%;max-width:420px;box-sizing:border-box}
@@ -2772,6 +2784,7 @@ PAGE = """<!doctype html>
 {queue_strip}
 {overview}
 {feed_line}
+{first_run}
 
   <section class="ab-controls" aria-label="Controls">
     {scan_button}
@@ -7172,13 +7185,17 @@ def _discover_shell(state, page_title: str, body: str, script: str, active: str 
 
 
 # ---------------------------------------------------------------------------- Set up downloading
-def _wizard_open_button(hidden: bool = False) -> str:
-    """Settings > Watcher, while the watcher is not set up: the way into the guided setup, above the fields.
-    Hidden while the one-time card (which carries the same link) is showing; dismissing the card shows it."""
+def _wizard_open_button(hidden: bool = False, note: str = "", secondary: bool = False) -> str:
+    """The way into the guided setup: Settings > Watcher (above the fields) and the Library page's first-run
+    checklist. Hidden while the one-time card (which carries the same link) is showing; dismissing the card
+    shows it. ``note`` replaces the line beside the button (the default talks about the fields below it, which
+    only the Watcher tab has); ``secondary`` drops the filled look when another button leads."""
+    note = note or "A short guide, one question at a time. It fills in the same fields as below."
     return (
         f'<div class="ab-acct-row ab-wiz-open"{" hidden" if hidden else ""}>'
-        f'<a class="btn ab-save" id="ab-wiz-open" href="{wizard_mod.PATH}">Set up downloading</a>'
-        '<span class="ab-acct-who">A short guide, one question at a time. It fills in the same fields as below.</span>'
+        f'<a class="btn{"" if secondary else " ab-save"}" id="ab-wiz-open" href="{wizard_mod.PATH}">'
+        "Set up downloading</a>"
+        f'<span class="ab-acct-who">{note}</span>'
         "</div>"
     )
 
@@ -7471,12 +7488,112 @@ WIZARD_INGEST_MISSING = (
     "the folder your downloader finishes audiobooks into \u2192 Apply.")
 
 
-def _wizard_check(ok: bool | None, text: str) -> str:
-    """One line of a status list: a glyph AND words, so the state never rests on colour alone."""
-    glyph, klass, word = {True: ("&#10003;", "ab-good", "OK"), False: ("&#10007;", "ab-bad", "Problem"),
-                          None: ("&#9679;", "ab-warn", "Note")}[ok]
+def _wizard_check(ok: bool | None, text: str, word: str = "") -> str:
+    """One line of a status list: a glyph AND words, so the state never rests on colour alone. ``word`` puts
+    the state in plain sight ("Ready", "Note"); without it the word is read out to screen readers only."""
+    glyph, klass, spoken = {True: ("&#10003;", "ab-good", "OK"), False: ("&#10007;", "ab-bad", "Problem"),
+                            None: ("&#9679;", "ab-warn", "Note")}[ok]
+    label = (f'<b class="ab-wiz-word">{_html(word)}</b> ' if word
+             else f'<span class="ab-wiz-sr">{spoken}: </span>')
     return (f'<li class="{klass}"><span class="ab-wiz-glyph" aria-hidden="true">{glyph}</span>'
-            f'<span class="ab-wiz-sr">{word}: </span>{text}</li>')
+            f'{label}{text}</li>')
+
+
+#: where the person is told to point the library and output folders (the Unraid click path, word for word).
+#: Both fields are always on the template's first screen, so there is no "Show more settings" in these.
+WIZARD_LIBRARY_MISSING = (
+    "In Unraid: Docker → Audiobind → Edit → <b>Library path</b> → pick the folder your "
+    "audiobooks are in → Apply.")
+WIZARD_OUTPUT_MISSING = (
+    "In Unraid: Docker → Audiobind → Edit → <b>Output path</b> → pick a folder for the "
+    "finished books, not your library folder → Apply.")
+WIZARD_OUTPUT_READONLY = (
+    "In Unraid: Docker → Audiobind → Edit → <b>Output path</b> → set its Access Mode to "
+    "Read/Write, or pick another folder → Apply.")
+
+
+def _folder_rows(folders: dict | None = None) -> tuple[str, bool]:
+    """The two folder checks as list rows, and whether both are fine. One function for the Library page's
+    first-run checklist and the guide's first step, so the two always say the same sentences. ``folders`` is
+    ``overview_mod.first_run_folders()`` (looked up when not given)."""
+    folders = folders or overview_mod.first_run_folders()
+    lib, out = folders["library"], folders["output"]
+    lib_where, out_where = f"<code>{_html(lib['path'])}</code>", f"<code>{_html(out['path'])}</code>"
+
+    def line(ok: bool, text: str, fix: str = "") -> str:
+        if ok:
+            return _wizard_check(True, text, "Ready")
+        return _wizard_check(False, f'{text} <span class="ab-first-fix">{fix}</span>')
+
+    if lib["ok"]:
+        row1 = line(True, f"Your library folder {lib_where} is there and Audiobind can read it.")
+    elif lib["why"] == "unreadable":
+        row1 = line(False, f"Audiobind cannot read your library folder {lib_where}, so it cannot see the "
+                           "books in it. Check the folder's permissions on the server, or pick another "
+                           "folder.", WIZARD_LIBRARY_MISSING)
+    else:
+        row1 = line(False, f"Your library folder {lib_where} was not found, so there are no books to "
+                           "look at.", WIZARD_LIBRARY_MISSING)
+    if out["ok"]:
+        row2 = line(True, f"Your output folder {out_where} is there. Audiobind saved a test file in it and "
+                          "removed it again, so finished books can be saved.")
+    else:
+        said, fix = {
+            "unset": ("No output folder is set, so finished books have nowhere to go.",
+                      WIZARD_OUTPUT_MISSING),
+            "overlap": (f"Your output folder {out_where} and your library folder overlap. Audiobind never "
+                        "writes into your library, so nothing is converted until they are apart.",
+                        WIZARD_OUTPUT_MISSING),
+            "missing": (f"Your output folder {out_where} was not found, so finished books have nowhere "
+                        "to go.", WIZARD_OUTPUT_MISSING),
+        }.get(out["why"], (f"Audiobind cannot save a file in your output folder {out_where}, so every "
+                           "conversion would fail. It may be mounted read-only, full, or owned by someone "
+                           "else.", WIZARD_OUTPUT_READONLY))
+        row2 = line(False, said, fix)
+    return row1 + row2, bool(lib["ok"] and out["ok"])
+
+
+def _first_scan_row(state, total: int, folders_ok: bool) -> str:
+    """Row 3 of the first-run checklist: amber while a scan is running or none has finished, green with the
+    count once one has. A scan that finished and found nothing is amber too: a green tick beside "0 books"
+    would say all is well when the person has no books."""
+    finished = state.last_run(finished_only=True)
+    prog = CONTROL.scan_progress()
+    if prog["scanning"]:
+        seen = f" {prog['done']} of {prog['total']} books looked at so far." if prog["total"] else ""
+        return _wizard_check(None, "The first scan is running." + seen, "Note")
+    if not finished:
+        tail = ("Press <b>Scan now</b> to start one, or wait: Audiobind scans on its own." if folders_ok
+                else "It starts once the two folders above are ready.")
+        return _wizard_check(None, "No scan has finished yet. " + tail, "Note")
+    when = _fmt_age(max(0, time.time() - finished["finished_at"]))
+    if total:
+        return _wizard_check(True, f"The first scan finished {when} and found {total} "
+                                   f"book{'' if total == 1 else 's'}.", "Ready")
+    return _wizard_check(None, f"The first scan finished {when} and found no books in "
+                               f"<code>{_html(CONFIG.host_library or str(CONFIG.library_root))}</code>. "
+                               f'<span class="ab-first-fix">{WIZARD_LIBRARY_MISSING}</span>', "Note")
+
+
+def _first_run_checklist(state, total: int) -> str:
+    """The Library page's empty state on a fresh install: the two folders, the first scan, and the way into
+    the downloading guide. It replaces the Scan and Re-match buttons (there is nothing to scan or re-match).
+    Footer: Scan now (only when both folders are fine) leads; Set up downloading is always there."""
+    rows, folders_ok = _folder_rows()
+    scan_row = _first_scan_row(state, total, folders_ok)
+    busy = CONTROL.paused or CONTROL.scanning
+    scan_now = (f'<button class="btn ab-save" type="button" id="ab-first-scan" onclick="act(\'scan\')"'
+                f'{" disabled" if busy else ""}>Scan now</button>') if folders_ok else ""
+    open_button = _wizard_open_button(
+        note="Optional. A short guide for having Audiobind fetch books for you.", secondary=folders_ok)
+    return (
+        '<section class="ab-first" id="ab-first" aria-labelledby="ab-first-head">'
+        '<h2 class="ab-first-title" id="ab-first-head">Getting started</h2>'
+        '<p class="ab-first-lead">Audiobind needs two folders and a first scan before it has books '
+        'to show.</p>'
+        f'<ul class="ab-wiz-checks ab-first-checks">{rows}{scan_row}</ul>'
+        f'<div class="ab-first-foot">{scan_now}{open_button}</div></section>'
+    )
 
 
 def _wizard_ingest_status() -> str:
@@ -9447,8 +9564,11 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         flagged = bool(detail_of(u).get("reopen"))
         if flagged and u.status in ("review", "held", "failed"):
             state.clear_reopen(u.path)
+    # a fresh install: no books and nothing filtered. The checklist stands where the Scan and Re-match
+    # buttons would be; the table keeps its plain line.
+    first_run = not units and not total and not status and not query
     if not units:
-        if not total and not status and not query:
+        if first_run:
             empty = (f"No books found in {_html(str(CONFIG.library_root))} yet. If a scan has finished and this is "
                      "still empty, check the Library path in the container settings.")
         else:
@@ -9607,8 +9727,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         discover_item=_discover_rail_item(state),
         rail_attention_count=rc["attention"],
         rail_attention_alert=_alert_class(rc["attention"]),
-        scan_button=scan_button,
-        recheck_button=recheck_button,
+        scan_button="" if first_run else scan_button,
+        recheck_button="" if first_run else recheck_button,
+        first_run=_first_run_checklist(state, total) if first_run else "",
         pause_button=pause_button,
         stop_button=stop_button,
         dry_button=dry_button,
