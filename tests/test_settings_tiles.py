@@ -15,8 +15,10 @@ from audiobind.state import State
 
 try:
     from live import LiveServerCase
+    from test_series import book
 except ImportError:
     from tests.live import LiveServerCase
+    from tests.test_series import book
 
 TABS = [name for name, _label in web.SETTINGS_TABS]
 
@@ -280,6 +282,10 @@ class TestLibraryPage(SettingsCase):
 
     def test_one_line_linking_to_settings_when_something_is_unset(self):
         CONFIG.output_root = pathlib.Path("")
+        # with no books the first-run checklist is the pointer (test_first_run_once); this is a library
+        # that holds a book
+        with closing(State(pathlib.Path(self.tmp.name) / "lib-state")) as state:
+            state.save(book("Author/Book", "Book", "Author", "", ""))
         page = markup(self.render())
         self.assertEqual(page.count('id="ab-ov-line"'), 1)
         line = re.search(r'<p class="ab-ov-line" id="ab-ov-line">(.*?)</p>', page).group(1)

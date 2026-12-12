@@ -15,8 +15,10 @@ from audiobind.state import State
 
 try:
     from live import LiveServerCase
+    from test_series import book
 except ImportError:
     from tests.live import LiveServerCase
+    from tests.test_series import book
 
 
 class FoldersCase(unittest.TestCase):
@@ -326,7 +328,10 @@ class TestMarkup(FoldersCase):
             self.assertNotIn('<li class="ab-ov-tile', page)
             self.assertNotIn('id="ab-ov"', page)
         # the card itself lives on Settings > Watcher once the setup is unfinished;
-        # the Library page keeps exactly one line pointing there
+        # the Library page keeps exactly one line pointing there. With no books the first-run checklist is
+        # that pointer (test_first_run_once), so this is the page of a library that holds a book.
+        with closing(State(self.root / "state")) as state:
+            state.save(book("Author/Book", "Book", "Author", "", ""))
         page = self.render()
         self.assertNotIn('id="ab-wizcard"', page)
         self.assertEqual(page.count('<p class="ab-feedline">'), 1)

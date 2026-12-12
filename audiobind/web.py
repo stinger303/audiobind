@@ -9578,8 +9578,13 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         f'<span class="ab-vlab">{label}</span></button>'
         for key, label, icon in VIEW_SWITCH
     )
+    # a fresh install: no books and nothing filtered. The checklist stands where the Scan and Re-match
+    # buttons would be; the table keeps its plain line. The checklist already names both folders and carries
+    # the one way into the downloading guide, so the setup strip and the feed line stay out on this page.
+    first_run = not units and not total and not status and not query
     feed_line = ""
-    if status in ("", "all") and not query and wizard_mod.card_visible(state, watcher_mod.configured()):
+    if (not first_run and status in ("", "all") and not query
+            and wizard_mod.card_visible(state, watcher_mod.configured())):
         feed_line = (
             '<p class="ab-feedline">Audiobind can also fetch books for you: '
             '<a href="/settings?tab=watcher">set up downloading in Settings &rsaquo; Watcher</a>.</p>'
@@ -9591,9 +9596,6 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         flagged = bool(detail_of(u).get("reopen"))
         if flagged and u.status in ("review", "held", "failed"):
             state.clear_reopen(u.path)
-    # a fresh install: no books and nothing filtered. The checklist stands where the Scan and Re-match
-    # buttons would be; the table keeps its plain line.
-    first_run = not units and not total and not status and not query
     if not units:
         if first_run:
             empty = (f"No books found in {_html(str(CONFIG.library_root))} yet. If a scan has finished and this is "
@@ -9763,7 +9765,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         dry_note=dry_note,
         queue_strip=queue_strip,
         wizard_card=_wizard_card(state) if (status in ("", "all") and not query) else "",
-        overview=render_setup_line(stats["converted"]) if (status in ("", "all") and not query) else "",
+        overview=(render_setup_line(stats["converted"])
+                  if (status in ("", "all") and not query and not first_run) else ""),
         feed_line=feed_line,
         allclear=allclear,
         queue_reconcile_control=(

@@ -11,8 +11,10 @@ from audiobind import wizard, web, watcher
 from audiobind.control import CONTROL
 
 try:
+    from test_series import book
     from test_wizard_shell import WizardCase, seed_account
 except ImportError:
+    from tests.test_series import book
     from tests.test_wizard_shell import WizardCase, seed_account
 
 CARD = 'id="ab-wizcard"'
@@ -65,6 +67,9 @@ class TestLibraryCard(EntryCase):
 
     def test_it_is_on_the_watcher_tab_and_the_library_keeps_one_line(self):
         self.assertIn(CARD, self.get(WATCHER_TAB)[1])
+        # with no books the first-run checklist is the pointer (test_first_run_once); the one line is for a
+        # library that holds a book
+        self.state.save(book("Author/Book", "Book", "Author", "", ""))
         for path in ("/?status=all", "/"):
             page = self.get(path)[1]
             self.assertNotIn(CARD, page, path)
