@@ -15,7 +15,7 @@ A violation is a **finding**, not a bug to fix here: matcher behaviour needs the
 Each finding class is listed in ``KNOWN_FINDINGS`` with a minimal real input, and the suite asserts
 both ways - every generated violation belongs to a listed class, and every listed class still
 reproduces. So a new failure class fails CI, and so does a silent fix (the list must change with
-it). Write-ups: /opt/data/audiobind-designs/claude-report-bench-meta-2.md.
+it). Write-ups: the designs directory, bench-meta notes.
 """
 
 import dataclasses

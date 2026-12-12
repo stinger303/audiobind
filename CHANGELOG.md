@@ -1116,7 +1116,7 @@ can no longer convert itself, and the audio settings finally do what they say.**
   cannot disagree about whether ingest is on.
 
 ### Docs
-- **`AGENTS.md` and its `CLAUDE.md` shim** (`b44700c`) — the working contract (commands, definition of done,
+- **`AGENTS.md`** (`b44700c`) — the working contract (commands, definition of done,
   hard stops) now lives in the repo instead of inside each dispatch brief, so every harness a build runs
   under reads the same rules.
 

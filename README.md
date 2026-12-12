@@ -53,9 +53,8 @@ library-in/                         library-out/
 
 ## Status: beta — read this before you point it at your library
 
-Audiobind is a **beta**: a solo project with a single front-end developer, and the
-code is written with heavy AI assistance (designed, reviewed and tested by a human,
-but not hand-written line by line). It reads real audiobook libraries and writes to
+Audiobind is a **beta**: a solo project with a single front-end developer. It reads real
+audiobook libraries and writes to
 a separate output library, and software like that can fail badly — **you may
 experience data loss**. Converting only reads your sources and writes new files to the
 output folder; the only thing that ever *deletes* source files is the explicit Delete

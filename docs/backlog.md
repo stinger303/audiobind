@@ -98,21 +98,21 @@ scope one at a time.
 ## Candidate tooling (not a feature — decision logged)
 
 - **Paper MCP** (paper.design/docs/mcp) — noted 2026-11-09. Design canvas whose
-  files are HTML/CSS; an MCP server lets Claude Code read frames and turn them
-  into code (one-click install for Claude Code). NOT adopted for 0.15.x: the
+  files are HTML/CSS; an MCP server lets a coding tool read frames and turn them
+  into code. NOT adopted for 0.15.x: the
   existing mockup loop (self-contained HTML built from real data in
   audiobind-designs, browser-rendered, owner approves pixels) is cheaper and
   proven, and the real UI is Python-embedded strings in web.py, which no design
   tool ports automatically. Reconsider for the next major UI redesign or any
   new project with a marketing/landing page. Setup path if adopted: Paper
-  Desktop on the owner's Windows laptop, "Add to Claude", plus a stdio MCP
-  config for the container's Claude Code pointing at the desktop CLI.
+  app on the owner's Windows laptop, plus a stdio MCP config for the container's
+  build runner pointing at the desktop CLI.
 
 ## UX sequence (decided 2026-11-09, owner approved)
 
 From the UX research digest (/opt/data/audiobind-designs/ux-research-2026-11.md).
 Order fixed by owner: sequence below, then re-look at the remainder. Every step:
-mockup -> owner pixel approval -> Claude Code build -> verify -> banked deploy;
+mockup -> owner pixel approval -> build -> verify -> banked deploy;
 rollback = prior image tag on the host (kept outside the repo; it is host-specific); each feature one commit.
 
 1. **Release "queue hygiene":** P2 auto-lock on human-confirmed fields (S) +

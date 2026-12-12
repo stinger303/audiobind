@@ -111,11 +111,11 @@ Append-only log of choices that had an alternative and a reason. Newest first.
 - **Why:** a backslash inside an f-string expression was a `SyntaxError` on 3.10 while every gate was green at that commit — the suite ran on a newer interpreter, so the declared floor was never exercised.
 - **Rejected:** dropping 3.10, or trusting `ruff`'s syntax pass as proof. `0bfb74c` `650dd62` `6b48b71`
 
-## 2026-11-21 · Codex is the overflow builder, in a worktree, behind the same gates
+## 2026-11-21 · A second build lane, in a worktree, behind the same gates
 
-- **Decision:** Codex CLI builds on the overflow lane (`dispatch-codex.sh`) next to Claude Code. Every build runs in a worktree on `pass/<id>`, never the primary checkout. Merge back with `--ff-only` only after the report is read.
-- **Why:** Claude quota is the bottleneck, and the worktree is the only isolation boundary available — there is no unprivileged user namespace on this host, so Codex runs without a sandbox and the checkout itself must be the wall.
-- **Standing consequence:** a Codex self-report is not proof. Gates get run by the orchestrator, same as with Claude.
+- **Decision:** A second builder CLI works the overflow lane next to the primary builder. Every build runs in a worktree on `pass/<id>`, never the primary checkout. Merge back with `--ff-only` only after the report is read.
+- **Why:** The primary builder's quota is the bottleneck, and the worktree is the only isolation boundary available — there is no unprivileged user namespace on this host, so the overflow builder runs without a sandbox and the checkout itself must be the wall.
+- **Standing consequence:** a builder self-report is not proof. Gates get run by the orchestrator, on either lane.
 
 ## 2026-11-21 · Two stages by default: plan, then build
 
