@@ -138,11 +138,9 @@ useful. Acquisition also needs the tracker settings, but that part is optional. 
 3. **Start the container and create the account.** Open the web UI (on Unraid, the container's
    WebUI link, which uses host port 8686 unless you changed it; with `docker run`,
    `http://<host>:8080`). The first
-   visit opens the setup page: the setup code, a username (1-64 characters) and a password (at
-   least 8 characters, typed twice). The setup code is printed in the container log when
-   Audiobind first starts: `docker logs audiobind | grep 'setup code'`. There is exactly one
-   account; once it exists the setup page and the code are gone for good, and every page and
-   API call needs you signed in. Forgot the password later? See
+   visit opens the setup page: a username (1-64 characters) and a password (at least 8
+   characters, typed twice). There is exactly one account; once it exists the setup page is gone
+   for good, and every page and API call needs you signed in. Forgot the password later? See
    [Signing in](#signing-in) (`docker exec -it audiobind audiobind reset-password`).
 
 4. **Wait for the first scan, then review.** The first scan starts as soon as the container
@@ -163,16 +161,12 @@ See the [CHANGELOG](../CHANGELOG.md) for what changed in each release.
 
 ### Signing in
 
-On the first start nobody has an account yet, so the first visit opens a setup page. Creating
-the account needs a one-time setup code, which Audiobind prints in the container log when it
-first starts (`docker logs audiobind | grep 'setup code'`), so someone who can merely reach the
-port cannot claim your install. The code stays the same across restarts until the account is
-created, then it is used up. For an unattended install, set `AUDIOBIND_SETUP_CODE` to choose
-the code yourself; it is then not generated or printed. It must be 8 to 64 characters of
-`A-Z`, `0-9` and `-` (case does not matter): wrong codes are never rate-limited, so a short one
-could simply be guessed. One that breaks that rule is not used: the log says
-so and prints a generated code instead. A wrong setup code is refused and logged with the address
-it came from; it never locks anyone out, so the right code always works.
+On the first start nobody has an account yet, so the first visit opens a setup page. That page
+is open to the first peer that reaches a fresh install: there is no setup code or other check
+before the account is created, so whoever gets there first claims it. Create the account before you
+expose the UI outside your LAN. Once the account exists the setup page is gone and every page and
+API call needs you signed in. (Older versions asked for a one-time setup code from the container
+log. That is gone, and an `AUDIOBIND_SETUP_CODE` left in a container's settings is ignored.)
 
 `/healthz` is the one public endpoint, with or without an account: it needs no sign-in, so an
 uptime monitor can poll it, and it only ever answers `ok` (200) or `stale` (503; the scan loop has

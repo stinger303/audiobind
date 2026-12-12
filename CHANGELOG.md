@@ -9,6 +9,16 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### Sign-in
+
+- **The one-time setup code is gone.** Creating the first account no longer asks for a code, the
+  container log no longer prints one, and the setup page is just a username and a password. Nothing
+  replaces it. A container that still has `AUDIOBIND_SETUP_CODE` set simply ignores it, and an old
+  `setup_code` row in the database is left alone and never read.
+- **What that means:** the setup page is open to the first peer that reaches a fresh install, so
+  create the account before you expose the UI outside your LAN. The page disappears once the account
+  exists. An install that already has its account is not affected.
+
 ### First run
 
 - **A fresh install now says what is wrong, and what to do about it.** The empty Library page is a
