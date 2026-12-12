@@ -9585,10 +9585,12 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         f'<span class="ab-vlab">{label}</span></button>'
         for key, label, icon in VIEW_SWITCH
     )
-    # a fresh install: no books and nothing filtered. The checklist stands where the Scan and Re-match
-    # buttons would be; the table keeps its plain line. The checklist already names both folders and carries
-    # the one way into the downloading guide, so the setup strip and the feed line stay out on this page.
-    first_run = not units and not total and not status and not query
+    # a fresh install: no books and no search. The checklist stands where the Scan and Re-match buttons
+    # would be; the table keeps its plain line. The checklist already names both folders and carries the one
+    # way into the downloading guide, so the setup strip and the feed line stay out on this page. The status
+    # filter does not decide this: with no books there is nothing to filter, and the guide's "Back to the
+    # Library" arrives with it set to all. A search with no results is a different state (its own line).
+    first_run = not units and not total and not query
     feed_line = ""
     if (not first_run and status in ("", "all") and not query
             and wizard_mod.card_visible(state, watcher_mod.configured())):

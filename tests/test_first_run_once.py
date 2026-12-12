@@ -109,14 +109,15 @@ class TestOnePointer(FreshInstall):
                 self.assertEqual(page.count('id="ab-ov-line"'), strip)
                 self.assertEqual(page.count('<p class="ab-feedline">'), feed)
 
-    def test_the_all_view_with_no_books_is_not_the_first_run_page_and_keeps_its_pointers(self):
-        # the checklist's own predicate says no here (a status is applied), so the two older pointers are
-        # the only ones on the page and stay
+    def test_the_all_view_with_no_books_is_the_first_run_page_too(self):
+        # pass 3: the guide's "Back to the Library" arrives with the status filter set to all. With no books
+        # there is nothing to filter, so it is the same page as a plain visit: the checklist and no older
+        # pointers (tests/test_first_run_back.py has the rest)
         self.mount(lib=True, out=False)
         page = web.render(self.state, status="all")
-        self.assertEqual(page.count('id="ab-first"'), 0)
-        self.assertEqual(page.count('id="ab-ov-line"'), 1)
-        self.assertEqual(page.count('<p class="ab-feedline">'), 1)
+        self.assertEqual(page.count('id="ab-first"'), 1)
+        self.assertEqual(page.count('id="ab-ov-line"'), 0)
+        self.assertEqual(page.count('<p class="ab-feedline">'), 0)
 
 
 if __name__ == "__main__":

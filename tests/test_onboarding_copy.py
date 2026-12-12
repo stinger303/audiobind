@@ -280,10 +280,13 @@ class TestEmptyLibrary(WebCase):
                       "empty, check the Library path in the container settings.", page)
         self.assertNotIn("no books match this filter", page)
 
-    def test_a_filter_that_matches_nothing_keeps_the_filter_wording(self):
+    def test_a_status_filter_on_an_empty_library_is_still_the_empty_page(self):
+        # pass 3: with no books there is nothing to filter, so any status reads like none
         page = web.render(self.state, status="held")
-        self.assertIn("no books match this filter", page)
-        self.assertNotIn("No books found in", page)
+        self.assertIn("No books found in", page)
+        self.assertNotIn("no books match this filter", page)
+
+    def test_a_search_that_matches_nothing_keeps_the_filter_wording(self):
         page = web.render(self.state, query="dune")
         self.assertIn("no books match this filter", page)
 
