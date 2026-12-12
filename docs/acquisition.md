@@ -52,10 +52,10 @@ restart.
    again** asks the same address lookup the egress guard uses, once; it never contacts the
    tracker. Showing the page sends nothing, and a failed lookup never blocks **Continue**.
 4. **Your tracker** asks for the site's address, the session value, the cookie name, and the search
-   settings (path, request, method, encoding, category, download path). On **MAM → Preferences →
+   settings (path, request, method, encoding, category, download path). On the tracker's **Preferences →
    Security**, create a session bound to the address the tracker sees (the VPN egress address if
    Audiobind reaches the tracker through a VPN). Enable **"Allow session to set dynamic seedbox IP"**
-   and paste the value MAM gives you. The browser cookies `mbsc` and `uid` are not the session value.
+   and paste the value it gives you. The browser cookies `mbsc` and `uid` are not the session value.
    **Save and test** saves your changes even if the test fails. It sends exactly **one** search
    with your configured request through the watcher's own client (so its spacing and backoff apply, and a backoff in
    force means nothing is sent) and behind the egress guard. It answers in plain words, such as
@@ -77,7 +77,7 @@ If anything is missing, it links to the step where you can fix it.
 | `TRACKER_DOWNLOAD_PARAM` | `tid` | Query parameter carrying the torrent id |
 | `TRACKER_FREELEECH_PARAM` | *(unset)* | Query parameter that spends a freeleech credit, e.g. `fl`. Empty = never sent |
 | `TRACKER_COOKIE_NAME` | *(unset)* | **Required.** The session cookie's name |
-| `TRACKER_SESSION` | *(unset)* | **Required.** The session value issued by the tracker. See the MAM instructions in step 4 above. The UI, API and logs keep it hidden |
+| `TRACKER_SESSION` | *(unset)* | **Required.** The session value issued by the tracker. See the tracker instructions in step 4 above. The UI, API and logs keep it hidden |
 
 `TRACKER_SEARCH_BODY` is the document sent to the search endpoint, for example
 `{"q": "{{title}} {{author}}"}`. `{{title}}` and `{{author}}` are replaced with the wanted book's
@@ -417,10 +417,10 @@ a drifted cycle is still refused.
   is `TRACKER_HOME_IP`, when nothing has drifted or no IP is pinned, and when the last change was under
   an hour ago. The change is logged at INFO (`old -> new` and the reason). Scripted:
   `curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"action":"use_current_ip"}' localhost:8080/api/watcher`.
-  With a MyAnonamouse session, the button sets the dynamic seedbox IP on MAM, checks that MAM now
+  With a supported session, the button sets the dynamic seedbox IP, checks that the tracker now
   sees it, and only then re-pins ([details](ip-updater.md)).
-- `auto`: on MyAnonamouse, with "Allow session to set dynamic seedbox IP" enabled for the session,
-  Audiobind sets the new IP on MAM (`dynamicSeedbox.php`). It then confirms it with `jsonIp.php`,
+- `auto`: on a supported tracker, with "Allow session to set dynamic seedbox IP" enabled,
+  Audiobind sets the new IP (`dynamicSeedbox.php`). It then confirms it with `jsonIp.php`,
   re-pins, and logs `old -> new` at INFO. This happens at most once an hour, never from the home IP,
   and only with `TRACKER_HOME_IP` set. On any other tracker, or without a session, `auto` behaves like
   `notify` and says so ([details](ip-updater.md)).
