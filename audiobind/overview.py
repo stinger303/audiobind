@@ -307,10 +307,7 @@ def _output_probe_ok() -> bool:
     root = Path(CONFIG.output_root)
     if not root.is_dir():
         return False
-    try:
-        key = str(root.resolve())
-    except OSError:
-        key = str(root)
+    key = _probe_key(root)
     with _probe_lock:
         now = time.monotonic()
         kept = _probe_memo.get(key)
@@ -319,6 +316,28 @@ def _output_probe_ok() -> bool:
         ok = bool(check_library()["ok"])
         _probe_memo[key] = (time.monotonic(), ok)
         return ok
+
+
+def _probe_key(root: Path) -> str:
+    try:
+        return str(root.resolve())
+    except OSError:
+        return str(root)
+
+
+def run_library_check() -> dict:
+    """The Settings > Library output tile's Check button: ``check_library``, always, then the answer is also
+    what the first-run page believes for the next minute (same memo key and shape as ``_output_probe_ok``).
+    Otherwise a person who fixed a permission and saw green could reload the Library page and be shown the
+    old red row. A check that wrote nothing (unset, overlapping or missing folder) leaves the memo alone: the
+    page answers those without reading it."""
+    result = check_library()
+    if not _output_unset() and not _output_overlaps_library():
+        root = Path(CONFIG.output_root)
+        if root.is_dir():
+            with _probe_lock:
+                _probe_memo[_probe_key(root)] = (time.monotonic(), bool(result["ok"]))
+    return result
 
 
 def first_run_folders() -> dict:
@@ -451,4 +470,4 @@ def check_incoming() -> dict:
     return _result(True, GREEN, lead)
 
 
-CHECKS = {"library": check_library, "incoming": check_incoming}
+CHECKS = {"library": run_library_check, "incoming": check_incoming}
