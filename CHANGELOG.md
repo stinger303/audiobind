@@ -7,6 +7,27 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.11] - 2026-12-12
+
+**You can now pick the edition, and Audiobind stops handing you the abridged one.** Audible publishes
+an abridgement as a separate series listing — The Camel Club and The Camel Club (abridged) are two
+listings, sequence 4 being 11.6 h in the first and 6.0 h in the second — so a series card showed a
+phantom abridged title, and adding a book asked no question at all about which version you wanted.
+
+A series card is now one card per series: a trailing "(abridged)", "(unabridged)" or "[abridged]" is
+stripped when listings are grouped, and the existing ranking still prefers the fuller edition for each
+sequence number. An edition you own that is a cut-down reading is marked "abridged copy" on its tile,
+so owning the wrong version is visible instead of silent.
+
+Each series card carries a three-way control — Unabridged (default), Abridged, Any — saved with the
+existing per-series overrides and honoured per sequence number. When the preference is Unabridged, the
+wishlist and add path refuses an ASIN whose edition is the short one and names the full edition's ASIN
+instead of a bare verdict.
+
+Short is decided by runtime, relative to the longest entry at that number, never by the label alone:
+the complete World War Z edition carries an abridged label itself, and Divine Justice is titled
+identically in both versions (358 min against 693).
+
 ## [0.26.10] - 2026-12-11
 
 **A read-only audit of 15 findings is fixed.** Three of them were the kind that make the page lie:
