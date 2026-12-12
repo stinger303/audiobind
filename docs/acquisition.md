@@ -40,6 +40,11 @@ card's place on the Watcher tab, before the watcher is configured, once you have
 Watcher tab saves, through the same checks, and remembers where you were across a container
 restart.
 
+0. **Your folders**: the guide opens here on a new install. It checks the library folder (Audiobind can
+   see it and read it) and the output folder (Audiobind saves a small test file in it and removes it
+   again), the same two checks the Library page shows on a fresh install before any book is found. A
+   problem comes with the Unraid click path that fixes it. **Next** is always available. Older steps keep
+   their numbers, so an old bookmark such as `?step=4` still opens **Your tracker**.
 1. **How books arrive**: only your library, your own downloader (the ingest folder), or a
    private tracker through a download client. Only the last one goes on to steps 2-4.
 2. **Download client**: which client, its address and sign-in, and the category. **Save and test** saves

@@ -42,7 +42,7 @@ class Step1Case(EntryCase):
 
 class TestTheThreeAnswers(Step1Case):
     def test_the_page_offers_exactly_the_three_choices_and_none_is_picked_yet(self):
-        page = self.get(wizard.PATH)[1]
+        page = self.get(wizard.PATH + "?step=1")[1]
         radios = re.findall(r'<input type="radio" name="ab-arrive" value="(\w+)"( checked)?>', page)
         self.assertEqual([value for value, _ in radios], ["library", "files", "tracker"])
         self.assertEqual([checked for _, checked in radios], ["", "", ""])
@@ -106,7 +106,7 @@ class TestTheThreeAnswers(Step1Case):
         self.assertEqual(wizard.read(self.state)["mode"], "tracker")
 
     def test_the_choice_is_a_labelled_form_the_keyboard_can_submit(self):
-        page = self.get(wizard.PATH)[1]
+        page = self.get(wizard.PATH + "?step=1")[1]
         self.assertIn('onsubmit="abWizardMode(); return false;"', page)
         self.assertEqual(len(re.findall(r'<label class="ab-wiz-choice"><input type="radio"', page)), 3)
         self.assertIn('type="submit" id="ab-wiz-continue"', page)

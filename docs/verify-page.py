@@ -754,11 +754,16 @@ check("wizard: the one-time card is on the Watcher tab; the Library page keeps o
       and 'href="/settings?tab=watcher"' in library_page)
 check("wizard: the Watcher tab has the Set up downloading button (hidden until the card is answered)",
       '<div class="ab-acct-row ab-wiz-open" hidden>' in watcher_tab and 'id="ab-wiz-open"' in watcher_tab)
-step1 = get(WIZ)
+step0 = get(WIZ)
+check("wizard: a new install opens on step 0, Your folders, with both checks and a way on",
+      ">Your folders</h2>" in step0 and 'id="ab-wiz-folders"' in step0
+      and "your library folder" in step0.lower() and "your output folder" in step0.lower()
+      and f'href="{WIZ}?step=1">Next: how books arrive</a>' in step0 and "Step 1 of 4" not in step0)
+step1 = get(WIZ + "?step=1")
 check("wizard: step 1 is served with the three answers and the whole step list",
       "Step 1 of 4" in step1 and step1.count('<input type="radio" name="ab-arrive"') == 3
-      and all(n in step1 for n in ("How books arrive", "Download client", "The address the tracker sees",
-                                   "Your tracker", "Done")))
+      and all(n in step1 for n in ("Your folders", "How books arrive", "Download client",
+                                   "The address the tracker sees", "Your tracker", "Done")))
 check("wizard: no unexpanded {placeholders}", not re.search(r"\{(disc_body|discover_script|page_title|styles)\}", step1))
 check("wizard: no CDN references", not EXTERNAL_LOAD.search(step1))
 node_check("wizard step 1", step1, "wizard-1.js")

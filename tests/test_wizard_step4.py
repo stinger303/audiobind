@@ -100,8 +100,8 @@ class Step4Case(Step3Case):
 
 class TestTheStep(Step4Case):
     def test_step_four_is_built_and_no_step_says_not_built(self):
-        self.assertEqual(wizard.BUILT, (1, 2, 3, 4))
-        for step in ("1", "2", "3", "4", "done"):
+        self.assertEqual(wizard.BUILT, (0, 1, 2, 3, 4))
+        for step in ("0", "1", "2", "3", "4", "done"):
             with self.subTest(step=step):
                 self.assertNotIn("is not built yet", self.get(f"{wizard.PATH}?step={step}")[1])
         self.assertIn("Step 4 of 4: Your tracker", self.page4())
@@ -273,7 +273,7 @@ class TestTheTest(Step4Case):
 
 class TestNoSiteName(Step4Case):
     def pages(self):
-        for step in ("1", "2", "3", "4", "done"):
+        for step in ("0", "1", "2", "3", "4", "done"):
             yield step, self.get(f"{wizard.PATH}?step={step}")[1]
 
     def assert_unnamed(self, text, where):
@@ -374,11 +374,11 @@ class TestIndicator(Step4Case):
         return re.search(r'<ol class="ab-wiz-steps">.*?</ol>', page, re.S).group(0)
 
     def test_in_the_tracker_flow_every_step_and_done_is_a_link(self):
-        for shown, links in (("1", ("2", "3", "4", "done")), ("3", ("1", "2", "4", "done")),
-                             ("done", ("1", "2", "3", "4"))):
+        for shown, links in (("1", ("0", "2", "3", "4", "done")), ("3", ("0", "1", "2", "4", "done")),
+                             ("done", ("0", "1", "2", "3", "4"))):
             with self.subTest(shown=shown):
                 bar = self.indicator(self.get(f"{wizard.PATH}?step={shown}")[1])
-                self.assertEqual(bar.count("<a "), 4)
+                self.assertEqual(bar.count("<a "), 5)
                 for target in links:
                     self.assertIn(f'href="{wizard.PATH}?step={target}"', bar)
                 self.assertEqual(bar.count('aria-current="step"'), 1)
@@ -386,8 +386,9 @@ class TestIndicator(Step4Case):
 
     def test_before_the_tracker_answer_no_later_step_is_a_link(self):
         self.state.set_meta(wizard.META_MODE, wizard.MODE_LIBRARY)
-        bar = self.indicator(self.get(wizard.PATH)[1])
-        self.assertEqual(bar.count("<a "), 0)
+        bar = self.indicator(self.get(wizard.PATH + "?step=1")[1])
+        self.assertEqual(bar.count("<a "), 1, "only the folders step, before it")
+        self.assertIn(f'href="{wizard.PATH}?step=0"', bar)
         self.assertIn('aria-current="step"><span class="ab-wiz-n" aria-hidden="true">&#10003;</span> Done',
                       bar)
         self.assertNotIn("Download client", bar)

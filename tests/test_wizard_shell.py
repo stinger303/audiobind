@@ -50,15 +50,15 @@ class TestPage(WizardCase):
         self.set_mode(wizard.MODE_TRACKER)
         _status, page = self.get(wizard.PATH + "?step=2")
         indicator = re.search(r'<ol class="ab-wiz-steps">.*?</ol>', page, re.S).group(0)
-        self.assertEqual(indicator.count("<a "), 4)
+        self.assertEqual(indicator.count("<a "), 5)
         self.assertIn('aria-current="step"', indicator)
         self.assertNotIn("aria-disabled", indicator)
-        for target in ("1", "3", "4", "done"):
+        for target in ("0", "1", "3", "4", "done"):
             self.assertIn(f'href="{wizard.PATH}?step={target}"', indicator)
 
     def test_no_step_says_it_is_not_built(self):
         self.set_mode(wizard.MODE_TRACKER)
-        for step in ("1", "2", "3", "4", "done"):
+        for step in ("0", "1", "2", "3", "4", "done"):
             with self.subTest(step=step):
                 _status, page = self.get(f"{wizard.PATH}?step={step}")
                 self.assertNotIn("is not built yet", page)
@@ -77,10 +77,12 @@ class TestPage(WizardCase):
 
 
 class TestProgress(WizardCase):
-    def test_a_fresh_install_starts_at_step_one(self):
-        self.assertEqual(wizard.read(self.state), {"mode": "", "step": 1, "dismissed": False})
+    def test_a_fresh_install_starts_at_the_folders_before_step_one(self):
+        self.assertEqual(wizard.read(self.state), {"mode": "", "step": 0, "dismissed": False})
         _status, page = self.get(wizard.PATH)
-        self.assertIn("Step 1 of 4", page)
+        self.assertIn('id="ab-wiz-title">Your folders</h2>', page)
+        self.assertNotIn("Step 1 of 4", page)
+        self.assertEqual(wizard.read(self.state)["step"], 0)
 
     def test_the_step_shown_is_stored_and_a_reload_resumes_there(self):
         self.set_mode(wizard.MODE_TRACKER)
@@ -100,13 +102,13 @@ class TestProgress(WizardCase):
     def test_nonsense_in_the_store_or_the_address_bar_lands_on_a_real_step(self):
         self.state.set_meta(wizard.META_STEP, "seven")
         self.state.set_meta(wizard.META_MODE, "teleport")
-        self.assertEqual(wizard.read(self.state), {"mode": "", "step": 1, "dismissed": False})
+        self.assertEqual(wizard.read(self.state), {"mode": "", "step": 0, "dismissed": False})
         self.set_mode(wizard.MODE_TRACKER)
-        for bad in ("0", "9", "-1", "x", "2.5", "%00"):
+        for bad in ("6", "9", "-1", "x", "2.5", "%00"):
             with self.subTest(step=bad):
                 status, page = self.get(f"{wizard.PATH}?step={bad}")
                 self.assertEqual(status, 200)
-                self.assertRegex(page, r"Step \d of 4")
+                self.assertRegex(page, r"Step \d of 4|>Your folders</h2>")
 
     def test_only_the_tracker_answer_reaches_later_steps(self):
         for mode in ("", wizard.MODE_LIBRARY, wizard.MODE_FILES):
@@ -148,7 +150,7 @@ class TestSignedOut(WizardCase):
         self.assertEqual(caught.exception.code, 303)
         self.assertEqual(caught.exception.headers["Location"], "/login")
         caught.exception.close()
-        self.assertEqual(wizard.read(self.state)["step"], 1, "a refused request stores nothing")
+        self.assertEqual(wizard.read(self.state)["step"], wizard.FIRST_STEP, "a refused request stores none")
 
 
 class TestHostPrefill(unittest.TestCase):

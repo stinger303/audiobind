@@ -7447,24 +7447,28 @@ def render_setup_line(books: int) -> str:
 
 
 def _wizard_indicator(step: int, mode: str) -> str:
-    """1 How books arrive · 2 Download client · 3 The address the tracker sees · 4 Your tracker · Done.
-    The one shown is marked. After a route is chosen, show only the steps on that route."""
+    """0 Your folders · 1 How books arrive · 2 Download client · 3 The address the tracker sees ·
+    4 Your tracker · Done. The one shown is marked. After a route is chosen, show only the steps on that
+    route."""
     reachable = mode == wizard_mod.MODE_TRACKER
+    short = mode in (wizard_mod.MODE_LIBRARY, wizard_mod.MODE_FILES)
     items = []
     steps = list(wizard_mod.STEPS) + [(wizard_mod.DONE, "Done")]
-    if mode in (wizard_mod.MODE_LIBRARY, wizard_mod.MODE_FILES):
-        steps = [(1, "How books arrive"), (wizard_mod.DONE, "Done")]
+    if short:
+        first_two = [s for s in wizard_mod.STEPS if s[0] in (wizard_mod.FIRST_STEP, 1)]
+        steps = first_two + [(wizard_mod.DONE, "Done")]
     for number, name in steps:
         glyph = "&#10003;" if number == wizard_mod.DONE else str(number)
         label = f'<span class="ab-wiz-n" aria-hidden="true">{glyph}</span> {_html(name)}'
         target = "done" if number == wizard_mod.DONE else str(number)
-        if number == step and mode in (wizard_mod.MODE_LIBRARY, wizard_mod.MODE_FILES):
+        if number == step == 1 and short:
             items.append(f'<li class="ab-done">{label}</li>')
         elif number == step:
             items.append(f'<li class="ab-on" aria-current="step">{label}</li>')
-        elif number == wizard_mod.DONE and mode in (wizard_mod.MODE_LIBRARY, wizard_mod.MODE_FILES):
+        elif number == wizard_mod.DONE and short and step == 1:
             items.append(f'<li class="ab-on" aria-current="step">{label}</li>')
-        elif number == 1 or (reachable and (number in wizard_mod.BUILT or number == wizard_mod.DONE)):
+        elif number in (wizard_mod.FIRST_STEP, 1) or (
+                reachable and (number in wizard_mod.BUILT or number == wizard_mod.DONE)):
             klass = "ab-done" if number < step else "ab-ahead"
             items.append(f'<li class="{klass}"><a href="{wizard_mod.PATH}?step={target}">{label}</a></li>')
         else:
@@ -8088,8 +8092,27 @@ def _wizard_done(state) -> str:
     )
 
 
+def _wizard_step0() -> str:
+    """Step 0: the library and output folders, with the same two checks and the same sentences as the Library
+    page's first-run checklist. It never blocks: Next is always there, because the folders can be fixed
+    later."""
+    rows, ok = _folder_rows()
+    note = "" if ok else ("<p>Applying restarts the container. Open this page again afterwards: it comes "
+                          "back to this step.</p>")
+    return (
+        '<p class="ab-acct-who">Audiobind needs two folders before anything else: the one your audiobooks '
+        "are in, and one to save the finished books to.</p>"
+        f'<div class="ab-hintbox ab-wiz-folders" id="ab-wiz-folders"><b>Your folders</b>'
+        f'<ul class="ab-wiz-checks">{rows}</ul>{note}</div>'
+        '<div class="ab-acct-row"><a class="btn ab-save" id="ab-wiz-next" '
+        f'href="{wizard_mod.PATH}?step=1">Next: how books arrive</a></div>'
+    )
+
+
 def _wizard_body(state, step: int, mode: str, host: str) -> str:
     """The content of one step."""
+    if step == 0:
+        return _wizard_step0()
     if step == 1:
         return _wizard_step1(state, mode)
     if step == 2:
@@ -8111,8 +8134,12 @@ def render_wizard(state, step_param=None, host: str = "") -> str:
         inner = _wizard_done(state)
     else:
         name = dict(wizard_mod.STEPS)[step]
-        heading = ("Done" if progress["mode"] in (wizard_mod.MODE_LIBRARY, wizard_mod.MODE_FILES)
-                   else f"Step {step} of {len(wizard_mod.STEPS)}: {name}")
+        if step == wizard_mod.FIRST_STEP:
+            heading = name  # the folders come before "Step 1 of 4": they are not one of the four
+        elif progress["mode"] in (wizard_mod.MODE_LIBRARY, wizard_mod.MODE_FILES):
+            heading = "Done"
+        else:
+            heading = f"Step {step} of {wizard_mod.LAST_STEP}: {name}"
         inner = (f'<h2 class="ab-wiz-title" id="ab-wiz-title">{_html(heading)}</h2>'
                  + _wizard_body(state, step, progress["mode"], host))
     body = '<div class="ab-wiz">' + _wizard_indicator(step, progress["mode"]) + inner + "</div>"

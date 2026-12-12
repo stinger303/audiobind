@@ -23,7 +23,7 @@ import time
 from types import MappingProxyType
 from urllib.parse import urlsplit
 
-#: where the person is: 1..len(STEPS). Written when a step is shown, so a container restart in the middle
+#: where the person is: FIRST_STEP..DONE. Written when a step is shown, so a container restart in the middle
 #: (to set Ingest path or the tracker proxy) resumes at the same step.
 META_STEP = "wizard_dl_step"
 #: how books arrive (see MODES); "" until step 1 is answered
@@ -39,14 +39,19 @@ MODE_LIBRARY, MODE_FILES, MODE_TRACKER = "library", "files", "tracker"
 MODES = (MODE_LIBRARY, MODE_FILES, MODE_TRACKER)
 
 #: (number, name). Every step the flow will have is listed, so the indicator is whole from the start.
+#: Step 0 is "Your folders". The numbers 1-4 are the ones older builds stored and bookmarked, and the
+#: copy says "Step 1 of 4" - so the folders step is added BEFORE them rather than renumbering them: a stored
+#: or bookmarked step from an older build still names the screen it always did.
 STEPS = (
+    (0, "Your folders"),
     (1, "How books arrive"),
     (2, "Download client"),
     (3, "The address the tracker sees"),
     (4, "Your tracker"),
 )
 #: steps that have a page. A step without one is listed, not clickable, and answers with "not built yet".
-BUILT = (1, 2, 3, 4)
+BUILT = (0, 1, 2, 3, 4)
+FIRST_STEP = STEPS[0][0]
 LAST_STEP = STEPS[-1][0]
 #: the end state after the last step: not a step of its own (the indicator lists it as "Done"), but a
 #: place the person can be, so it is stored and resumed like one. ``?step=done`` asks for it.
@@ -69,10 +74,11 @@ def read(state) -> dict:
     """{"step", "mode", "dismissed"}: the stored bookmarks, each forced into its valid range, so a hand-edited
     or half-written value can never produce a page that does not exist."""
     mode = state.get_meta(META_MODE, "")
-    step = state.get_meta(META_STEP, 1)
+    step = state.get_meta(META_STEP, FIRST_STEP)
     return {
         "mode": mode if mode in MODES else "",
-        "step": step if isinstance(step, int) and not isinstance(step, bool) and 1 <= step <= DONE else 1,
+        "step": (step if isinstance(step, int) and not isinstance(step, bool) and FIRST_STEP <= step <= DONE
+                 else FIRST_STEP),
         "dismissed": state.get_meta(META_DISMISSED, False) is True,
     }
 
@@ -80,7 +86,9 @@ def read(state) -> dict:
 def resolve_step(requested, mode: str, stored: int) -> int:
     """The step to show. ``requested`` is the ?step= text (or None: resume at ``stored``). Anything past step 1
     needs the "through a download client" answer: the person who chose "only my library" or "my own downloader"
-    never reaches steps 2-4 or the end, whatever the address bar says. ``done`` is the end state."""
+    never reaches steps 2-4 or the end, whatever the address bar says. Step 0 (the folders) is open to
+    everyone. ``done`` is the end state. A value outside the range - a hand-typed one, or one an older
+    build stored - lands on the first step, never on a page that does not exist."""
     try:
         if requested == "done":
             step = DONE
@@ -88,9 +96,9 @@ def resolve_step(requested, mode: str, stored: int) -> int:
             step = int(requested) if requested not in (None, "") else stored
     except (TypeError, ValueError):
         step = stored
-    if not 1 <= step <= DONE:
-        step = 1
-    return step if mode == MODE_TRACKER else 1
+    if not FIRST_STEP <= step <= DONE:
+        step = FIRST_STEP
+    return step if mode == MODE_TRACKER else min(step, 1)
 
 
 def remember_step(state, step: int) -> None:

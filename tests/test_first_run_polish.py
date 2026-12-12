@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from audiobind import config as config_mod, series, web
+from audiobind import config as config_mod, series, web, wizard
 from audiobind.control import CONTROL
 from audiobind.state import State
 
@@ -205,3 +205,149 @@ class TestWizardReachableOnAFreshInstall(FreshInstall):
         self.assertIn('ab-wiz-open" hidden>', web._wizard_open_button(hidden=True))
         watcher = web.render_settings(self.state, tab="watcher")
         self.assertIn('id="ab-wiz-open"', watcher)
+
+
+class WizardStep0(FreshInstall):
+    def page(self, step=None, mode=""):
+        if mode:
+            self.state.set_meta(wizard.META_MODE, mode)
+        return web.render_wizard(self.state, step)
+
+    @staticmethod
+    def title(page):
+        return re.search(r'id="ab-wiz-title">([^<]*)<', page).group(1)
+
+    @staticmethod
+    def bar(page):
+        return re.search(r'<ol class="ab-wiz-steps">.*?</ol>', page, re.S).group(0)
+
+
+class TestStepZeroFolders(WizardStep0):
+    def test_a_fresh_install_opens_on_your_folders(self):
+        page = self.page()
+        self.assertEqual(self.title(page), "Your folders")
+        self.assertEqual(wizard.read(self.state)["step"], 0)
+        self.assertIn(f'href="{wizard.PATH}?step=1">Next: how books arrive</a>', page)
+
+    def test_it_says_the_same_sentences_as_the_library_checklist(self):
+        for lib, out in ((False, False), (True, False), (True, True)):
+            with self.subTest(library=lib, output=out):
+                self.unmount()
+                self.mount(lib, out)
+                rows, _ok = web._folder_rows()
+                self.assertIn(rows, self.page(0))
+                self.assertIn(rows, web.render(self.state), "and the Library page uses the very same rows")
+
+    def test_a_problem_says_what_to_do_and_never_blocks_the_next_step(self):
+        page = self.page("0")
+        text = re.sub(r"<[^>]+>", "", page)
+        self.assertIn("\u2192 Library path \u2192 pick the folder your audiobooks are in \u2192 Apply.", text)
+        self.assertIn("\u2192 Output path \u2192 pick a folder for the finished books", text)
+        self.assertIn("Applying restarts the container.", page)
+        self.assertIn('id="ab-wiz-next"', page)
+
+    def test_when_both_folders_are_fine_it_says_ready_and_nothing_about_restarting(self):
+        self.mount()
+        page = self.page("0")
+        self.assertEqual(page.count('class="ab-wiz-word">Ready</b>'), 2)
+        self.assertNotIn("Applying restarts", page)
+
+    def test_it_is_open_to_every_answer_and_the_heading_is_not_step_zero(self):
+        for mode in ("", wizard.MODE_LIBRARY, wizard.MODE_FILES, wizard.MODE_TRACKER):
+            with self.subTest(mode=mode):
+                self.state.set_meta(wizard.META_MODE, mode)
+                page = self.page("0")
+                self.assertEqual(self.title(page), "Your folders")
+                self.assertNotIn("Step 0", page)
+
+    def test_no_environment_variable_name_in_the_copy(self):
+        text = re.sub(r"<[^>]+>", "", self.page("0"))
+        for name in ("OUTPUT_ROOT", "LIBRARY_ROOT", "INGEST_DIR", "PUID", "PGID"):
+            self.assertNotIn(name, text)
+
+
+class TestRenumberStaysConsistent(WizardStep0):
+    def test_the_tables_agree_with_each_other(self):
+        numbers = [n for n, _ in wizard.STEPS]
+        self.assertEqual(numbers, list(range(wizard.FIRST_STEP, wizard.LAST_STEP + 1)))
+        self.assertEqual(wizard.BUILT, tuple(numbers))
+        self.assertEqual(wizard.DONE, wizard.LAST_STEP + 1)
+        self.assertEqual(wizard.FIRST_STEP, 0)
+        self.assertEqual(dict(wizard.STEPS)[0], "Your folders")
+        self.assertEqual([name for n, name in wizard.STEPS if n], [
+            "How books arrive", "Download client", "The address the tracker sees", "Your tracker"])
+
+    def test_the_indicator_links_every_step_and_done_in_the_tracker_flow(self):
+        self.state.set_meta(wizard.META_MODE, wizard.MODE_TRACKER)
+        bar = self.bar(self.page("2"))
+        for number, name in wizard.STEPS:
+            self.assertIn(name, bar)
+            if number != 2:
+                self.assertIn(f'href="{wizard.PATH}?step={number}"', bar)
+        self.assertIn(f'href="{wizard.PATH}?step=done"', bar)
+        self.assertEqual(bar.count("<a "), len(wizard.STEPS) - 1 + 1)
+
+    def test_every_step_in_the_range_answers_and_lands_on_itself(self):
+        self.state.set_meta(wizard.META_MODE, wizard.MODE_TRACKER)
+        for number, name in wizard.STEPS:
+            with self.subTest(step=number):
+                self.assertEqual(wizard.resolve_step(str(number), wizard.MODE_TRACKER, 0), number)
+                heading = self.title(self.page(str(number)))
+                want = name if number == 0 else f"Step {number} of 4: {name}"
+                self.assertEqual(heading, want)
+        self.assertEqual(self.title(self.page("done")), "Done")
+
+    def test_an_old_bookmark_to_the_last_step_lands_on_the_last_step(self):
+        self.state.set_meta(wizard.META_MODE, wizard.MODE_TRACKER)
+        self.assertEqual(self.title(self.page("4")), "Step 4 of 4: Your tracker")
+        self.assertEqual(self.title(self.page("5")), "Done")
+
+    def test_a_step_stored_by_an_older_build_still_means_the_same_screen(self):
+        self.state.set_meta(wizard.META_MODE, wizard.MODE_TRACKER)
+        for stored, want in ((1, "Step 1 of 4: How books arrive"), (2, "Step 2 of 4: Download client"),
+                             (3, "Step 3 of 4: The address the tracker sees"),
+                             (4, "Step 4 of 4: Your tracker"), (5, "Done")):
+            with self.subTest(stored=stored):
+                self.state.set_meta(wizard.META_STEP, stored)
+                self.assertEqual(wizard.read(self.state)["step"], stored)
+                self.assertEqual(self.title(self.page()), want)
+
+    def test_garbage_in_the_store_or_the_address_bar_never_crashes_and_lands_on_the_first_step(self):
+        self.state.set_meta(wizard.META_MODE, wizard.MODE_TRACKER)
+        for stored in (99, -1, 6, "x", True, 2.5, None, [3]):
+            with self.subTest(stored=stored):
+                self.state.set_meta(wizard.META_STEP, stored)
+                self.assertEqual(wizard.read(self.state)["step"], 0)
+                self.assertEqual(self.title(self.page()), "Your folders")
+        for asked in ("99", "-1", "6", "x", "2.5", "%00", "", "4 "):
+            with self.subTest(asked=asked):
+                self.assertIn(self.title(self.page(asked)), {"Your folders", "Step 4 of 4: Your tracker"})
+
+    def test_without_the_tracker_answer_only_the_folders_and_step_one_exist(self):
+        for mode in ("", wizard.MODE_LIBRARY, wizard.MODE_FILES):
+            with self.subTest(mode=mode):
+                self.assertEqual(wizard.resolve_step("0", mode, 1), 0)
+                for asked in ("1", "2", "3", "4", "done", "5"):
+                    self.assertEqual(wizard.resolve_step(asked, mode, 1), 1)
+
+    def test_the_short_route_indicator_is_folders_then_step_one_then_done(self):
+        self.state.set_meta(wizard.META_MODE, wizard.MODE_LIBRARY)
+        bar = self.bar(self.page("0"))
+        self.assertEqual(re.findall(r'<li class="(ab-\w+)"', bar), ["ab-on", "ab-ahead", "ab-later"])
+        self.assertEqual(bar.count("<a "), 1)
+        self.assertEqual(self.title(self.page("1")), "Done")
+        bar = self.bar(self.page("1"))
+        self.assertEqual(re.findall(r'<li class="(ab-\w+)"', bar), ["ab-done", "ab-done", "ab-on"])
+
+    def test_remembering_the_step_writes_once_and_a_reload_writes_nothing(self):
+        self.page("0")
+        with mock.patch.object(self.state, "set_meta") as write:
+            self.page("0")
+            self.page()
+        write.assert_not_called()
+
+    def test_what_the_review_build_hides_is_not_touched(self):
+        self.state.set_meta(wizard.META_MODE, wizard.MODE_TRACKER)
+        shown = self.title(self.page("2"))
+        with mock.patch.object(web, "ACQUISITION_HIDDEN", True):
+            self.assertEqual(self.title(self.page("2")), shown)
