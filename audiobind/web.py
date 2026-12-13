@@ -1288,6 +1288,55 @@ document.addEventListener('DOMContentLoaded', abShowFlash);
     });
   };
 })();
+// A request that cannot hang. The Set up downloading guide and the dismiss on the Watcher card send every call
+// through abFetchTimed: a connection that never answers ends in a rejection after AB_FETCH_TIMEOUT_MS, so
+// the button comes back and the page says so, instead of reading "saving..." for ever. It goes through the
+// wrapper above, so a 401 still sends the person to sign in. Resolves {ok, status, body} for ANY answer the
+// server gives (body is {} when it was not JSON); rejects with abKind 'timeout' or 'network' when none came.
+// The timer covers the body too and is cleared in a finally, whatever happened.
+const AB_FETCH_TIMEOUT_MS = 20000;
+function abFetchTimed(url, payload) {
+  const ctl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, AB_FETCH_TIMEOUT_MS);
+  return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                     body: JSON.stringify(payload), signal: ctl.signal})
+    .then(r => r.json().then(b => b, () => { if (timedOut) throw new Error('aborted'); return null; })
+      .then(b => ({ok: r.ok && !!b && b.ok !== false, status: r.status, body: b || {}})))
+    .catch(() => {
+      const err = new Error(timedOut ? 'timeout' : 'network');
+      err.abKind = timedOut ? 'timeout' : 'network';
+      throw err;
+    })
+    .finally(() => clearTimeout(timer));
+}
+// What to say when abFetchTimed gave up with no answer. A timeout does NOT say the change failed, and does
+// not say it worked: the server may have stored it.
+function abFetchProblem(err) {
+  if (err && err.abKind === 'timeout') {
+    return 'No answer from Audiobind after 20 seconds. If you changed something, it may or may not have ' +
+      'been saved: check again before pressing this a second time.';
+  }
+  return 'Could not reach Audiobind: the connection failed before an answer came back. Check that it is ' +
+    'running, then try again.';
+}
+// What to say when the server did answer, but with an error: its own words when it gave some.
+function abHttpProblem(res) {
+  return (res.body && res.body.error) ||
+    ('Audiobind answered with an error (HTTP ' + res.status + ') and gave no reason.');
+}
+// Switch a button, and the others in its form, off while a request is in flight and back on afterwards.
+function abBusy(btn, on) {
+  if (!btn) return;
+  (btn.form ? Array.from(btn.form.querySelectorAll('button')) : [btn]).forEach(b => { b.disabled = on; });
+}
+// Go to a page after a saved answer. When only the #fragment differs the browser does not load anything, so
+// the label would read "saving..." for ever: load it ourselves.
+function abGo(url) {
+  const same = url.split('#')[0] === location.pathname + location.search;
+  location.href = url;
+  if (same) location.reload();
+}
 const abNavMq = window.matchMedia('(max-width:1080px)');
 function abNavParts() {
   return {rail: document.querySelector('.ab-rail'), btn: document.querySelector('.ab-navbtn'),
@@ -6849,12 +6898,16 @@ WATCHER_SCRIPT = """
 // Set up downloading button it stood in for takes its place.
 function abWizardDismiss() {
   const fb = document.getElementById('ab-wizcard-fb');
+  const btn = document.getElementById('ab-wizcard-no');
   if (fb) { fb.className = 'ab-fb'; fb.textContent = 'saving...'; }
-  fetch('/api/setup/downloading', {method:'POST', headers:{'Content-Type':'application/json'},
-                                   body: JSON.stringify({action: 'dismiss'})})
-    .then(r => r.json().then(body => ({ok: r.ok && body.ok, body: body})))
+  abBusy(btn, true);
+  abFetchTimed('/api/setup/downloading', {action: 'dismiss'})
     .then(res => {
-      if (!res.ok) { if (fb) { fb.className = 'ab-fb ab-bad'; fb.textContent = res.body.error || 'that did not work'; } return; }
+      if (!res.ok) {
+        if (fb) { fb.className = 'ab-fb ab-bad'; fb.textContent = abHttpProblem(res); }
+        abBusy(btn, false);
+        return;
+      }
       const card = document.getElementById('ab-wizcard');
       if (card) card.remove();
       const open = document.querySelector('.ab-wiz-open');
@@ -6862,7 +6915,10 @@ function abWizardDismiss() {
       const next = document.getElementById('ab-wiz-open');
       if (next) next.focus();
     })
-    .catch(() => { if (fb) { fb.className = 'ab-fb ab-bad'; fb.textContent = 'could not reach Audiobind'; } });
+    .catch(err => {
+      if (fb) { fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); }
+      abBusy(btn, false);
+    });
 }
 // ---- Settings > Watcher: Run a cycle now (a worker thread on the server), Pause / Resume
 function abWatcher(action) {
@@ -8151,23 +8207,39 @@ def render_wizard(state, step_param=None, host: str = "") -> str:
 
 
 WIZARD_SCRIPT = """
+// EVERY call in this guide goes through abFetchTimed (NAV_SCRIPT): it gives up after 20 seconds, so a
+// button can never sit on "saving..." for ever. Each button turns itself off while it waits (abBusy) and
+// back on when the call fails or times out; abFetchProblem / abHttpProblem say which of the two it was.
+// Do not add a bare fetch here: tests/test_wizard_timeout.py fails the build on one.
 // POST one answer to the guide; resolves {ok, status, body}. A 401 is handled by the page-wide fetch wrapper.
 function abWizPost(payload) {
-  return fetch('/api/setup/downloading', {method:'POST', headers:{'Content-Type':'application/json'},
-                                          body: JSON.stringify(payload)})
-    .then(r => r.json().then(body => ({ok: r.ok && body.ok !== false, status: r.status, body: body})));
+  return abFetchTimed('/api/setup/downloading', payload);
 }
+// What the server said about an action: its message, else its error, else why it is an HTTP error.
+function abWizSaid(res) {
+  return res.body.message || res.body.error ||
+    (res.ok ? 'Audiobind answered, but with nothing to show.' : abHttpProblem(res));
+}
+// A page restored from the back-forward cache would keep its buttons as they were left: draw it again.
+window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 // Step 1: store the answer, then show the page again: it draws what that answer needs.
 function abWizardMode() {
   const fb = document.getElementById('ab-wiz-fb');
+  const btn = document.getElementById('ab-wiz-continue');
   const picked = document.querySelector('input[name="ab-arrive"]:checked');
   fb.className = 'ab-fb';
   if (!picked) { fb.className = 'ab-fb ab-bad'; fb.textContent = 'Choose one of the three first.'; return; }
   fb.textContent = 'saving...';
+  abBusy(btn, true);
   abWizPost({action: 'mode', mode: picked.value}).then(res => {
-    if (!res.ok) { fb.className = 'ab-fb ab-bad'; fb.textContent = res.body.error || 'that did not work'; return; }
-    location.href = '/setup/downloading?step=1#ab-wiz-outcome';
-  }).catch(() => { fb.className = 'ab-fb ab-bad'; fb.textContent = 'could not reach Audiobind'; });
+    if (!res.ok) {
+      fb.className = 'ab-fb ab-bad'; fb.textContent = abHttpProblem(res); abBusy(btn, false); return;
+    }
+    fb.textContent = 'saved. Showing the next part...';
+    abGo('/setup/downloading?step=1#ab-wiz-outcome');
+  }).catch(err => {
+    fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); abBusy(btn, false);
+  });
 }
 // Step 2. The boxes hold one client at a time; each client's values and keys come from the form's data-clients.
 function abWizClients() { return JSON.parse(document.getElementById('ab-wiz-client-form').dataset.clients); }
@@ -8196,11 +8268,9 @@ function abWizSave(fb) {
   if (!settings[keys.url]) {
     fb.className = 'ab-fb ab-bad'; fb.textContent = 'Type the address first.'; return Promise.resolve(false);
   }
-  return fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'},
-                                 body: JSON.stringify({settings: settings, clear: clear})})
-    .then(r => r.json().then(body => ({ok: r.ok, body: body})))
+  return abFetchTimed('/api/settings', {settings: settings, clear: clear})
     .then(res => {
-      if (!res.ok) { fb.className = 'ab-fb ab-bad'; fb.textContent = res.body.error || 'that was not saved'; return false; }
+      if (!res.ok) { fb.className = 'ab-fb ab-bad'; fb.textContent = abHttpProblem(res); return false; }
       return true;
     });
 }
@@ -8216,25 +8286,32 @@ function abWizardClientTest() {
   const btn = document.getElementById('ab-wiz-test');
   document.getElementById('ab-wiz-test-fb-detail').hidden = true;
   fb.className = 'ab-fb'; fb.textContent = 'saving, then signing in...';
-  btn.disabled = true;
+  abBusy(btn, true);
   abWizSave(fb).then(saved => {
     if (!saved) return;
     fb.textContent = 'signing in... this can take a few seconds';
     return abWizPost({action: 'test'}).then(res => {
       const b = res.body;
       fb.className = 'ab-fb ' + (!b.ok || b.chain === 'problem' ? 'ab-bad' : b.chain === 'unknown' ? 'ab-warn' : 'ab-good');
-      fb.textContent = b.message || b.error || 'no answer';
+      fb.textContent = abWizSaid(res);
       if (b.saved_url) document.getElementById('ab-wiz-url').value = b.saved_url;
       abWizDetail(b);
     });
-  }).catch(() => { fb.className = 'ab-fb ab-bad'; fb.textContent = 'could not reach Audiobind'; })
-    .finally(() => { btn.disabled = false; });
+  }).catch(err => { fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); })
+    .finally(() => { abBusy(btn, false); });
 }
 function abWizardClientContinue() {
   const fb = document.getElementById('ab-wiz-test-fb');
+  const btn = document.getElementById('ab-wiz-continue');
   fb.className = 'ab-fb'; fb.textContent = 'saving...';
-  abWizSave(fb).then(saved => { if (saved) location.href = '/setup/downloading?step=3'; })
-    .catch(() => { fb.className = 'ab-fb ab-bad'; fb.textContent = 'could not reach Audiobind'; });
+  abBusy(btn, true);
+  abWizSave(fb).then(saved => {
+    if (!saved) { abBusy(btn, false); return; }
+    fb.textContent = 'saved. Showing the next step...';
+    abGo('/setup/downloading?step=3');
+  }).catch(err => {
+    fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); abBusy(btn, false);
+  });
 }
 // Step 3: Check again asks Audiobind to look up its address once; the answer redraws the finding.
 function abWizardAddress() {
@@ -8242,16 +8319,16 @@ function abWizardAddress() {
   const btn = document.getElementById('ab-wiz-recheck');
   if (!fb || !btn) return;
   fb.className = 'ab-fb'; fb.textContent = 'checking... this can take a few seconds';
-  btn.disabled = true;
+  abBusy(btn, true);
   abWizPost({action: 'address'}).then(res => {
     const b = res.body;
     const box = document.getElementById('ab-wiz-addr');
     if (b.html && box) box.outerHTML = b.html;
-    const bad = !b.ok || b.verdict === 'mismatch' || b.verdict === 'home';
+    const bad = !res.ok || !b.ok || b.verdict === 'mismatch' || b.verdict === 'home';
     fb.className = 'ab-fb ' + (bad ? 'ab-bad' : 'ab-good');
-    fb.textContent = b.message || b.error || 'no answer';
-  }).catch(() => { fb.className = 'ab-fb ab-bad'; fb.textContent = 'could not reach Audiobind'; })
-    .finally(() => { btn.disabled = false; });
+    fb.textContent = abWizSaid(res);
+  }).catch(err => { fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); })
+    .finally(() => { abBusy(btn, false); });
 }
 (function () {
   const box = document.getElementById('ab-wiz-addr');
@@ -8269,12 +8346,10 @@ function abWizTrackerSave(fb) {
   const clearBox = document.getElementById('ab-wiz-tclear');
   const clear = clearBox && clearBox.checked && !settings.tracker_session ? ['tracker_session'] : [];
   if (!Object.keys(settings).length && !clear.length) return Promise.resolve(true);
-  return fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'},
-                                 body: JSON.stringify({settings: settings, clear: clear})})
-    .then(r => r.json().then(body => ({ok: r.ok, body: body})))
+  return abFetchTimed('/api/settings', {settings: settings, clear: clear})
     .then(res => {
       if (!res.ok) {
-        fb.className = 'ab-fb ab-bad'; fb.textContent = res.body.error || 'that was not saved'; return false;
+        fb.className = 'ab-fb ab-bad'; fb.textContent = abHttpProblem(res); return false;
       }
       document.querySelectorAll('#ab-wiz-tracker-form [data-key]').forEach(el => {
         if (el.hasAttribute('data-secret')) el.value = ''; else el.dataset.initial = el.value.trim();
@@ -8286,23 +8361,30 @@ function abWizardTrackerTest() {
   const fb = document.getElementById('ab-wiz-test-fb');
   const btn = document.getElementById('ab-wiz-test');
   fb.className = 'ab-fb'; fb.textContent = 'saving, then searching once...';
-  btn.disabled = true;
+  abBusy(btn, true);
   abWizTrackerSave(fb).then(saved => {
     if (!saved) return;
     fb.textContent = 'searching your tracker once... this can take a few seconds';
     const query = document.getElementById('ab-wiz-tquery').value.trim();
     return abWizPost({action: 'tracker_test', query: query}).then(res => {
-      fb.className = 'ab-fb ' + (res.body.ok ? 'ab-good' : 'ab-bad');
-      fb.textContent = res.body.message || res.body.error || 'no answer';
+      fb.className = 'ab-fb ' + (res.ok && res.body.ok ? 'ab-good' : 'ab-bad');
+      fb.textContent = abWizSaid(res);
     });
-  }).catch(() => { fb.className = 'ab-fb ab-bad'; fb.textContent = 'could not reach Audiobind'; })
-    .finally(() => { btn.disabled = false; });
+  }).catch(err => { fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); })
+    .finally(() => { abBusy(btn, false); });
 }
 function abWizardTrackerContinue() {
   const fb = document.getElementById('ab-wiz-test-fb');
+  const btn = document.getElementById('ab-wiz-continue');
   fb.className = 'ab-fb'; fb.textContent = 'saving...';
-  abWizTrackerSave(fb).then(saved => { if (saved) location.href = '/setup/downloading?step=done'; })
-    .catch(() => { fb.className = 'ab-fb ab-bad'; fb.textContent = 'could not reach Audiobind'; });
+  abBusy(btn, true);
+  abWizTrackerSave(fb).then(saved => {
+    if (!saved) { abBusy(btn, false); return; }
+    fb.textContent = 'saved. Showing the last step...';
+    abGo('/setup/downloading?step=done');
+  }).catch(err => {
+    fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); abBusy(btn, false);
+  });
 }
 // After an answer the page reloads at the result: put keyboard and screen-reader focus on it.
 (function () {

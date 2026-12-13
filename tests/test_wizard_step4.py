@@ -124,7 +124,7 @@ class TestTheStep(Step4Case):
         keys = set(re.findall(r'data-key="([a-z_]+)"', self.page4()))
         self.assertEqual(keys, {key for key, _label in wizard.TRACKER_FIELDS})
         self.assertTrue(keys <= set(SETTING_KEYS))
-        self.assertIn("fetch('/api/settings'", web.WIZARD_SCRIPT.split("function abWizTrackerSave")[1])
+        self.assertIn("abFetchTimed('/api/settings'", web.WIZARD_SCRIPT.split("function abWizTrackerSave")[1])
 
     def test_every_box_the_watcher_needs_is_on_the_step(self):
         from audiobind.config import WATCHER_REQUIRED

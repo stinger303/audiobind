@@ -195,7 +195,7 @@ class TestSavingAndTheSharedStore(Step2Case):
 
     def test_the_wizard_script_saves_through_the_tabs_endpoint_and_keys(self):
         script = web.WIZARD_SCRIPT
-        self.assertIn("fetch('/api/settings'", script)
+        self.assertIn("abFetchTimed('/api/settings'", script)  # the one timed helper; see test_wizard_timeout
         self.assertIn("settings[keys.url]", script)
         self.assertIn("clear: clear", script)
         self.assertNotIn("setting_", script, "it never touches the store directly")
