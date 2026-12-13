@@ -7,7 +7,19 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
-## [Unreleased]
+## [0.26.12] - 2026-12-13
+
+**A fresh install now leads you somewhere.** The empty Library page is a short checklist — your
+library folder, your output folder, the first scan — and each red row names the Unraid field that
+fixes it, so **Scan now** appears only once both folders are ready. One click from that page opens
+the setup guide, which begins with a new **Your folders** step that checks the same two folders
+before asking how books arrive.
+
+**"Ingest" is the watch folder in every sentence a person reads** — the guide, the settings, the
+status messages, the container log and the Unraid template's fields — and a new install mounts it at
+/watch. The old /ingest path still works, so an installed container keeps running unchanged. The
+one-time setup code is gone: the first account is a username and a password. The guide's buttons
+now give up after 20 seconds and say what happened, instead of sitting on "saving..." for ever.
 
 ### Sign-in
 
