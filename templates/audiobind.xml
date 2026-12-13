@@ -26,6 +26,9 @@
   <MinVer>6.12</MinVer>
   <License>MIT</License>
   <Changes>
+### 0.26.13
+* The setup guide can fill the tracker fields for you: MyAnonamouse is built in, and your own site definitions sit beside it in the config folder.
+* The health check now runs as the app user, so a container installed with dropped capabilities no longer shows red while the app is running fine.
 ### 0.26.5
 * A folder that holds several books is never matched to a single one of them: it is held as a collection and the note names the book it would have picked.
 ### 0.26.4
