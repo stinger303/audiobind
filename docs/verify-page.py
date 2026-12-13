@@ -271,9 +271,9 @@ check("?status=all: no unexpanded {placeholders}",
 # the container source path in its panel, and Delete marked so it opens the remove-from-Audiobind modal
 badges = html.count('class="ab-ingest-badge"')
 check("ingest badge on the row (and nowhere else)", badges == 1, f"found {badges}")
-check("ingest badge uses a numeric ref", "&#8675; ingest" in html)
+check("ingest badge uses a numeric ref", "&#8675; watch folder" in html)
 check("ingest detail shows the container source dir",
-      'Ingest source (read-only, still seeding): <span class="dim"><code>'
+      'Watch folder source (read-only, still seeding): <span class="dim"><code>'
       "/ingest/Andy Weir - Project Hail Mary [TRACKER] {B08G9PRS1K}</code>" in html)
 markers = html.count('data-source="ingest"')
 check("ingest row and its Delete controls marked (row + kebab + book window), no library row marked",
@@ -753,7 +753,7 @@ check("wizard: the Watcher tab has the Set up downloading button (hidden until t
 step0 = get(WIZ)
 check("wizard: a new install opens on step 0, Your folders, with both checks and a way on",
       ">Your folders</h2>" in step0 and 'id="ab-wiz-folders"' in step0
-      and "your library folder" in step0.lower() and "your output folder" in step0.lower()
+      and ">Library</dt>" in step0 and ">Output</dt>" in step0
       and f'href="{WIZ}?step=1">Next: how books arrive</a>' in step0 and "Step 1 of 4" not in step0)
 step1 = get(WIZ + "?step=1")
 check("wizard: step 1 is served with the three answers and the whole step list",
