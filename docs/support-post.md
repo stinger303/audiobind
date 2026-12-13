@@ -20,7 +20,7 @@ at all.
 Works with Audiobookshelf, Plex, Emby, Jellyfin and Apple Books.
 
 There's an optional wishlist watcher for a private tracker plus qBittorrent, but you don't need it.
-It converts whatever lands in the ingest folder, from any downloader or a plain copy.
+It converts whatever lands in the watch folder, from any downloader or a plain copy.
 
 First run is short: set a library path and an output path, create an account, hit Scan.
 

@@ -281,7 +281,7 @@ class TestFolderChain(unittest.TestCase):
         out = self.chain(check(self.CATS, [done("Dune"), done("Emma")]))
         self.assertEqual(out["level"], "problem")
         self.assertIn("2 finished torrent(s)", self.text(out))
-        self.assertIn("none of them is in Audiobind's ingest folder /ingest", self.text(out))
+        self.assertIn("none of them is in Audiobind's watch folder /ingest", self.text(out))
         self.assertNotIn("Verified", self.text(out))
 
     def test_nothing_finished_means_unknown_never_a_tick(self):
@@ -587,7 +587,7 @@ class TestIngestHalfConfigured(unittest.TestCase):
     def test_mounted_but_ingest_dir_empty_says_so_with_the_unraid_click_path(self):
         self.setting(mount=True, ingest_dir="")
         text = ingest.half_configured()
-        self.assertIn("is mounted but Ingest dir is empty, so ingest is off", text)
+        self.assertIn("is mounted but Ingest dir is empty, so the watch folder is off", text)
         self.assertIn(f"Docker {ARROW} Audiobind {ARROW} Edit {ARROW} Show more settings {ARROW} Ingest dir", text)
 
     def test_ingest_dir_set_but_no_such_folder_says_the_mount_is_missing(self):
@@ -616,7 +616,7 @@ class TestIngestHalfConfigured(unittest.TestCase):
         self.setting(mount=True, ingest_dir="")
         warning = web._ingest_warning()
         self.assertIn("is mounted, but Audiobind is not watching it", warning)
-        self.assertIn("<summary>How to turn on ingest</summary>", warning)
+        self.assertIn("<summary>How to turn on the watch folder</summary>", warning)
         self.assertIn("is mounted but Ingest dir is empty", warning)
 
     def test_with_nothing_half_set_the_old_off_text_is_unchanged(self):

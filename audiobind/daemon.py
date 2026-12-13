@@ -95,10 +95,10 @@ def prune_dismissals(state: State) -> int:
             if rel and not any(os.path.lexists(root / p) for p in {rel, rel.split("#", 1)[0]} if p):
                 state.undismiss(key)
                 pruned += 1
-                log.info("ingest: %s is gone from the ingest folder - dismissal forgotten", key)
+                log.info("watch folder: %s is gone from the watch folder - dismissal forgotten", key)
         return pruned
     except OSError as exc:
-        log.warning("ingest: could not check dismissed books in %s (%s) - kept them all", root, exc)
+        log.warning("watch folder: could not check dismissed books in %s (%s) - kept them all", root, exc)
         return 0
 
 
@@ -114,7 +114,7 @@ def skip_dismissed(state: State, units: list[BookUnit]) -> list[BookUnit]:
             continue
         kept.append(unit)
     if len(kept) != len(units):
-        log.info("ingest: %d unit(s) removed from Audiobind - skipped", len(units) - len(kept))
+        log.info("watch folder: %d unit(s) removed from Audiobind - skipped", len(units) - len(kept))
     return kept
 
 
@@ -144,7 +144,7 @@ def scan_once(state: State, force: bool = False) -> dict:
     # dismissed before anything reads them: never checked, prefetched or converted again
     ingest_units = skip_dismissed(state, ingest_units)
     if ingest_units:
-        log.info("ingest: %d unit(s) in %s", len(ingest_units), ingest.ingest_root())
+        log.info("watch folder: %d unit(s) in %s", len(ingest_units), ingest.ingest_root())
         units = units + ingest_units
     CONTROL.begin_scan(len(units))
     # PROVENANCE: the wishlist's claim on ingest paths, read from qBittorrent at most once, on first use
@@ -162,7 +162,7 @@ def scan_once(state: State, force: bool = False) -> dict:
             if unit.source == SOURCE_INGEST and _ingest_source_gone(unit):
                 # the torrent was removed after this scan listed it: its row (if any) is kept
                 # as it was, and nothing is recorded for files that are no longer there
-                log.info("[%s] gone from the ingest folder - skipped", unit.state_key)
+                log.info("[%s] gone from the watch folder - skipped", unit.state_key)
                 CONTROL.scan_tick(index + 1)
                 continue
             seen += 1
@@ -176,7 +176,7 @@ def scan_once(state: State, force: bool = False) -> dict:
                 except OSError as exc:
                     # a seeding torrent can be removed while its files are being read; that
                     # is one skipped book, never a failed scan
-                    log.warning("[%s] ingest source vanished while being checked: %s", unit.state_key, exc)
+                    log.warning("[%s] watch folder source vanished while being checked: %s", unit.state_key, exc)
                     CONTROL.scan_tick(index + 1)
                     continue
             else:

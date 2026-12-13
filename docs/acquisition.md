@@ -5,7 +5,7 @@
 ## Bring your own downloader
 
 Audiobind is a library fixer first. Any tool that writes **completed** audiobook files into the
-ingest folder works: qBittorrent, SABnzbd, Readarr, a manual copy, a synced folder. Mount that
+watch folder works: qBittorrent, SABnzbd, Readarr, a manual copy, a synced folder. Mount that
 folder and point `INGEST_DIR` at it:
 
 ```bash
@@ -13,8 +13,8 @@ folder and point `INGEST_DIR` at it:
   -e INGEST_DIR=/ingest
 ```
 
-Ingest needs **both halves**: the mount and `INGEST_DIR`. With only one of them, ingest stays off, and
-the ingest line in the sidebar (and one log line at start) says which half is missing. On Unraid both are
+The watch folder needs **both halves**: the mount and `INGEST_DIR`. With only one of them, the watch
+folder stays off, and the watch folder line in the sidebar (and one log line at start) says which half is missing. On Unraid both are
 under Docker tab → Audiobind → Edit → Show more settings: "Ingest path" is the mount, "Ingest dir" is
 `INGEST_DIR` (set it to `/ingest`).
 
@@ -46,7 +46,7 @@ restart.
    Settings always tests, and the Library page then shows that answer), the same two checks the Library page shows on a fresh install before any book is found. A
    problem comes with the Unraid click path that fixes it. **Next** is always available. Older steps keep
    their numbers, so an old bookmark such as `?step=4` still opens **Your tracker**.
-1. **How books arrive**: only your library, your own downloader (the ingest folder), or a
+1. **How books arrive**: only your library, your own downloader (the watch folder), or a
    private tracker through a download client. Only the last one goes on to steps 2-4.
 2. **Download client**: which client, its address and sign-in, and the category. **Save and test** saves
    your changes even if the test fails. It checks the sign-in and category without adding torrents.
@@ -157,7 +157,7 @@ cycle with no restart):
 
 1. Books already in your library (a converted book with the same ASIN, or the same title and
    author) are removed from the wishlist - this also runs after every scan, watcher or not. A
-   **downloaded** row is also paired with the ingest book its download became, by the download's name
+   **downloaded** row is also paired with the book its download became in the watch folder, by the download's name
    (recorded from qBittorrent when the torrent finishes; other clients record none), so a book you
    re-pinned to another edition still leaves the list. When the book a **downloaded** row pairs with
    (by ASIN, download name, or title and author) is **held** or in **review**, the row's note says so
@@ -210,11 +210,11 @@ cycle with no restart):
    set, an abridgment or an adaptation (full cast, GraphicAudio) the wishlist title does not name -
    or the reverse - or another volume (`(Book 1)` for a book that is number 2 in its series).
 4. A match: the torrent is downloaded through the download endpoint and handed to
-   qBittorrent (category `QBIT_CATEGORY`, default `audiobooks`, whose save path is your ingest folder). It is
+   qBittorrent (category `QBIT_CATEGORY`, default `audiobooks`, whose save path is your watch folder). It is
    downloaded **without** a freeleech credit when it is already free, freeleech for your account
    or a personal freeleech, and **with** one (`TRACKER_FREELEECH_PARAM`) otherwise - the decision
    is written in the book's note. The book becomes **downloading**, then **downloaded** once the
-   torrent finishes in qBittorrent, and its row is removed once ingest has converted it and the
+   torrent finishes in qBittorrent, and its row is removed once Audiobind has converted it and the
    book is in your library.
 5. The only match is one your account **already snatched**: its `.torrent` is read for the info hash
    and qBittorrent is asked about it. Still in qBittorrent (complete, downloading or paused): the row

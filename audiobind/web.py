@@ -2872,7 +2872,7 @@ PAGE = """<!doctype html>
               onchange="abStatusPick(this)">{status_options}</select>
       <select id="ab-f-source" class="ab-fsel" aria-label="Source" onchange="abSearchChanged()">
         <option value="">All sources</option><option value="library">Library</option>
-        <option value="ingest">Ingest folder</option></select>
+        <option value="ingest">Watch folder</option></select>
       <select id="ab-f-series" class="ab-fsel" aria-label="Series" onchange="abSearchChanged()">
         <option value="">All series</option>{series_options}</select>
       <select id="ab-f-sort" class="ab-fsel" aria-label="Sort"
@@ -4008,8 +4008,8 @@ def is_ingest_row(unit) -> bool:
 
 #: on the table row: an ingest book never blurs with a library one
 INGEST_BADGE = (
-    '<span class="ab-ingest-badge" title="From the ingest folder: a downloaded torrent that is '
-    'still seeding. Audiobind only reads it.">&#8675; ingest</span>'
+    '<span class="ab-ingest-badge" title="From the watch folder: a downloaded torrent that is '
+    'still seeding. Audiobind only reads it.">&#8675; watch folder</span>'
 )
 
 
@@ -5772,9 +5772,9 @@ MAM_SESSION_HINT = (
 
 #: under the qBittorrent category field (Settings and the template say the same)
 ONE_FOLDER_THREE_NAMES = (
-    "One folder, three names. Example: host folder /mnt/user/downloads/audiobooks \u2192 Audiobind's Ingest path "
-    "(Audiobind calls it /ingest) \u2192 in qBittorrent, the category's save path is whatever qBittorrent's own "
-    "Docker page maps that host folder to (often /downloads/audiobooks or /data/audiobooks). "
+    "One folder, three names. Example: host folder /mnt/user/downloads/audiobooks \u2192 Audiobind's watch "
+    "folder (Audiobind calls it /ingest) \u2192 in qBittorrent, the category's save path is whatever "
+    "qBittorrent's own Docker page maps that host folder to (often /downloads/audiobooks or /data/audiobooks). "
     "Never type /ingest into qBittorrent.")
 
 #: what the proxy and the IP checks do not cover (ONB-16), and where the two container-only settings
@@ -6063,7 +6063,7 @@ def _download_client_fields() -> str:
         + (_watch_text("qbit_category", "qBittorrent category", "audiobooks") if kind == "qbittorrent" else
            _watch_text("qbit_category", f"{DOWNLOAD_CLIENTS[kind]} label", "audiobooks", hint=(
                "The label new torrents get (rTorrent: custom1, which ruTorrent shows as the label). Have the "
-               "client move or save that label's downloads into Audiobind's ingest folder. Set in the container "
+               "client move or save that label's downloads into Audiobind's watch folder. Set in the container "
                "as QBIT_CATEGORY, whichever client is chosen.")))
         + '<p class="ab-setting-hint">Your changes are saved even if the test fails. The download client '
         "test only reads connection details and adds nothing.</p>"
@@ -6173,7 +6173,7 @@ def render_watcher_section(state) -> str:
             "The watcher is off until you finish setting up your tracker and download client below. "
             f'<span id="ab-watch-missing">Still to fill in: {_html(missing_fields)}.</span> '
             "Save your settings here to apply them, no restart needed. "
-            "You can still convert books from the ingest folder. "
+            "You can still convert books from the watch folder. "
             "A Wishlist tab appears once setup is complete.</div>"
             + card
             + _wizard_open_button(hidden=bool(card))
@@ -6334,7 +6334,7 @@ def render_watcher_section(state) -> str:
         '<section class="ab-acct ab-watch" id="watcher" aria-labelledby="ab-watch-head">'
         '<h2 class="ab-acct-head" id="ab-watch-head">Watcher</h2>'
         '<div class="ab-acct-who">Searches the tracker for the <b>wanted</b> books on your wishlist and hands a good '
-        "match to qBittorrent; the ingest folder takes it from there. Everything below can be set here or as a "
+        "match to qBittorrent; the watch folder takes it from there. Everything below can be set here or as a "
         "container variable; a value saved here wins and applies from the next cycle, no restart. The pause switch "
         "is kept across restarts.</div>"
         f'{warn}<div class="ab-acct-who"><b>Status</b> {state_html}</div>'
@@ -7552,10 +7552,11 @@ WIZARD_ARRIVALS = (
      "Audiobind looks for the books on your wishlist at your tracker and hands them to your download client."),
 )
 
-#: where the person is told to point the ingest folder (the Unraid click path, word for word)
+#: where the person is told to point the watch folder (the Unraid click path, word for word). The template's
+#: own label for it is still "Ingest path", so the click path names that and says what it is.
 WIZARD_INGEST_MISSING = (
-    "In Unraid: Docker \u2192 Audiobind \u2192 Edit \u2192 Show more settings \u2192 <b>Ingest path</b> \u2192 pick "
-    "the folder your downloader finishes audiobooks into \u2192 Apply.")
+    "In Unraid: Docker \u2192 Audiobind \u2192 Edit \u2192 Show more settings \u2192 <b>Ingest path</b> (the "
+    "watch folder) \u2192 pick the folder your downloader finishes audiobooks into \u2192 Apply.")
 
 
 def _wizard_check(ok: bool | None, text: str, word: str = "") -> str:
@@ -7745,7 +7746,7 @@ def _wizard_step1(state, mode: str) -> str:
     elif mode == wizard_mod.MODE_FILES:
         outcome = (_wizard_ingest_status()
                    + '<div class="ab-hintbox" role="status"><b>That is all.</b> Audiobind converts every book that '
-                   "appears in the ingest folder, whatever put it there. You will not see the download steps.</div>"
+                   "appears in the watch folder, whatever put it there. You will not see the download steps.</div>"
                    '<div class="ab-acct-row"><a class="btn ab-save" id="ab-wiz-done" href="/?status=all">'
                    "Back to the Library</a></div>")
     elif mode == wizard_mod.MODE_TRACKER:
@@ -8122,7 +8123,7 @@ def _wizard_done(state) -> str:
         lines.append(_wizard_check(True, "Finished downloads are picked up from "
                                          f"<code>{_html(st['dir'])}</code>."))
     else:
-        lines.append(_wizard_check(False, "There is no working ingest folder yet, so finished downloads "
+        lines.append(_wizard_check(False, "There is no working watch folder yet, so finished downloads "
                                           "cannot reach the converter. "
                                           f'<a href="{wizard_mod.PATH}?step=1">Step 1</a> '
                                           "shows how to set it."))
@@ -8160,7 +8161,7 @@ def _wizard_done(state) -> str:
             f"most {per_round} a round, one request at a time, a few seconds apart.</li>"
             f"<li>When it finds one, it hands the torrent to {_html(label)} with the category "
             f"&ldquo;{_html(category)}&rdquo;.</li>"
-            "<li>When the download finishes, the converter picks the book up from the ingest folder, tags it "
+            "<li>When the download finishes, the converter picks the book up from the watch folder, tags it "
             "and adds it to your library.</li></ol>"
             "<p>Nothing is fetched until a book is on your wishlist.</p></div>")
     else:
@@ -8781,14 +8782,14 @@ def in_flight_units() -> set[str]:
 
 
 def _ingest_line() -> str:
-    """Rail footer: the ingest folder is the universal way in, watcher configured or not."""
+    """Rail footer: the watch folder is the universal way in, watcher configured or not."""
     root = ingest_mod.configured_dir()
     where = f' <span title="{_attr(root)}">{_html(root)}</span>' if root else ""
     state = "" if root and ingest_mod.ingest_root() is not None else " (off &#8212; set Ingest path in the container settings)"
     if ingest_mod.half_configured():
         state = " (off)"
     return (
-        f'<br><b>ingest</b> &larr;{where}{state}<br><small>Files dropped in the ingest folder are '
+        f'<br><b>watch folder</b> &larr;{where}{state}<br><small>Files dropped in the watch folder are '
         "converted whether or not the watcher is configured.</small>"
     )
 
@@ -8799,11 +8800,11 @@ def _ingest_warning() -> str:
         return ""
     folder = ingest_mod.configured_dir()
     if folder:
-        warning = f'The ingest folder <b>{_html(folder)}</b> is missing. New downloads cannot be converted.'
+        warning = f'The watch folder <b>{_html(folder)}</b> is missing. New downloads cannot be converted.'
         summary = "How to mount this folder"
     else:
         warning = f'<b>{_html(ingest_mod.MOUNT_PATH)}</b> is mounted, but Audiobind is not watching it.'
-        summary = "How to turn on ingest"
+        summary = "How to turn on the watch folder"
     return (
         f'<div class="ab-ingest-warning ab-hintbox"><p>{warning}</p>'
         f'<details><summary>{summary}</summary><p>{_html(instructions)}</p></details></div>'
@@ -9224,7 +9225,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             + (" &middot; {} ch".format(", ".join(src.get("channels") or [])) if src.get("channels") else ""),
             (
                 # the container path of the torrent folder, which Audiobind only ever reads
-                "Ingest source (read-only, still seeding): "
+                "Watch folder source (read-only, still seeding): "
                 f'<span class="dim"><code>{_html(ingest_mod.source_dir(unit.path))}</code></span>'
                 if ingest_row
                 else f'<span class="dim"><code>{_html(unit.path)}</code></span>'
@@ -12134,7 +12135,7 @@ class Handler(BaseHTTPRequestHandler):
                         return
                 elif ingest_row:
                     source_kept_reason = "the files are a torrent that is still seeding in qBittorrent"
-                    log.info("HARD DELETE %s; ingest source left alone (still seeding)", rel)
+                    log.info("HARD DELETE %s; watch folder source left alone (still seeding)", rel)
                 elif src_path is not None and src_path.exists() and "#" not in rel:
                     # a row whose folder no longer holds a book we recognise: never rmtree a
                     # folder we cannot prove belongs to this one book
@@ -12430,7 +12431,7 @@ class Handler(BaseHTTPRequestHandler):
             if ingest_mod.is_ingest(rel):
                 self._send(
                     404,
-                    b'{"error":"this torrent folder is no longer in the ingest folder - nothing to re-check"}',
+                    b'{"error":"this torrent folder is no longer in the watch folder - nothing to re-check"}',
                     "application/json",
                 )
                 return None
@@ -12992,8 +12993,8 @@ class Handler(BaseHTTPRequestHandler):
         if action == "test":
             set_effective(self.state)
             folder = ingest_mod.configured_dir()
-            extra = [f"Audiobind reads its ingest folder: {folder}." if folder else
-                     "Audiobind has no ingest folder yet (step 1 shows how to set it).", ONE_FOLDER_THREE_NAMES]
+            extra = [f"Audiobind reads its watch folder: {folder}." if folder else
+                     "Audiobind has no watch folder yet (step 1 shows how to set it).", ONE_FOLDER_THREE_NAMES]
             answer = wizard_mod.test_client(self.state, extra)
             self._send(200 if answer["ok"] else 502, json.dumps(answer).encode(), "application/json")
             return

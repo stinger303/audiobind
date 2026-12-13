@@ -256,7 +256,7 @@ class TestIngestManualActions(LiveServerCase):
         self.state.save(UnitState(path=KEY, status="review"))
         status, body = self.post({"action": "retry", "path": KEY})
         self.assertEqual(status, 404)
-        self.assertIn("no longer in the ingest folder", body["error"])
+        self.assertIn("no longer in the watch folder", body["error"])
         self.assertEqual(self.state.get(KEY).status, "review")
 
 

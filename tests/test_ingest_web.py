@@ -59,7 +59,7 @@ class TestIngestRows(IngestWebCase):
         ingest_row = self.row_html(html, KEY)
         library_row = self.row_html(html, "Author/Book")
         self.assertIn('class="ab-ingest-badge"', ingest_row)
-        self.assertIn("&#8675; ingest", ingest_row)
+        self.assertIn("&#8675; watch folder", ingest_row)
         self.assertNotIn("ab-ingest-badge", library_row)
         # same table, same columns
         cells = [r.split("</tr>")[0].count("<td") for r in (ingest_row, library_row)]
@@ -81,12 +81,12 @@ class TestIngestRows(IngestWebCase):
     def test_detail_panel_shows_the_container_source_dir(self):
         html = web.render(self.state)
         expected = web._html(str(self.ingest_root / TORRENT))
-        self.assertIn(f"Ingest source (read-only, still seeding): <span class=\"dim\"><code>{expected}</code>",
+        self.assertIn(f"Watch folder source (read-only, still seeding): <span class=\"dim\"><code>{expected}</code>",
                       self.row_html(html, KEY))
         # the library panel is unchanged: its rel path, no ingest wording
         library_row = self.row_html(html, "Author/Book")
         self.assertIn('<span class="dim"><code>Author/Book</code></span>', library_row)
-        self.assertNotIn("Ingest source", library_row)
+        self.assertNotIn("Watch folder source", library_row)
 
     def test_delete_controls_are_marked_for_ingest_rows_only(self):
         html = web.render(self.state)

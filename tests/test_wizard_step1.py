@@ -14,8 +14,8 @@ try:
 except ImportError:
     from tests.test_wizard_entry import EntryCase
 
-UNRAID_PATH = ("In Unraid: Docker → Audiobind → Edit → Show more settings → <b>Ingest path</b> → "
-               "pick the folder your downloader finishes audiobooks into → Apply.")
+UNRAID_PATH = ("In Unraid: Docker → Audiobind → Edit → Show more settings → <b>Ingest path</b> (the "
+               "watch folder) → pick the folder your downloader finishes audiobooks into → Apply.")
 
 
 class Step1Case(EntryCase):

@@ -101,7 +101,7 @@ def incoming_tile() -> dict:
     folder = st["dir"]
     if not st["configured"]:
         return {"status": RED, "subtitle": "not set, so nothing appears to audit"}
-    lead = f"Download folder · {folder}"
+    lead = f"Watch folder · {folder}"
     if not st["mounted"]:
         return {"status": AMBER, "subtitle": f"{lead} · not found, so nothing appears to audit"}
     if not st["readable"]:
@@ -444,14 +444,14 @@ def check_library() -> dict:
 
 
 def check_incoming() -> dict:
-    """List the download folder, read-only. ``{"ok", "status", "message"}``."""
+    """List the watch folder, read-only. ``{"ok", "status", "message"}``."""
     st = ingest_mod.status()
     folder = st["dir"]
     mount = ingest_mod.MOUNT_PATH
     if not st["configured"]:
         fix = st["half"] or (f"Map your downloader's finished folder to {mount} "
                              f"({ingest_mod.UNRAID_INGEST_PATH}), then set Ingest dir to {mount}.")
-        return _result(False, RED, f"No download folder is set, so there was nothing to test. {fix}")
+        return _result(False, RED, f"No watch folder is set, so there was nothing to test. {fix}")
     if not st["mounted"]:
         return _result(False, AMBER, f"Could not find {folder} — no folder is mounted there inside the "
                                      f"container. Map it: {ingest_mod.UNRAID_INGEST_PATH}.")
@@ -461,8 +461,8 @@ def check_incoming() -> dict:
                                      "access to it.")
     if st["overlap"]:
         return _result(False, AMBER, f"Listed {folder}, but it overlaps the library or output folder, so "
-                                     "ingest stays off (books would be converted twice). Use a separate "
-                                     "folder.")
+                                     "the watch folder stays off (books would be converted twice). Use a "
+                                     "separate folder.")
     count = st["folders"] or 0
     lead = f"Listed {folder}: {count} folder{'' if count == 1 else 's'} inside, nothing was changed."
     if not st["running"]:

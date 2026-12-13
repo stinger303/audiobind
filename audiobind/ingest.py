@@ -44,12 +44,13 @@ def half_configured() -> str:
     configured = configured_dir()
     if not configured:
         if Path(MOUNT_PATH).is_dir():
-            return (f"{MOUNT_PATH} is mounted but Ingest dir is empty, so ingest is off. Set Ingest dir to "
-                    f"{MOUNT_PATH}: {UNRAID_INGEST_DIR} (docker run: -e INGEST_DIR={MOUNT_PATH}).")
+            return (f"{MOUNT_PATH} is mounted but Ingest dir is empty, so the watch folder is off. The watch "
+                    f"folder is set by INGEST_DIR: set Ingest dir to {MOUNT_PATH}: {UNRAID_INGEST_DIR} "
+                    f"(docker run: -e INGEST_DIR={MOUNT_PATH}).")
         return ""
     if not Path(configured).is_dir():
-        return (f"Ingest dir is {configured} but there is no such folder, so ingest cannot run. Mount the folder "
-                f"there: {UNRAID_INGEST_PATH}.")
+        return (f"Ingest dir is {configured} but there is no such folder, so the watch folder cannot run. Mount "
+                f"the folder there: {UNRAID_INGEST_PATH}.")
     return ""
 
 
@@ -123,7 +124,7 @@ def check_at_start() -> bool:
     if not configured:
         half = half_configured()
         if half:
-            log.warning("ingest: %s", half)
+            log.warning("watch folder: %s", half)
         return False
     root = Path(configured)
     problem = ""
@@ -133,9 +134,9 @@ def check_at_start() -> bool:
         problem = overlap_problem(configured)
     if problem:
         _DISABLED_AT_START = problem
-        log.warning("%s - ingest is DISABLED for this run (fix it and restart to enable)", problem)
+        log.warning("%s - the watch folder is DISABLED for this run (fix it and restart to enable)", problem)
         return False
-    log.info("ingest: watching %s (read-only)", root)
+    log.info("watch folder: watching %s (read-only)", root)
     return True
 
 
@@ -146,12 +147,12 @@ def discover() -> list[BookUnit]:
         return []
     if not root.is_dir():
         # unmounted mid-run: existing rows are kept, nothing is touched, the next scan retries
-        log.warning("ingest: %s is not reachable - skipping ingest this scan", root)
+        log.warning("watch folder: %s is not reachable - skipping it this scan", root)
         return []
     try:
         return discover_ingest_units(root, CONFIG.ignore_globs)
     except OSError as exc:
-        log.warning("ingest: could not read %s (%s) - skipping ingest this scan", root, exc)
+        log.warning("watch folder: could not read %s (%s) - skipping it this scan", root, exc)
         return []
 
 

@@ -106,7 +106,7 @@ class TestIncomingTile(FoldersCase):
         self.ingest_dir(self.root / "nope")
         tile = overview.incoming_tile()
         self.assertEqual(tile["status"], "amber")
-        self.assertEqual(tile["subtitle"], f"Download folder · {self.root / 'nope'} · not found, "
+        self.assertEqual(tile["subtitle"], f"Watch folder · {self.root / 'nope'} · not found, "
                                            "so nothing appears to audit")
 
     def test_amber_when_it_overlaps_the_output_folder(self):
@@ -120,7 +120,7 @@ class TestIncomingTile(FoldersCase):
         folder.mkdir()
         self.ingest_dir(folder)
         self.assertEqual(overview.incoming_tile(),
-                         {"status": "green", "subtitle": f"Download folder · {folder}"})
+                         {"status": "green", "subtitle": f"Watch folder · {folder}"})
 
     def test_subtitles_never_name_the_variable(self):
         for value in ("", self.root / "nope"):
@@ -251,7 +251,7 @@ class TestIncomingCheck(FoldersCase):
     def test_unset_says_there_was_nothing_to_test(self):
         result = overview.check_incoming()
         self.assertEqual(result["status"], "red")
-        self.assertIn("No download folder is set", result["message"])
+        self.assertIn("No watch folder is set", result["message"])
 
 
 class TestMarkup(FoldersCase):

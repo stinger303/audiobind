@@ -66,7 +66,7 @@ def media_path(unit: BookUnit, path: str) -> str:
     """Resolve a media operand immediately before handing it to a reader."""
     is_ingest = unit.source == SOURCE_INGEST
     configured = ingest.configured_dir() if is_ingest else CONFIG.library_root
-    label = "ingest root" if is_ingest else "library root"
+    label = "watch folder root" if is_ingest else "library root"
     try:
         resolved = Path(path).resolve()
         if configured and resolved.is_relative_to(Path(configured).resolve()):

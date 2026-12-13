@@ -38,7 +38,7 @@ way as **Preview library conversions**.
 ## Controls in the web UI
 
 The status page lists at most 400 books at a time. One filter bar above the list holds every filter:
-search, **Status** (each status with its count), **Source** (library or ingest folder), **Series**,
+search, **Status** (each status with its count), **Source** (library or watch folder), **Series**,
 **Sort**, and one **Clear**. Typing in the search box narrows the books shown; pressing Enter searches
 the whole library within the chosen status. Picking a status loads that view.
 
@@ -60,7 +60,7 @@ hover over or tab to the row.
 missing, or one check finds it missing at startup, a row with no output on disk moves to
 **Source gone**. The count stays visible until you click **Clear them**. The original reason
 is still available under **Source gone**, and a source that returns gets its previous status
-back. Ingest entries with work in progress are checked once that work is idle.
+back. Watch folder entries with work in progress are checked once that work is idle.
 
 A folder with only a title can grade High when its normalized title matches exactly, its
 runtime is within tolerance, and the only catalog candidate above the title floor lists an
@@ -114,7 +114,7 @@ stops another website you visit from pressing these buttons for you. Scripts tha
 neither header, like the `curl` lines above, keep working. They still need the Bearer
 password (see [Signing in](install.md#signing-in)). Keep the port on your LAN all the same.
 
-When an ASIN in your ingest folder name belongs to a different book from the suggested match,
+When an ASIN in a watch folder book's name belongs to a different book from the suggested match,
 the book’s window names both titles.
 
 Before adding a format or using Convert, Audiobind checks the existing destination against
@@ -362,7 +362,7 @@ docker exec -it audiobind audiobind reset-password # forgot the password: set a 
 ```
 
 The library header shows when the service last checked in and when a scan last finished.
-The service can keep checking in while scanning is paused. Ingest availability is shown in the sidebar.
+The service can keep checking in while scanning is paused. The watch folder's availability is shown in the sidebar.
 
 ## Deleting a book
 
@@ -378,8 +378,8 @@ A delete that detects a late arrival during staging restores the staged files an
 
 If Audiobind cannot verify the published files of an older row, it lists the exact paths before
 deleting anything and asks once more: **Delete book and these files**, **Delete book, keep these
-files**, or **Stop - delete nothing** (Escape and clicking outside the window also stop). Removing an
-ingest row keeps its torrent
+files**, or **Stop - delete nothing** (Escape and clicking outside the window also stop). Removing a
+watch folder row keeps its torrent
 seeding and dismisses the row so scans skip it.
 
 ## Dismissing a publication quarantine

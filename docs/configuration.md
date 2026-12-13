@@ -32,13 +32,14 @@
 | `ALLOW_ROOT` | *(unset)* | The entrypoint refuses `PUID=0` / `PGID=0` unless this is `1` |
 | `AUTH_TOKEN` | *(unset)* | **Deprecated - use the account instead (see [Signing in](install.md#signing-in)).** A shared password for the web UI and API. It only applies while no account exists: you sign in with any username and the token as the password (session cookie, 7 days, `HttpOnly`, `SameSite=Strict`), and scripts send `Authorization: Bearer <token>` to `/api/...`. Five failed sign-ins from one IP lock it out for 10 minutes. While it is set, the first-run setup page is skipped. Once an account exists, the token no longer signs in |
 | `NOTIFY_URL` | | Optional webhook for a per-scan summary |
+| `INGEST_DIR` | *(unset)* | **Sets the watch folder**: the folder Audiobind watches for finished downloads and converts like library books (`/ingest` when mounted at the template's "Ingest path"). It is only read, never written. Unset = no watch folder. It must not overlap the library or output folder |
 | `TRACKER_*` | *(unset)* | **The [wishlist watcher's](acquisition.md#the-wishlist-watcher-private-tracker) settings** - the site's URL, paths and cookie, the proxy, the egress guard. All are listed with their defaults in that section. Unset = the watcher is off: no thread, no network |
 | `IP_UPDATER` | `off` | The [allowed-IP updater](acquisition.md#when-the-egress-ip-drifts-ip_updater): `off`, `notify` or `auto`. **Settable on the page:** Settings > Watcher > Allowed-IP updater; a value saved there wins, and this variable is still honoured as the default until you do (Reset to container value goes back to it). `off` is the behaviour before it existed: no extra request, no extra log line; the page shows only the select and a line saying the updater is off. `notify` logs a drift away from `TRACKER_EXPECTED_EGRESS_IP` once per new address, shows it on Settings > Watcher and offers **Use the current IP**. `notify` is read-only: it never calls the update endpoint. `auto` on MyAnonamouse sets the session's dynamic seedbox IP (`dynamicSeedbox.php`), confirms it with `jsonIp.php`, then re-pins. It needs "Allow session to set dynamic seedbox IP" enabled for the session and `TRACKER_HOME_IP` set, and changes the IP at most once an hour. On other trackers, or without a session, `auto` acts like `notify` ([details](ip-updater.md)). Any other value here is a startup error; the page only offers the three |
 | `WATCH_INTERVAL_MIN` | `60` | Minutes between watcher cycles (10-1440) |
 | `WATCH_MAX_PER_CYCLE` | `5` | Wishlist books one watcher cycle searches at most (1-20) |
 | `WATCH_MAX_INCOMPLETE` | `10` | A cycle adds no torrent while this many in `QBIT_CATEGORY` are still below 99.9 % (`0` = no limit) |
 | `QBIT_URL` | *(unset)* | The address you open qBittorrent's WebUI with, e.g. `http://192.168.1.10:8080`. Only if Audiobind shares a VPN container's network with qBittorrent: `http://127.0.0.1:<its port>` |
-| `QBIT_CATEGORY` | `audiobooks` | The qBittorrent category torrents are added to; its save path is your ingest folder |
+| `QBIT_CATEGORY` | `audiobooks` | The qBittorrent category torrents are added to; its save path is your watch folder |
 | `QBIT_USER` / `QBIT_PASS` | *(unset)* | qBittorrent WebUI login. Without them the watcher stays disabled (a warning in the log and on Settings) |
 | `DOWNLOAD_CLIENT` | `qbittorrent` | Which client the watcher hands torrents to: `qbittorrent`, `deluge`, `transmission` or `rtorrent`. The default is exactly the behaviour before this setting existed; any other value is a startup error. `QBIT_CATEGORY` is used by every client (Deluge: Label-plugin label, lower-cased; Transmission: label; rTorrent: `custom1`, the ruTorrent label). See [Download clients](#download-clients) |
 | `DELUGE_URL` / `DELUGE_PASS` | *(unset)* | Deluge web UI, e.g. `http://deluge:8112`, and its password (the web UI has no user name). Read only when `DOWNLOAD_CLIENT=deluge`; both are needed |
@@ -109,9 +110,9 @@ container's. The passwords are never shown again once saved.
 
 | Client | Address | Needs |
 |---|---|---|
-| qBittorrent | `QBIT_URL` | `QBIT_USER`, `QBIT_PASS`; the category's save path is the ingest folder |
-| Deluge 2.x | `DELUGE_URL` (web UI) | `DELUGE_PASS`; the **Label** plugin enabled (the test refuses without it); the label's move-completed folder (or download location) is the ingest folder |
-| Transmission 3.0+ | `TRANSMISSION_URL` (RPC) | Login only if set in Transmission; this host in its RPC whitelist. Transmission does not move a download by label, so its download folder must be the ingest folder |
+| qBittorrent | `QBIT_URL` | `QBIT_USER`, `QBIT_PASS`; the category's save path is the watch folder |
+| Deluge 2.x | `DELUGE_URL` (web UI) | `DELUGE_PASS`; the **Label** plugin enabled (the test refuses without it); the label's move-completed folder (or download location) is the watch folder |
+| Transmission 3.0+ | `TRANSMISSION_URL` (RPC) | Login only if set in Transmission; this host in its RPC whitelist. Transmission does not move a download by label, so its download folder must be the watch folder |
 | rTorrent 0.9 | `RTORRENT_URL` (`scgi://` or `http(s)://.../RPC2`) | Nothing for SCGI, which has **no authentication**: expose that port only to trusted containers |
 
 Every client behaves the same way for the watcher. The login comes before any tracker download, so
@@ -229,7 +230,7 @@ curl -X POST -H "$AUTH" -H 'Content-Type: application/json' \
 qBittorrent WebUI and catalogue requests accept redirects within the original scheme,
 host and port. A redirect that changes the origin fails and records the reason in the log.
 
-If the ingest folder is missing, Library and Settings name the folder and show the mount steps under
+If the watch folder is missing, Library and Settings name the folder and show the mount steps under
 **How to mount this folder**.
 
 The Library settings reset returns conversion, scanning, Audible store and Watcher schedules,

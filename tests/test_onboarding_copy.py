@@ -292,8 +292,8 @@ class TestEmptyLibrary(WebCase):
 
 
 #: the Group 2 sentences, written out once so a drifting copy fails here
-ONE_FOLDER = ("One folder, three names. Example: host folder /mnt/user/downloads/audiobooks \u2192 Audiobind's Ingest "
-              "path (Audiobind calls it /ingest) \u2192 in qBittorrent, the category's save path is whatever "
+ONE_FOLDER = ("One folder, three names. Example: host folder /mnt/user/downloads/audiobooks \u2192 Audiobind's watch "
+              "folder (Audiobind calls it /ingest) \u2192 in qBittorrent, the category's save path is whatever "
               "qBittorrent's own Docker page maps that host folder to (often /downloads/audiobooks or "
               "/data/audiobooks). Never type /ingest into qBittorrent.")
 
@@ -326,7 +326,7 @@ class TestFolders(WebCase):
         with mock.patch.object(CONFIG, "ingest_dir", ""):
             config._EFFECTIVE.clear()
             rail = self.rail()
-        self.assertIn("<b>ingest</b>", rail)
+        self.assertIn("<b>watch folder</b>", rail)
         self.assertIn("(off \u2014 set Ingest path in the container settings)", html_mod.unescape(rail))
         self.assertNotIn("INGEST_DIR", rail)
 
@@ -336,7 +336,7 @@ class TestFolders(WebCase):
         with mock.patch.object(CONFIG, "ingest_dir", str(ingest)):
             config._EFFECTIVE.clear()
             rail = self.rail("watcher")
-        self.assertIn(f"<b>ingest</b> &larr; <span", rail)
+        self.assertIn(f"<b>watch folder</b> &larr; <span", rail)
         self.assertIn(str(ingest), rail)
         self.assertNotIn("set Ingest path", rail)
 
@@ -348,7 +348,7 @@ class TestFolders(WebCase):
             page = web.render(self.state)
         rail = page.split('<aside class="ab-rail">')[1].split("</aside>")[0]
         self.assertNotIn("set Ingest path", rail)
-        self.assertNotIn("<b>ingest</b>", rail)
+        self.assertNotIn("<b>watch folder</b>", rail)
         self.assertNotIn("set INGEST_DIR to use it", page)
 
 

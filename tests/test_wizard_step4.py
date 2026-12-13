@@ -339,7 +339,7 @@ class TestTheEnd(Step4Case):
         self.assertRegex(text, r"Every \d+ minutes, Audiobind searches your tracker for the books on your "
                                r"wishlist")
         self.assertIn("hands the torrent to qBittorrent", text)
-        self.assertIn("the converter picks the book up from the ingest folder", text)
+        self.assertIn("the converter picks the book up from the watch folder", text)
         for href in ("/discover/wishlist", "/?status=all", "/settings?tab=watcher"):
             self.assertIn(f'href="{href}"', page)
         self.assertNotIn(COOKIE, page)
