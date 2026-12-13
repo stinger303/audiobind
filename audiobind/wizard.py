@@ -178,6 +178,23 @@ def _plain(message: str) -> str:
     return "Signed in to " + message[len("Connected - "):] if message.startswith("Connected - ") else message
 
 
+def no_login_entered(kind: str) -> bool:
+    """True when the chosen client takes a user name and/or password and none is saved for it."""
+    from . import watcher
+
+    keys = CLIENT_KEYS.get(kind)
+    if not keys:
+        return False
+    return not (keys["user"] and watcher._setting(keys["user"])) and not watcher._setting(keys["pass"])
+
+
+def no_login_message(label: str, kind: str) -> str:
+    """The failure said when nothing was entered to sign in with (not "the login is wrong")."""
+    both = bool(CLIENT_KEYS[kind]["user"])
+    return (f"{label} needs {'a user name and password' if both else 'a password'} to sign in, and none was "
+            f"entered. Add {'them' if both else 'it'} above and test again.")
+
+
 def test_client(state, extra_details=()) -> dict:
     """Step 2's Test: the Watcher tab's own client check (``watcher.probe_qbit_report``) on the saved values, said
     in plain words, with one addition for qBittorrent. If the address does not answer at all, the same login is
@@ -202,7 +219,11 @@ def test_client(state, extra_details=()) -> dict:
     answer = {"ok": report["ok"], "message": _plain(report["message"]), "chain": report["chain"],
               "details": list(report["details"]), "rule": report["rule"], "answered": first if report["ok"] else "",
               "retried": False, "saved_url": ""}
-    if not report["ok"] and watcher.client_kind() == "qbittorrent" and report["kind"] == "unavailable":
+    kind = watcher.client_kind()
+    empty = no_login_entered(kind)
+    if not report["ok"] and report["kind"] == "auth" and empty:
+        answer["message"] = no_login_message(watcher.client_label(), kind)
+    if not report["ok"] and kind == "qbittorrent" and report["kind"] == "unavailable":
         alt = loopback_url(first)
         if alt:
             second = watcher.probe_qbit_report(url=alt)
@@ -223,7 +244,11 @@ def test_client(state, extra_details=()) -> dict:
                     answer.update(ok=True, message=_plain(second["message"]) + ". " + tail, chain=second["chain"],
                                   details=list(second["details"]), rule=second["rule"], answered=alt)
                 else:
-                    answer["message"] = f"{second['message']}. {tail} Fix the user name or password and test again."
+                    if empty:
+                        answer["message"] = f"{tail} {no_login_message(watcher.client_label(), kind)}"
+                    else:
+                        answer["message"] = (f"{second['message']}. {tail} "
+                                             "Fix the user name or password and test again.")
                     answer["details"] = []
             else:
                 answer["message"] = (f"Nothing answered at {first}, and nothing answered at {alt} either. Check that "
@@ -240,10 +265,11 @@ def address_view(state) -> dict:
     """What step 3 shows, from the last egress check on record (the watcher's ``watcher_egress``, written
     by its guard before a cycle and by ``check_address``). Reads only: showing the page sends nothing.
 
-    ``{"ip", "at", "checked", "failed", "proxy", "expected", "verdict"}``: ``at`` is the check's time
-    (None: never checked) and ``checked`` the same as text; ``failed``: the last check found no address;
+    ``{"ip", "at", "checked", "failed", "proxy", "expected", "verdict", "tracker"}``: ``at`` is the check's
+    time (None: never checked) and ``checked`` the same as text; ``failed``: the last check found no address;
     ``proxy``: requests go through the tracker proxy; ``expected``: the address the session was made for
-    (the "Only reach the tracker from one IP" setting, "" = not given); ``verdict``: match | mismatch |
+    (the "Only reach the tracker from one IP" setting, "" = not given); ``tracker``: a tracker address or
+    search path is set (a bare install has neither); ``verdict``: match | mismatch |
     home | unset | unknown."""
     from . import egress, watcher
     from .config import set_effective
@@ -268,7 +294,8 @@ def address_view(state) -> dict:
         verdict = "match" if egress.judge("", ip, expected)[0] == "ok" else "mismatch"
     return {"ip": ip, "at": at, "checked": watcher._stamp(at) if at is not None else "",
             "failed": at is not None and not ip, "proxy": bool(watcher._setting("tracker_proxy")),
-            "expected": expected, "verdict": verdict}
+            "expected": expected, "verdict": verdict,
+            "tracker": bool(watcher._setting("tracker_url") or watcher._setting("tracker_search_path"))}
 
 
 def session_line(state) -> str:

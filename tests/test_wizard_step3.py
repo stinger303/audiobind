@@ -92,10 +92,40 @@ class TestTheStep(Step3Case):
         self.assertIsInstance(rec["at"], float)
 
     def test_no_session_address_given_says_it_cannot_compare(self):
-        self.check_again([SEEN])
-        text = self.text(self.page3())
-        self.assertIn("You have not told Audiobind which address your tracker session was created for", text)
-        self.assertIn("Create your session from 198.51.100.7", text)
+        # a tracker is set up here: the person is nudged to say which address the session is for
+        with mock.patch.object(CONFIG, "tracker_url", "https://tracker.example"):
+            config._EFFECTIVE.clear()
+            self.check_again([SEEN])
+            text = self.text(self.page3())
+            self.assertIn("You have not told Audiobind which address your tracker session was created for",
+                          text)
+            self.assertIn("Create your session from 198.51.100.7", text)
+
+    def test_a_bare_install_gets_a_neutral_row_and_never_the_one_ip_advice(self):
+        with mock.patch.object(CONFIG, "tracker_url", ""), \
+                mock.patch.object(CONFIG, "tracker_search_path", ""):
+            config._EFFECTIVE.clear()
+            self.check_again([SEEN])
+            page = self.page3()
+        text = self.text(page)
+        self.assertIn("leave from 198.51.100.7", text)
+        self.assertIn("Nothing to compare yet", text)
+        self.assertIn("once you add a tracker session, this shows whether the two match", text.lower())
+        for advice in ("Only reach the tracker from one IP", "Settings", "You have not told Audiobind"):
+            self.assertNotIn(advice, text)
+        box = re.search(r'<div class="ab-hintbox ab-wiz-addr".*?</div>', page, re.S).group(0)
+        self.assertIn('<li class="ab-info">', box, "the row is neutral")
+        self.assertNotIn("ab-warn", box, "and is not drawn as a warning")
+
+    def test_a_tracker_with_no_expected_address_still_gets_the_advice(self):
+        for key, value in (("tracker_url", "https://tracker.example"),
+                           ("tracker_search_path", "/search.json")):
+            with self.subTest(key=key), mock.patch.object(CONFIG, key, value):
+                config._EFFECTIVE.clear()
+                self.check_again([SEEN])
+                text = self.text(self.page3())
+                self.assertIn("Only reach the tracker from one IP", text)
+                self.assertIn("Create your session from 198.51.100.7", text)
 
     def test_a_match_is_said_plainly(self):
         self.expect(SEEN)

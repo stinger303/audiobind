@@ -4,7 +4,11 @@ answer, and no secret ever coming back."""
 
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 import urllib.request
+from pathlib import Path
 from unittest import mock
 
 from audiobind import config, ingest, wizard
@@ -14,8 +18,10 @@ from audiobind.config import CONFIG
 from audiobind.qbit import QbitError
 
 try:
+    from test_manual_outcome import function_source
     from test_wizard_step1 import Step1Case
 except ImportError:
+    from tests.test_manual_outcome import function_source
     from tests.test_wizard_step1 import Step1Case
 
 LAN = "http://192.168.1.10:8080"
@@ -265,6 +271,34 @@ class TestThePlainLanguageTest(Step2Case):
         self.assertEqual((status, fake.asked, answer["retried"]), (502, [LAN], False))
         self.assertEqual(answer["message"], "qBittorrent refused the user name or password")
 
+    def test_no_login_entered_says_so_instead_of_blaming_a_wrong_one(self):
+        self.save({"qbit_url": LAN})
+        empty = QbitError("QBIT_USER / QBIT_PASS are not set", kind=base.AUTH)
+        _status, none_entered, _raw = self.ask_test(FakeQbit({LAN: empty}))
+        self.assertIn("none was entered", none_entered["message"])
+        self.assertIn("user name and password", none_entered["message"])
+        self.assertNotIn("QBIT_USER", none_entered["message"])
+        self.assertNotIn("Fix the user name or password", none_entered["message"])
+        self.save({"qbit_user": "reader", "qbit_pass": PASSWORD})
+        refused = QbitError("qBittorrent refused the user name or password", kind=base.AUTH)
+        _status, wrong, _raw = self.ask_test(FakeQbit({LAN: refused}))
+        self.assertEqual(wrong["message"], "qBittorrent refused the user name or password")
+        self.assertNotEqual(none_entered["message"], wrong["message"])
+
+    def test_no_login_entered_on_the_loopback_retry_drops_the_wrong_login_advice(self):
+        self.save({"qbit_url": LAN})
+        fake = FakeQbit({LOOP: QbitError("QBIT_USER / QBIT_PASS are not set", kind=base.AUTH)})
+        _status, answer, _raw = self.ask_test(fake)
+        self.assertIn(f"but it did at {LOOP}", answer["message"])
+        self.assertIn("none was entered", answer["message"])
+        self.assertNotIn("Fix the user name or password", answer["message"])
+
+    def test_a_wrong_login_on_the_loopback_retry_keeps_its_advice(self):
+        self.save({"qbit_url": LAN, "qbit_user": "reader", "qbit_pass": PASSWORD})
+        fake = FakeQbit({LOOP: QbitError("qBittorrent refused the user name or password", kind=base.AUTH)})
+        _status, answer, _raw = self.ask_test(fake)
+        self.assertIn("Fix the user name or password and test again.", answer["message"])
+
     def test_an_address_that_is_already_the_loopback_is_not_retried(self):
         self.save({"qbit_url": LOOP, "qbit_user": "reader", "qbit_pass": PASSWORD})
         fake = FakeQbit({})
@@ -307,6 +341,88 @@ class TestThePlainLanguageTest(Step2Case):
             urllib.request.urlopen(req, timeout=10)
         self.assertEqual(caught.exception.code, 403)
         caught.exception.close()
+
+
+CONTINUE_HARNESS = """
+const els = {};
+const box = value => ({value, checked: false, hidden: false, textContent: '', className: ''});
+els['ab-wiz-client'] = box('%(kind)s');
+els['ab-wiz-user'] = box(%(user)s);
+els['ab-wiz-pass'] = box(%(password)s);
+els['ab-wiz-clear'] = box('');
+els['ab-wiz-clear'].checked = %(clear)s;
+els['ab-wiz-test-fb'] = box('');
+els['ab-wiz-continue'] = box('');
+els['ab-wiz-client-form'] = {dataset: {clients: JSON.stringify(%(clients)s)}};
+const document = {getElementById: id => els[id]};
+const went = [];
+function abGo(url) { went.push(url); }
+function abBusy() {}
+function abFetchProblem() { return 'problem'; }
+function abWizSave() { return Promise.resolve(true); }
+let abWizWarned = false;
+%(source)s
+const fb = els['ab-wiz-test-fb'];
+const after = () => new Promise(done => setTimeout(done, 20));
+abWizardClientContinue();
+after().then(() => {
+  const first = {went: went.slice(), text: fb.textContent, cls: fb.className};
+  abWizardClientContinue();
+  return after().then(() => console.log(JSON.stringify({first, second: {went: went.slice()}})));
+});
+"""
+
+QBIT = {"label": "qBittorrent", "has_user": True, "pass_set": False,
+        "keys": {"url": "qbit_url", "user": "qbit_user", "pass": "qbit_pass"}}
+DELUGE = {"label": "Deluge", "has_user": False, "pass_set": False,
+          "keys": {"url": "deluge_url", "user": None, "pass": "deluge_pass"}}
+
+
+class TestContinueWithoutALogin(Step2Case):
+    """Continue never traps: a blank login warns once and the second press goes on."""
+
+    def press(self, info, kind="qbittorrent", user="", password="", clear=False):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required to run the page-script tests")
+        names = ("abWizClients", "abWizNoLogin", "abWizardClientContinue")
+        source = "\n".join(function_source(web.WIZARD_SCRIPT, name) for name in names)
+        harness = CONTINUE_HARNESS % {
+            "kind": kind, "user": json.dumps(user), "password": json.dumps(password),
+            "clear": json.dumps(clear), "clients": json.dumps({kind: info}), "source": source}
+        with tempfile.TemporaryDirectory() as tmp:
+            js = Path(tmp) / "continue.js"
+            js.write_text(harness, encoding="utf-8")
+            proc = subprocess.run([node, str(js)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def test_blank_user_and_password_warn_first_and_go_on_the_second_press(self):
+        out = self.press(QBIT)
+        self.assertEqual(out["first"]["went"], [], "the first press does not navigate")
+        self.assertIn("qBittorrent will refuse this address until a user name and password are added",
+                      out["first"]["text"])
+        self.assertIn("Continue again", out["first"]["text"])
+        self.assertNotIn("'", out["first"]["text"])
+        self.assertIn("ab-warn", out["first"]["cls"])
+        self.assertEqual(out["second"]["went"], ["/setup/downloading?step=3"])
+
+    def test_a_client_with_only_a_password_box_is_asked_for_a_password(self):
+        out = self.press(DELUGE, kind="deluge")
+        self.assertEqual(out["first"]["went"], [])
+        self.assertIn("Deluge will refuse this address until a password is added", out["first"]["text"])
+        self.assertEqual(out["second"]["went"], ["/setup/downloading?step=3"])
+
+    def test_any_login_at_all_goes_straight_on(self):
+        cases = {"a user name": dict(user="reader"), "a password": dict(password=PASSWORD),
+                 "a saved password": dict(info=dict(QBIT, pass_set=True))}
+        for name, kw in cases.items():
+            with self.subTest(name):
+                out = self.press(kw.pop("info", QBIT), **kw)
+                self.assertEqual(out["first"]["went"], ["/setup/downloading?step=3"])
+
+    def test_clearing_the_saved_password_counts_as_blank(self):
+        out = self.press(dict(QBIT, pass_set=True), clear=True)
+        self.assertEqual(out["first"]["went"], [])
 
 
 class TestContinue(Step2Case):

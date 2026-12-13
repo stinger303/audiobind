@@ -952,6 +952,7 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-wiz-checks li.ab-good .ab-wiz-glyph{color:var(--ab-green-text)}
 .ab-wiz-checks li.ab-bad .ab-wiz-glyph{color:var(--ab-red)}
 .ab-wiz-checks li.ab-warn .ab-wiz-glyph{color:var(--ab-amber)}
+.ab-wiz-checks li.ab-info .ab-wiz-glyph{color:var(--ab-text3)}
 .ab-wiz-glyph{position:absolute;left:0;top:0;width:14px;text-align:center}
 .ab-fact{margin:0;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;min-width:0}
 .ab-fact dd{margin:0;min-width:0}
@@ -7559,11 +7560,14 @@ WIZARD_INGEST_MISSING = (
     "watch folder) \u2192 pick the folder your downloader finishes audiobooks into \u2192 Apply.")
 
 
-def _wizard_check(ok: bool | None, text: str, word: str = "") -> str:
+def _wizard_check(ok: bool | None, text: str, word: str = "", neutral: bool = False) -> str:
     """One line of a status list: a glyph AND words, so the state never rests on colour alone. ``word`` puts
-    the state in plain sight ("Ready", "Note"); without it the word is read out to screen readers only."""
+    the state in plain sight ("Ready", "Note"); without it the word is read out to screen readers only.
+    ``neutral`` (with ``ok`` None) is a plain fact, not a warning: the same dot, in the muted text colour."""
     glyph, klass, spoken = {True: ("&#10003;", "ab-good", "OK"), False: ("&#10007;", "ab-bad", "Problem"),
                             None: ("&#9679;", "ab-warn", "Note")}[ok]
+    if neutral and ok is None:
+        klass = "ab-info"
     label = (f'<b class="ab-wiz-word">{_html(word)}</b> ' if word
              else f'<span class="ab-wiz-sr">{spoken}: </span>')
     return (f'<li class="{klass}"><span class="ab-wiz-glyph" aria-hidden="true">{glyph}</span>'
@@ -7910,12 +7914,17 @@ def _wizard_address_box(view: dict) -> str:
         lines.append(_wizard_check(False, (
             "That is your home connection, so Audiobind will not contact your tracker from it. Send "
             "Audiobind through your VPN (the tracker proxy) and check again.")))
-    elif verdict == "unset":
+    elif verdict == "unset" and view.get("tracker"):
         lines.append(_wizard_check(None, (
             "You have not told Audiobind which address your tracker session was created for, so it cannot "
             f"compare the two. Create your session from {ip_html}. To make Audiobind stop rather than use "
             "any other address, enter it under Settings &rarr; Watcher &rarr; &ldquo;Only reach the tracker "
             "from one IP&rdquo;.")))
+    elif verdict == "unset":  # a bare install: no tracker session exists, so there is nothing to warn about
+        lines.append(_wizard_check(None, (
+            "Nothing to compare yet: there is no tracker session. Audiobind's requests leave from the "
+            "address shown above. Once you add a tracker session, this shows whether the two match."),
+            neutral=True))
     elif view["expected"]:  # no address now, but the person did say which one the session is for
         lines.append(_wizard_check(None, (
             f"Your tracker session is for {expected_html}. Until Audiobind can see its own address, it does "
@@ -8275,6 +8284,7 @@ function abWizardMode() {
 function abWizClients() { return JSON.parse(document.getElementById('ab-wiz-client-form').dataset.clients); }
 function abWizardClient(kind) {
   const c = abWizClients()[kind];
+  abWizWarned = false;
   document.getElementById('ab-wiz-url').value = c.url;
   document.getElementById('ab-wiz-url').placeholder = c.placeholder;
   document.getElementById('ab-wiz-user').value = c.user;
@@ -8330,9 +8340,28 @@ function abWizardClientTest() {
   }).catch(err => { fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); })
     .finally(() => { abBusy(btn, false); });
 }
+// True when the chosen client takes a login and both boxes are blank (a saved password counts as filled).
+function abWizNoLogin() {
+  const c = abWizClients()[document.getElementById('ab-wiz-client').value];
+  const user = c.keys.user ? document.getElementById('ab-wiz-user').value.trim() : '';
+  const pass = document.getElementById('ab-wiz-pass').value;
+  const kept = c.pass_set && !document.getElementById('ab-wiz-clear').checked;
+  return !user && !pass && !kept;
+}
+// Warn, never trap: with no login the first press explains; pressing Continue again goes on regardless.
+let abWizWarned = false;
 function abWizardClientContinue() {
   const fb = document.getElementById('ab-wiz-test-fb');
   const btn = document.getElementById('ab-wiz-continue');
+  if (!abWizWarned && abWizNoLogin()) {
+    const c = abWizClients()[document.getElementById('ab-wiz-client').value];
+    abWizWarned = true;
+    fb.className = 'ab-fb ab-warn';
+    fb.textContent = c.label + ' will refuse this address until ' +
+      (c.has_user ? 'a user name and password are' : 'a password is') +
+      ' added. Press Continue again to go on without ' + (c.has_user ? 'them.' : 'it.');
+    return;
+  }
   fb.className = 'ab-fb'; fb.textContent = 'saving...';
   abBusy(btn, true);
   abWizSave(fb).then(saved => {
