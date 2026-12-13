@@ -92,6 +92,9 @@ file's reach small. `:latest` is rebuilt every week (no build cache) so it picks
 ffmpeg and base-image security patches. Version tags stay exactly as released: pin
 one for reproducible installs and move to the next release for patches.
 
+The image's health check runs `audiobind health` as the app user (`gosu audiobind`), because a root
+probe under `--cap-drop=ALL` has lost `DAC_OVERRIDE` and cannot read the `0600` database.
+
 **Library mount: your call.** Mounting `/library` read-only (`:ro`) means Audiobind
 can never change or delete your sources, at the cost of Delete no longer removing
 the source folder (it still removes the output and forgets the book). Writable

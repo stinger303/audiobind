@@ -51,7 +51,7 @@ services:
     # Either way you can arm the tripwire:  - TRACKER_HOME_IP=203.0.113.7
     # If qBittorrent shares gluetun's network too:  - QBIT_URL=http://127.0.0.1:<its port>
     healthcheck:
-      test: ["CMD", "audiobind", "health"]
+      test: ["CMD", "gosu", "audiobind", "audiobind", "health"]
       interval: 60s
       timeout: 5s
       start_period: 180s
