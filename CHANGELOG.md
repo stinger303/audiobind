@@ -31,6 +31,10 @@ All notable changes to this project are documented here. This project follows
 - **Step 2 warns before letting a client with no login through**, instead of failing at the last step for
   a reason that reads as the tracker's fault. It warns once, then continues if you press again.
 
+- **Step 4 offers your tracker preset.** If a preset file is in the appdata folder, the guide names it and
+  fills the tracker fields from it on request, so you paste only your session cookie. A file that would
+  replace a value you already saved is reported instead of applied, and nothing is ever applied by
+  loading the page.
 - **The guide's buttons no longer hang.** Every request in the guide gives up after 20 seconds and says
   so, the button that started it is disabled until it answers, and a timeout, a network error and an
   HTTP error each get their own plain sentence. Before this, a request that never answered left the row
