@@ -9,6 +9,13 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### The health light means something again
+
+A container installed with the template's `--cap-drop=ALL` showed red while the application ran fine. The
+probe ran as root, and a root without `DAC_OVERRIDE` cannot open the `0600` state database, so the check
+reported a failure that was not there. Both the image and the compose file now run the check as the app
+user, which owns the database. Nothing was loosened: no capability added, no file permission changed.
+
 ### Your sites, as files — with one built in
 
 **The last step of the setup guide can fill the tracker fields for you.** A definition is a small JSON
