@@ -35,6 +35,8 @@ All notable changes to this project are documented here. This project follows
   fills the tracker fields from it on request, so you paste only your session cookie. A file that would
   replace a value you already saved is reported instead of applied, and nothing is ever applied by
   loading the page.
+- **The watch folder is mounted at /watch on a new install.** The old /ingest path still works, so a
+  container that already maps it there keeps running unchanged; nothing has to be re-mapped.
 - **The guide's buttons no longer hang.** Every request in the guide gives up after 20 seconds and says
   so, the button that started it is disabled until it answers, and a timeout, a network error and an
   HTTP error each get their own plain sentence. Before this, a request that never answered left the row

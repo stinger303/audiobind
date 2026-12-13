@@ -5774,9 +5774,9 @@ MAM_SESSION_HINT = (
 #: under the qBittorrent category field (Settings and the template say the same)
 ONE_FOLDER_THREE_NAMES = (
     "One folder, three names. Example: host folder /mnt/user/downloads/audiobooks \u2192 Audiobind's watch "
-    "folder (Audiobind calls it /ingest) \u2192 in qBittorrent, the category's save path is whatever "
+    "folder (Audiobind calls it /watch) \u2192 in qBittorrent, the category's save path is whatever "
     "qBittorrent's own Docker page maps that host folder to (often /downloads/audiobooks or /data/audiobooks). "
-    "Never type /ingest into qBittorrent.")
+    "Never type the watch folder path into qBittorrent.")
 
 #: what the proxy and the IP checks do not cover (ONB-16), and where the two container-only settings
 #: live on Unraid (ONB-17): said the same on the Watcher tab, the Advanced tab, the template and the docs

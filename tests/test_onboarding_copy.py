@@ -293,9 +293,9 @@ class TestEmptyLibrary(WebCase):
 
 #: the Group 2 sentences, written out once so a drifting copy fails here
 ONE_FOLDER = ("One folder, three names. Example: host folder /mnt/user/downloads/audiobooks \u2192 Audiobind's watch "
-              "folder (Audiobind calls it /ingest) \u2192 in qBittorrent, the category's save path is whatever "
+              "folder (Audiobind calls it /watch) \u2192 in qBittorrent, the category's save path is whatever "
               "qBittorrent's own Docker page maps that host folder to (often /downloads/audiobooks or "
-              "/data/audiobooks). Never type /ingest into qBittorrent.")
+              "/data/audiobooks). Never type the watch folder path into qBittorrent.")
 
 
 class TestFolders(WebCase):
@@ -312,11 +312,11 @@ class TestFolders(WebCase):
         _, description, _ = field("QBIT_CATEGORY")
         self.assertTrue(description.endswith(ONE_FOLDER), description)
         self.assertEqual(web.ONE_FOLDER_THREE_NAMES, ONE_FOLDER)
-        self.assertIn("Never type /ingest into qBittorrent.", self.watcher())
+        self.assertIn("Never type the watch folder path into qBittorrent.", self.watcher())
         self.assertNotIn("Point its save path at Audiobind's ingest folder", self.watcher())
 
     def test_the_names_used_are_the_field_names(self):
-        self.assertIn('Name="Watch folder" Target="/ingest"', TEMPLATE)
+        self.assertIn('Name="Watch folder" Target="/watch"', TEMPLATE)
 
     def rail(self, tab="library"):
         page = web.render_settings(self.state, tab)
