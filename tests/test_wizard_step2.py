@@ -212,7 +212,7 @@ class TestThePlainLanguageTest(Step2Case):
         self.assertTrue(answer["ok"])
         self.assertEqual((answer["answered"], answer["retried"], answer["saved_url"]), (LAN, False, ""))
         self.assertIn("Category 'audiobooks' exists; qBittorrent saves it to /data/audiobooks.", answer["details"])
-        self.assertIn(f"Audiobind reads its ingest folder: {self.ingest_dir}.", answer["details"])
+        self.assertIn(f"Audiobind reads its watch folder: {self.ingest_dir}.", answer["details"])
         self.assertIn(web.ONE_FOLDER_THREE_NAMES, answer["details"])
         self.assertEqual(fake.asked, [LAN])
 
