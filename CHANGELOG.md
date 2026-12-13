@@ -19,6 +19,13 @@ All notable changes to this project are documented here. This project follows
   create the account before you expose the UI outside your LAN. The page disappears once the account
   exists. An install that already has its account is not affected.
 
+### Set up downloading
+
+- **The guide's buttons no longer hang.** Every request in the guide gives up after 20 seconds and says
+  so, the button that started it is disabled until it answers, and a timeout, a network error and an
+  HTTP error each get their own plain sentence. Before this, a request that never answered left the row
+  reading "saving..." for ever. The same fix covers the "Fetch books too?" card's dismiss.
+
 ### First run
 
 - **A fresh install now says what is wrong, and what to do about it.** The empty Library page is a
