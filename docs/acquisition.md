@@ -58,7 +58,11 @@ restart.
    again** asks the same address lookup the egress guard uses, once; it never contacts the
    tracker. Showing the page sends nothing, and a failed lookup never blocks **Continue**.
 4. **Your tracker** asks for the site's address, the session value, the cookie name, and the search
-   settings (path, request, method, encoding, category, download path). On **MAM → Preferences →
+   settings (path, request, method, encoding, category, download path). When a tracker preset file is saved
+   as `/config/tracker-preset.json`, this step names it by its own `label` above the boxes and offers one button
+   that fills them, the same preset Settings > Watcher offers, which never carries your session value, VIP,
+   proxy or addresses and never replaces something you already saved. Every box stays editable by hand.
+   On **MAM → Preferences →
    Security**, create a session bound to the address the tracker sees (the VPN egress address if
    Audiobind reaches the tracker through a VPN). Enable **"Allow session to set dynamic seedbox IP"**
    and paste the value MAM gives you. The browser cookies `mbsc` and `uid` are not the session value.

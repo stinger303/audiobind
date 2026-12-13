@@ -8051,7 +8051,70 @@ def _wizard_search_fields() -> str:
     return "".join(parts)
 
 
-def _wizard_step4(state) -> str:
+def _wizard_preset_names(keys) -> str:
+    """Settings keys as the names step 4 gives them (the preset's own name for a field it does not show)."""
+    return ", ".join(_html(wizard_mod.TRACKER_LABELS.get(k) or preset_mod.label_of(k)) for k in keys)
+
+
+def _wizard_preset_filled(preset, filled: str) -> str:
+    """The notice after Fill from preset: which fields came from the preset. ``filled`` is the ?filled= text
+    (the names the route answered with). It is only believed for a field whose saved value is the preset's."""
+    by_name = {name: key for key, name in preset_mod.LABELS.items()}
+    asked = {by_name[name.strip()] for name in filled.split(",") if name.strip() in by_name}
+    same = set(preset_mod.plan(preset, setting_effective)["same"])
+    keys = [key for key in preset.values if key in asked and key in same]
+    if not keys:
+        return ""
+    return ('<div class="ab-hintbox" id="ab-wiz-preset-done" role="status" tabindex="-1">'
+            f"<b>Filled from the preset &ldquo;{_html(preset.label)}&rdquo;:</b> "
+            f"{_wizard_preset_names(keys)}. Check them below, change anything that is not right, and paste "
+            "your session cookie value: a preset never carries it.</div>")
+
+
+def _wizard_preset_box(filled: str = "") -> str:
+    """Step 4: the tracker preset file. A good file is named by its own label with what it will fill and one
+    button (the Watcher tab's own route, overwrite false); no file says where to put one; a file that cannot
+    be used shows preset.py's own message. Nothing is applied by drawing this: the file is only read."""
+    preset, why = preset_mod.load()
+    path = _html(str(preset_mod.path_of()))
+    if preset is None and why:
+        return ('<div class="ab-hintbox ab-watch-warn" id="ab-wiz-preset-error" role="alert">'
+                f"<b>Tracker preset file.</b> {_html(why)} Nothing was changed. Fix <code>{path}</code>, or "
+                "remove it. You can still fill in the boxes below by hand.</div>")
+    if preset is None:
+        return ('<div class="ab-hintbox" id="ab-wiz-preset"><b>Tracker preset.</b> A preset is a small file '
+                "that fills in the tracker address, search and download settings for you, so you only add "
+                f"your session cookie. To use one, save it as <code>{path}</code> and open this page again. "
+                "It cannot carry your session value, VIP, proxy or addresses: those stay yours. Without one, "
+                "fill in the boxes below by hand.</div>")
+    done = _wizard_preset_filled(preset, filled) if filled else ""
+    head = ('<div class="ab-hintbox" id="ab-wiz-preset">'
+            f"<b>Tracker preset: {_html(preset.label)}</b> (from <code>{path}</code>). ")
+    if not preset.values:
+        return done + head + ("It lists the tracker's search categories, so Search category below is a "
+                              "dropdown. It has nothing to fill.</div>")
+    plan = preset_mod.plan(preset, setting_effective)
+    if plan["replace"]:
+        # the route refuses to replace without a confirmation this step never asks for: no button that fails
+        names = _wizard_preset_names(plan["replace"])
+        return done + head + (
+            f"It would replace what is already set in: <b>{names}</b>, so this step leaves it alone. Fill in "
+            "the boxes below by hand, or use Settings &rarr; Watcher, which asks before it replaces anything."
+            "</div>")
+    if not plan["fill"]:
+        return done + head + "Everything in it is already saved here, so there is nothing to apply.</div>"
+    count, names = len(plan["fill"]), _wizard_preset_names(plan["fill"])
+    return done + (
+        head + f"It will fill {count} field{'' if count == 1 else 's'}: {names}. "
+        "Your session cookie value is never in a preset: you still paste that yourself. "
+        'Nothing is saved until you press the button.<div class="ab-acct-row">'
+        '<button class="btn" type="button" id="ab-wiz-preset-apply" onclick="abWizardPreset()">'
+        f"Fill from {_html(preset.label)}</button>"
+        '<span class="ab-fb" id="ab-wiz-preset-fb" role="status"></span></div></div>'
+    )
+
+
+def _wizard_step4(state, filled: str = "") -> str:
     """Step 4: your tracker. The address, the session cookie, then the search settings, saved under the
     Watcher tab's own keys through its own save (so its checks apply). Test saves, then sends ONE search
     and says what came back."""
@@ -8083,7 +8146,9 @@ def _wizard_step4(state) -> str:
         '<p class="ab-acct-who">Audiobind searches your tracker for the books on your wishlist. Fill in the '
         "boxes from top to bottom and press Save and test. Your changes are saved even if the test fails. "
         "The test sends one search and tells you what came back.</p>"
-        '<form class="ab-wiz-form" id="ab-wiz-tracker-form" onsubmit="abWizardTrackerTest(); return false;" '
+        + _wizard_preset_box(filled)
+        + '<form class="ab-wiz-form" id="ab-wiz-tracker-form" '
+        'onsubmit="abWizardTrackerTest(); return false;" '
         "novalidate>"
         + _wizard_tracker_text("tracker_url", "turl", "https://tracker.example")
         + what + session
@@ -8218,7 +8283,7 @@ def _wizard_step0() -> str:
     )
 
 
-def _wizard_body(state, step: int, mode: str, host: str) -> str:
+def _wizard_body(state, step: int, mode: str, host: str, filled: str = "") -> str:
     """The content of one step."""
     if step == 0:
         return _wizard_step0()
@@ -8228,13 +8293,14 @@ def _wizard_body(state, step: int, mode: str, host: str) -> str:
         return _wizard_step2(state, host)
     if step == 3:
         return _wizard_step3(state)
-    return _wizard_step4(state)
+    return _wizard_step4(state, filled)
 
 
-def render_wizard(state, step_param=None, host: str = "") -> str:
+def render_wizard(state, step_param=None, host: str = "", filled: str = "") -> str:
     """GET /setup/downloading: the "Set up downloading" guide. ``step_param`` is the ?step= text (None = resume
     where the person was; "done" = the end state); ``host`` is the Host the browser used, for the client
-    address pre-fill. Showing a step stores it, so a container restart in the middle resumes there."""
+    address pre-fill; ``filled`` is the ?filled= text step 4 reads after Fill from preset. Showing a step
+    stores it, so a container restart in the middle resumes there."""
     set_effective(state)
     progress = wizard_mod.read(state)
     step = wizard_mod.resolve_step(step_param, progress["mode"], progress["step"])
@@ -8250,7 +8316,7 @@ def render_wizard(state, step_param=None, host: str = "") -> str:
         else:
             heading = f"Step {step} of {wizard_mod.LAST_STEP}: {name}"
         inner = (f'<h2 class="ab-wiz-title" id="ab-wiz-title">{_html(heading)}</h2>'
-                 + _wizard_body(state, step, progress["mode"], host))
+                 + _wizard_body(state, step, progress["mode"], host, filled))
     body = '<div class="ab-wiz">' + _wizard_indicator(step, progress["mode"]) + inner + "</div>"
     return _discover_shell(state, "Set up downloading", body, WIZARD_SCRIPT)
 
@@ -8441,6 +8507,40 @@ function abWizardTrackerTest() {
     });
   }).catch(err => { fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); })
     .finally(() => { abBusy(btn, false); });
+}
+// Step 4: fill the boxes from the preset file, through the Watcher tab's own route, never replacing anything.
+// What was typed and not saved would be lost when the page is drawn again, so it is asked to be saved first.
+function abWizardPreset() {
+  const fb = document.getElementById('ab-wiz-preset-fb');
+  const btn = document.getElementById('ab-wiz-preset-apply');
+  const typed = Array.from(document.querySelectorAll('#ab-wiz-tracker-form [data-key]')).some(el =>
+    el.hasAttribute('data-secret') ? el.value !== '' : el.value.trim() !== el.dataset.initial);
+  fb.className = 'ab-fb';
+  if (typed) {
+    fb.className = 'ab-fb ab-bad';
+    fb.textContent = 'You have typed in the boxes below. Press Save and test first, then use the preset.';
+    return;
+  }
+  fb.textContent = 'filling...';
+  abBusy(btn, true);
+  abFetchTimed('/api/watcher/preset', {overwrite: false}).then(res => {
+    if (res.status === 409 && res.body.needs_confirm) {
+      fb.className = 'ab-fb ab-bad';
+      fb.textContent = 'Nothing was changed. These already hold something else: ' +
+        (res.body.replace || []).join(', ') + '.';
+      abBusy(btn, false);
+      return;
+    }
+    if (!res.ok) {
+      fb.className = 'ab-fb ab-bad'; fb.textContent = abWizSaid(res); abBusy(btn, false); return;
+    }
+    fb.className = 'ab-fb ab-good';
+    fb.textContent = 'filled. Showing the step again...';
+    abGo('/setup/downloading?step=4&filled=' + encodeURIComponent((res.body.filled || []).join(',')) +
+      '#ab-wiz-preset-done');
+  }).catch(err => {
+    fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); abBusy(btn, false);
+  });
 }
 function abWizardTrackerContinue() {
   const fb = document.getElementById('ab-wiz-test-fb');
@@ -11634,7 +11734,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200 if healthy else 503, b"ok" if healthy else b"stale", "text/plain")
             return
         if path.rstrip("/") == wizard_mod.PATH:
-            page = render_wizard(self.state, params.get("step"), self._request_host())
+            page = render_wizard(self.state, params.get("step"), self._request_host(),
+                                 params.get("filled", ""))
             self._send(200, page.encode(), "text/html; charset=utf-8")
             return
         if path == "/settings" or path.startswith("/settings"):
