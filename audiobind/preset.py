@@ -24,7 +24,11 @@ The file::
 A folder of definitions works the same way: ``<STATE_DIR>/tracker-definitions/*.json`` (``definitions``),
 one file per site, each held to ``parse`` and ``FILLABLE`` exactly like the single file. Setup-guide step 4
 lists them (``Choose your site``); one unusable file is reported with its message and never hides the others.
-Nothing is shipped: the folder is the owner's.
+
+One definition ships with the app, in ``definitions/`` beside the ``audiobind`` package (``/app/definitions``
+in the image): ``myanonamouse.json``. The listing is the shipped folder first, then the state directory's
+own. A file of the same name in the state directory wins over the shipped one, so a stale endpoint can be
+corrected there without rebuilding the image. A missing shipped folder is an empty list, never an error.
 """
 
 from __future__ import annotations
@@ -38,6 +42,9 @@ from .config import CONFIG, SETTING_CHOICES, WATCHER_TEXT_CHECKS
 PRESET_FILE = "tracker-preset.json"
 #: the folder (in the state directory) whose ``*.json`` files are each one site's definition
 DEFINITIONS_DIR = "tracker-definitions"
+#: the definitions that ship with the app: ``definitions/`` beside the package, so a source checkout and
+#: the image (``/app/definitions``) resolve the same way
+SHIPPED_DIR = Path(__file__).resolve().parent.parent / "definitions"
 MAX_DEFINITIONS = 50
 MAX_BYTES = 32 * 1024
 MAX_LABEL = 60
@@ -204,10 +211,14 @@ def load(directory=None) -> tuple[Preset | None, str]:
 
 @dataclass
 class Definition:
-    """One file in the definitions folder: a usable ``preset``, or ``why`` it cannot be used (never both)."""
+    """One file in a definitions folder: a usable ``preset``, or ``why`` it cannot be used (never both).
+    ``shipped`` = it is the file that ships with the app; ``replaces`` = it is the state directory's file of
+    the same name, which is used instead of the shipped one."""
     file: str
     preset: Preset | None = None
     why: str = ""
+    shipped: bool = False
+    replaces: bool = False
 
     @property
     def label(self) -> str:
@@ -232,31 +243,53 @@ def _is_definition_name(name: str) -> bool:
     return name == Path(name).name and name.lower().endswith(".json") and not name.startswith(".")
 
 
-def definitions(directory=None) -> list[Definition]:
-    """Every ``*.json`` file in the definitions folder, by file name: its preset when ``parse`` accepts it,
-    its plain message when it does not. Each file goes through ``parse`` alone, so a definition is held to
-    exactly what the single preset file is held to. A missing or unreadable folder is an empty list, one bad
-    file never hides the others, only the first ``MAX_DEFINITIONS`` are read. Never raises, never writes."""
-    folder = definitions_path(directory)
+def _names(folder: Path) -> list[str]:
     try:
-        names = sorted(entry.name for entry in folder.iterdir() if _is_definition_name(entry.name))
+        return sorted(entry.name for entry in folder.iterdir() if _is_definition_name(entry.name))
     except OSError:
         return []
+
+
+def _listed(folder: Path, name: str) -> Definition:
+    try:
+        return _definition(folder / name)
+    except Exception:  # noqa: BLE001 - listing the other files matters more than one odd entry
+        return Definition(name, None, f"{name} cannot be used: it could not be read.")
+
+
+def definitions(directory=None) -> list[Definition]:
+    """Every ``*.json`` file in the shipped folder, then in the state directory's definitions folder, by file
+    name: its preset when ``parse`` accepts it, its plain message when it does not. A state-directory file
+    with a shipped file's name is used in its place (``replaces``), in the shipped file's position, even when
+    it is unusable: the person's file is the one that was meant. Each file goes through ``parse`` alone, so a
+    definition is held to exactly what the single preset file is held to. A missing or unreadable folder is an
+    empty list, one bad file never hides the others, only the first ``MAX_DEFINITIONS`` of each folder are
+    read. Never raises, never writes."""
+    own_folder = definitions_path(directory)
+    own = _names(own_folder)[:MAX_DEFINITIONS]
+    shipped = _names(SHIPPED_DIR)[:MAX_DEFINITIONS]
     out = []
-    for name in names[:MAX_DEFINITIONS]:
-        try:
-            out.append(_definition(folder / name))
-        except Exception:  # noqa: BLE001 - listing the other files matters more than one odd entry
-            out.append(Definition(name, None, f"{name} cannot be used: it could not be read."))
+    for name in shipped:
+        if name in own:
+            found = _listed(own_folder, name)
+            found.replaces = True
+        else:
+            found = _listed(SHIPPED_DIR, name)
+            found.shipped = True
+        out.append(found)
+    out.extend(_listed(own_folder, name) for name in own if name not in shipped)
     return out
 
 
 def load_definition(name, directory=None) -> tuple[Preset | None, str]:
-    """(preset, "") for the named file in the definitions folder, else (None, plain message). A name that is
-    not a plain ``*.json`` file name in that folder is refused without touching the disk."""
+    """(preset, "") for the named file, else (None, plain message): the state directory's file of that name
+    when there is one, else the shipped one - the same file ``definitions`` offers under that name. A name
+    that is not a plain ``*.json`` file name is refused without touching the disk."""
     if not isinstance(name, str) or not _is_definition_name(name):
         return None, "That is not the name of a file in the definitions folder."
     path = definitions_path(directory) / name
+    if not path.exists() and (SHIPPED_DIR / name).is_file():
+        path = SHIPPED_DIR / name
     if not path.is_file():
         return None, f"{name} is not in the definitions folder."
     found = _definition(path)

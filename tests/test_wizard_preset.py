@@ -76,6 +76,11 @@ class PresetStepCase(Step4Case):
         patch = mock.patch.object(CONFIG, "state_dir", self.cfg_dir)
         patch.start()
         self.addCleanup(patch.stop)
+        # the app ships one definition; these cases are about files the person places, so it is out of the way
+        # (tests/test_definitions.py::TestTheShippedDefinition puts it back)
+        shipped = mock.patch.object(preset, "SHIPPED_DIR", self.cfg_dir / "no-shipped-folder")
+        shipped.start()
+        self.addCleanup(shipped.stop)
         config._EFFECTIVE.clear()
 
     def put(self, data):

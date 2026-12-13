@@ -61,7 +61,10 @@ restart.
    settings (path, request, method, encoding, category, download path). When a tracker preset file is saved
    as `/config/tracker-preset.json`, this step names it by its own `label` above the boxes and offers one button
    that fills them, the same preset Settings > Watcher offers, which never carries your session value, VIP,
-   proxy or addresses and never replaces something you already saved. Every box stays editable by hand.
+   proxy or addresses and never replaces something you already saved. One definition, MyAnonamouse, ships with
+   the app and is offered under **Choose your site** with no file to place (a file of your own in
+   `/config/tracker-definitions/` is offered alongside it, or takes its place if it has the same name), and
+   your session value is never in it. Every box stays editable by hand.
    On **MAM → Preferences →
    Security**, create a session bound to the address the tracker sees (the VPN egress address if
    Audiobind reaches the tracker through a VPN). Enable **"Allow session to set dynamic seedbox IP"**

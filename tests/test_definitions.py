@@ -8,6 +8,7 @@ content is never offered twice. Drawing the page writes nothing. Every label her
 
 import json
 import re
+from pathlib import Path
 from unittest import mock
 
 from audiobind import preset, wizard
@@ -336,6 +337,175 @@ class TestNeverOfferedTwice(DefinitionsCase):
         page = self.page4()
         self.assertIn("it is not valid JSON", words(page, "ab-wiz-preset-error"))
         self.assertEqual(page.count(DEF_BUTTON), 1)
+
+
+#: the folder as the app ships it: ``definitions/`` beside the package (worked out here, not from preset.py)
+REAL_SHIPPED = Path(__file__).resolve().parent.parent / "definitions"
+SHIPPED_FILE = "myanonamouse.json"
+SHIPPED_LABEL = "MyAnonamouse"
+SHIPPED_BUTTON = "Fill from MyAnonamouse"
+CORRECTED = {"label": "MyAnonamouse (corrected)",
+             "settings": {"TRACKER_URL": "https://corrected.example",
+                          "TRACKER_SEARCH_PATH": "/new/search.json"}}
+
+
+class TestTheShippedDefinition(DefinitionsCase):
+    """One definition ships with the app. These cases put the real shipped folder back."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(preset, "SHIPPED_DIR", REAL_SHIPPED, create=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def shipped_text(self):
+        return (REAL_SHIPPED / SHIPPED_FILE).read_text(encoding="utf-8")
+
+    def test_the_folder_is_beside_the_package_and_the_image_copies_it(self):
+        self.assertEqual(preset.SHIPPED_DIR, REAL_SHIPPED)
+        self.assertEqual(REAL_SHIPPED, preset.Path(preset.__file__).resolve().parent.parent / "definitions")
+        self.assertEqual([p.name for p in REAL_SHIPPED.glob("*.json")], [SHIPPED_FILE])
+        dockerfile = (REAL_SHIPPED.parent / "Dockerfile").read_text()
+        self.assertIn("COPY definitions/ /app/definitions/", dockerfile)
+
+    def test_the_shipped_preset_parses_and_is_offered_when_the_state_directory_is_empty(self):
+        found, why = preset.parse(self.shipped_text())
+        self.assertEqual(why, "")
+        self.assertEqual(found.label, SHIPPED_LABEL)
+        self.assertEqual(found.categories,
+                         {"13": "AudioBooks", "14": "EBooks", "15": "Musicology", "16": "Radio"})
+        listed = preset.definitions()
+        self.assertEqual([(d.file, d.label, d.shipped, d.replaces) for d in listed],
+                         [(SHIPPED_FILE, SHIPPED_LABEL, True, False)])
+        page = self.page4()
+        text = words(page, "ab-wiz-definitions")
+        self.assertIn("Choose your site", text)
+        self.assertIn(SHIPPED_BUTTON, text)
+        self.assertIn("Ships with Audiobind", text)
+        self.assertNotIn("To pick your site from a list", text)
+        self.assertEqual(page.count(DEF_BUTTON), 1)
+        self.assertIn(f'data-definition="{SHIPPED_FILE}"', page)
+
+    def test_every_key_is_fillable_and_none_is_personal(self):
+        keys = json.loads(self.shipped_text())["settings"]
+        self.assertTrue(keys)
+        for name in keys:
+            self.assertIn(name, preset.FILLABLE)
+            self.assertNotIn(name, preset.PERSONAL)
+        self.assertEqual(set(preset.parse(self.shipped_text())[0].values), {preset.FILLABLE[n] for n in keys})
+        lowered = self.shipped_text().lower()
+        for word in ("session", "vip", "proxy", "home_ip", "egress"):
+            self.assertNotIn(word, lowered)
+
+    def test_the_shipped_preset_fills_exactly_its_keys_and_saves_nothing_else(self):
+        values = preset.parse(self.shipped_text())[0].values
+        # the method, encoding and download parameter already hold the built-in values the preset names, so
+        # they are "unchanged", not written
+        wanted = {f"setting_{key}" for key in values if key not in preset.BUILT_IN}
+        self.assertEqual(len(values), 10)
+        self.assertEqual(len(wanted), 7)
+        self.save({"tracker_session": COOKIE})
+        before = {key: self.state.get_meta(f"setting_{key}") for key in PERSONAL_KEYS}
+        sets, patch = self.written()
+        with patch:
+            status, answer = self.apply_definition(SHIPPED_FILE)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(answer["label"], SHIPPED_LABEL)
+        self.assertEqual(sets, [wanted])
+        self.assertEqual(sorted(answer["filled"]), sorted(preset.label_of(k[8:]) for k in wanted))
+        self.assertEqual(sorted(answer["unchanged"]), sorted(preset.label_of(k) for k in preset.BUILT_IN))
+        self.assertEqual(self.setting_keys(),
+                         {k.removeprefix("setting_") for k in wanted} | {"tracker_session"})
+        self.assertEqual({key: self.state.get_meta(f"setting_{key}") for key in PERSONAL_KEYS}, before)
+        self.assertEqual(self.state.get_meta("setting_tracker_url"), "https://www.myanonamouse.net")
+        self.assertEqual(self.state.get_meta("setting_tracker_cookie_name"), "mam_id")
+        self.assertEqual(self.state.get_meta("setting_tracker_search_category"), "13")
+
+    def test_it_never_replaces_what_is_saved(self):
+        self.save({"tracker_url": "https://old.example"})
+        sets, patch = self.written()
+        with patch:
+            status, answer = self.apply_definition(SHIPPED_FILE)
+        self.assertEqual((status, answer.get("needs_confirm"), sets), (409, True, []))
+        self.assertNotIn(DEF_BUTTON, self.page4())
+
+    def test_a_file_of_your_own_with_the_same_name_wins_and_the_page_names_it(self):
+        self.define(SHIPPED_FILE, CORRECTED)
+        listed = preset.definitions()
+        self.assertEqual([(d.file, d.label, d.shipped, d.replaces) for d in listed],
+                         [(SHIPPED_FILE, "MyAnonamouse (corrected)", False, True)])
+        page = self.page4()
+        text = words(page, "ab-wiz-definitions")
+        self.assertIn("MyAnonamouse (corrected)", text)
+        self.assertIn(f"Using your file {SHIPPED_FILE} in {preset.definitions_path()}", text)
+        self.assertIn("not the one shipped with Audiobind", text)
+        self.assertNotIn("Ships with Audiobind", text)
+        self.assertEqual(page.count(DEF_BUTTON), 1)
+        status, answer = self.apply_definition(SHIPPED_FILE)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(self.state.get_meta("setting_tracker_url"), "https://corrected.example")
+        self.assertIsNone(self.state.get_meta("setting_tracker_cookie_name"))
+
+    def test_a_broken_file_with_the_shipped_name_is_reported_and_does_not_fall_back(self):
+        self.define(SHIPPED_FILE, "{not json")
+        listed = preset.definitions()
+        self.assertEqual([(d.file, d.shipped, d.replaces, bool(d.preset)) for d in listed],
+                         [(SHIPPED_FILE, False, True, False)])
+        page = self.page4()
+        text = words(page, "ab-wiz-definitions")
+        self.assertIn(f"{SHIPPED_FILE} cannot be used: it is not valid JSON.", text)
+        self.assertNotIn(DEF_BUTTON, page)
+        sets, patch = self.written()
+        with patch:
+            status, answer = self.apply_definition(SHIPPED_FILE)
+        self.assertEqual((status, sets), (400, []))
+        self.assertIn("it is not valid JSON", answer["error"])
+
+    def test_other_names_are_listed_beside_it_shipped_first(self):
+        self.define("a-first.json", TWO)
+        listed = preset.definitions()
+        self.assertEqual([d.file for d in listed], [SHIPPED_FILE, "a-first.json"])
+        self.assertEqual([d.shipped for d in listed], [True, False])
+        page = self.page4()
+        self.assertEqual(page.count(DEF_BUTTON), 2)
+        self.assertLess(page.index(SHIPPED_BUTTON), page.index("Fill from Example Two"))
+        self.assertIn("Ships with Audiobind", words(page, "ab-wiz-definitions"))
+
+    def test_one_bad_file_of_your_own_does_not_hide_the_shipped_one(self):
+        self.define("bad.json", "[]")
+        listed = preset.definitions()
+        self.assertEqual([(d.file, bool(d.preset)) for d in listed],
+                         [(SHIPPED_FILE, True), ("bad.json", False)])
+        self.assertEqual(self.page4().count(DEF_BUTTON), 1)
+
+
+class TestWithoutTheShippedFolder(DefinitionsCase):
+    """The shipped folder gone (or not a folder) is an empty list, never an error."""
+
+    def check_falls_back(self):
+        self.assertEqual(preset.definitions(), [])
+        page = self.page4()
+        self.assertEqual(
+            words(page, "ab-wiz-definitions").removesuffix("</div").strip(),
+            "Choose your site. To pick your site from a list, put one definition file for each site in "
+            f"{preset.definitions_path()} and open this page again.")
+        self.assertNotIn(DEF_BUTTON, page)
+        self.assertEqual(self.apply_definition(SHIPPED_FILE)[0], 400)
+
+    def test_absent_folder_falls_back_to_the_folder_sentence(self):
+        self.assertFalse(preset.SHIPPED_DIR.exists())  # the shared setUp moved it away
+        self.check_falls_back()
+
+    def test_a_shipped_folder_that_is_a_file_falls_back_too(self):
+        blocker = self.cfg_dir / "not-a-folder"
+        blocker.write_text("a file")
+        with mock.patch.object(preset, "SHIPPED_DIR", blocker, create=True):
+            self.check_falls_back()
+
+    def test_your_own_files_still_list_when_the_shipped_folder_is_absent(self):
+        self.define("one.json", ONE)
+        self.assertEqual([d.file for d in preset.definitions()], ["one.json"])
+        self.assertEqual(self.page4().count(DEF_BUTTON), 1)
 
 
 SITE_NAME = __import__("codecs").decode("zlnabanzbhfr", "rot13")

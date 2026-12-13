@@ -8141,6 +8141,16 @@ def _wizard_definition_offer(found, plan: dict) -> str:
             '<span class="ab-fb" role="status"></span></div>')
 
 
+def _wizard_definition_source(found, folder: str) -> str:
+    """Which file a definition is: the one shipped with the app, or the person's own of the same name."""
+    if found.replaces:
+        return (f" <small>Using your file <code>{_html(found.file)}</code> in <code>{folder}</code>, "
+                "not the one shipped with Audiobind.</small>")
+    if found.shipped:
+        return " <small>Ships with Audiobind.</small>"
+    return ""
+
+
 def _wizard_definitions_box(filled: str = "", site: str = "") -> str:
     """Step 4: Choose your site. One entry per usable definition in the definitions folder, each with a button
     that fills through the Watcher tab's route with overwrite false; a file that cannot be used is one plain
@@ -8149,7 +8159,8 @@ def _wizard_definitions_box(filled: str = "", site: str = "") -> str:
     rows, seen, notice = [], {}, ""
     for item in preset_mod.definitions():
         if item.preset is None:
-            rows.append(f"<div>{_html(item.why)} It is not offered.</div>")
+            rows.append(f"<div>{_html(item.why)} It is not offered."
+                        f"{_wizard_definition_source(item, folder)}</div>")
         elif item.preset in seen.values():
             first = next(name for name, other in seen.items() if other == item.preset)
             rows.append(f"<div>{_html(item.file)} holds the same as {_html(first)}, so it is not offered "
@@ -8157,7 +8168,8 @@ def _wizard_definitions_box(filled: str = "", site: str = "") -> str:
         else:
             seen[item.file] = item.preset
             plan = preset_mod.plan(item.preset, setting_effective)
-            rows.append(f"<div>{_wizard_definition_offer(item, plan)}</div>")
+            rows.append(f"<div>{_wizard_definition_offer(item, plan)}"
+                        f"{_wizard_definition_source(item, folder)}</div>")
             if site == item.file and filled:
                 notice = _wizard_preset_filled(item.preset, filled)
     if not seen:
@@ -8166,7 +8178,7 @@ def _wizard_definitions_box(filled: str = "", site: str = "") -> str:
                 "page again." + "".join(rows) + "</div>")
     return notice + (
         '<div class="ab-hintbox" id="ab-wiz-definitions"><b>Choose your site.</b> Each one fills in the '
-        "tracker address and search settings from a definition file in "
+        "tracker address and search settings from a definition file, one that ships with Audiobind or one in "
         f"<code>{folder}</code>. It never carries your session cookie value, and it never replaces what you "
         "already saved. Nothing is saved until you press a button." + "".join(rows) + "</div>")
 

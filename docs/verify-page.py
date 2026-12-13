@@ -822,8 +822,14 @@ check("wizard: the end state renders, names what is missing and links on",
       and 'href="/?status=all"' in done and f'href="{WIZ}?step=4"' in done)
 node_check("wizard end", done, "wizard-done.js")
 _site = __import__("codecs").decode("zlnabanzbhfr", "rot13")  # spelled indirectly: this file ships too
-check("wizard: no page of the guide names a tracker site",
-      not any(_site in page.lower() for page in (step1, step2, step3, step4, done)))
+_start = step4.find('id="ab-wiz-definitions"')
+_box = step4[_start:step4.find('id="ab-wiz-preset', _start)] if _start >= 0 else ""
+check("wizard: only the shipped definition names a tracker site, and only in step 4's Choose your site",
+      not any(_site in page.lower() for page in (step1, step2, step3, done))
+      and _site not in step4.replace(_box, "").lower()
+      and "MyAnonamouse" in _box,
+      f"others={[_site in p.lower() for p in (step1, step2, step3, done)]} "
+      f"outside={_site in step4.replace(_box, '').lower()} box={len(_box)} {_box[:200]!r}")
 status, _, _ = post_json("/api/settings", {"reset_keys": ["qbit_url", "qbit_user", "qbit_pass"]})
 status, _, _ = post_json("/api/setup/downloading", {"action": "mode", "mode": "library"})
 done_page = get(WIZ + "?step=1")

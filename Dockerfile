@@ -27,6 +27,7 @@ RUN groupadd -g 99 audiobind && useradd -m -u 99 -g 99 -s /bin/bash audiobind
 
 WORKDIR /app
 COPY audiobind/ /app/audiobind/
+COPY definitions/ /app/definitions/
 COPY icon.svg /app/icon.svg
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh \

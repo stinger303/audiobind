@@ -272,9 +272,25 @@ class TestTheTest(Step4Case):
 
 
 class TestNoSiteName(Step4Case):
+    @staticmethod
+    def without_offer(page):
+        """The page without step 4's Choose your site box, the one place the shipped label shows."""
+        start = page.find('id="ab-wiz-definitions"')
+        if start < 0:
+            return page
+        return page[:start] + page[page.find('id="ab-wiz-preset', start):]
+
     def pages(self):
         for step in ("0", "1", "2", "3", "4", "done"):
-            yield step, self.get(f"{wizard.PATH}?step={step}")[1]
+            yield step, self.without_offer(self.get(f"{wizard.PATH}?step={step}")[1])
+
+    def test_only_the_shipped_definitions_own_box_names_one(self):
+        self.configure()
+        for step in ("0", "1", "2", "3", "done"):
+            self.assert_unnamed(self.get(f"{wizard.PATH}?step={step}")[1], f"step {step}")
+        page = self.get(f"{wizard.PATH}?step=4")[1]
+        self.assertIn("MyAnonamouse", page)
+        self.assert_unnamed(self.without_offer(page), "step 4 outside Choose your site")
 
     def assert_unnamed(self, text, where):
         self.assertNotIn(SITE, text.lower(), where)

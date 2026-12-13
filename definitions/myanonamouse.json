@@ -1,0 +1,16 @@
+{
+  "label": "MyAnonamouse",
+  "settings": {
+    "TRACKER_URL": "https://www.myanonamouse.net",
+    "TRACKER_COOKIE_NAME": "mam_id",
+    "TRACKER_SEARCH_PATH": "/tor/js/loadSearchJSONbasic.php",
+    "TRACKER_SEARCH_METHOD": "POST",
+    "TRACKER_SEARCH_ENCODING": "json",
+    "TRACKER_SEARCH_BODY": "{\"tor\": {\"text\": \"{{title}} {{author}}\", \"srchIn\": [\"title\", \"author\"], \"searchType\": \"active\", \"main_cat\": [\"{{category}}\"]}, \"perpage\": 50}",
+    "TRACKER_SEARCH_CATEGORY": "13",
+    "TRACKER_DOWNLOAD_PATH": "/tor/download.php",
+    "TRACKER_DOWNLOAD_PARAM": "tid",
+    "TRACKER_FREELEECH_PARAM": "fl"
+  },
+  "categories": {"13": "AudioBooks", "14": "EBooks", "15": "Musicology", "16": "Radio"}
+}
