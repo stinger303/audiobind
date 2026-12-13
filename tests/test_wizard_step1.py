@@ -14,7 +14,7 @@ try:
 except ImportError:
     from tests.test_wizard_entry import EntryCase
 
-UNRAID_PATH = ("In Unraid: Docker → Audiobind → Edit → Show more settings → <b>Ingest path</b> (the "
+UNRAID_PATH = ("In Unraid: Docker → Audiobind → Edit → Show more settings → <b>Watch folder</b> (the "
                "watch folder) → pick the folder your downloader finishes audiobooks into → Apply.")
 
 
@@ -173,7 +173,7 @@ class TestIngestStatus(Step1Case):
         self.ingest_dir.mkdir()
         with mock.patch.object(ingest, "MOUNT_PATH", str(self.ingest_dir)):
             page = self.answer("files")
-        self.assertIn("is mounted but Ingest dir is empty", page)
+        self.assertIn("is mounted but Watch folder dir is empty", page)
 
     def test_a_folder_the_daemon_switched_off_says_restart(self):
         self.mount_ingest(1)

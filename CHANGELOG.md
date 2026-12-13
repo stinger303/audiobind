@@ -21,6 +21,16 @@ All notable changes to this project are documented here. This project follows
 
 ### Set up downloading
 
+- **The folder checks show their path.** Each tick reads as a name, the folder and the verdict, so a
+  ready library and a ready output folder are values you can see, not a sentence you have to parse.
+- **"Ingest" is now the watch folder**, everywhere a person reads a word: the guide, the settings, the
+  status messages, the container log and the Unraid template's fields. The `INGEST_DIR` variable is
+  unchanged, so no installed container has to be reconfigured.
+- **Step 3 no longer warns about a session you do not have.** With no tracker configured it says there is
+  nothing to compare yet, and the advice about pinning the address appears only once a tracker is set.
+- **Step 2 warns before letting a client with no login through**, instead of failing at the last step for
+  a reason that reads as the tracker's fault. It warns once, then continues if you press again.
+
 - **The guide's buttons no longer hang.** Every request in the guide gives up after 20 seconds and says
   so, the button that started it is disabled until it answers, and a timeout, a network error and an
   HTTP error each get their own plain sentence. Before this, a request that never answered left the row

@@ -30,11 +30,11 @@ log = logging.getLogger("audiobind")
 #: a folder missing when the daemon starts stays off until a restart, as the warning says
 _DISABLED_AT_START = ""
 
-#: where the Unraid template mounts the ingest folder inside the container ("Ingest path")
+#: where the Unraid template mounts the watch folder inside the container ("Watch folder")
 MOUNT_PATH = "/ingest"
-#: ingest needs BOTH halves: the mount (Ingest path) and the setting that names it (Ingest dir)
-UNRAID_INGEST_DIR = "Docker \u2192 Audiobind \u2192 Edit \u2192 Show more settings \u2192 Ingest dir"
-UNRAID_INGEST_PATH = "Docker \u2192 Audiobind \u2192 Edit \u2192 Show more settings \u2192 Ingest path"
+#: ingest needs BOTH halves: the mount (Watch folder) and the setting that names it (Watch folder dir)
+UNRAID_INGEST_DIR = "Docker \u2192 Audiobind \u2192 Edit \u2192 Show more settings \u2192 Watch folder dir"
+UNRAID_INGEST_PATH = "Docker \u2192 Audiobind \u2192 Edit \u2192 Show more settings \u2192 Watch folder"
 
 
 def half_configured() -> str:
@@ -44,12 +44,12 @@ def half_configured() -> str:
     configured = configured_dir()
     if not configured:
         if Path(MOUNT_PATH).is_dir():
-            return (f"{MOUNT_PATH} is mounted but Ingest dir is empty, so the watch folder is off. The watch "
-                    f"folder is set by INGEST_DIR: set Ingest dir to {MOUNT_PATH}: {UNRAID_INGEST_DIR} "
+            return (f"{MOUNT_PATH} is mounted but Watch folder dir is empty, so the watch folder is off. The watch "
+                    f"folder is set by INGEST_DIR: set Watch folder dir to {MOUNT_PATH}: {UNRAID_INGEST_DIR} "
                     f"(docker run: -e INGEST_DIR={MOUNT_PATH}).")
         return ""
     if not Path(configured).is_dir():
-        return (f"Ingest dir is {configured} but there is no such folder, so the watch folder cannot run. Mount "
+        return (f"Watch folder dir is {configured} but there is no such folder, so the watch folder cannot run. Mount "
                 f"the folder there: {UNRAID_INGEST_PATH}.")
     return ""
 

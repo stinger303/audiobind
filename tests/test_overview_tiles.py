@@ -238,7 +238,7 @@ class TestIncomingCheck(FoldersCase):
         result = overview.check_incoming()
         self.assertFalse(result["ok"])
         self.assertIn(f"Could not find {self.root / 'nope'}", result["message"])
-        self.assertIn("Ingest path", result["message"])
+        self.assertIn("Watch folder", result["message"])
 
     def test_unreadable_folder_names_the_permission_fix(self):
         folder = self.root / "downloads"

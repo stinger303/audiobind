@@ -24,7 +24,7 @@ from types import MappingProxyType
 from urllib.parse import urlsplit
 
 #: where the person is: FIRST_STEP..DONE. Written when a step is shown, so a container restart in the middle
-#: (to set Ingest path or the tracker proxy) resumes at the same step.
+#: (to set the watch folder or the tracker proxy) resumes at the same step.
 META_STEP = "wizard_dl_step"
 #: how books arrive (see MODES); "" until step 1 is answered
 META_MODE = "wizard_dl_mode"

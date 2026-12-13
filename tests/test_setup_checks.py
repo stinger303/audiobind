@@ -300,7 +300,7 @@ class TestFolderChain(unittest.TestCase):
         out = self.chain(check({"movies": "/m"}, None))
         self.assertEqual(out["level"], "problem")
         self.assertIn("Category 'audiobooks' isn't in qBittorrent. Create it there (Categories " + ARROW +
-                      " Add category) with its save path set to the folder Audiobind's Ingest path points at.",
+                      " Add category) with its save path set to the folder Audiobind's watch folder points at.",
                       self.text(out))
         self.assertIn("qBittorrent's categories: movies.", self.text(out))
         self.assertIn("none yet", self.chain(check({}, None))["lines"][0])
@@ -313,8 +313,8 @@ class TestFolderChain(unittest.TestCase):
     def test_ingest_off_or_not_mounted_cannot_be_compared_and_says_what_is_missing(self):
         out = self.chain(check(self.CATS, [done("Dune")]), ingest_dir="")
         self.assertEqual(out["level"], "unknown")
-        self.assertIn("Ingest dir is empty", self.text(out))
-        self.assertIn(f"Show more settings {ARROW} Ingest dir", self.text(out))
+        self.assertIn("Watch folder dir is empty", self.text(out))
+        self.assertIn(f"Show more settings {ARROW} Watch folder dir", self.text(out))
         out = watcher.folder_chain("audiobooks", check(self.CATS, [done("Dune")]), "/ingest", lambda path: False)
         self.assertEqual(out["level"], "unknown")
         self.assertIn("mount is missing", " ".join(out["lines"]))
@@ -346,7 +346,7 @@ class TestFolderChain(unittest.TestCase):
 
     def test_the_rule_names_host_folder_container_path_and_what_matched(self):
         rule = watcher.CHAIN_RULE
-        for phrase in ("host folder", "container path", "Ingest path", "category save path", "by name",
+        for phrase in ("host folder", "container path", "watch folder", "category save path", "by name",
                        "cannot read your host folders"):
             self.assertIn(phrase, rule)
 
@@ -587,14 +587,14 @@ class TestIngestHalfConfigured(unittest.TestCase):
     def test_mounted_but_ingest_dir_empty_says_so_with_the_unraid_click_path(self):
         self.setting(mount=True, ingest_dir="")
         text = ingest.half_configured()
-        self.assertIn("is mounted but Ingest dir is empty, so the watch folder is off", text)
-        self.assertIn(f"Docker {ARROW} Audiobind {ARROW} Edit {ARROW} Show more settings {ARROW} Ingest dir", text)
+        self.assertIn("is mounted but Watch folder dir is empty, so the watch folder is off", text)
+        self.assertIn(f"Docker {ARROW} Audiobind {ARROW} Edit {ARROW} Show more settings {ARROW} Watch folder dir", text)
 
     def test_ingest_dir_set_but_no_such_folder_says_the_mount_is_missing(self):
         self.setting(mount=False, ingest_dir=str(self.root / "gone"))
         text = ingest.half_configured()
         self.assertIn("there is no such folder", text)
-        self.assertIn(f"Show more settings {ARROW} Ingest path", text)
+        self.assertIn(f"Show more settings {ARROW} Watch folder", text)
 
     def test_neither_half_and_both_halves_say_nothing(self):
         self.setting(mount=False, ingest_dir="")
@@ -606,7 +606,7 @@ class TestIngestHalfConfigured(unittest.TestCase):
         self.setting(mount=True, ingest_dir="")
         with self.assertLogs("audiobind", "WARNING") as logs:
             self.assertFalse(ingest.check_at_start())
-        self.assertIn("is mounted but Ingest dir is empty", "\n".join(logs.output))
+        self.assertIn("is mounted but Watch folder dir is empty", "\n".join(logs.output))
         self.setting(mount=False, ingest_dir="")
         with self.assertRaises(AssertionError):  # no half set: no warning
             with self.assertLogs("audiobind", "WARNING"):
@@ -617,11 +617,11 @@ class TestIngestHalfConfigured(unittest.TestCase):
         warning = web._ingest_warning()
         self.assertIn("is mounted, but Audiobind is not watching it", warning)
         self.assertIn("<summary>How to turn on the watch folder</summary>", warning)
-        self.assertIn("is mounted but Ingest dir is empty", warning)
+        self.assertIn("is mounted but Watch folder dir is empty", warning)
 
     def test_with_nothing_half_set_the_old_off_text_is_unchanged(self):
         self.setting(mount=False, ingest_dir="")
-        self.assertIn("(off &#8212; set Ingest path in the container settings)", web._ingest_line())
+        self.assertIn("(off &#8212; set Watch folder in the container settings)", web._ingest_line())
 
     def test_the_ingest_line_is_clean_when_ingest_is_on(self):
         self.setting(mount=True, ingest_dir=str(self.root / "mount"))

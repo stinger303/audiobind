@@ -309,7 +309,7 @@ MAX_TEST_QUERY = 200
 #: how the folder check decides two container paths are one folder (shown under the qBittorrent test)
 CHAIN_RULE = (
     "How this is checked: Audiobind and qBittorrent each call the watch folder by their own container path "
-    "(Audiobind's Ingest path, qBittorrent's category save path). They are the same folder when both Docker pages "
+    "(Audiobind's watch folder, qBittorrent's category save path). They are the same folder when both Docker pages "
     "map one host folder to those paths. Audiobind cannot read your host folders from inside its container, so it "
     "compares what both can see: a finished torrent that qBittorrent reports under its save path must show up, "
     "by name, inside Audiobind's watch folder. No finished torrent yet means nothing can be compared.")
@@ -388,22 +388,22 @@ def folder_chain(category: str, check: dict, ingest_dir: str, exists=None) -> di
     lines = ["qBittorrent's categories: " + (", ".join(sorted(categories, key=str.lower)) or "none yet") + "."]
     if category not in categories:
         lines.append(f"Category '{category}' isn't in qBittorrent. Create it there (Categories → Add category) "
-                     "with its save path set to the folder Audiobind's Ingest path points at.")
+                     "with its save path set to the folder Audiobind's watch folder points at.")
         return {"level": "problem", "lines": lines}
     save_path = categories[category]
     if not save_path:
         lines.append(f"Category '{category}' exists but has no save path of its own, so qBittorrent puts its books in "
                      "its default download folder. Give the category a save path: the folder that your qBittorrent "
-                     "Docker page maps to the same host folder as Audiobind's Ingest path.")
+                     "Docker page maps to the same host folder as Audiobind's watch folder.")
         return {"level": "problem", "lines": lines}
     lines.append(f"Category '{category}' exists; qBittorrent saves it to {save_path}.")
     if not ingest_dir:
-        lines.append("Audiobind's watch folder is off (Ingest dir is empty), so there is no folder to compare that "
+        lines.append("Audiobind's watch folder is off (Watch folder dir is empty), so there is no folder to compare that "
                      "with. "
-                     "Docker → Audiobind → Edit → Show more settings → Ingest dir.")
+                     "Docker → Audiobind → Edit → Show more settings → Watch folder dir.")
         return {"level": "unknown", "lines": lines}
     if not exists(ingest_dir):
-        lines.append(f"Audiobind's watch folder {ingest_dir} is not there from Audiobind's side (the Ingest path "
+        lines.append(f"Audiobind's watch folder {ingest_dir} is not there from Audiobind's side (the Watch folder "
                      "mount is missing), so nothing can be compared.")
         return {"level": "unknown", "lines": lines}
     torrents = check.get("torrents")
@@ -431,7 +431,7 @@ def folder_chain(category: str, check: dict, ingest_dir: str, exists=None) -> di
                  + (f" (for example '{example}' under {save_path})" if example else "")
                  + f", but none of them is in Audiobind's watch folder {ingest_dir}. Either the two are not the same "
                  "folder, or the books were moved or deleted after they finished. Check that the category's save path "
-                 "is the folder your qBittorrent Docker page maps to the same host folder as Audiobind's Ingest path.")
+                 "is the folder your qBittorrent Docker page maps to the same host folder as Audiobind's watch folder.")
     return {"level": "problem", "lines": lines}
 
 

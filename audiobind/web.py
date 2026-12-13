@@ -7554,9 +7554,9 @@ WIZARD_ARRIVALS = (
 )
 
 #: where the person is told to point the watch folder (the Unraid click path, word for word). The template's
-#: own label for it is still "Ingest path", so the click path names that and says what it is.
+#: own label for it is "Watch folder", so the click path names that and says what it is.
 WIZARD_INGEST_MISSING = (
-    "In Unraid: Docker \u2192 Audiobind \u2192 Edit \u2192 Show more settings \u2192 <b>Ingest path</b> (the "
+    "In Unraid: Docker \u2192 Audiobind \u2192 Edit \u2192 Show more settings \u2192 <b>Watch folder</b> (the "
     "watch folder) \u2192 pick the folder your downloader finishes audiobooks into \u2192 Apply.")
 
 
@@ -7953,12 +7953,22 @@ def _wizard_address_message(view: dict) -> str:
 
 def _wizard_step3(state) -> str:
     """Step 3: the address the tracker sees. Shows the last egress check on record (a page view sends
-    nothing); Check again runs the watcher's own probe once. Continue is never held back by it."""
+    nothing); Check again runs the watcher's own probe once. Continue is never held back by it. The
+    paragraph explains a tracker session only when there is one: a bare install gets the plain sentence,
+    because the owner read the session-first wording as a warning about something he had not set."""
+    view = wizard_mod.address_view(state)
+    if view.get("tracker"):
+        intro = ('<p class="ab-acct-who">Your tracker ties each session to the internet address it was created '
+                 "from. If Audiobind's requests arrive from a different address, the session is refused. This "
+                 "step shows the address your tracker sees and whether it is the one your session was made "
+                 "for.</p>")
+    else:
+        intro = ('<p class="ab-acct-who">This shows the internet address your requests leave from. You have no '
+                 "tracker session yet, so there is nothing to compare it with; once you add one, this step "
+                 "tells you whether the address matches.</p>")
     return (
-        '<p class="ab-acct-who">Your tracker ties each session to the internet address it was created '
-        "from. If Audiobind's requests arrive from a different address, the session is refused. This step "
-        "shows the address your tracker sees and whether it is the one your session was made for.</p>"
-        + _wizard_address_box(wizard_mod.address_view(state))
+        intro
+        + _wizard_address_box(view)
         + f'<p class="ab-setting-hint" id="ab-wiz-session">{_html(wizard_mod.session_line(state))}</p>'
         + '<div class="ab-acct-row"><button class="btn" type="button" id="ab-wiz-recheck" '
         'onclick="abWizardAddress()">Check again</button>'
@@ -8814,7 +8824,7 @@ def _ingest_line() -> str:
     """Rail footer: the watch folder is the universal way in, watcher configured or not."""
     root = ingest_mod.configured_dir()
     where = f' <span title="{_attr(root)}">{_html(root)}</span>' if root else ""
-    state = "" if root and ingest_mod.ingest_root() is not None else " (off &#8212; set Ingest path in the container settings)"
+    state = "" if root and ingest_mod.ingest_root() is not None else " (off &#8212; set Watch folder in the container settings)"
     if ingest_mod.half_configured():
         state = " (off)"
     return (

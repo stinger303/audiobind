@@ -450,7 +450,7 @@ def check_incoming() -> dict:
     mount = ingest_mod.MOUNT_PATH
     if not st["configured"]:
         fix = st["half"] or (f"Map your downloader's finished folder to {mount} "
-                             f"({ingest_mod.UNRAID_INGEST_PATH}), then set Ingest dir to {mount}.")
+                             f"({ingest_mod.UNRAID_INGEST_PATH}), then set Watch folder dir to {mount}.")
         return _result(False, RED, f"No watch folder is set, so there was nothing to test. {fix}")
     if not st["mounted"]:
         return _result(False, AMBER, f"Could not find {folder} — no folder is mounted there inside the "

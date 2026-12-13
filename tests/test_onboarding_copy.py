@@ -316,7 +316,7 @@ class TestFolders(WebCase):
         self.assertNotIn("Point its save path at Audiobind's ingest folder", self.watcher())
 
     def test_the_names_used_are_the_field_names(self):
-        self.assertIn('Name="Ingest path" Target="/ingest"', TEMPLATE)
+        self.assertIn('Name="Watch folder" Target="/ingest"', TEMPLATE)
 
     def rail(self, tab="library"):
         page = web.render_settings(self.state, tab)
@@ -327,7 +327,7 @@ class TestFolders(WebCase):
             config._EFFECTIVE.clear()
             rail = self.rail()
         self.assertIn("<b>watch folder</b>", rail)
-        self.assertIn("(off \u2014 set Ingest path in the container settings)", html_mod.unescape(rail))
+        self.assertIn("(off \u2014 set Watch folder in the container settings)", html_mod.unescape(rail))
         self.assertNotIn("INGEST_DIR", rail)
 
     def test_the_settings_rail_shows_the_folder_when_ingest_is_on(self):
@@ -338,7 +338,7 @@ class TestFolders(WebCase):
             rail = self.rail("watcher")
         self.assertIn(f"<b>watch folder</b> &larr; <span", rail)
         self.assertIn(str(ingest), rail)
-        self.assertNotIn("set Ingest path", rail)
+        self.assertNotIn("set Watch folder", rail)
 
     def test_the_library_rail_no_longer_carries_container_paths(self):
         # LIBRARY-REDESIGN: the ingest line is configuration; it stays on the Settings rail (above), and
@@ -347,7 +347,7 @@ class TestFolders(WebCase):
             config._EFFECTIVE.clear()
             page = web.render(self.state)
         rail = page.split('<aside class="ab-rail">')[1].split("</aside>")[0]
-        self.assertNotIn("set Ingest path", rail)
+        self.assertNotIn("set Watch folder", rail)
         self.assertNotIn("<b>watch folder</b>", rail)
         self.assertNotIn("set INGEST_DIR to use it", page)
 
