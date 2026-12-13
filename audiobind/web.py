@@ -953,6 +953,12 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-wiz-checks li.ab-bad .ab-wiz-glyph{color:var(--ab-red)}
 .ab-wiz-checks li.ab-warn .ab-wiz-glyph{color:var(--ab-amber)}
 .ab-wiz-glyph{position:absolute;left:0;top:0;width:14px;text-align:center}
+.ab-fact{margin:0;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;min-width:0}
+.ab-fact dd{margin:0;min-width:0}
+.ab-fact-label{flex:none;min-width:6.5em;font-weight:600;color:var(--ab-text)}
+.ab-fact-where{flex:0 1 auto}
+.ab-fact-verdict{flex:1 1 16em}
+.ab-fact-none{color:var(--ab-text3);font-style:italic}
 .ab-wiz-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .ab-wiz-fix{margin:6px 0 2px}
 .ab-first{flex:none;margin:10px 0;background:var(--ab-surface);border:1px solid var(--ab-accent-a45);
@@ -7563,6 +7569,23 @@ def _wizard_check(ok: bool | None, text: str, word: str = "") -> str:
             f'{label}{text}</li>')
 
 
+def _wizard_fact(ok: bool, label: str, where: str, verdict: str) -> str:
+    """One checked thing as three parts a person can read across: what it is (``label``), the value being
+    checked (``where``, already HTML: a path in its own ``<code>``) and the verdict. A tick therefore always
+    sits beside the value it vouches for. The verdict opens with its state in words ("Ready" or "Problem"),
+    so the state never rests on the glyph or the colour alone."""
+    glyph, klass, word = ("&#10003;", "ab-good", "Ready") if ok else ("&#10007;", "ab-bad", "Problem")
+    return (f'<li class="{klass}"><span class="ab-wiz-glyph" aria-hidden="true">{glyph}</span>'
+            f'<dl class="ab-fact"><dt class="ab-fact-label">{_html(label)}</dt>'
+            f'<dd class="ab-fact-where">{where}</dd>'
+            f'<dd class="ab-fact-verdict"><b class="ab-wiz-word">{word}</b> - {verdict}</dd></dl></li>')
+
+
+def _fact_path(path: str) -> str:
+    """The value half of a fact row: the path in its own ``<code>``, or a plain "not set" when there is none."""
+    return f"<code>{_html(path)}</code>" if path else '<span class="ab-fact-none">not set</span>'
+
+
 #: where the person is told to point the library and output folders (the Unraid click path, word for word).
 #: Both fields are always on the template's first screen, so there is no "Show more settings" in these.
 WIZARD_LIBRARY_MISSING = (
@@ -7582,38 +7605,35 @@ def _folder_rows(folders: dict | None = None) -> tuple[str, bool]:
     ``overview_mod.first_run_folders()`` (looked up when not given)."""
     folders = folders or overview_mod.first_run_folders()
     lib, out = folders["library"], folders["output"]
-    lib_where, out_where = f"<code>{_html(lib['path'])}</code>", f"<code>{_html(out['path'])}</code>"
 
-    def line(ok: bool, text: str, fix: str = "") -> str:
+    def line(ok: bool, label: str, path: str, text: str, fix: str = "") -> str:
         if ok:
-            return _wizard_check(True, text, "Ready")
-        return _wizard_check(False, f'{text} <span class="ab-first-fix">{fix}</span>')
+            return _wizard_fact(True, label, _fact_path(path), text)
+        return _wizard_fact(False, label, _fact_path(path), f'{text} <span class="ab-first-fix">{fix}</span>')
 
     if lib["ok"]:
-        row1 = line(True, f"Your library folder {lib_where} is there and Audiobind can read it.")
+        row1 = line(True, "Library", lib["path"], "Audiobind can read it")
     elif lib["why"] == "unreadable":
-        row1 = line(False, f"Audiobind cannot read your library folder {lib_where}, so it cannot see the "
-                           "books in it. Check the folder's permissions on the server, or pick another "
-                           "folder.", WIZARD_LIBRARY_MISSING)
+        row1 = line(False, "Library", lib["path"], "Audiobind cannot read this folder, so it cannot see the "
+                    "books in it. Check the folder's permissions on the server, or pick another folder.",
+                    WIZARD_LIBRARY_MISSING)
     else:
-        row1 = line(False, f"Your library folder {lib_where} was not found, so there are no books to "
-                           "look at.", WIZARD_LIBRARY_MISSING)
+        row1 = line(False, "Library", lib["path"], "this folder was not found, so there are no books to "
+                    "look at.", WIZARD_LIBRARY_MISSING)
     if out["ok"]:
-        row2 = line(True, f"Your output folder {out_where} is there. Audiobind saved a test file in it and "
-                          "removed it again, so finished books can be saved.")
+        row2 = line(True, "Output", out["path"], "wrote a test file and removed it again")
     else:
         said, fix = {
-            "unset": ("No output folder is set, so finished books have nowhere to go.",
+            "unset": ("no output folder is set, so finished books have nowhere to go.",
                       WIZARD_OUTPUT_MISSING),
-            "overlap": (f"Your output folder {out_where} and your library folder overlap. Audiobind never "
-                        "writes into your library, so nothing is converted until they are apart.",
+            "overlap": ("this folder and your library folder overlap. Audiobind never writes into your "
+                        "library, so nothing is converted until they are apart.", WIZARD_OUTPUT_MISSING),
+            "missing": ("this folder was not found, so finished books have nowhere to go.",
                         WIZARD_OUTPUT_MISSING),
-            "missing": (f"Your output folder {out_where} was not found, so finished books have nowhere "
-                        "to go.", WIZARD_OUTPUT_MISSING),
-        }.get(out["why"], (f"Audiobind cannot save a file in your output folder {out_where}, so every "
-                           "conversion would fail. It may be mounted read-only, full, or owned by someone "
-                           "else.", WIZARD_OUTPUT_READONLY))
-        row2 = line(False, said, fix)
+        }.get(out["why"], ("Audiobind cannot save a file in this folder, so every conversion would fail. It "
+                           "may be mounted read-only, full, or owned by someone else.",
+                           WIZARD_OUTPUT_READONLY))
+        row2 = line(False, "Output", out["path"], said, fix)
     return row1 + row2, bool(lib["ok"] and out["ok"])
 
 
@@ -7660,42 +7680,51 @@ def _first_run_checklist(state, total: int) -> str:
     )
 
 
+def _ingest_overlap_text(overlap: str) -> str:
+    return ("It overlaps your library or output folder, so the watch folder is switched off: published books "
+            f"would be picked up again. Pick a different folder. <small>({_html(overlap)})</small>")
+
+
 def _wizard_ingest_status() -> str:
-    """Step 1, for "my own downloader" and "a private tracker": is the ingest folder there? Reads what ingest
-    computes (mounted, readable, no overlap with the library or output folders, how many folders it holds)."""
+    """Step 1, for "my own downloader" and "a private tracker": is the watch folder there? Reads what ingest
+    computes (mounted, readable, no overlap with the library or output folders, how many folders it holds).
+    Drawn like the library and output checks of step 0: the label, the path on its own, then the verdict."""
     st = ingest_mod.status()
     lines = []
     if not st["configured"]:
-        lines.append(_wizard_check(False, "Audiobind has no ingest folder yet, so it has nowhere to look for books."))
+        lines.append(_wizard_fact(False, "Watch folder", _fact_path(""),
+                                  "Audiobind has no watch folder yet, so it has nowhere to look for books."))
         if st["half"]:
             lines.append(_wizard_check(None, _html(st["half"])))
         note = (f'<p class="ab-wiz-fix">{WIZARD_INGEST_MISSING}</p>'
                 "<p>Applying restarts the container. Open this page again afterwards: it comes back to this step.</p>")
     else:
-        where = f"<code>{_html(st['dir'])}</code>"
-        lines.append(_wizard_check(st["mounted"], f"The folder {where} is mounted." if st["mounted"] else
-                                   f"There is no folder {where} inside the container: the mount is missing."))
-        if st["mounted"]:
-            lines.append(_wizard_check(st["readable"], "Audiobind can read it." if st["readable"] else
-                                       "Audiobind cannot read it. Check the folder's permissions on the server."))
+        where = _fact_path(st["dir"])
+        if not st["mounted"]:
+            lines.append(_wizard_fact(False, "Watch folder", where, "there is no folder here inside the "
+                                      "container: the mount is missing."))
+        elif not st["readable"]:
+            lines.append(_wizard_fact(False, "Watch folder", where, "Audiobind cannot read it. Check the "
+                                      "folder's permissions on the server."))
             if st["overlap"]:
-                lines.append(_wizard_check(False, "It overlaps your library or output folder, so ingest is switched "
-                                           "off: published books would be picked up again. Pick a different folder. "
-                                           f"<small>({_html(st['overlap'])})</small>"))
-            else:
-                lines.append(_wizard_check(True, "It does not overlap your library or output folder."))
-            if st["folders"] is not None:
-                n = st["folders"]
-                lines.append(_wizard_check(True, f"{n} {'folder' if n == 1 else 'folders'} seen"
-                                           + ("." if n else " yet. That is fine: books show up here when your "
-                                              "downloader finishes them.")))
+                lines.append(_wizard_check(False, _ingest_overlap_text(st["overlap"])))
+        elif st["overlap"]:
+            lines.append(_wizard_fact(False, "Watch folder", where, _ingest_overlap_text(st["overlap"])))
+        else:
+            lines.append(_wizard_fact(True, "Watch folder", where, "Audiobind can read it, and it does not "
+                                      "overlap your library or output folder"))
+        if st["mounted"] and st["readable"] and st["folders"] is not None:
+            n = st["folders"]
+            lines.append(_wizard_check(True, f"{n} {'folder' if n == 1 else 'folders'} seen"
+                                       + ("." if n else " yet. That is fine: books show up here when your "
+                                          "downloader finishes them.")))
         if st["ok"] and not st["running"]:
-            lines.append(_wizard_check(None, "Audiobind checked this folder when it started and switched ingest off "
-                                       "for this run. Restart the container to turn it on."))
+            lines.append(_wizard_check(None, "Audiobind checked this folder when it started and switched the "
+                                       "watch folder off for this run. Restart the container to turn it on."))
         note = "" if st["ok"] else (f'<p class="ab-wiz-fix">{WIZARD_INGEST_MISSING}</p>'
                                     "<p>Applying restarts the container. Open this page again afterwards: it comes "
                                     "back to this step.</p>")
-    return ('<div class="ab-hintbox ab-wiz-ingest" id="ab-wiz-ingest"><b>The ingest folder</b>'
+    return ('<div class="ab-hintbox ab-wiz-ingest" id="ab-wiz-ingest"><b>The watch folder</b>'
             f'<ul class="ab-wiz-checks">{"".join(lines)}</ul>{note}</div>')
 
 

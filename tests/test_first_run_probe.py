@@ -33,7 +33,7 @@ class TestOutputProbeOncePerMinute(FreshInstall):
         first, second = web.render(self.state), web.render(self.state)
         self.assertEqual(spy.call_count, 1)
         self.assertEqual(self.checklist(first), self.checklist(second))
-        self.assertIn("saved a test file", self.words(self.checklist(second)))
+        self.assertIn("wrote a test file and removed it again", self.words(self.checklist(second)))
 
     def test_the_guide_step_shares_the_same_answer(self):
         self.mount()

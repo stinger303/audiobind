@@ -51,7 +51,7 @@ class TestCheckIsBelieved(FreshInstall):
         self.assertEqual(spy.call_count, 1, "the next page render read the memo and did not probe again")
         rows = self.rows(self.checklist(page))
         self.assertEqual([k for k, _ in rows][:2], ["ab-good", "ab-good"])
-        self.assertIn("saved a test file", self.words(rows[1][1]))
+        self.assertIn("wrote a test file and removed it again", self.words(rows[1][1]))
         self.assertTrue(overview.first_run_folders()["output"]["ok"])
         self.assertEqual(spy.call_count, 1)
 

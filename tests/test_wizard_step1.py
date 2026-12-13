@@ -119,15 +119,16 @@ class TestIngestStatus(Step1Case):
             with self.subTest(mode=mode):
                 page = self.answer(mode)
                 self.assertIn(UNRAID_PATH, page)
-                self.assertIn("no ingest folder yet", page)
+                self.assertIn("no watch folder yet", page)
                 self.assertIn("it comes back to this step", page)
 
     def test_a_working_folder_shows_every_check_and_no_click_path(self):
         self.mount_ingest(2)
         page = self.answer("tracker")
-        for text in ("is mounted.", "Audiobind can read it.", "does not overlap your library or output folder.",
+        for text in ("Audiobind can read it, and it does not overlap your library or output folder",
                      "2 folders seen"):
             self.assertIn(text, page)
+        self.assertIn(f"<code>{self.ingest_dir}</code>", page, "the path being ticked is on the page")
         self.assertNotIn(UNRAID_PATH, page)
         self.assertNotIn("ab-bad", re.search(r'<ul class="ab-wiz-checks">.*?</ul>', page, re.S).group(0))
 
@@ -140,6 +141,7 @@ class TestIngestStatus(Step1Case):
         CONFIG.ingest_dir = str(self.root / "nowhere")
         page = self.answer("files")
         self.assertIn("the mount is missing", page)
+        self.assertIn(f"<code>{self.root / 'nowhere'}</code>", page)
         self.assertIn(UNRAID_PATH, page)
 
     def test_a_folder_that_overlaps_the_library_is_a_problem(self):
@@ -186,7 +188,7 @@ class TestIngestStatus(Step1Case):
         self.assertTrue(items)
         for item in items:
             self.assertIn('aria-hidden="true">', item)
-            self.assertRegex(item, r'ab-wiz-sr">(OK|Problem|Note): ')
+            self.assertRegex(item, r'ab-wiz-sr">(OK|Problem|Note): |ab-wiz-word">(Ready|Problem)</b>')
 
     def test_looking_writes_nothing_inside_the_folder(self):
         self.mount_ingest(2)
