@@ -7,6 +7,23 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [Unreleased]
+
+### Your sites, as files — with one built in
+
+**The last step of the setup guide can fill the tracker fields for you.** A definition is a small JSON
+file holding one site's tracker address, search path, request body and category names — never your
+session value, VIP status, proxy or addresses. Audiobind ships one for MyAnonamouse, so a fresh install
+offers **Fill from MyAnonamouse** with nothing to place first.
+
+**Your own definitions sit beside it.** Put a file in `tracker-definitions` inside the config folder and
+it is offered in the same list; if it has the same name as a shipped one, yours is used and the page says
+so — that is how you correct a stale endpoint without rebuilding the image. A file that cannot be read,
+or that carries a personal field, is named with its reason and never hides the others.
+
+Nothing is applied until you press a button, a button never appears when it would overwrite something you
+already saved, and the fill goes through the same checks the single preset file already used.
+
 ## [0.26.12] - 2026-12-13
 
 **A fresh install now leads you somewhere.** The empty Library page is a short checklist — your
