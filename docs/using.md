@@ -27,6 +27,16 @@ has a **Check** button instead. **Save settings** at the bottom still saves ever
 | **Account** | Change password and username, and sign out, in one card. These forms are not numbered |
 | **Advanced** | One **Optional** group with the Audible store |
 
+In the setup guide, step 4 (**Your tracker**) can offer a list headed **Choose your site**. Each entry is a
+definition: a JSON file you put in the definitions folder, `/config/tracker-definitions/` (the `tracker-definitions`
+folder inside the state directory), one file per site. A definition carries the site's tracker address, search path
+and category names, never your session. Pressing an entry's button fills the empty tracker boxes through the same
+route Settings > Watcher uses and never replaces what you already saved; you still paste your own session value.
+A file that carries a personal field (the session value, VIP, proxy or an address) is refused and listed with a
+message saying why, with no button, and the other files are still offered. Nothing ships in the image: with no
+folder the step says where to put one, and the single `/config/tracker-preset.json` keeps working. When that file
+holds the same as a definition it is offered once, in the list.
+
 Switching tabs does not reload the page. Values you have typed on another tab are kept, and no check runs
 again. A bookmark or a refresh opens the tab named in `?tab=`. A link to a tile, such as
 `/settings?tab=library#ab-tile-output`, opens that tile.

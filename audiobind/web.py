@@ -8077,6 +8077,13 @@ def _wizard_preset_box(filled: str = "") -> str:
     be used shows preset.py's own message. Nothing is applied by drawing this: the file is only read."""
     preset, why = preset_mod.load()
     path = _html(str(preset_mod.path_of()))
+    if preset is not None:
+        twin = next((d for d in preset_mod.definitions() if d.preset == preset), None)
+        if twin is not None:
+            return ('<div class="ab-hintbox" id="ab-wiz-preset-same">'
+                    f"<b>Tracker preset file.</b> <code>{path}</code> holds the same as the definition "
+                    f"&ldquo;{_html(twin.label)}&rdquo; ({_html(twin.file)}), so it is offered once, in "
+                    "Choose your site above.</div>")
     if preset is None and why:
         return ('<div class="ab-hintbox ab-watch-warn" id="ab-wiz-preset-error" role="alert">'
                 f"<b>Tracker preset file.</b> {_html(why)} Nothing was changed. Fix <code>{path}</code>, or "
@@ -8114,7 +8121,57 @@ def _wizard_preset_box(filled: str = "") -> str:
     )
 
 
-def _wizard_step4(state, filled: str = "") -> str:
+def _wizard_definition_offer(found, plan: dict) -> str:
+    """What one usable definition will do, and its button when there is something it may fill."""
+    label = _html(found.label)
+    if not found.preset.values:
+        return f"<b>{label}</b> lists the tracker's search categories only, so it has nothing to fill."
+    if plan["replace"]:
+        names = _wizard_preset_names(plan["replace"])
+        return (f"<b>{label}</b> would replace what is already set in: <b>{names}</b>, "
+                "so this step leaves it alone. Use Settings &rarr; Watcher, "
+                "which asks before it replaces anything.")
+    if not plan["fill"]:
+        return f"<b>{label}</b>: everything in it is already saved here, so there is nothing to apply."
+    count = len(plan["fill"])
+    return (f"<b>{label}</b> will fill {count} field{'' if count == 1 else 's'}: "
+            f"{_wizard_preset_names(plan['fill'])}."
+            '<div class="ab-acct-row"><button class="btn" type="button" '
+            f'data-definition="{_attr(found.file)}" onclick="abWizardPreset(this)">Fill from {label}</button>'
+            '<span class="ab-fb" role="status"></span></div>')
+
+
+def _wizard_definitions_box(filled: str = "", site: str = "") -> str:
+    """Step 4: Choose your site. One entry per usable definition in the definitions folder, each with a button
+    that fills through the Watcher tab's route with overwrite false; a file that cannot be used is one plain
+    line with no button; with no usable file one sentence names the folder. Drawing this only reads files."""
+    folder = _html(str(preset_mod.definitions_path()))
+    rows, seen, notice = [], {}, ""
+    for item in preset_mod.definitions():
+        if item.preset is None:
+            rows.append(f"<div>{_html(item.why)} It is not offered.</div>")
+        elif item.preset in seen.values():
+            first = next(name for name, other in seen.items() if other == item.preset)
+            rows.append(f"<div>{_html(item.file)} holds the same as {_html(first)}, so it is not offered "
+                        "again.</div>")
+        else:
+            seen[item.file] = item.preset
+            plan = preset_mod.plan(item.preset, setting_effective)
+            rows.append(f"<div>{_wizard_definition_offer(item, plan)}</div>")
+            if site == item.file and filled:
+                notice = _wizard_preset_filled(item.preset, filled)
+    if not seen:
+        return ('<div class="ab-hintbox" id="ab-wiz-definitions"><b>Choose your site.</b> To pick your site '
+                f"from a list, put one definition file for each site in <code>{folder}</code> and open this "
+                "page again." + "".join(rows) + "</div>")
+    return notice + (
+        '<div class="ab-hintbox" id="ab-wiz-definitions"><b>Choose your site.</b> Each one fills in the '
+        "tracker address and search settings from a definition file in "
+        f"<code>{folder}</code>. It never carries your session cookie value, and it never replaces what you "
+        "already saved. Nothing is saved until you press a button." + "".join(rows) + "</div>")
+
+
+def _wizard_step4(state, filled: str = "", site: str = "") -> str:
     """Step 4: your tracker. The address, the session cookie, then the search settings, saved under the
     Watcher tab's own keys through its own save (so its checks apply). Test saves, then sends ONE search
     and says what came back."""
@@ -8146,6 +8203,7 @@ def _wizard_step4(state, filled: str = "") -> str:
         '<p class="ab-acct-who">Audiobind searches your tracker for the books on your wishlist. Fill in the '
         "boxes from top to bottom and press Save and test. Your changes are saved even if the test fails. "
         "The test sends one search and tells you what came back.</p>"
+        + _wizard_definitions_box(filled, site)
         + _wizard_preset_box(filled)
         + '<form class="ab-wiz-form" id="ab-wiz-tracker-form" '
         'onsubmit="abWizardTrackerTest(); return false;" '
@@ -8283,7 +8341,7 @@ def _wizard_step0() -> str:
     )
 
 
-def _wizard_body(state, step: int, mode: str, host: str, filled: str = "") -> str:
+def _wizard_body(state, step: int, mode: str, host: str, filled: str = "", site: str = "") -> str:
     """The content of one step."""
     if step == 0:
         return _wizard_step0()
@@ -8293,13 +8351,14 @@ def _wizard_body(state, step: int, mode: str, host: str, filled: str = "") -> st
         return _wizard_step2(state, host)
     if step == 3:
         return _wizard_step3(state)
-    return _wizard_step4(state, filled)
+    return _wizard_step4(state, filled, site)
 
 
-def render_wizard(state, step_param=None, host: str = "", filled: str = "") -> str:
+def render_wizard(state, step_param=None, host: str = "", filled: str = "", site: str = "") -> str:
     """GET /setup/downloading: the "Set up downloading" guide. ``step_param`` is the ?step= text (None = resume
     where the person was; "done" = the end state); ``host`` is the Host the browser used, for the client
-    address pre-fill; ``filled`` is the ?filled= text step 4 reads after Fill from preset. Showing a step
+    address pre-fill; ``filled`` is the ?filled= text step 4 reads after Fill from preset (``site`` is the
+    ?site= definition file name when the fill came from Choose your site). Showing a step
     stores it, so a container restart in the middle resumes there."""
     set_effective(state)
     progress = wizard_mod.read(state)
@@ -8316,7 +8375,7 @@ def render_wizard(state, step_param=None, host: str = "", filled: str = "") -> s
         else:
             heading = f"Step {step} of {wizard_mod.LAST_STEP}: {name}"
         inner = (f'<h2 class="ab-wiz-title" id="ab-wiz-title">{_html(heading)}</h2>'
-                 + _wizard_body(state, step, progress["mode"], host, filled))
+                 + _wizard_body(state, step, progress["mode"], host, filled, site))
     body = '<div class="ab-wiz">' + _wizard_indicator(step, progress["mode"]) + inner + "</div>"
     return _discover_shell(state, "Set up downloading", body, WIZARD_SCRIPT)
 
@@ -8510,9 +8569,12 @@ function abWizardTrackerTest() {
 }
 // Step 4: fill the boxes from the preset file, through the Watcher tab's own route, never replacing anything.
 // What was typed and not saved would be lost when the page is drawn again, so it is asked to be saved first.
-function abWizardPreset() {
-  const fb = document.getElementById('ab-wiz-preset-fb');
-  const btn = document.getElementById('ab-wiz-preset-apply');
+function abWizardPreset(src) {
+  // src is a Choose your site button (it names its definition file); no src is the preset file's own button
+  const btn = src || document.getElementById('ab-wiz-preset-apply');
+  const fb = src ? src.parentNode.querySelector('.ab-fb') : document.getElementById('ab-wiz-preset-fb');
+  const body = {overwrite: false};
+  if (src) body.definition = src.dataset.definition;
   const typed = Array.from(document.querySelectorAll('#ab-wiz-tracker-form [data-key]')).some(el =>
     el.hasAttribute('data-secret') ? el.value !== '' : el.value.trim() !== el.dataset.initial);
   fb.className = 'ab-fb';
@@ -8523,7 +8585,7 @@ function abWizardPreset() {
   }
   fb.textContent = 'filling...';
   abBusy(btn, true);
-  abFetchTimed('/api/watcher/preset', {overwrite: false}).then(res => {
+  abFetchTimed('/api/watcher/preset', body).then(res => {
     if (res.status === 409 && res.body.needs_confirm) {
       fb.className = 'ab-fb ab-bad';
       fb.textContent = 'Nothing was changed. These already hold something else: ' +
@@ -8537,7 +8599,7 @@ function abWizardPreset() {
     fb.className = 'ab-fb ab-good';
     fb.textContent = 'filled. Showing the step again...';
     abGo('/setup/downloading?step=4&filled=' + encodeURIComponent((res.body.filled || []).join(',')) +
-      '#ab-wiz-preset-done');
+      (src ? '&site=' + encodeURIComponent(src.dataset.definition) : '') + '#ab-wiz-preset-done');
   }).catch(err => {
     fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); abBusy(btn, false);
   });
@@ -11735,7 +11797,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.rstrip("/") == wizard_mod.PATH:
             page = render_wizard(self.state, params.get("step"), self._request_host(),
-                                 params.get("filled", ""))
+                                 params.get("filled", ""), params.get("site", ""))
             self._send(200, page.encode(), "text/html; charset=utf-8")
             return
         if path == "/settings" or path.startswith("/settings"):
@@ -13004,7 +13066,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200 if answer["ok"] else 502, json.dumps(answer).encode(), "application/json")
 
     def _handle_watcher_preset(self) -> None:
-        """POST /api/watcher/preset {"overwrite": bool}: fill the tracker fields from the preset file.
+        """POST /api/watcher/preset {"overwrite": bool, "definition": "<file>"?}: fill the tracker fields
+        from the preset file, or from the named file in the definitions folder when ``definition`` is given.
         The file is checked as a whole first (a bad one is a 400 and nothing is saved). A field that is
         empty (or still at its built-in value) is filled; a field holding something else is replaced
         only when the body says ``"overwrite": true`` - otherwise 409 with the fields' names, nothing saved.
@@ -13012,7 +13075,11 @@ class Handler(BaseHTTPRequestHandler):
         payload = self._read_json()
         if payload is None:
             return
-        preset, why = preset_mod.load()
+        if "definition" in payload:
+            # one file from the definitions folder, held to the same checks as the single preset file
+            preset, why = preset_mod.load_definition(payload.get("definition"))
+        else:
+            preset, why = preset_mod.load()
         if preset is None:
             self._send(400, json.dumps({"ok": False, "error": why or "There is no tracker preset file."}).encode(),
                        "application/json")

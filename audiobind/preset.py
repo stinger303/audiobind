@@ -20,6 +20,11 @@ The file::
   Search category field on the tab is a dropdown (the saved value is the bare key). It is only ever read to draw
   that field; applying a preset does not touch it. Absent or empty = a plain text field.
 * The whole file is checked before anything is written. One bad value means no value is saved.
+
+A folder of definitions works the same way: ``<STATE_DIR>/tracker-definitions/*.json`` (``definitions``),
+one file per site, each held to ``parse`` and ``FILLABLE`` exactly like the single file. Setup-guide step 4
+lists them (``Choose your site``); one unusable file is reported with its message and never hides the others.
+Nothing is shipped: the folder is the owner's.
 """
 
 from __future__ import annotations
@@ -31,6 +36,9 @@ from pathlib import Path
 from .config import CONFIG, SETTING_CHOICES, WATCHER_TEXT_CHECKS
 
 PRESET_FILE = "tracker-preset.json"
+#: the folder (in the state directory) whose ``*.json`` files are each one site's definition
+DEFINITIONS_DIR = "tracker-definitions"
+MAX_DEFINITIONS = 50
 MAX_BYTES = 32 * 1024
 MAX_LABEL = 60
 MAX_CATEGORIES = 100
@@ -165,27 +173,94 @@ def parse(text: str) -> tuple[Preset | None, str]:
     return Preset(label, values, categories), ""
 
 
-def load(directory=None) -> tuple[Preset | None, str]:
-    """(None, "") when there is no preset file; (preset, "") for a good one; (None, plain message) for a
-    file that cannot be used. Never raises, never writes."""
-    path = path_of(directory)
+def _read(path: Path) -> tuple[str | None, str]:
+    """(text, "") for a readable UTF-8 file of a sane size, else (None, why) with a short reason."""
     try:
         if not path.exists():
             return None, ""
         if not path.is_file():
-            return None, "The tracker preset file cannot be used: it is not a file."
+            return None, "it is not a file"
         with open(path, "rb") as handle:
             raw = handle.read(MAX_BYTES + 1)
     except OSError:
-        return None, "The tracker preset file cannot be used: it could not be read."
+        return None, "it could not be read"
     if len(raw) > MAX_BYTES:
-        return None, f"The tracker preset file cannot be used: it is bigger than {MAX_BYTES // 1024} KB."
+        return None, f"it is bigger than {MAX_BYTES // 1024} KB"
     try:
-        text = raw.decode("utf-8")
+        return raw.decode("utf-8"), ""
     except UnicodeDecodeError:
-        return None, "The tracker preset file cannot be used: it is not UTF-8 text."
+        return None, "it is not UTF-8 text"
+
+
+def load(directory=None) -> tuple[Preset | None, str]:
+    """(None, "") when there is no preset file; (preset, "") for a good one; (None, plain message) for a
+    file that cannot be used. Never raises, never writes."""
+    text, why = _read(path_of(directory))
+    if text is None:
+        return None, (f"The tracker preset file cannot be used: {why}." if why else "")
     preset, why = parse(text)
     return preset, ("" if preset else f"The tracker preset file cannot be used: {why}.")
+
+
+@dataclass
+class Definition:
+    """One file in the definitions folder: a usable ``preset``, or ``why`` it cannot be used (never both)."""
+    file: str
+    preset: Preset | None = None
+    why: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.preset.label if self.preset else ""
+
+
+def definitions_path(directory=None) -> Path:
+    return Path(directory if directory is not None else CONFIG.state_dir) / DEFINITIONS_DIR
+
+
+def _definition(path: Path) -> Definition:
+    text, why = _read(path)
+    if text is None:
+        return Definition(path.name, None, f"{path.name} cannot be used: {why or 'it could not be read'}.")
+    preset, why = parse(text)
+    if preset is None:
+        return Definition(path.name, None, f"{path.name} cannot be used: {why}.")
+    return Definition(path.name, preset)
+
+
+def _is_definition_name(name: str) -> bool:
+    return name == Path(name).name and name.lower().endswith(".json") and not name.startswith(".")
+
+
+def definitions(directory=None) -> list[Definition]:
+    """Every ``*.json`` file in the definitions folder, by file name: its preset when ``parse`` accepts it,
+    its plain message when it does not. Each file goes through ``parse`` alone, so a definition is held to
+    exactly what the single preset file is held to. A missing or unreadable folder is an empty list, one bad
+    file never hides the others, only the first ``MAX_DEFINITIONS`` are read. Never raises, never writes."""
+    folder = definitions_path(directory)
+    try:
+        names = sorted(entry.name for entry in folder.iterdir() if _is_definition_name(entry.name))
+    except OSError:
+        return []
+    out = []
+    for name in names[:MAX_DEFINITIONS]:
+        try:
+            out.append(_definition(folder / name))
+        except Exception:  # noqa: BLE001 - listing the other files matters more than one odd entry
+            out.append(Definition(name, None, f"{name} cannot be used: it could not be read."))
+    return out
+
+
+def load_definition(name, directory=None) -> tuple[Preset | None, str]:
+    """(preset, "") for the named file in the definitions folder, else (None, plain message). A name that is
+    not a plain ``*.json`` file name in that folder is refused without touching the disk."""
+    if not isinstance(name, str) or not _is_definition_name(name):
+        return None, "That is not the name of a file in the definitions folder."
+    path = definitions_path(directory) / name
+    if not path.is_file():
+        return None, f"{name} is not in the definitions folder."
+    found = _definition(path)
+    return found.preset, found.why
 
 
 def plan(preset: Preset, current) -> dict:
