@@ -46,8 +46,9 @@ class TestResponsive(Step4Case):
                            web.STYLES, re.S)
         breakpoint = int(drawer.group(1))
         rail = int(re.search(r"\.ab-rail\{width:(\d+)px", web.STYLES).group(1))
-        column = re.search(r'<section class="ab-settings" style="padding:(\d+)px;max-width:(\d+)px;">',
-                           page)
+        self.assertIn('<section class="ab-settings ab-settings-page">', page)
+        column = re.search(r"\.ab-settings\.ab-settings-page\{padding:(\d+)px;max-width:(\d+)px\}",
+                           web.STYLES)
         padding, ceiling = map(int, column.groups())
         for width in WIDTHS:
             with self.subTest(width=width):

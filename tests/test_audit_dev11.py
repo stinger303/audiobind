@@ -104,17 +104,20 @@ class TestAttrAndCsp(unittest.TestCase):
     def test_attr_escapes_all_five(self):
         self.assertEqual(web._attr("""a'b"c<d&e"""), "a&#x27;b&quot;c&lt;d&amp;e")
 
-    def test_csp_has_new_directives_and_no_script_src(self):
+    def test_csp_has_the_directives_and_script_src_self(self):
+        """P5: script-src 'self' (the tightened string itself is pinned in test_audit_p5_csp)."""
         csp = dict(web.SECURITY_HEADERS)["Content-Security-Policy"]
-        for part in ("frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'self'"):
+        for part in ("frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'self'",
+                     "script-src 'self'", "script-src-attr 'none'", "default-src 'self'"):
             self.assertIn(part, csp)
-        self.assertNotIn("script-src", csp)
+        self.assertNotIn("unsafe-inline", csp)
 
-    def test_page_still_has_one_inline_script(self):
-        """P4: the code is two deferred /assets/ scripts; the one inline <script> left is the page data."""
+    def test_page_has_no_inline_script_but_its_data(self):
+        """P4: the code is two deferred /assets/ scripts. P5: what is inline is a JSON block, not code."""
         page = web.PAGE
         self.assertEqual(len(re.findall(r"<script\b", page)), 3)
-        self.assertEqual(len(re.findall(r"<script>", page)), 1)
+        self.assertEqual(len(re.findall(r"<script>", page)), 0)
+        self.assertEqual(len(re.findall(r'<script type="application/json" id="ab-data">', page)), 1)
         self.assertEqual(len(re.findall(r"<script src=\"[^\"]+\" defer></script>", page)), 2)
 
 

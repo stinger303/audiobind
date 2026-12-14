@@ -484,7 +484,8 @@ class TestPageShape(WatcherSettingsCase):
         self.assertEqual(watcher_panel.count('class="ab-save"'), 0)
         form = page.split('<form id="ab-settings-form"')[1].split("</form>")[0]
         self.assertEqual(form.count('<button class="ab-save" type="submit">Save settings</button>'), 1)
-        dc_test = "id=\"ab-dc-test\" onclick=\"abWatchTest('qbit', 'ab-dc-test-fb')\">Save and test</button>"
+        dc_test = ("id=\"ab-dc-test\" data-on-click=\"abWatchTest('qbit', 'ab-dc-test-fb')\">"
+                   "Save and test</button>")
         self.assertIn(dc_test, tile["client"])
         self.assertIn(">Save and test tracker</button>", tile["tracker"])
 

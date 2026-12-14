@@ -264,11 +264,13 @@ class TestCoverEndpointAndMarkup(CoverBase):
         # cover + Book + Status + the other COLUMNS + actions
         self.assertEqual(web.TOTAL_COLUMNS, len(web.COLUMNS) + 3)
         self.assertIn(f'colspan="{web.TOTAL_COLUMNS}"', page)
-        # every col but the actions col and the classed Status, Why and Match cols opens with its style
-        # (Book has no width: a bare <col>)
-        self.assertEqual(page.count("<col style="), page.count("<col ") - 4)
-        self.assertEqual(page.count('<col class="ab-col-tier" style='), 1)
-        self.assertEqual(page.count('<col class="ab-col-why" style='), 1)
+        # P5: a width is a class, never a style attribute. Every col but Book (no width: a bare <col>) and the
+        # actions col (its width is in .ab-actcol) names one: the three keyed ones count in the total
+        self.assertNotIn("<col style=", page)
+        self.assertNotRegex(page, r"<col [^>]*style=")
+        self.assertEqual(page.count('<col class="ab-cw-'), page.count("<col ") - 4)
+        self.assertEqual(page.count('<col class="ab-col-tier ab-cw-'), 1)
+        self.assertEqual(page.count('<col class="ab-col-why ab-cw-'), 1)
 
 
 class TestCatalogImage(unittest.TestCase):

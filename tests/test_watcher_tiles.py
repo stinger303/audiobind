@@ -133,19 +133,19 @@ class TestTestsAndSaves(WatcherCase):
             box = self.tile(html, key)
             self.assertIn(f'id="ab-tile-{key}-body"', box)
             self.assertIn(f'<button class="btn" type="button" id="ab-tile-{key}-body-save" '
-                          f"onclick=\"abSaveTile('ab-tile-{key}-body')\">Save</button>", box)
+                          f"data-on-click=\"abSaveTile('ab-tile-{key}-body')\">Save</button>", box)
             self.assertIn(f'id="ab-tile-{key}-body-fb"', box)
-        self.assertIn("onclick=\"abSaveTile('ab-opt-watcher-body')\"", self.optional(html))
+        self.assertIn("data-on-click=\"abSaveTile('ab-opt-watcher-body')\"", self.optional(html))
         self.assertIn("function abSaveTile(boxId)", web.SETTINGS_SCRIPT)
 
     def test_each_tile_has_its_own_test(self):
         html = markup(self.watcher())
         tracker, session, client = (self.tile(html, key) for key in ("tracker", "session", "client"))
-        self.assertIn("id=\"ab-watch-test-tracker\" onclick=\"abWatchTest('tracker')\"", tracker)
+        self.assertIn("id=\"ab-watch-test-tracker\" data-on-click=\"abWatchTest('tracker')\"", tracker)
         self.assertIn('id="ab-watch-test-query"', tracker)
-        self.assertIn('id="ab-test-session" onclick="abTestSession()">Test</button>', session)
-        self.assertIn("id=\"ab-dc-test\" onclick=\"abWatchTest('qbit', 'ab-dc-test-fb')\"", client)
-        self.assertIn('id="ab-checkip" onclick="abCheckIp()"', self.optional(html))
+        self.assertIn('id="ab-test-session" data-on-click="abTestSession()">Test</button>', session)
+        self.assertIn("id=\"ab-dc-test\" data-on-click=\"abWatchTest('qbit', 'ab-dc-test-fb')\"", client)
+        self.assertIn('id="ab-checkip" data-on-click="abCheckIp()"', self.optional(html))
         self.assertNotIn('id="ab-watch-test-qbit"', html)  # merged into the Download client tile's own test
         for fn in ("function abWatchTest(", "function abTestSession()", "function abCheckIp()"):
             self.assertIn(fn, web.WATCHER_SCRIPT)

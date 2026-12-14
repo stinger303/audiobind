@@ -139,6 +139,10 @@ def expand(page: str) -> str:
         return page
     inline = re.findall(r"<script>(.*?)</script>", page, re.S)
     page = re.sub(r"<script>.*?</script>\n?", "", page, flags=re.S)
+    # P5: the per-request values are a JSON block; the shared script turns each AB_* key into window.AB_*
+    for blob in re.findall(r'<script type="application/json" id="ab-data">(.*?)</script>', page, re.S):
+        inline.append("\n".join(f"window.{k} = {json.dumps(v)};" for k, v in json.loads(blob).items()))
+    page = re.sub(r'<script type="application/json" id="ab-data">.*?</script>\n?', "", page, flags=re.S)
     merged = "\n".join([sources[0], *inline, *sources[1:]])
     return page.replace("</body>", f"<script>\n{merged}\n</script>\n</body>", 1)
 
@@ -277,18 +281,31 @@ converted_html = get("/?status=converted")
 converted_table = converted_html.split("<colgroup>")[1].split("</table>")[0]
 check("Converted uses the Why column space for Match",
       'data-column="why"' not in converted_table and 'class="ab-whycell"' not in converted_table
-      and '<col class="ab-col-tier" style="width:min(450px,36vw)">' in converted_table
+      and '<col class="ab-col-tier ab-cw-min-450px-36vw">' in converted_table
       and 'colspan="5"' in converted_table)
 # 0.21.0-dev4 column budget: Book is the one column without a width, so it gets what the
 # others leave; Match is a fixed 150 px (a meter and one word). A change that hands the slack
 # back to Match fails here. Below 1360 px the stylesheet narrows Why; 9 px is the scrollbar.
 colgroup = html.split("<colgroup>")[1].split("</colgroup>")[0]
-cols = re.findall(r'<col(?: class="([^"]*)")? style="width:([^"]+)">', colgroup)
+def _col_width(classes: str):
+    """P5: a column's width is a class (ab-cw-*) whose rule is in the stylesheet, not a style attribute."""
+    for name in classes.split():
+        found = re.search(r"\." + re.escape(name) + r"\{width:([^}]+)\}", html)
+        if name.startswith("ab-cw-") and found:
+            return found.group(1)
+    return "48px" if "ab-actcol" in classes.split() else None
+
+
+cols = []
+for _cls in re.findall(r'<col(?: class="([^"]*)")?>', colgroup):
+    _w = _col_width(_cls or "")
+    if _w:
+        cols.append((next((n for n in _cls.split() if n.startswith("ab-col-")), _cls), _w))
 narrow_why = re.search(r"col\.ab-col-why\{width:([^!;}]+)", html)
 check("Match is a fixed 150 px column", ("ab-col-tier", "150px") in cols)
 check("Book has no width (bare <col>), so it absorbs the room; Status follows it",
-      '<col style="width:50px"><col><col class="ab-col-status" style="width:120px">'
-      '<col class="ab-col-why"' in colgroup)
+      '<col class="ab-cw-50px"><col><col class="ab-col-status ab-cw-120px">'
+      '<col class="ab-col-why' in colgroup)
 
 
 def _px(width: str, viewport: int) -> float:
@@ -447,7 +464,8 @@ check("series: each owned tile links to its book in the library (AB-SERIES-TILE-
 if tile_hrefs:
     linked = get(tile_hrefs[0])
     check("series: a tile's link lands on a library page that holds that row",
-          '<tr class="urow" onclick="abOpenBook(this, event)" data-path="Lee Child/Jack Reacher/1"' in linked)
+          '<tr class="urow" data-on-click="abOpenBook(this, event)" '
+          'data-path="Lee Child/Jack Reacher/1"' in linked)
 external = set(re.findall(r"https?://[^\"' <>]+", page))
 check("series: the only external URLs are Audible book links",
       all(u.startswith("https://www.audible.com/pd/") for u in external), str(sorted(external))[:300])
@@ -530,7 +548,7 @@ check("for you: Discover shows search and recommendations together",
       'name="title"' in before_refresh and 'id="ab-recs"' in before_refresh and ">For you</a>" not in before_refresh)
 check("for you: a page load never queries the catalog", recs_calls == [])
 check("for you: Refresh button and status bar", 'id="ab-recs"' in before_refresh
-      and 'onclick="abRecsRefresh(true)">Refresh</button>' in before_refresh)
+      and 'data-on-click="abRecsRefresh(true)">Refresh</button>' in before_refresh)
 status, _, queued = fetch("/api/discover/recommendations", json.dumps({"action": "refresh", "force": True}).encode(),
                           {"Content-Type": "application/json", "Cookie": COOKIE})
 check("for you: Refresh queues a background refresh", status == 200 and json.loads(queued).get("queued") is True)
@@ -559,7 +577,7 @@ smissing = smissing.group(0) if smissing else ""
 check("series: card names the source of the total",
       '<div class="ab-series-src">total from the Audible catalog &#183; checked just now</div>' in spage)
 check("series: each missing row has an Add to wishlist button",
-      smissing.count('onclick="abSeriesWant(this)">Add to wishlist</button>') == 2)
+      smissing.count('data-on-click="abSeriesWant(this)">Add to wishlist</button>') == 2)
 check("series: one Want all missing button",
       'data-series="jack-reacher"' in smissing and '>Want all 2 missing</button>' in smissing)
 check("series: missing rows show sequence and runtime",
@@ -574,7 +592,7 @@ check("Want all missing adds every missing entry",
       and wanted_all.get("count") == before_all + 2)
 spage = get("/series")
 check("series: after Want all, the panel says they are all wanted",
-      "All 2 on your wishlist" in spage and 'onclick="abSeriesWantAll(this)"' not in spage)
+      "All 2 on your wishlist" in spage and 'data-on-click="abSeriesWantAll(this)"' not in spage)
 check("series: the wishlist lists them from the series", "Personal" in get("/discover/wishlist"))
 
 # ---- Settings (0.21.0-dev5: four tabs; each check reads the tab it belongs to, inside its visible panel)
@@ -623,7 +641,7 @@ check("settings: change-password and change-username forms",
 check("settings: reset-password hint", "docker exec -it audiobind audiobind reset-password" in account_tab)
 check("settings: sign-out is a POST form to /logout", 'method="post" action="/logout"' in account_tab)
 check("settings: the Save bar is hidden on the Account tab (nothing to save there)",
-      '<div class="ab-editbar" style="margin-top:8px;" hidden>' in account_page)
+      '<div class="ab-editbar ab-editbar-tight" hidden>' in account_page)
 check("settings: output format select with the three choices and the player note",
       'data-setting="output_format"' in library_tab and '<option value="M4B + MP3"' in library_tab
       and '<option value="MP3"' in library_tab and "Audiobookshelf" in library_tab)
@@ -642,7 +660,7 @@ node_check("settings", settings_page, "settings.js")
 check("settings: Library card with the layout warning, Preview, Apply and the confirm modal",
       'id="library"' in library_tab and "Match Audiobookshelf layout" in library_tab
       and "may treat a renamed folder as a new book and lose its listening progress" in library_tab
-      and 'onclick="abAbsPreview()"' in library_tab and 'onclick="abAbsAsk()"' in library_tab
+      and 'data-on-click="abAbsPreview()"' in library_tab and 'data-on-click="abAbsAsk()"' in library_tab
       and 'id="ab-modal"' in settings_page)
 
 # ---- the wishlist watcher (0.18.0-dev1): state chips, Retry, Settings > Watcher. The web server
@@ -669,7 +687,8 @@ notracker_pages = get("/") + get("/discover") + get("/discover/for-you") + get("
 check("no tracker: no wishlist tab, rail count or Add to wishlist anywhere",
       "/discover/wishlist" not in notracker_pages and 'id="ab-rail-wanted"' not in notracker_pages
       and ">Add to wishlist</button>" not in notracker_pages
-      and 'onclick="abSeriesWantAll(' not in notracker_pages and 'onclick="abSeriesWant(' not in notracker_pages)
+      and 'data-on-click="abSeriesWantAll(' not in notracker_pages
+      and 'data-on-click="abSeriesWant(' not in notracker_pages)
 # LIBRARY-REDESIGN: the ingest line is configuration, so it left the Library page's rail for Settings
 check("no tracker: the ingest folder is said to work either way",
       "converted whether or not the watcher is configured" in get("/settings"))
@@ -691,7 +710,8 @@ wl_page = get("/discover/wishlist")
 check("wishlist: one chip per state", all(f'class="ab-disc-pill ab-wl-{s}"' in wl_page for _, s, _ in wl_rows))
 check("wishlist: downloaded row shows the DOWNLOADED badge and its note, no Retry",
       ">DOWNLOADED</span>" in wl_page and "downloaded - waiting for the converted book" in wl_page)
-check("wishlist: Retry only on not found / error", wl_page.count('onclick="abRetry(this)">Retry</button>') == 2)
+check("wishlist: Retry only on not found / error",
+      wl_page.count('data-on-click="abRetry(this)">Retry</button>') == 2)
 check("wishlist: notes escaped", 'failed &lt;"boom"&gt;' in wl_page and '<"boom">' not in wl_page)
 check("wishlist: last checked shown", "never checked" in wl_page and "checked just now" in wl_page)
 check("wishlist: rail item present with the tracker configured", 'href="/wishlist"' in get("/discover"))
@@ -709,7 +729,7 @@ check("watcher: Check IP, the search-title box and the folder-check detail are o
       'id="ab-checkip"' in on_settings and 'id="ab-checkip-ip" readonly' in on_settings
       and 'id="ab-watch-test-query"' in on_settings and 'id="ab-watch-test-fb-detail"' in on_settings)
 check("watcher: enabled section with Run and Pause", '<span class="ok">Enabled</span>' in on_settings
-      and 'onclick="abWatcher(\'run\')" title=' in on_settings and "Pause watcher" in on_settings)
+      and 'data-on-click="abWatcher(\'run\')" title=' in on_settings and "Pause watcher" in on_settings)
 status, _, paused = fetch("/api/watcher", json.dumps({"action": "pause"}).encode(),
                           {"Content-Type": "application/json", "Cookie": COOKIE})
 check("Pause is persisted", status == 200 and state.get_meta(watcher.META_PAUSED) is True)
@@ -913,9 +933,12 @@ for _name, _path, _cookie in (
     _refs = re.findall(r'(?:href|src)="(/assets/[^"]+)"', _raw)
     check(f"{_name}: stylesheet is a hashed link, no <style> block",
           _refs[:1] == [web.STYLES_HREF] and "<style" not in _raw.lower(), str(_refs[:2]))
-    _blocks = re.findall(r"<script>(.*?)</script>", _raw, re.S)
-    check(f"{_name}: inline scripts hold page data only",
-          all(ln.startswith("window.AB_") for b in _blocks for ln in b.strip().splitlines() if ln.strip()))
+    check(f"{_name}: no executable inline script (the page data is a JSON block)",
+          not re.findall(r"<script>", _raw)
+          and all(m == ' type="application/json" id="ab-data"'
+                  for m in re.findall(r"<script( [^>]*)?>", _raw) if m and "src=" not in m))
+    check(f"{_name}: no on*= handler and no style= attribute",
+          not re.search(r"<[^>]*\son[a-z]+\s*=", _raw) and not re.search(r"<[^>]*\sstyle\s*=", _raw))
     check(f"{_name}: no script payload inlined", "function abReloadKeepPlace" not in _raw)
     if _name != "login":
         check(f"{_name}: shared script and the page's own, both deferred",

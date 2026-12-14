@@ -317,7 +317,7 @@ class TestMarkup(FoldersCase):
         page = self.render()
         header = page.split('<header class="ab-topbar">', 1)[1].split("</header>", 1)[0]
         self.assertNotIn("dry", header)
-        self.assertEqual(page.count('onclick="dry('), 1)
+        self.assertEqual(page.count('data-on-click="dry('), 1)
         self.assertIn("Preview library conversions", page)
 
     def test_number_badge_is_top_aligned(self):

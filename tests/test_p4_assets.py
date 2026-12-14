@@ -214,16 +214,14 @@ class RenderedPageTests(LiveServerCase):
             for payload in (web.NAV_SCRIPT, web.SCRIPT, web.SERIES_SCRIPT, web.DISCOVER_SCRIPT,
                             web.SETTINGS_SCRIPT, web.WIZARD_SCRIPT):
                 self.assertNotIn(payload[:400], html, path)
-            # what is still inline is only the per-page data blob
-            for block in re.findall(r"<script>(.*?)</script>", html, re.S):
-                lines = [line for line in block.strip().splitlines() if line.strip()]
-                self.assertTrue(lines and all(line.startswith("window.AB_") for line in lines),
-                                f"{path}: inline script holds more than page data: {block[:200]!r}")
+            # P5: nothing executable is inline at all; the per-page data is a JSON block
+            self.assertEqual(re.findall(r"<script>(.*?)</script>", html, re.S), [], path)
 
     def test_library_page_keeps_its_data_inline_and_orders_scripts(self):
         html = self.page("/?status=all&q=x")
-        self.assertIn("window.AB_QUERY = ", html)
-        self.assertIn("window.AB_STATUS = ", html)
+        self.assertIn('<script type="application/json" id="ab-data">', html)
+        self.assertIn('"AB_QUERY": ', html)
+        self.assertIn('"AB_STATUS": ', html)
         nav, page = html.index(web.NAV_SRC), html.index(web.LIBRARY_PAGE_SRC)
         self.assertLess(nav, page, "the shared script must run before the page's own")
         self.assertEqual(html.count("defer>"), 2)

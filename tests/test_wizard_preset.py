@@ -105,7 +105,7 @@ class TestWhatTheStepOffers(PresetStepCase):
         for name in FIVE_NAMES:
             self.assertIn(name, text)
         self.assertEqual(page.count(APPLY), 1)
-        self.assertEqual(page.count('onclick="abWizardPreset()"'), 1)
+        self.assertEqual(page.count('data-on-click="abWizardPreset()"'), 1)
         self.assertLess(page.index(APPLY), page.index('id="ab-wiz-turl"'), "the offer is above the fields")
 
     def test_the_count_says_field_for_one(self):
@@ -119,7 +119,7 @@ class TestWhatTheStepOffers(PresetStepCase):
         for kept in ("session", "VIP", "proxy", "addresses"):
             self.assertIn(kept, text)
         self.assertNotIn(APPLY, page)
-        self.assertNotIn('onclick="abWizardPreset()"', page)
+        self.assertNotIn('data-on-click="abWizardPreset()"', page)
 
     def test_everything_already_saved_offers_nothing(self):
         self.put(GOOD)

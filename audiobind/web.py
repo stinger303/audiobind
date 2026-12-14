@@ -1235,6 +1235,144 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 
 # <=1080 px the rail is an off-canvas drawer; the hamburger in the top strip opens it. Every page
 # carries this. Above 1080 px the rail is the plain sidebar and none of this does anything.
+# P5: the page carries no inline handler and no executable inline script, so the Content-Security-Policy
+# can say script-src 'self'. What an onclick="abNav(false)" used to do, data-on-click="abNav(false)" still
+# says: this script reads the attribute at the moment of the event, walking from the target up through its
+# ancestors the way a bubbling event does. It is not eval: the text is parsed by hand into a function name
+# and literal arguments (this, event, this.value, 'text', 12, true, false, null), and only an app-owned name
+# may be called.
+DELEGATE_SCRIPT = r"""
+// ---- delegated handlers (P5) ------------------------------------------------------------------
+// data-on-click / -change / -input / -keydown / -submit / -error = "fn(arg, ...)"
+// data-stop-click        = stop the walk here (what event.stopPropagation() did on this element)
+// data-prevent-submit    = cancel the browser's own submit (what "...; return false" did)
+// A submit handler that returns false cancels the submit (what an inline "return fn(this)" did). Only submit:
+// an inline click handler's return value was ignored unless it said return.
+const AB_ACTION_NAME = /^(?:ab[A-Z][A-Za-z0-9_]*|act|dry|stop_now|unitDelete|unitRedownload)$/;
+const AB_CALL_TEXT = /^\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([\s\S]*)\)\s*;?\s*$/;
+// the only bare words an argument may be; anything else (an expression, a second statement) is not a call
+const AB_WORD = /^(?:this|event|this\.value|true|false|null|undefined|-?[0-9]+(?:\.[0-9]+)?)$/;
+const AB_DELEGATED = ['click', 'change', 'input', 'keydown', 'submit'];
+const abCallCache = new Map();
+// The element whose data-on-* attribute is running right now: what currentTarget was for an inline handler.
+let abCurrentTarget = null;
+function abSplitArgs(text) {
+  const out = [];
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    while (i < n && /\s/.test(text[i])) i++;
+    if (i >= n) break;
+    const q = text[i];
+    if (q === "'" || q === '"') {
+      let val = '';
+      i++;
+      while (i < n && text[i] !== q) {
+        if (text[i] === '\\' && i + 1 < n) i++;
+        val += text[i++];
+      }
+      if (i >= n) return null;
+      i++;
+      out.push({s: val});
+    } else {
+      let j = i;
+      while (j < n && text[j] !== ',') j++;
+      const word = text.slice(i, j).trim();
+      if (!AB_WORD.test(word)) return null;
+      out.push({w: word});
+      i = j;
+    }
+    while (i < n && /\s/.test(text[i])) i++;
+    if (i < n) {
+      if (text[i] !== ',') return null;
+      i++;
+    }
+  }
+  return out;
+}
+function abParseCall(text) {
+  if (abCallCache.has(text)) return abCallCache.get(text);
+  let call = null;
+  const m = AB_CALL_TEXT.exec(text);
+  if (m && AB_ACTION_NAME.test(m[1])) {
+    const args = abSplitArgs(m[2]);
+    if (args) call = {name: m[1], args: args};
+  }
+  abCallCache.set(text, call);
+  return call;
+}
+function abArgValue(a, el, ev) {
+  if ('s' in a) return a.s;
+  switch (a.w) {
+    case 'this': return el;
+    case 'event': return ev;
+    case 'this.value': return el.value;
+    case 'true': return true;
+    case 'false': return false;
+    case 'null': return null;
+    case 'undefined': return undefined;
+  }
+  return Number(a.w);
+}
+// a read-only box that selects its text when clicked
+function abSelectSelf(el) {
+  if (el && el.select) el.select();
+}
+function abReport(err) {
+  if (window.reportError) window.reportError(err);
+  else setTimeout(function () { throw err; });
+}
+function abDelegate(ev) {
+  const attr = 'data-on-' + ev.type;
+  const stopAttr = 'data-stop-' + ev.type;
+  let el = ev.target;
+  if (el && el.nodeType !== 1) el = el.parentElement;
+  for (; el && el.getAttribute; el = el.parentElement) {
+    const text = el.getAttribute(attr);
+    // a disabled control never gets its own click, so neither does something drawn inside it
+    if (text !== null && !el.disabled) {
+      const call = abParseCall(text);
+      const fn = call && window[call.name];
+      if (typeof fn !== 'function') {
+        abReport(new Error('no such handler: ' + text));
+      } else {
+        if (el.hasAttribute('data-prevent-' + ev.type)) ev.preventDefault();
+        const before = abCurrentTarget;
+        abCurrentTarget = el;
+        try {
+          const result = fn.apply(window, call.args.map(function (a) { return abArgValue(a, el, ev); }));
+          if (result === false && ev.type === 'submit') ev.preventDefault();
+        } catch (err) {
+          abReport(err);
+        } finally {
+          abCurrentTarget = before;
+        }
+      }
+    }
+    // an error event does not bubble: only the element it happened on
+    if (ev.type === 'error' || el.hasAttribute(stopAttr)) break;
+  }
+}
+AB_DELEGATED.forEach(function (type) { document.addEventListener(type, abDelegate); });
+// error does not bubble, so it is caught on the way down
+document.addEventListener('error', abDelegate, true);
+// A cover that failed before this deferred script ran has already fired (and lost) its error event
+document.querySelectorAll('img[data-on-error]').forEach(function (img) {
+  if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) {
+    abDelegate({type: 'error', target: img});
+  }
+});
+// Per-request values the page sends as <script type="application/json" id="ab-data">: not executable, so the
+// policy has no quarrel with it. Each AB_* key becomes the window.AB_* the page code reads.
+(function () {
+  const el = document.getElementById('ab-data');
+  if (!el) return;
+  let data = {};
+  try { data = JSON.parse(el.textContent || '{}'); } catch (e) { return; }
+  Object.keys(data).forEach(function (k) { if (/^AB_[A-Z_]+$/.test(k)) window[k] = data[k]; });
+})();
+"""
+
 NAV_SCRIPT = """
 // KEEP YOUR PLACE: every page re-renders when a scan or the background series refresh moves the
 // revision, and a bare reload threw the reader back to the top - mid-panel after "Show the N
@@ -1404,14 +1542,15 @@ function abNav(open) {
   });
 })();
 """
+NAV_SCRIPT = DELEGATE_SCRIPT + NAV_SCRIPT
 
 SCRIPT = """
-// The button a top-bar click came from. The inline onclick handlers call these synchronously, so
-// the event in flight is still the click (Safari does not focus a clicked button, so
-// document.activeElement is not enough).
+// The button a top-bar click came from. The delegated data-on-click handlers call these synchronously, so
+// the event in flight is still the click and abCurrentTarget is the element that carried the attribute
+// (Safari does not focus a clicked button, so document.activeElement is not enough).
 function abClickedButton() {
   const ev = window.event;
-  const t = ev && (ev.currentTarget || ev.target);
+  const t = abCurrentTarget || (ev && (ev.currentTarget || ev.target));
   return (t && t.closest) ? t.closest('button') : null;
 }
 // Every top-bar control posts the same way: the clicked button says "working..." while the daemon
@@ -2831,11 +2970,12 @@ PAGE = """<!doctype html>
   </div>
 </aside>
 
-<div class="ab-scrim" hidden onclick="abNav(false)"></div>
+<div class="ab-scrim" hidden data-on-click="abNav(false)"></div>
 <main class="ab-main">
   <header class="ab-topbar">
     <button class="ab-navbtn btn" type="button" aria-label="Open navigation" aria-controls="ab-rail"
-            aria-expanded="false" onclick="abNav(true)"><span class="ab-navbars" aria-hidden="true"></span></button>
+            aria-expanded="false" data-on-click="abNav(true)">
+      <span class="ab-navbars" aria-hidden="true"></span></button>
     <h1>{view_heading}</h1>
     <span class="ab-status{health_stale}">
       <span class="ab-dot"></span>{health_text}<small>&middot; {service_check_in}</small>
@@ -2862,7 +3002,7 @@ PAGE = """<!doctype html>
   <section class="ab-statsline" aria-label="Library statistics">
     <div class="ab-libprog">
       <div class="ab-libbar" role="progressbar" aria-labelledby="ab-libnum" aria-valuenow="{stat_pct_width}"
-           aria-valuemin="0" aria-valuemax="100"><i style="width:{stat_pct_width}%"></i></div>
+           aria-valuemin="0" aria-valuemax="100"><i class="ab-w{stat_pct_class}"></i></div>
       <span class="ab-libnum" id="ab-libnum"><b>{stat_conv}</b> of {stat_total} converted</span>
     </div>
     <details class="ab-libstats">
@@ -2877,15 +3017,15 @@ PAGE = """<!doctype html>
       <input id="ab-search" class="ab-search" name="q" type="search" autocomplete="off" spellcheck="false"
              aria-label="Search books" placeholder="Search title, author or folder&hellip;" value="{query}">
       <select id="ab-f-status" class="ab-fsel" name="status" aria-label="Status"
-              onchange="abStatusPick(this)">{status_options}</select>
-      <select id="ab-f-source" class="ab-fsel" aria-label="Source" onchange="abSearchChanged()">
+              data-on-change="abStatusPick(this)">{status_options}</select>
+      <select id="ab-f-source" class="ab-fsel" aria-label="Source" data-on-change="abSearchChanged()">
         <option value="">All sources</option><option value="library">Library</option>
         <option value="ingest">Watch folder</option></select>
-      <select id="ab-f-series" class="ab-fsel" aria-label="Series" onchange="abSearchChanged()">
+      <select id="ab-f-series" class="ab-fsel" aria-label="Series" data-on-change="abSearchChanged()">
         <option value="">All series</option>{series_options}</select>
       <select id="ab-f-sort" class="ab-fsel" aria-label="Sort"
-              onchange="abSortPick(this)">{sort_options}</select>
-      <button class="ab-clear btn" type="button" onclick="abClearSearch()">Clear</button>
+              data-on-change="abSortPick(this)">{sort_options}</select>
+      <button class="ab-clear btn" type="button" data-on-click="abClearSearch()">Clear</button>
     </form>
     <div class="ab-viewswitch" role="radiogroup" aria-label="View">{view_switch}</div>
   </section>
@@ -2894,7 +3034,7 @@ PAGE = """<!doctype html>
 {queue_reconcile_control}
   <div class="ab-tablewrap ab-books" id="ab-books" data-view="{view_mode}">
     <table class="ab-tbl">
-    <colgroup>{colgroup}<col class="ab-actcol" style="width:48px"></colgroup>
+    <colgroup>{colgroup}<col class="ab-actcol"></colgroup>
     <thead><tr>{headers}<th class="ab-actcol"></th></tr></thead>
     <tbody id="ab-body">{rows}
     <tr id="ab-empty" class="ab-empty" hidden>
@@ -2906,35 +3046,31 @@ PAGE = """<!doctype html>
 <div id="ab-toast" role="status" aria-live="polite"></div>
 
 <div id="ab-bookwin" class="ab-bookwin" hidden>
-  <div class="ab-bookwin-scrim" onclick="abCloseBook()"></div>
+  <div class="ab-bookwin-scrim" data-on-click="abCloseBook()"></div>
   <div class="ab-bookwin-dialog" role="dialog" aria-modal="true" aria-labelledby="ab-book-title">
     <button type="button" class="ab-bookwin-close" aria-label="Close book details" title="Close (Esc)"
-            onclick="abCloseBook()">&times;</button>
+            data-on-click="abCloseBook()">&times;</button>
     <div id="ab-bookwin-body"></div>
   </div>
 </div>
 <div id="ab-bookstore" hidden>{sections}</div>
 
 <div id="ab-modal" class="ab-modal" hidden>
-  <div class="ab-modal-backdrop" onclick="abModalCancel()"></div>
+  <div class="ab-modal-backdrop" data-on-click="abModalCancel()"></div>
   <div class="ab-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="ab-modal-title" aria-describedby="ab-modal-warning">
     <h3 id="ab-modal-title"></h3>
     <p id="ab-modal-warning"></p>
     <div class="ab-modal-actions">
-      <button class="btn danger" id="ab-modal-confirm" onclick="abModalConfirm()">DELETE PERMANENTLY</button>
-      <button class="btn" id="ab-modal-keep" onclick="abLegacyKeep()" hidden disabled>
+      <button class="btn danger" id="ab-modal-confirm"
+              data-on-click="abModalConfirm()">DELETE PERMANENTLY</button>
+      <button class="btn" id="ab-modal-keep" data-on-click="abLegacyKeep()" hidden disabled>
         Delete book, keep these files</button>
-      <button class="btn" id="ab-modal-cancel" onclick="abModalCancel()">Cancel</button>
+      <button class="btn" id="ab-modal-cancel" data-on-click="abModalCancel()">Cancel</button>
     </div>
   </div>
 </div>
 
-<script>
-window.AB_QUERY = {query_js};
-window.AB_STATUS = {status_js};
-window.AB_SORT_COLUMN = {sort_column_js};
-window.AB_SORT_DIR = {sort_dir_js};
-</script>
+<script type="application/json" id="ab-data">{page_data}</script>
 </body></html>"""
 
 SETTINGS_PAGE = """<!doctype html>
@@ -2970,22 +3106,24 @@ SETTINGS_PAGE = """<!doctype html>
     <div>Version v{version}</div>
   </div>
 </aside>
-<div class="ab-scrim" hidden onclick="abNav(false)"></div>
+<div class="ab-scrim" hidden data-on-click="abNav(false)"></div>
 <main class="ab-main">
   <header class="ab-topbar">
     <button class="ab-navbtn btn" type="button" aria-label="Open navigation" aria-controls="ab-rail"
-            aria-expanded="false" onclick="abNav(true)"><span class="ab-navbars" aria-hidden="true"></span></button>
+            aria-expanded="false" data-on-click="abNav(true)">
+      <span class="ab-navbars" aria-hidden="true"></span></button>
     <h1>Settings</h1>
     <div class="ab-right"></div>
   </header>
-  <section class="ab-settings" style="padding:24px;max-width:640px;">
+  <section class="ab-settings ab-settings-page">
     {ingest_warning}
     {settings_tabs}
-    <form id="ab-settings-form" class="ab-settings-form" onsubmit="abSaveSettings(); return false;" novalidate>
+    <form id="ab-settings-form" class="ab-settings-form" data-on-submit="abSaveSettings()"
+          data-prevent-submit novalidate>
     {library_panel}
     {watcher_panel}
     {advanced_panel}
-    <div class="ab-editbar" style="margin-top:8px;"{savebar_hidden}>
+    <div class="ab-editbar ab-editbar-tight"{savebar_hidden}>
       <button class="ab-save" type="submit">Save settings</button>
       <span class="ab-fb" id="ab-settings-fb" role="status"></span>
     </div>
@@ -2996,13 +3134,14 @@ SETTINGS_PAGE = """<!doctype html>
 <div id="ab-toast" role="status" aria-live="polite"></div>
 
 <div id="ab-modal" class="ab-modal" hidden>
-  <div class="ab-modal-backdrop" onclick="abModalCancel()"></div>
+  <div class="ab-modal-backdrop" data-on-click="abModalCancel()"></div>
   <div class="ab-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="ab-modal-title" aria-describedby="ab-modal-warning">
     <h3 id="ab-modal-title"></h3>
     <p id="ab-modal-warning"></p>
     <div class="ab-modal-actions">
-      <button class="btn danger" id="ab-modal-confirm" onclick="abModalConfirm()">Move and rename</button>
-      <button class="btn" id="ab-modal-cancel" onclick="abModalCancel()">Cancel</button>
+      <button class="btn danger" id="ab-modal-confirm"
+              data-on-click="abModalConfirm()">Move and rename</button>
+      <button class="btn" id="ab-modal-cancel" data-on-click="abModalCancel()">Cancel</button>
     </div>
   </div>
 </div>
@@ -3116,9 +3255,8 @@ def signout_html(state=None) -> str:
     if not CONFIG.auth_token and not (state is not None and state.has_credentials()):
         return ""
     return (
-        '<br><form method="post" action="/logout" style="display:inline;margin:0">'
-        '<button type="submit" style="background:none;border:0;padding:0;font:inherit;cursor:pointer;'
-        'text-decoration:underline;color:var(--ab-text3)">sign out</button></form>'
+        '<br><form class="ab-signout" method="post" action="/logout">'
+        '<button type="submit">sign out</button></form>'
     )
 
 
@@ -3139,7 +3277,7 @@ ACCOUNT_HTML = """<section class="ab-acct" aria-labelledby="ab-acct-head">
   <h2 class="ab-acct-head" id="ab-acct-head">Account</h2>
   <div class="ab-acct-who">Signed in as <b id="ab-acct-user">{acct_user}</b>.
     Changing the password or username signs out every other browser; this one stays signed in.</div>
-  <form class="ab-acct-form" data-acct="password" onsubmit="return abAccountSubmit(this)">
+  <form class="ab-acct-form" data-acct="password" data-on-submit="abAccountSubmit(this)">
     <span class="ab-acct-title">Change password</span>
     <label class="ab-acct-lbl">Current password
       <input class="ab-in" name="current" type="password" autocomplete="current-password" required></label>
@@ -3152,7 +3290,7 @@ ACCOUNT_HTML = """<section class="ab-acct" aria-labelledby="ab-acct-head">
     <div class="ab-acct-row"><button class="ab-save" type="submit">Change password</button>
       <span class="ab-fb" data-acct-fb role="status"></span></div>
   </form>
-  <form class="ab-acct-form" data-acct="username" onsubmit="return abAccountSubmit(this)">
+  <form class="ab-acct-form" data-acct="username" data-on-submit="abAccountSubmit(this)">
     <span class="ab-acct-title">Change username</span>
     <label class="ab-acct-lbl">New username
       <input class="ab-in" name="username" type="text" autocomplete="username" autocapitalize="none"
@@ -3171,7 +3309,7 @@ ACCOUNT_LEGACY_HTML = """<section class="ab-acct" aria-labelledby="ab-acct-head"
   <div class="ab-acct-who">You are signed in with the access token (AUTH_TOKEN), which is
     deprecated. Create an account to sign in with a username and password instead. Once it
     exists, AUTH_TOKEN stops working and every other browser is signed out.</div>
-  <form class="ab-acct-form" data-acct="create" onsubmit="return abAccountSubmit(this)">
+  <form class="ab-acct-form" data-acct="create" data-on-submit="abAccountSubmit(this)">
     <span class="ab-acct-title">Create account</span>
     <label class="ab-acct-lbl">Username
       <input class="ab-in" name="username" type="text" autocomplete="username" autocapitalize="none"
@@ -3496,11 +3634,12 @@ SERIES_PAGE = """<!doctype html>
     <div>Version v{version}</div>
   </div>
 </aside>
-<div class="ab-scrim" hidden onclick="abNav(false)"></div>
+<div class="ab-scrim" hidden data-on-click="abNav(false)"></div>
 <main class="ab-main" data-series-rev="{series_rev}">
   <header class="ab-topbar">
     <button class="ab-navbtn btn" type="button" aria-label="Open navigation" aria-controls="ab-rail"
-            aria-expanded="false" onclick="abNav(true)"><span class="ab-navbars" aria-hidden="true"></span></button>
+            aria-expanded="false" data-on-click="abNav(true)">
+      <span class="ab-navbars" aria-hidden="true"></span></button>
     <h1>Series</h1>
     <div class="ab-right"></div>
   </header>
@@ -3706,6 +3845,12 @@ def _html(text: str) -> str:
 
 def _attr(text: str) -> str:
     return _html(text).replace('"', "&quot;").replace("'", "&#x27;")
+
+
+def _data_json(data: dict) -> str:
+    """The body of <script type="application/json" id="ab-data">: per-request values as data, never code (P5).
+    ``<``, ``>`` and ``&`` are written as \\u escapes, so no value can close the element or open a comment."""
+    return json.dumps(data).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
 def public_settings(values: dict) -> dict:
@@ -4000,7 +4145,7 @@ def lock_chip(field: str, locked: bool) -> str:
         )
     return (
         f'<button type="button" class="ab-lock {cls}" data-field="{_attr(field)}" '
-        f'title="{title}" onclick="abLockChip(this)">{text}</button>'
+        f'title="{title}" data-on-click="abLockChip(this)">{text}</button>'
     )
 
 
@@ -4026,21 +4171,21 @@ def kebab_menu(unit) -> str:
     # the delete item reads this: an ingest row's Delete opens the remove-from-Audiobind wording
     source_attr = f' data-source="{SOURCE_INGEST}"' if is_ingest_row(unit) else ""
     return (
-        '<div class="ab-kebabwrap" onclick="event.stopPropagation()">'
+        '<div class="ab-kebabwrap" data-stop-click>'
         f'<button type="button" class="ab-kebab" aria-haspopup="menu" aria-expanded="false" '
         f'aria-label="Actions for {title}" title="Actions" data-path="{path}" data-title="{title}"{source_attr} '
-        'onclick="abMenuToggle(this)">&#8942;</button>'
+        'data-on-click="abMenuToggle(this)">&#8942;</button>'
         '<div class="ab-menu" role="menu" hidden>'
-        '<button type="button" role="menuitem" data-act="recheck" onclick="abMenuPick(this)" '
+        '<button type="button" role="menuitem" data-act="recheck" data-on-click="abMenuPick(this)" '
         'title="Ask Audible about this one book again: refreshes the match, the other editions and '
         "the confidence. An ASIN you set is kept. It still follows your auto-convert rules.\">"
         "Check match</button>"
-        '<button type="button" role="menuitem" data-act="force" onclick="abMenuPick(this)" '
+        '<button type="button" role="menuitem" data-act="force" data-on-click="abMenuPick(this)" '
         'title="Convert this book even though the automatic checks flagged it.">Convert</button>'
-        '<button type="button" role="menuitem" data-act="asin" onclick="abMenuPick(this)" '
+        '<button type="button" role="menuitem" data-act="asin" data-on-click="abMenuPick(this)" '
         'title="Open the book to paste the exact Audible edition (its ASIN).">Use this ASIN</button>'
         '<button type="button" role="menuitem" class="ab-menu-danger" data-act="delete" '
-        'onclick="abMenuPick(this)">Delete&hellip;</button>'
+        'data-on-click="abMenuPick(this)">Delete&hellip;</button>'
         "</div></div>"
     )
 
@@ -4062,6 +4207,8 @@ COLUMNS = (
     ("tier", "Match", "150px", ""),
 )
 COVER_WIDTH = "50px"
+#: the Match column's width on the Converted view, where it is the only column besides Book
+CONVERTED_TIER_WIDTH = "min(450px,36vw)"
 #: the table renderer's Status column (after Book); the grid and list renderers show the same cell
 STATUS_COLUMN = ("status", "Status", "120px", "")
 #: the cover column and the row's action column flank COLUMNS, and the Status column follows Book;
@@ -4073,6 +4220,26 @@ SORT_COLUMNS = tuple(key for key, *_ in COLUMNS)
 #: length and last activity, which no longer have a header ("scan" - newest first - stays the
 #: default order)
 SORT_KEYS = SORT_COLUMNS + ("status", "runtime", "scan")
+
+
+def _width_step(percent) -> int:
+    """A percentage as the whole number 0-100 that names its ``ab-w<N>`` class (P5: no style= attribute)."""
+    try:
+        return max(0, min(100, int(round(float(percent)))))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _col_class(width: str) -> str:
+    """The class that gives a <col> its width (P5: no style= attribute). Only widths this file declares."""
+    if width not in COL_WIDTHS:
+        raise KeyError(f"no column-width class for {width!r}")
+    return "ab-cw-" + re.sub(r"[^a-z0-9]+", "-", width.lower()).strip("-")
+
+
+COL_WIDTHS = frozenset(
+    {COVER_WIDTH, CONVERTED_TIER_WIDTH, STATUS_COLUMN[2], *(width for _k, _l, width, _c in COLUMNS if width)}
+)
 NUMERIC_COLUMNS = {"why", "tier", "status", "runtime", "scan"}
 #: LIBRARY-REDESIGN: one book list, three renderers; the first is the default
 VIEW_MODES = ("grid", "list", "table")
@@ -4176,7 +4343,7 @@ def cover_tile(unit, big: bool = False) -> str:
     if src:
         alt = _attr(f"cover of {unit.title or unit.path}")
         img = (f'<img class="ab-cov-img" src="{src}" alt="{alt}" loading="lazy" decoding="async" '
-               'width="300" height="300" onerror="abCoverFail(this)">')
+               'width="300" height="300" data-on-error="abCoverFail(this)">')
     return f'<div class="{cls}"><span class="ab-cov-ini" aria-hidden="true">{initials}</span>{img}</div>'
 
 
@@ -4231,7 +4398,7 @@ def cover_html(unit, big: bool = False) -> str:
     alt = _attr(f"cover of {unit.title or unit.path}")
     return (
         f'<div class="{classes}"><img class="ab-thumb" src="{src}" alt="{alt}" '
-        'loading="lazy" onerror="abCoverFail(this)"></div>'
+        'loading="lazy" data-on-error="abCoverFail(this)"></div>'
     )
 
 
@@ -4364,11 +4531,11 @@ def rival_reason(
 
 def _ev_bar(label: str, value: str, width: int, fill: str, note: str) -> str:
     """One labeled bar. ``note`` is HTML the caller has already escaped."""
-    cls = f' class="{fill}"' if fill else ""
     width = max(0, min(100, int(width)))
+    cls = f' class="{fill + " " if fill else ""}ab-w{width}"'
     return (
         f'<div class="ab-evbar"><div class="ab-evlbl">{label} <em>{value}</em></div>'
-        f'<div class="ab-evtrack"><i{cls} style="width:{width}%"></i></div>'
+        f'<div class="ab-evtrack"><i{cls}></i></div>'
         f'<div class="ab-evnote">{note}</div></div>'
     )
 
@@ -4571,7 +4738,7 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
                 f'<div class="ab-evwhy">{reason}</div></div>'
                 f'<span class="ab-evsc">{_num(alt.get("score")):.2f}</span>'
                 '<button title="Set this Audible entry as the book\'s ASIN (locks it), then re-check against it." '
-                f'onclick="abUseEdition(this)" data-asin="{alt_asin}">Use this edition</button></div>'
+                f'data-on-click="abUseEdition(this)" data-asin="{alt_asin}">Use this edition</button></div>'
             )
         if pinned:
             rivals_html = (
@@ -4742,7 +4909,7 @@ def _series_tile(tile: dict) -> str:
     if tile["kind"] == "marked":
         words += " (you marked this as yours)"
     src = _series_cover_src(tile)
-    img = f'<img src="{_attr(src)}" alt="" loading="lazy" onerror="abCoverFail(this)">' if src else ""
+    img = f'<img src="{_attr(src)}" alt="" loading="lazy" data-on-error="abCoverFail(this)">' if src else ""
     inner = f'{img}<span class="ab-series-n">{label}</span>'
     path = tile.get("path") or ""
     if path:
@@ -4840,7 +5007,8 @@ def _series_card(view: dict) -> str:
     )
     control = (
         '<label class="ab-series-preference">Edition '
-        f'<select data-saved="{_attr(preference)}" onchange="abSeriesPrefer(this)">{options}</select></label>'
+        f'<select data-saved="{_attr(preference)}" '
+        f'data-on-change="abSeriesPrefer(this)">{options}</select></label>'
     )
     return (
         f'<article class="ab-series-card" id="ab-series-{slug}" data-slug="{slug}">'
@@ -4860,7 +5028,7 @@ def _series_row(entry: dict, seq_label: str, actions: bool = True, wanted: froze
     facts.append(f"ASIN {_html(asin)}")
     facts.append("Audible.com")
     src = "/cover?asin=" + quote(asin, safe="") if asin else ""
-    img = f'<img src="{_attr(src)}" alt="" loading="lazy" onerror="abCoverFail(this)">' if src else ""
+    img = f'<img src="{_attr(src)}" alt="" loading="lazy" data-on-error="abCoverFail(this)">' if src else ""
     if entry.get("owned"):
         pill = '<span class="ab-series-pill ab-series-have">In your library</span>'
         buttons = ""
@@ -4873,17 +5041,17 @@ def _series_row(entry: dict, seq_label: str, actions: bool = True, wanted: froze
         else:
             want = (
                 '<button class="btn primary" '
-                'onclick="abSeriesWant(this)">Add to wishlist</button>'
+                'data-on-click="abSeriesWant(this)">Add to wishlist</button>'
             )
         buttons = (
             (
                 '<button title="You own this book without a rip - stop counting it as missing." '
-                'onclick="abSeriesMark(this,true)">I have this</button>'
+                'data-on-click="abSeriesMark(this,true)">I have this</button>'
                 if actions
                 else ""
             )
             + '<button title="Copy this book\'s Audible page address." '
-            'onclick="abSeriesCopy(this)">Copy Audible link</button>'
+            'data-on-click="abSeriesCopy(this)">Copy Audible link</button>'
             + want
         )
     return (
@@ -4912,7 +5080,7 @@ def _series_want_bar(view: dict, wanted: frozenset | set) -> str:
         action = (
             f'<button class="btn primary" data-series="{_attr(view["slug"])}" '
             f'title="Put every missing book in this series on your wishlist. Nothing is downloaded." '
-            f'onclick="abSeriesWantAll(this)">{label}</button>'
+            f'data-on-click="abSeriesWantAll(this)">{label}</button>'
         )
     return f'<div class="ab-series-bar"><span>{source}</span><span class="ab-spacer"></span>{action}</div>'
 
@@ -4968,7 +5136,7 @@ def _series_panel(view: dict, wanted: frozenset | set = frozenset()) -> str:
         items = "".join(
             f'<span data-asin="{_attr(m["asin"])}">#{int(m["n"])} {_html(m.get("title") or "")} '
             '<button title="Put this book back on your missing list." '
-            'onclick="abSeriesMark(this,false)">Undo</button></span>'
+            'data-on-click="abSeriesMark(this,false)">Undo</button></span>'
             for m in view["marked"]
         )
         marks_html = f'<div class="ab-series-marks"><span>You said you have:</span>{items}</div>'
@@ -5117,11 +5285,12 @@ DISCOVER_PAGE = """<!doctype html>
     <div>Version v{version}</div>
   </div>
 </aside>
-<div class="ab-scrim" hidden onclick="abNav(false)"></div>
+<div class="ab-scrim" hidden data-on-click="abNav(false)"></div>
 <main class="ab-main">
   <header class="ab-topbar">
     <button class="ab-navbtn btn" type="button" aria-label="Open navigation" aria-controls="ab-rail"
-            aria-expanded="false" onclick="abNav(true)"><span class="ab-navbars" aria-hidden="true"></span></button>
+            aria-expanded="false" data-on-click="abNav(true)">
+      <span class="ab-navbars" aria-hidden="true"></span></button>
     <h1>{page_title}</h1>
     <div class="ab-right"></div>
   </header>
@@ -5444,7 +5613,7 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
         facts.append(_html(str(item["year"])))
     facts.append(f"ASIN {_html(asin)}")
     src = "/cover?asin=" + quote(asin, safe="") if asin else ""
-    img = f'<img src="{_attr(src)}" alt="" loading="lazy" onerror="abCoverFail(this)">' if src else ""
+    img = f'<img src="{_attr(src)}" alt="" loading="lazy" data-on-error="abCoverFail(this)">' if src else ""
     seq_html = f'<span class="ab-disc-seq">{seq_label}</span>' if seq_label else ""
     if item.get("in_library"):
         state_html = '<span class="ab-disc-pill ab-disc-have" title="A book in your library is this one (same ASIN, or same title and author).">In your library</span>'
@@ -5454,7 +5623,7 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
         state_html = (
             f'<button class="btn" '
             f'aria-label="Add to wishlist: {_attr(title)}" '
-            f"onclick=\"abWant(this,'{origin}')\">Add to wishlist</button>"
+            f"data-on-click=\"abWant(this,'{origin}')\">Add to wishlist</button>"
         )
     else:
         state_html = ""
@@ -5530,7 +5699,7 @@ def _disc_series_section(name: str, members: list[dict]) -> str:
         button = (
             f'<button class="btn" data-asins="{_attr(asins)}" '
             f'aria-label="Add all {k} missing from {_attr(name)} to your wishlist" '
-            f'onclick="abWantAll(this)">Add all {k} missing to wishlist</button>'
+            f'data-on-click="abWantAll(this)">Add all {k} missing to wishlist</button>'
         )
     head = (
         f'<div class="ab-disc-shead"><h4>{_html(name)}'
@@ -5585,7 +5754,7 @@ def _discover_recs_body(state) -> str:
         '<span id="ab-recs-live" hidden><span class="ab-spin"></span> Asking the catalog&#8230;</span>'
         '<span class="ab-spacer"></span>'
         f'<button id="ab-recs-btn" title="Ask the catalog again (at most {discover_mod.MAX_CALLS} requests)." '
-        'onclick="abRecsRefresh(true)">Refresh</button></div>'
+        'data-on-click="abRecsRefresh(true)">Refresh</button></div>'
     )
     if not fetched:
         empty = (
@@ -5742,32 +5911,35 @@ def _wishlist_row_html(row: dict) -> str:
     label, hover = WISHLIST_CHIPS.get(status, (status.upper(), ""))
     retry = (
         '<button title="Put this book back to wanted: the watcher searches for it again in its next cycle." '
-        f'class="ab-wl-retry" aria-label="Retry: {_attr(row["title"])}" onclick="abRetry(this)">Retry</button>'
+        f'class="ab-wl-retry" aria-label="Retry: {_attr(row["title"])}" '
+        f'data-on-click="abRetry(this)">Retry</button>'
         if status in ("not_found", "error") else ""
     )
     requeue = (
         '<button title="Search for this book again. It is already past searching, so the torrent in qBittorrent '
         'is not removed and the watcher can send a second copy." '
-        f'class="ab-wl-requeue" aria-label="Re-queue: {_attr(row["title"])}" onclick="abRequeue(this)">Re-queue</button>'
+        f'class="ab-wl-requeue" aria-label="Re-queue: {_attr(row["title"])}" '
+        f'data-on-click="abRequeue(this)">Re-queue</button>'
         if status in WISHLIST_REQUEUEABLE else ""
     )
     custom = row.get("search_title") or ""
     searching =f'<div class="ab-wl-search">searching for &#8220;{_html(custom)}&#8221;</div>' if custom else ""
     edit = (
         '<button title="Change the title the watcher searches the tracker for (the title shown here stays)." '
-        f'aria-label="Edit title: {_attr(row["title"])}" onclick="abEditTitle(this)">Edit title</button>'
+        f'aria-label="Edit title: {_attr(row["title"])}" data-on-click="abEditTitle(this)">Edit '
+        f'title</button>'
         if status != "in_library" else ""
     )
     return (
         f'<div class="ab-disc-row" data-asin="{_attr(asin)}" data-status="{_attr(status)}" '
         f'data-search="{_attr(custom or row["title"])}">'
-        f'<img src="{_attr(src)}" alt="" loading="lazy" onerror="abCoverFail(this)">'
+        f'<img src="{_attr(src)}" alt="" loading="lazy" data-on-error="abCoverFail(this)">'
         f'<div class="ab-disc-meta"><div class="ab-disc-t" title="{_attr(row["title"])}">{_html(row["title"])}</div>'
         f'{searching}{by}<div class="ab-disc-m">{" &#183; ".join(facts)}</div>{note}</div>'
         f'<span class="ab-disc-pill ab-wl-{_attr(status)}" title="{_attr(hover)}">{_html(label)}</span>'
         f'<span class="ab-wl-acts">{retry}{requeue}{edit}'
         f'<button title="Take this book off your wishlist." aria-label="Remove from wishlist: {_attr(row["title"])}" '
-        'onclick="abUnwant(this)">Remove</button></span></div>'
+        'data-on-click="abUnwant(this)">Remove</button></span></div>'
     )
 
 
@@ -5874,7 +6046,7 @@ def _source_mark(key: str) -> str:
     if is_custom(SETTING_MAP[key]):
         return (
             '<span class="ab-src ab-src-here">set here</span>'
-            f'<button type="button" class="ab-src-reset" onclick="abResetSetting(\'{key}\')" '
+            f'<button type="button" class="ab-src-reset" data-on-click="abResetSetting(\'{key}\')" '
             'title="Forget the value saved here and use the container\'s again">Reset to container value</button>'
         )
     return '<span class="ab-src">from the container</span>'
@@ -5923,7 +6095,7 @@ def _watch_secret(key: str, label: str) -> str:
         # AB-AUTH-2: tests what is typed (or, left blank, what is saved) - one search, nothing is saved
         control += (
             '<div class="ab-acct-row"><button class="btn" type="button" id="ab-test-session" '
-            'onclick="abTestSession()">Test</button>'
+            'data-on-click="abTestSession()">Test</button>'
             '<span class="ab-fb" id="ab-test-session-fb" role="status"></span></div>')
     return _watch_wrap(key, label, hint, control, secret=True)
 
@@ -6006,12 +6178,15 @@ def _preset_box() -> str:
         return "".join(parts)
     return (
         "".join(parts)
-        + '<div class="ab-acct-row"><button class="btn" type="button" id="ab-preset-fill" onclick="abPreset(false)">'
+        + '<div class="ab-acct-row"><button class="btn" type="button" id="ab-preset-fill" '
+          'data-on-click="abPreset(false)">'
         "Fill the tracker fields from preset file</button>"
         '<span class="ab-fb" id="ab-preset-fb" role="status"></span></div>'
         '<div class="ab-hintbox" id="ab-preset-confirm" role="alert" hidden><span id="ab-preset-confirm-text"></span> '
-        '<button class="btn" type="button" id="ab-preset-yes" onclick="abPreset(true)">Replace them</button> '
-        '<button class="btn" type="button" id="ab-preset-no" onclick="abPresetCancel()">Cancel</button></div>'
+        '<button class="btn" type="button" id="ab-preset-yes" data-on-click="abPreset(true)">Replace '
+        'them</button> '
+        '<button class="btn" type="button" id="ab-preset-no" '
+        'data-on-click="abPresetCancel()">Cancel</button></div>'
     )
 
 
@@ -6076,7 +6251,8 @@ def _download_client_fields() -> str:
     )
     select = _watch_wrap(
         "download_client", "Download client", WATCH_FIELD_HINTS["download_client"],
-        f'<select class="ab-in" data-initial="{_attr(kind)}" onchange="abDownloadClient(this.value)">{options}</select>')
+        f'<select class="ab-in" data-initial="{_attr(kind)}" '
+        f'data-on-change="abDownloadClient(this.value)">{options}</select>')
 
     def group(name: str, body: str) -> str:
         return f'<div class="ab-dc" data-client="{name}"{"" if name == kind else " hidden"}>{body}</div>'
@@ -6107,7 +6283,8 @@ def _download_client_fields() -> str:
         + '<p class="ab-setting-hint">Your changes are saved even if the test fails. The download client '
         "test only reads connection details and adds nothing.</p>"
         + '<div class="ab-acct-row">'
-        '<button class="btn" type="button" id="ab-dc-test" onclick="abWatchTest(\'qbit\', \'ab-dc-test-fb\')">'
+        '<button class="btn" type="button" id="ab-dc-test" data-on-click="abWatchTest(\'qbit\', '
+        '\'ab-dc-test-fb\')">'
         "Save and test</button>"
         '<span class="ab-fb" id="ab-dc-test-fb" role="status"></span></div>'
         '<div class="ab-test-detail" id="ab-dc-test-fb-detail" hidden></div>'
@@ -6147,7 +6324,7 @@ def _watch_test_and_save() -> str:
             'aria-label="Title to search the tracker for">')
         + '<div class="ab-acct-row">'
         '<button class="btn" type="button" id="ab-watch-test-tracker" '
-        'onclick="abWatchTest(\'tracker\')">Save and test tracker</button>'
+        'data-on-click="abWatchTest(\'tracker\')">Save and test tracker</button>'
         '<span class="ab-fb" id="ab-watch-test-fb" role="status"></span></div>'
         '<div class="ab-test-detail" id="ab-watch-test-fb-detail" hidden></div>'
     )
@@ -6174,12 +6351,14 @@ def _check_ip_block() -> str:
     return (
         '<div class="ab-setting ab-checkip">'
         f'<div class="ab-setting-hint">{_html(CHECK_IP_NOTE)}</div>'
-        '<div class="ab-acct-row"><button class="btn" type="button" id="ab-checkip" onclick="abCheckIp()">'
+        '<div class="ab-acct-row"><button class="btn" type="button" id="ab-checkip" '
+        'data-on-click="abCheckIp()">'
         'Check IP</button><span class="ab-fb" id="ab-checkip-fb" role="status"></span></div>'
         '<div class="ab-checkip-ip" id="ab-checkip-row" hidden>'
         '<input type="text" class="ab-in" id="ab-checkip-ip" readonly aria-label="The address the tracker would see" '
-        'onclick="this.select()">'
-        '<button class="btn" type="button" id="ab-checkip-copy" onclick="abCopyIp()">Copy</button></div></div>'
+        'data-on-click="abSelectSelf(this)">'
+        '<button class="btn" type="button" id="ab-checkip-copy" '
+        'data-on-click="abCopyIp()">Copy</button></div></div>'
     )
 
 
@@ -6350,19 +6529,21 @@ def render_watcher_section(state) -> str:
         ready = ('<div class="ab-acct-who" id="ab-watch-ready"><b>Ready.</b> Add a book: Discover books '
                  f"&#8594; Add to wishlist.{nxt}</div>")
     can_run = s["enabled"] and not s["paused"] and not s["busy"]
-    run_btn = (f'<button class="btn" type="button" id="ab-watch-run" onclick="abWatcher(\'run\')"{"" if can_run else " disabled"} '
+    run_btn = (f'<button class="btn" type="button" id="ab-watch-run" '
+               f'data-on-click="abWatcher(\'run\')"{"" if can_run else " disabled"} '
                'title="Run one cycle now in the background (same caps and pacing as a timed cycle).">'
                "Run a cycle now</button>")
     toggle = ""
     if s["configured"]:
         action, label = ("resume", "Resume watcher") if s["paused"] else ("pause", "Pause watcher")
-        toggle = f'<button class="btn" type="button" id="ab-watch-toggle" onclick="abWatcher(\'{action}\')">{label}</button>'
+        toggle = (f'<button class="btn" type="button" id="ab-watch-toggle" '
+                  f'data-on-click="abWatcher(\'{action}\')">{label}</button>')
     wdry = bool(s["watcher_dry_run"])
     dry_toggle = (
         f'<button class="btn dry{" on" if wdry else ""}" id="ab-watch-dry" type="button" aria-pressed="{"true" if wdry else "false"}" '
         f'title="Searches and reports what it would download, never downloads. Click to turn it {"off" if wdry else "on"}." '
         'aria-describedby="ab-watch-dry-note" '
-        f'onclick="abWatcherDry({"false" if wdry else "true"})">Preview tracker downloads '
+        f'data-on-click="abWatcherDry({"false" if wdry else "true"})">Preview tracker downloads '
         '<span class="ab-switch"></span></button>'
     )
     dry_line = (
@@ -6502,7 +6683,7 @@ def _ip_updater_rows(s: dict) -> list[tuple[str, str]]:
         title = ("After changing the allowed IP on the tracker's website, check this connection again and "
                  "save it for tracker searches and downloads.")
     button = (
-        '<button class="btn" type="button" id="ab-watch-useip" onclick="abWatcher(\'use_current_ip\')" '
+        '<button class="btn" type="button" id="ab-watch-useip" data-on-click="abWatcher(\'use_current_ip\')" '
         f'title="{_html(title)}">Use the current IP</button>'
     )
     rows = [
@@ -6547,8 +6728,10 @@ def render_library_section(hardcover: bool = True) -> str:
         "in an <code>abs-layout-&lt;time&gt;.json</code> journal beside the database.</div>"
         f'<div class="ab-hintbox ab-watch-warn" role="alert"><b>Heads up.</b> {_html(ABS_LAYOUT_WARNING)}</div>'
         '<div class="ab-acct-row">'
-        '<button class="btn" type="button" id="ab-abs-preview" onclick="abAbsPreview()">Preview</button>'
-        '<button class="btn" type="button" id="ab-abs-apply" disabled onclick="abAbsAsk()">Apply</button>'
+        '<button class="btn" type="button" id="ab-abs-preview" '
+        'data-on-click="abAbsPreview()">Preview</button>'
+        '<button class="btn" type="button" id="ab-abs-apply" disabled '
+        'data-on-click="abAbsAsk()">Apply</button>'
         '<span class="ab-fb" id="ab-abs-fb" role="status"></span></div>'
         '<div id="ab-abs-plan" hidden></div>'
         + (_hardcover_section() + _index_section() if hardcover else "")
@@ -6576,7 +6759,8 @@ def _hardcover_section() -> str:
         + '<p class="ab-setting-hint">Your changes are saved even if the test fails.</p>'
         + '<div class="ab-acct-row">'
         '<button class="btn" type="button" id="ab-hc-test" '
-        "onclick=\"abWatchTest('hardcover', 'ab-hc-test-fb', '/api/hardcover/test')\">Save and test</button>"
+        "data-on-click=\"abWatchTest('hardcover', 'ab-hc-test-fb', '/api/hardcover/test')\">Save and "
+        "test</button>"
         '<span class="ab-fb" id="ab-hc-test-fb" role="status"></span></div>'
     )
 
@@ -6645,7 +6829,7 @@ def _index_section() -> str:
         + f'<p class="ab-setting-hint" id="ab-idx-status" data-active="{active}">'
         f"{_html(_index_status_text(st))}</p>"
         + '<div class="ab-acct-row">'
-        '<button class="btn" type="button" id="ab-idx-update" onclick="abIndexUpdate()">'
+        '<button class="btn" type="button" id="ab-idx-update" data-on-click="abIndexUpdate()">'
         'Update index now</button>'
         '<progress id="ab-idx-bar" max="100" hidden></progress>'
         '<span class="ab-fb" id="ab-idx-fb" role="status"></span></div>'
@@ -7352,7 +7536,8 @@ def _wizard_card(state) -> str:
         f"{lead} Do you also want Audiobind to fetch books for you?</div>"
         '<div class="ab-acct-row">'
         f'<a class="btn ab-save" id="ab-wizcard-yes" href="{wizard_mod.PATH}">Set up downloading</a>'
-        '<button class="btn" type="button" id="ab-wizcard-no" onclick="abWizardDismiss()">No, just my library</button>'
+        '<button class="btn" type="button" id="ab-wizcard-no" data-on-click="abWizardDismiss()">No, just my '
+        'library</button>'
         '<span class="ab-fb" id="ab-wizcard-fb" role="status"></span></div></section>'
     )
 
@@ -7368,7 +7553,7 @@ OVERVIEW_WORDS = {overview_mod.GREEN: "Ready", overview_mod.AMBER: "Needs a look
 def _tile_check(key: str, label: str, what: str) -> str:
     """A tile's Check button (container-set values cannot be saved here, only checked)."""
     return (f'<div class="ab-ov-row"><button class="btn" type="button" id="ab-ov-check-{key}" '
-            f"onclick=\"abOvCheck(this, '{key}')\">{label}</button>"
+            f"data-on-click=\"abOvCheck(this, '{key}')\">{label}</button>"
             f'<span class="ab-fb ab-ov-result" id="ab-ov-result-{key}" role="status">{what}</span></div>')
 
 
@@ -7376,7 +7561,7 @@ def _tile_save(box_id: str) -> str:
     """A tile's own Save: posts only the changed settings inside ``box_id`` (abSaveTile). A plain button, so
     the form's one Save settings stays the only submit and the only filled button."""
     return (f'<div class="ab-ov-row"><button class="btn" type="button" id="{box_id}-save" '
-            f"onclick=\"abSaveTile('{box_id}')\">Save</button>"
+            f"data-on-click=\"abSaveTile('{box_id}')\">Save</button>"
             f'<span class="ab-fb ab-ov-result" id="{box_id}-fb" role="status"></span></div>')
 
 
@@ -7427,7 +7612,7 @@ def _scan_dry_switch(preview: bool) -> str:
         f'<div class="ab-ov-row"><button class="btn dry{" on" if preview else ""}" type="button" '
         'id="ab-scan-dry" '
         f'aria-pressed="{str(preview).lower()}" aria-describedby="ab-scan-dry-note" '
-        'onclick="abTileDry(this)">Preview library conversions <span class="ab-switch"></span></button>'
+        'data-on-click="abTileDry(this)">Preview library conversions <span class="ab-switch"></span></button>'
         '<span class="ab-fb ab-ov-result" id="ab-scan-dry-fb" role="status"></span></div></div>'
     )
 
@@ -7468,7 +7653,7 @@ def _library_tab(state, books: int, fields: dict[str, str]) -> str:
             + _watch_secret("abs_token", "API token")
             + _tile_save("ab-tile-abs-body")
             + '<div class="ab-ov-row"><button class="btn" type="button" id="ab-test-abs" '
-            'onclick="abTestAbs()">Test</button>'
+            'data-on-click="abTestAbs()">Test</button>'
             '<span class="ab-fb" id="ab-test-abs-fb" role="status"></span></div>'
             + '<p class="ab-ov-why">Audiobind asks Audiobookshelf to scan as soon as a book is '
             "published, so the new file appears at once instead of after the delete and publish sit "
@@ -7490,7 +7675,7 @@ def _library_tab(state, books: int, fields: dict[str, str]) -> str:
         + '<div class="ab-setting"><p class="ab-setting-hint">Reset uses the values from the container '
         'environment for conversion, scanning, Audible store and Watcher schedules, limits and '
         'guard.</p>'
-        '<button class="btn ab-reset-general" type="button" onclick="abResetSettings()">'
+        '<button class="btn ab-reset-general" type="button" data-on-click="abResetSettings()">'
         'Reset conversion, scanning, catalog and Watcher limits and guard</button>'
         '<span class="ab-fb" id="ab-reset-general-fb" role="status"></span></div>'
     )
@@ -7709,7 +7894,7 @@ def _first_run_checklist(state, total: int) -> str:
     rows, folders_ok = _folder_rows()
     scan_row = _first_scan_row(state, total, folders_ok)
     busy = CONTROL.paused or CONTROL.scanning
-    scan_now = (f'<button class="btn ab-save" type="button" id="ab-first-scan" onclick="act(\'scan\')"'
+    scan_now = (f'<button class="btn ab-save" type="button" id="ab-first-scan" data-on-click="act(\'scan\')"'
                 f'{" disabled" if busy else ""}>Scan now</button>') if folders_ok else ""
     open_button = _wizard_open_button(
         note="Optional. A short guide for having Audiobind fetch books for you.", secondary=folders_ok)
@@ -7798,7 +7983,7 @@ def _wizard_step1(state, mode: str) -> str:
     else:
         outcome = ""
     return (
-        '<form class="ab-wiz-form" onsubmit="abWizardMode(); return false;" novalidate>'
+        '<form class="ab-wiz-form" data-on-submit="abWizardMode()" data-prevent-submit novalidate>'
         '<fieldset class="ab-wiz-choices"><legend class="ab-acct-who">Audiobind always converts the books in '
         "your library. How do new books arrive, if any?</legend>" + choices + "</fieldset>"
         '<div class="ab-acct-row"><button class="btn ab-save" type="submit" id="ab-wiz-continue">Continue</button>'
@@ -7852,7 +8037,7 @@ def _wizard_step2(state, host: str) -> str:
     fields = (
         _wizard_field("ab-wiz-client", "Download client",
                       f'<select class="ab-in" id="ab-wiz-client" aria-describedby="ab-wiz-client-hint" '
-                      f'onchange="abWizardClient(this.value)">{options}</select>',
+                      f'data-on-change="abWizardClient(this.value)">{options}</select>',
                       "The program Audiobind hands torrents to. qBittorrent is the usual one.")
         + _wizard_field("ab-wiz-url", "Address (URL)",
                         f'<input type="text" class="ab-in" id="ab-wiz-url" value="{_attr(now["url"])}" '
@@ -7883,7 +8068,7 @@ def _wizard_step2(state, host: str) -> str:
         "and press Save and test. Your changes are saved even if the test fails. The test checks your "
         "connection and category without adding torrents.</p>"
         f'<form class="ab-wiz-form" id="ab-wiz-client-form" data-clients="{_attr(json.dumps(info))}" '
-        'onsubmit="abWizardClientTest(); return false;" novalidate>'
+        'data-on-submit="abWizardClientTest()" data-prevent-submit novalidate>'
         + fields
         + '<div class="ab-acct-row">'
         '<button class="btn ab-save" type="submit" id="ab-wiz-test">Save and test</button>'
@@ -7891,7 +8076,8 @@ def _wizard_step2(state, host: str) -> str:
         '<div class="ab-test-detail" id="ab-wiz-test-fb-detail" tabindex="-1" hidden></div>'
         '<div class="ab-acct-row">'
         f'<a class="btn" id="ab-wiz-back" href="{wizard_mod.PATH}?step=1">Back</a>'
-        '<button class="btn ab-save" type="button" id="ab-wiz-continue" onclick="abWizardClientContinue()">'
+        '<button class="btn ab-save" type="button" id="ab-wiz-continue" '
+        'data-on-click="abWizardClientContinue()">'
         "Continue</button></div></form>"
     )
 
@@ -8009,7 +8195,7 @@ def _wizard_step3(state) -> str:
         + _wizard_address_box(view)
         + f'<p class="ab-setting-hint" id="ab-wiz-session">{_html(wizard_mod.session_line(state))}</p>'
         + '<div class="ab-acct-row"><button class="btn" type="button" id="ab-wiz-recheck" '
-        'onclick="abWizardAddress()">Check again</button>'
+        'data-on-click="abWizardAddress()">Check again</button>'
         '<span class="ab-fb" id="ab-wiz-recheck-fb" role="status"></span></div>'
         '<p class="ab-setting-hint">Check again asks an address lookup service which address your requests '
         "come from, the same way the watcher checks before it searches. It does not contact your tracker.</p>"
@@ -8153,7 +8339,7 @@ def _wizard_preset_box(filled: str = "") -> str:
         head + f"It will fill {count} field{'' if count == 1 else 's'}: {names}. "
         "Your session cookie value is never in a preset: you still paste that yourself. "
         'Nothing is saved until you press the button.<div class="ab-acct-row">'
-        '<button class="btn" type="button" id="ab-wiz-preset-apply" onclick="abWizardPreset()">'
+        '<button class="btn" type="button" id="ab-wiz-preset-apply" data-on-click="abWizardPreset()">'
         f"Fill from {_html(preset.label)}</button>"
         '<span class="ab-fb" id="ab-wiz-preset-fb" role="status"></span></div></div>'
     )
@@ -8175,7 +8361,8 @@ def _wizard_definition_offer(found, plan: dict) -> str:
     return (f"<b>{label}</b> will fill {count} field{'' if count == 1 else 's'}: "
             f"{_wizard_preset_names(plan['fill'])}."
             '<div class="ab-acct-row"><button class="btn" type="button" '
-            f'data-definition="{_attr(found.file)}" onclick="abWizardPreset(this)">Fill from {label}</button>'
+            f'data-definition="{_attr(found.file)}" data-on-click="abWizardPreset(this)">Fill from '
+            f'{label}</button>'
             '<span class="ab-fb" role="status"></span></div>')
 
 
@@ -8256,7 +8443,7 @@ def _wizard_step4(state, filled: str = "", site: str = "") -> str:
         + _wizard_definitions_box(filled, site)
         + _wizard_preset_box(filled)
         + '<form class="ab-wiz-form" id="ab-wiz-tracker-form" '
-        'onsubmit="abWizardTrackerTest(); return false;" '
+        'data-on-submit="abWizardTrackerTest()" data-prevent-submit '
         "novalidate>"
         + _wizard_tracker_text("tracker_url", "turl", "https://tracker.example")
         + what + session
@@ -8282,7 +8469,8 @@ def _wizard_step4(state, filled: str = "", site: str = "") -> str:
         "User-Agent, VIP) keep their usual values; Settings &rarr; Watcher has them.</p>"
         '<div class="ab-acct-row">'
         f'<a class="btn" id="ab-wiz-back" href="{wizard_mod.PATH}?step=3">Back</a>'
-        '<button class="btn ab-save" type="button" id="ab-wiz-continue" onclick="abWizardTrackerContinue()">'
+        '<button class="btn ab-save" type="button" id="ab-wiz-continue" '
+        'data-on-click="abWizardTrackerContinue()">'
         "Continue</button></div></form>"
     )
 
@@ -8697,7 +8885,7 @@ def render_settings(state, tab: str = "") -> str:
         '<div class="ab-setting" data-profile>'
         '<span class="ab-setting-label">Quality profile</span>'
         '<div class="ab-setting-hint">Fills in the automatic conversion and output quality settings.</div>'
-        '<select class="ab-in" id="ab-profile" onchange="abApplyProfile(this.value)">'
+        '<select class="ab-in" id="ab-profile" data-on-change="abApplyProfile(this.value)">'
         '<option value="balanced">Balanced - HIGH tier, 128k floor</option>'
         '<option value="high">High - HIGH tier, 256k floor</option>'
         '<option value="source-match">Source-match - HIGH tier, 64k floor (keeps '
@@ -8991,7 +9179,7 @@ def _setting_range(
         f"{hint_html}"
         '<div class="ab-range-wrap">'
         f'<input type="range" min="{vmin}" max="{vmax}" value="{value}" step="1" '
-        f'data-initial="{value}" oninput="abRangeShow(this)">'
+        f'data-initial="{value}" data-on-input="abRangeShow(this)">'
         f'<span class="ab-range-val">{value}{suffix}</span>'
         "</div></div>"
     )
@@ -9099,7 +9287,7 @@ def grouped_rows(units: list, row, detail_panel, total_columns: int = TOTAL_COLU
             out.append(
                 f'<tr class="ab-more-row" data-group="{status}"><td colspan="{total_columns}">'
                 f'<button type="button" class="ab-more" data-group="{status}" '
-                f'data-label="{title.lower()}" onclick="abShowMore(this)">'
+                f'data-label="{title.lower()}" data-on-click="abShowMore(this)">'
                 f"Show {more} more {title.lower()}</button></td></tr>"
             )
     return "".join(out)
@@ -9296,7 +9484,7 @@ def queue_reconcile_control(count: int) -> str:
         text, button = "", "Check for missing sources"
     return (
         f'<p class="ab-note">{text}<button type="button" class="btn" '
-        f'onclick="act(\'reconcile_queue\')">{button}</button></p>'
+        f'data-on-click="act(\'reconcile_queue\')">{button}</button></p>'
     )
 
 
@@ -9391,7 +9579,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     # table
     columns = COLUMNS
     if view == "converted":
-        columns = (COLUMNS[0], ("tier", "Match", "min(450px,36vw)", ""))
+        columns = (COLUMNS[0], ("tier", "Match", CONVERTED_TIER_WIDTH, ""))
     # the table renderer's columns: cover, Book, Status, the rest, actions (LIBRARY-REDESIGN:
     # status is a column; the series cell exists for the list renderer and has no table column)
     total_columns = len(columns) + 3
@@ -9616,7 +9804,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
                 f'<div class="ab-field{on}"><span class="ab-lab">{label_str}{lock_chip(key, key in locked)}</span>'
                 f'<input class="ab-in" data-field="{key}" value="{_attr(custom[key])}" '
                 f'placeholder="{placeholder}" spellcheck="false" autocomplete="off" '
-                f'aria-label="{_attr(label_str)}" onkeydown="abEnterClicks(event,this)"{width_hint}></div>'
+                f'aria-label="{_attr(label_str)}" '
+                f'data-on-keydown="abEnterClicks(event,this)"{width_hint}></div>'
             )
 
         # f-strings only: user text must never sit inside a str.format() template,
@@ -9642,7 +9831,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             + "</div>"
             + series_note_html
             + '<div class="ab-editbar">'
-            '<button class="ab-save" data-enter onclick="abSaveMeta(this)">Save metadata</button>'
+            '<button class="ab-save" data-enter data-on-click="abSaveMeta(this)">Save metadata</button>'
             '<span class="ab-fb" role="status"></span></div></div>'
         )
 
@@ -9676,7 +9865,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
                         '<a class="ab-alink" href="https://www.audible.com/pd/{a}" '
                         'target="_blank" rel="noopener">{a}</a> &middot; {rt}</span></span>'
                         '<button title="Set this Audible entry as the book\'s ASIN (locks it), then '
-                        're-check against it." onclick="abUseEdition(this)" data-asin="{a}">'
+                        're-check against it." data-on-click="abUseEdition(this)" data-asin="{a}">'
                         "Use this edition</button></div>"
                     ).format(
                         ko=knockoff_badge(alt),
@@ -9696,7 +9885,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
 
         asin_btn = (
             '<button data-enter title="Choose the exact Audible edition and check this book against it." '
-            'onclick="abUnitAction(this,\'set_asin\')">Choose the exact Audible edition</button>'
+            'data-on-click="abUnitAction(this,\'set_asin\')">Choose the exact Audible edition</button>'
         )
 
         explain_html = (
@@ -9713,7 +9902,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             + '<input data-asin value="{av}" placeholder="ASIN, e.g. B005EHN61O" '
             'aria-label="ASIN, the code for this edition on Audible" '
             'autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" '
-            'onkeydown="abEnterClicks(event,this)">'.format(av=_attr(unit.asin or ""))
+            'data-on-keydown="abEnterClicks(event,this)">'.format(av=_attr(unit.asin or ""))
             + asin_btn
             + lock_chip("asin", "asin" in locked)
             + '<span class="ab-pinhint">Setting it locks the match - every future '
@@ -9749,7 +9938,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
                 '<button type="button" class="btn ab-bw-redl" '
                 'title="Ask the tracker for a fresh copy. Nothing is deleted: this copy is kept until the '
                 'new one has converted." '
-                'onclick="unitRedownload(this)" '
+                'data-on-click="unitRedownload(this)" '
                 f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}" '
                 f'data-asin="{_attr(_asin)}"{delete_source_attr}>Re-download</button>'
             )
@@ -9772,21 +9961,22 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
                 '<button type="button" class="warn" title="Move the existing file aside and encode '
                 'this book again" data-replace-file="' + _attr(in_the_way.strip())
                 + '" data-replace-folder="' + _attr("" if folder in ("", ".") else folder)
-                + '" onclick="abUnitAction(this,\'replace\')">Replace and convert</button>'
+                + '" data-on-click="abUnitAction(this,\'replace\')">Replace and convert</button>'
             )
         actions_row = (
             '<div class="ab-bw-actions">'
             '<button type="button" title="Ask Audible about this book again and convert it if it passes your '
-            "rules. An ASIN you set is kept.\" onclick=\"abUnitAction(this,'recheck')\">Check match</button>"
+            "rules. An ASIN you set is kept.\" "
+            "data-on-click=\"abUnitAction(this,'recheck')\">Check match</button>"
             '<button type="button" class="warn" title="Convert this book even though the automatic checks '
-            "flagged it.\" onclick=\"abUnitAction(this,'force')\">Convert</button>"
+            "flagged it.\" data-on-click=\"abUnitAction(this,'force')\">Convert</button>"
             '<button type="button" title="Paste the exact Audible edition (its ASIN) for this book." '
-            'onclick="abUseAsin(this)">Use this ASIN</button>'
+            'data-on-click="abUseAsin(this)">Use this ASIN</button>'
             + replace_button
             + redownload_button +
             '<button type="button" class="btn danger ab-bw-delete" '
             'title="Review what this delete will remove" '
-            f'data-delete-summary="{_attr(delete_title)}" onclick="unitDelete(this)" '
+            f'data-delete-summary="{_attr(delete_title)}" data-on-click="unitDelete(this)" '
             f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}"'
             f"{delete_source_attr}>{delete_label}</button></div>"
         )
@@ -9815,8 +10005,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
                 f'<button type="button" role="tab" id="ab-bwt-{n}-{key}" aria-controls="ab-bwp-{n}-{key}" '
                 f'class="{"ab-tab-issue" if key == "match" and needs_match else ""}" '
                 f'data-tab="{key}" aria-selected="{"true" if key == first else "false"}" '
-                f'tabindex="{0 if key == first else -1}" onclick="abTabClick(this)" '
-                f'onkeydown="abTabKey(event,this)">{label}</button>'
+                f'tabindex="{0 if key == first else -1}" data-on-click="abTabClick(this)" '
+                f'data-on-keydown="abTabKey(event,this)">{label}</button>'
                 for i, (key, label) in enumerate(tabs)
             )
             + "</div>"
@@ -9838,7 +10028,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             '<h4 class="ab-bw-syn-head">About this book</h4>'
             '<div class="ab-bw-syn-wrap"><div class="ab-bw-syn-body ab-clamped">'
             '<p class="ab-bw-syn-wait">Loading the description…</p></div></div>'
-            '<button type="button" class="ab-syn-more" hidden onclick="abSynMore(this)">Show more</button>'
+            '<button type="button" class="ab-syn-more" hidden data-on-click="abSynMore(this)">Show '
+            'more</button>'
             "</div>"
         ).format(path=_attr(unit.path))
         overview = conv_error + banner + synopsis + series_hook_html(series_shelf["by_path"].get(unit.path))
@@ -9902,8 +10093,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         # row opens the book window; its kebab is the only control in the reading path.
         # f-strings only: titles and paths come from folder names and the catalog
         return (
-            f'<tr class="urow" onclick="abOpenBook(this, event)" data-path="{_attr(unit.path)}" '
-            'tabindex="0" aria-haspopup="dialog" onkeydown="abRowKey(event,this)" '
+            f'<tr class="urow" data-on-click="abOpenBook(this, event)" data-path="{_attr(unit.path)}" '
+            'tabindex="0" aria-haspopup="dialog" data-on-keydown="abRowKey(event,this)" '
             f'title="{_attr(status_age(unit.status, unit.updated_at, now))}" '
             f'data-search="{_attr(haystack)}" data-status="{_attr(unit.status)}" '
             f'data-source="{SOURCE_INGEST if ingest else SOURCE_LIBRARY}" '
@@ -9948,8 +10139,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     view_switch = "".join(
         f'<button type="button" role="radio" data-view="{key}" '
         f'aria-checked="{"true" if key == mode else "false"}" class="{"ab-von" if key == mode else ""}" '
-        f'tabindex="{0 if key == mode else -1}" title="{label} view" onclick="abSetView(\'{key}\', true)" '
-        f'onkeydown="abViewKey(event,this)"><span class="ab-vicon" aria-hidden="true">{icon}</span>'
+        f'tabindex="{0 if key == mode else -1}" title="{label} view" data-on-click="abSetView(\'{key}\', '
+        f'true)" '
+        f'data-on-keydown="abViewKey(event,this)"><span class="ab-vicon" aria-hidden="true">{icon}</span>'
         f'<span class="ab-vlab">{label}</span></button>'
         for key, label, icon in VIEW_SWITCH
     )
@@ -9992,9 +10184,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     headers = '<th class="ab-covhead"></th>' + "".join(
         header(key, label, klass) for key, label, _width, klass in table_columns
     )
-    colgroup = (f'<col style="width:{COVER_WIDTH}">') + "".join(
-        (f'<col class="ab-col-{key}" style="width:{width}">' if key in ("why", "tier", "status")
-         else f'<col style="width:{width}">')
+    colgroup = (f'<col class="{_col_class(COVER_WIDTH)}">') + "".join(
+        (f'<col class="ab-col-{key} {_col_class(width)}">' if key in ("why", "tier", "status")
+         else f'<col class="{_col_class(width)}">')
         if width
         else "<col>"
         for key, _l, width, _c in table_columns
@@ -10007,7 +10199,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     scan_button = (
         '<button class="btn" title="Re-check every book in the library now and '
         'convert the ones that pass the automatic rules." '
-        'onclick="act(\'scan\')" id="ab-scanbtn"{di}>{lbl}</button>'
+        'data-on-click="act(\'scan\')" id="ab-scanbtn"{di}>{lbl}</button>'
     ).format(
         di=" disabled" if (paused or scanning) else "",
         lbl=("Scanning {} / {}&hellip;".format(prog["done"], prog["total"]) if scanning else "Scan for changes"),
@@ -10016,15 +10208,15 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         '<button class="btn" id="ab-recheckbtn" title="Re-check every book against '
         "Audible, including ones already decided - refreshes the match, the Other "
         'editions list and the chapters. Books still follow the auto-convert rules." '
-        "onclick=\"act('recheck')\"{di2}>Re-match all&hellip;</button>"
+        "data-on-click=\"act('recheck')\"{di2}>Re-match all&hellip;</button>"
     ).format(di2=" disabled" if (paused or scanning) else "")
     pause_button = (
         '<button class="btn" title="Finish the book that is encoding, then stop converting '
-        'until you press Resume." onclick="act(\'resume\')">Resume</button>'
+        'until you press Resume." data-on-click="act(\'resume\')">Resume</button>'
         if paused
         else (
             '<button class="btn warn" title="Finish the book that is encoding, then stop '
-            'converting until you press Resume." onclick="act(\'pause\')">Pause after this '
+            'converting until you press Resume." data-on-click="act(\'pause\')">Pause after this '
             "book</button>"
             if CONTROL.running
             else ""  # nothing is encoding: the queue strip carries Pause/Stop while something is
@@ -10035,7 +10227,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         f'<button class="btn dry{" on" if preview else ""}" type="button" '
         f'aria-pressed="{str(preview).lower()}" aria-describedby="ab-library-preview-note" '
         'title="Preview mode: reports what it would do but writes nothing to the output library." '
-        f'onclick="dry({str(not preview).lower()})">Preview library conversions '
+        f'data-on-click="dry({str(not preview).lower()})">Preview library conversions '
         '<span class="ab-switch"></span></button>'
     )
     dry_note = (
@@ -10046,7 +10238,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     stop_button = (
         '<button class="btn danger" title="Abort the current conversion immediately: the '
         'partial file is discarded and the book is retried on the next scan." '
-        'onclick="stop_now()">Stop now</button>'
+        'data-on-click="stop_now()">Stop now</button>'
         if CONTROL.running
         else ""
     )
@@ -10076,15 +10268,16 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             '<div class="ab-label"><span class="ab-pulse"></span> Now encoding</div>'
             '<div class="ab-qtitle" id="ab-qtitle">{ti}</div>'
             '<div class="ab-qact">'
-            '<button class="btn" onclick="act(\'pause\')">Pause</button>'
-            '<button class="btn danger" onclick="stop_now()">Stop</button>'
+            '<button class="btn" data-on-click="act(\'pause\')">Pause</button>'
+            '<button class="btn danger" data-on-click="stop_now()">Stop</button>'
             "</div>"
             '<div class="ab-qmeta"><span id="ab-qprog">{mp}</span>{mq}</div>'
             '<div class="ab-qbarwrap">'
-            '<div class="ab-qbar"><i id="ab-qfill" style="width:{pc:.1f}%"></i></div>'
+            '<div class="ab-qbar"><i id="ab-qfill" class="ab-w{pcw}"></i></div>'
             '<span class="ab-qpct" id="ab-qpct">{pc:.1f}%</span>'
             "</div>{wr}</section>"
-        ).format(ti=title_html, mp=" &middot; ".join(meta_parts), mq=queue_meta, pc=percent, wr=waiting_html)
+        ).format(ti=title_html, mp=" &middot; ".join(meta_parts), mq=queue_meta, pc=percent,
+                 pcw=_width_step(percent), wr=waiting_html)
     elif qsnap["count"]:
         # QUEUE-DEPTH: the head is a started action still checking the book unless it is itself waiting
         waiting_units = {entry["unit"] for entry in waiting}
@@ -10149,6 +10342,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         stat_hours="{}".format(stats["hours"]),
         stat_gb="{}".format(stats["gb"]),
         stat_pct_width=max(0.0, min(100.0, stats["progress"])),
+        stat_pct_class=_width_step(stats["progress"]),
         stat_conv=stats["converted"],
         stat_total=stats["total"],
         status_options=status_options,
@@ -10164,11 +10358,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         columns=total_columns,
         view_heading=view_heading,
         query=_attr(query),
-        query_js=json.dumps(query).replace("<", "\\u003c"),
-        status_js=json.dumps(status).replace("<", "\\u003c"),
+        page_data=_data_json({"AB_QUERY": query, "AB_STATUS": status,
+                              "AB_SORT_COLUMN": sort_column, "AB_SORT_DIR": sort_dir}),
         empty_more=empty_more,
-        sort_column_js=json.dumps(sort_column),
-        sort_dir_js=json.dumps(sort_dir),
     )
 
 
@@ -11034,14 +11226,19 @@ def warn_default_hosts() -> None:
     )
 
 
-SECURITY_HEADERS_CSP = "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+#: P5: scripts, styles, images and requests come from this origin and nowhere else. There is no
+#: 'unsafe-inline' and no 'unsafe-eval' anywhere: the pages carry no inline handler (see DELEGATE_SCRIPT),
+#: no inline script that runs and no style="" attribute. Covers are served by the app itself (/cover?...), so
+#: img-src is 'self'; the data: in it is the brief's policy and nothing in the app uses a data: URL today.
+#: Do not widen a directive to make something work; fix the page.
+SECURITY_HEADERS_CSP = (
+    "default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self'; "
+    "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; "
+    "base-uri 'none'; form-action 'self'"
+)
 #: added to every response (including BaseHTTPRequestHandler's own error pages)
 SECURITY_HEADERS = (
     ("X-Frame-Options", "DENY"),
-    # No script-src on purpose: the page code is served from /assets/ now, but the pages still carry
-    # inline onclick= handlers and a small inline data <script>, so a script-src without
-    # 'unsafe-inline' breaks every button and one with it buys nothing. Do not "fix" this by adding
-    # one here; the CSP pass owns it.
     ("Content-Security-Policy", SECURITY_HEADERS_CSP),
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "same-origin"),
@@ -11103,6 +11300,20 @@ def _register_asset(name: str, text: str, kind: str) -> str:
     ASSETS[asset.path] = asset
     return asset.path
 
+
+# P5: what style="" attributes used to carry. style-src 'self' refuses an inline style attribute, so a bar's
+# width is one of ab-w0..ab-w100 (the script still sets style.width on the live queue bar: that is CSSOM,
+# which the policy allows) and a column's width is a class made from the same constants the table reads.
+STYLES += (
+    "".join(f".ab-w{n}{{width:{n}%}}\n" for n in range(101))
+    + "".join(f".{_col_class(w)}{{width:{w}}}\n" for w in sorted(COL_WIDTHS))
+    + """.ab-settings.ab-settings-page{padding:24px;max-width:640px}
+.ab-editbar.ab-editbar-tight{margin-top:8px}
+form.ab-signout{display:inline;margin:0}
+form.ab-signout button{background:none;border:0;padding:0;font:inherit;cursor:pointer;
+  text-decoration:underline;color:var(--ab-text3)}
+"""
+)
 
 # Registered after every STYLES/SCRIPT constant is final (STYLES and SETTINGS_SCRIPT are extended above).
 STYLES_HREF = _register_asset("styles", STYLES, "css")

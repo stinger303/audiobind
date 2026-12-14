@@ -27,7 +27,7 @@ TWO = {"label": "Example Two",
 WITH_SESSION = {"label": "Example Three", "settings": {"TRACKER_URL": "https://three.example",
                                                        "TRACKER_SESSION": COOKIE}}
 #: the buttons this feature draws (the single preset's own button has no argument)
-DEF_BUTTON = 'onclick="abWizardPreset(this)"'
+DEF_BUTTON = 'data-on-click="abWizardPreset(this)"'
 
 
 class DefinitionsCase(PresetStepCase):
@@ -308,7 +308,7 @@ class TestNeverOfferedTwice(DefinitionsCase):
         self.put(ONE)
         self.define("one.json", ONE)
         page = self.page4()
-        self.assertEqual(page.count(DEF_BUTTON) + page.count('onclick="abWizardPreset()"'), 1)
+        self.assertEqual(page.count(DEF_BUTTON) + page.count('data-on-click="abWizardPreset()"'), 1)
         self.assertNotIn(APPLY, page)
         text = words(page, "ab-wiz-preset-same")
         self.assertIn("Example One", text)

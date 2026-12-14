@@ -150,7 +150,7 @@ class TestRowMarkup(unittest.TestCase):
         page = web.render(self.state)
         row = page.split('<tr class="urow"')[1].split(">", 1)[0]
         for fragment in ('tabindex="0"', 'aria-haspopup="dialog"',
-                         'onkeydown="abRowKey(event,this)"', 'onclick="abOpenBook(this, event)"'):
+                         'data-on-keydown="abRowKey(event,this)"', 'data-on-click="abOpenBook(this, event)"'):
             self.assertIn(fragment, row)
         self.assertNotIn("aria-expanded", row)
         self.assertNotIn("ab-rowcaret", page)
@@ -167,7 +167,7 @@ class TestRowMarkup(unittest.TestCase):
         self.assertIn("'Enter'", key)
         self.assertIn("' '", key)
         self.assertIn("ev.target !== row", key)  # a key on the kebab does not open the book
-        self.assertIn('class="ab-kebabwrap" onclick="event.stopPropagation()"', page)
+        self.assertIn('class="ab-kebabwrap" data-stop-click', page)
 
 
 class TestWizardReachableOnAFreshInstall(FreshInstall):

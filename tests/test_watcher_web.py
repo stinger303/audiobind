@@ -63,8 +63,8 @@ class TestWishlistTab(StateCase):
             self.assertIn(f">{label}</span>", html)
         for status in ("wanted", "downloading", "in_library", "not_found", "error"):
             self.assertIn(f'class="ab-disc-pill ab-wl-{status}"', html)
-        self.assertEqual(html.count('onclick="abRetry(this)">Retry</button>'), 2)
-        self.assertEqual(html.count('onclick="abUnwant(this)">Remove</button>'), 5)
+        self.assertEqual(html.count('data-on-click="abRetry(this)">Retry</button>'), 2)
+        self.assertEqual(html.count('data-on-click="abUnwant(this)">Remove</button>'), 5)
         self.assertIn("download of tracker torrent #9 failed &lt;boom&gt;", html, "notes are escaped")
         self.assertIn("5 books wanted", html)
         self.assertIn("1 downloading &#183; 1 in library &#183; 1 not found &#183; 1 error", html)
@@ -130,7 +130,8 @@ class TestSettingsSection(StateCase):
             self.assertIn("every 60 min, at most 5 books per cycle", html)
             self.assertIn("2h ago (timer) &#8212; 3 searched, 1 sent to qBittorrent, 2 not found", html)
             self.assertIn("the tracker answered HTTP 503", html)
-            self.assertIn('id="ab-watch-run" onclick="abWatcher(\'run\')" title=', html, "run is enabled")
+            self.assertIn('id="ab-watch-run" data-on-click="abWatcher(\'run\')" title=', html,
+                          "run is enabled")
             self.assertIn("Pause watcher", html)
             watcher.WATCHER.set_paused(self.state, True)
             paused = web.render_settings(self.state)

@@ -530,7 +530,7 @@ class TestKebabMenu(unittest.TestCase):
         self.assertIn('aria-label="Actions for A &quot;Quoted&quot; Book"', self.page)
 
     def test_menu_clicks_do_not_toggle_the_row(self):
-        self.assertIn('<div class="ab-kebabwrap" onclick="event.stopPropagation()">', self.page)
+        self.assertIn('<div class="ab-kebabwrap" data-stop-click>', self.page)
 
     def test_menu_script_closes_on_outside_click_and_escape_and_is_keyboard_driven(self):
         script = web.SCRIPT

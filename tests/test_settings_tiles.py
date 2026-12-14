@@ -43,7 +43,7 @@ def panels(page: str) -> dict[str, str]:
     found = {}
     for match in re.finditer(r'<div class="ab-tabpanel" id="ab-tab-(\w+)" data-tab="\w+"( hidden)?>', page):
         rest = page[match.end():]
-        end = re.search(r'<div class="ab-tabpanel" id=|<div class="ab-editbar"|</section>\s*</main>', rest)
+        end = re.search(r'<div class="ab-tabpanel" id=|<div class="ab-editbar[ "]|</section>\s*</main>', rest)
         found[match.group(1)] = re.sub(r"</div>\s*$", "", rest[: end.start()])
     return found
 
@@ -219,7 +219,7 @@ class TestAccountAndAdvanced(SettingsCase):
         self.assertEqual(account.count('<div class="ab-ov-card">'), 1)
         self.assertEqual(badges(account), [])
         for marker in ('data-acct="password"', 'data-acct="username"', 'action="/logout"',
-                       'onsubmit="return abAccountSubmit(this)"'):
+                       'data-on-submit="abAccountSubmit(this)"'):
             self.assertIn(marker, account)
 
     def test_advanced_is_the_unnumbered_optional_group(self):

@@ -239,7 +239,7 @@ class TestWishlistTab(StateCase):
         self.assertIn("7.5 hrs (runtime: unknown) &#183; Saga #2 &#183; ASIN B000000001 &#183; "
                       "added just now from Search", html)
         self.assertIn("WANTED", html)
-        self.assertIn('onclick="abUnwant(this)">Remove</button>', html)
+        self.assertIn('data-on-click="abUnwant(this)">Remove</button>', html)
 
     def test_empty(self):
         self.assertIn("Your wishlist is empty.", web.render_discover(self.state, "wishlist"))

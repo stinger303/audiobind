@@ -90,5 +90,30 @@ by hand. Those responses carry `Cache-Control: public, max-age=31536000, immutab
 `Vary: Accept-Encoding`, and are reachable without signing in (the login page needs its stylesheet). An
 unknown or stale hash is a 404. The gzip form of an asset is made once, on first use, and stored with it.
 Dynamic HTML is still compressed per request; every response that can be compressed carries `Vary`,
-plain or not. A page keeps only its per-request data inline (`window.AB_*`). A new page script or
-stylesheet needs a `_register_asset` line next to the others, after its constant is final.
+plain or not. A page keeps only its per-request data inline, as `<script type="application/json"
+id="ab-data">` (see `_data_json`); the shared script turns each `AB_*` key into `window.AB_*`. A new page
+script or stylesheet needs a `_register_asset` line next to the others, after its constant is final.
+
+## Content-Security-Policy
+
+Every response carries `web.SECURITY_HEADERS_CSP`: `default-src 'self'; script-src 'self'; script-src-attr
+'none'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src
+'none'; base-uri 'none'; form-action 'self'`. There is no `'unsafe-inline'` and no `'unsafe-eval'`; if a page
+breaks under it, fix the page, not the policy. What that means when you write markup:
+
+* **No `on*=` attributes, no `style=` attributes, no executable inline `<script>` or `<style>`.** A page
+  test (`tests/test_audit_p5_csp.py`) parses every rendered page kind and fails on any of them.
+* **Handlers are `data-on-<event>="fn(args)"`** (`click`, `change`, `input`, `keydown`, `submit`, `error`),
+  run by the delegated listener in `DELEGATE_SCRIPT` (part of the shared nav asset). `this` is the element
+  that carries the attribute, `event` the event; the other arguments are literals (`'text'`, `12`, `true`,
+  `false`, `null`, `this.value`). The text is parsed, not evaluated, and only `ab[A-Z]*`, `act`, `dry`,
+  `stop_now`, `unitDelete` and `unitRedownload` can be called, so a name outside that set needs the
+  `AB_ACTION_NAME` pattern widened on purpose. The function must be a top-level `function` declaration in a
+  script the page loads (a `const` is not reachable by name). A `data-stop-click` attribute ends the walk up
+  the ancestors at that element (it replaces `event.stopPropagation()`); `data-prevent-submit` cancels the
+  browser's own submit before the handler runs (it replaces `...; return false`).
+* **A width is a class**: `ab-w0`..`ab-w100` for a percentage bar, `ab-cw-*` for a column (see
+  `_col_class`). Script may still set `el.style.width`; the policy allows CSSOM, not the attribute.
+* **Per-request data is JSON**, never code: `_data_json` escapes `<`, `>` and `&`.
+* `img-src` is `'self'` because covers come from `/cover?...`; the `data:` in the policy is not used by any
+  page today.

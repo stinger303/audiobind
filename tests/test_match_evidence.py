@@ -380,12 +380,12 @@ class TestEvidencePanel(unittest.TestCase):
 
     def test_runtime_bar_inside_uses_accent_and_scales_to_tolerance(self):
         self.save()
-        self.assertIn('<i class="ab-acc" style="width:86%">', self.panel())  # +13 % of a 15 % tolerance
+        self.assertIn('<i class="ab-acc ab-w86">', self.panel())  # +13 % of a 15 % tolerance
 
     def test_runtime_bar_over_tolerance_is_amber(self):
         self.save(detail=evidence_detail(hours=5.0, runtime_delta_pct=110))
         panel = self.panel()
-        self.assertIn('<i class="ab-mid" style="width:100%">', panel)
+        self.assertIn('<i class="ab-mid ab-w100">', panel)
         self.assertIn("outside the 15% tolerance", panel)
         self.assertIn("Runtime <em>+110%</em>", panel)
 
@@ -447,13 +447,16 @@ class TestEvidencePanel(unittest.TestCase):
 
         self.save()
         page = web.render(self.state)
-        scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
-        self.assertEqual(len(scripts), 1)
+        # P5: nothing executable is inline; the page's code is its two /assets/ scripts
+        self.assertEqual(re.findall(r"<script>(.*?)</script>", page, re.S), [])
+        sources = re.findall(r'<script src="(/assets/[^"]+)" defer>', page)
+        self.assertEqual(len(sources), 2)
         if shutil.which("node"):
-            js = pathlib.Path(self.dir.name) / "page.js"
-            js.write_text(scripts[0], encoding="utf-8")
-            proc = subprocess.run(["node", "--check", str(js)], capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 0, proc.stderr[:400])
+            for n, src in enumerate(sources):
+                js = pathlib.Path(self.dir.name) / f"page{n}.js"
+                js.write_text(web.ASSETS[src].body.decode("utf-8"), encoding="utf-8")
+                proc = subprocess.run(["node", "--check", str(js)], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr[:400])
 
 
 if __name__ == "__main__":

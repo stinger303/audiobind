@@ -211,9 +211,11 @@ class TestMockupFixPass(unittest.TestCase):
         page = render_with([HELD], "all")
         cols = page.split("<colgroup>")[1].split("</colgroup>")[0]
         # LIBRARY-REDESIGN: Status (120 px) follows Book; Book still has no width
-        self.assertIn('<col style="width:50px"><col><col class="ab-col-status" style="width:120px">'
-                      '<col class="ab-col-why"', cols)
-        self.assertIn('<col class="ab-col-tier" style="width:150px">', cols)
+        self.assertIn('<col class="ab-cw-50px"><col><col class="ab-col-status ab-cw-120px">'
+                      '<col class="ab-col-why', cols)
+        self.assertIn('<col class="ab-col-tier ab-cw-150px">', cols)
+        self.assertIn(".ab-cw-150px{width:150px}", web.STYLES)
+        self.assertIn(".ab-cw-120px{width:120px}", web.STYLES)
 
     def test_the_meter_shrinks_and_the_word_does_not(self):
         def rule(selector):
@@ -229,7 +231,8 @@ class TestMockupFixPass(unittest.TestCase):
         self.assertIn("min-width:0", rule(".ab-match"))
         self.assertIn("@media (max-width:1359px){.ab-tbl col.ab-col-why{width:min(300px,20vw)!important}}", web.STYLES)
         page = render_with([HELD], "all")
-        self.assertIn('<col class="ab-col-why" style="width:min(300px,22vw)">', page)
+        self.assertIn('<col class="ab-col-why ab-cw-min-300px-22vw">', page)
+        self.assertIn(".ab-cw-min-300px-22vw{width:min(300px,22vw)}", web.STYLES)
 
     def test_a_held_row_at_1280_shows_medium_in_full(self):
         # no browser here: the served cell holds the whole word in its non-shrinking span, and
@@ -485,7 +488,7 @@ class TestViewNamesItself(unittest.TestCase):
             if 'data-path="Zuckoff/13 Hours"' not in page:
                 continue
             with self.subTest(view=name):
-                row = page.split('<tr class="urow" onclick="abOpenBook(this, event)" '
+                row = page.split('<tr class="urow" data-on-click="abOpenBook(this, event)" '
                                  'data-path="Zuckoff/13 Hours"')[1]
                 tag, cells = row.split(">", 1)
                 cells = cells.split("</tr>")[0]
@@ -503,7 +506,7 @@ class TestViewNamesItself(unittest.TestCase):
         self.assertIn('<span class="ab-match-word ab-conf-medium">Medium</span>', row)
         self.assertIn('<td class="ab-actcol"><div class="ab-kebabwrap"', row)
         self.assertIn('class="ab-kebab"', row)
-        self.assertIn('<col class="ab-actcol" style="width:48px">', page)
+        self.assertIn('<col class="ab-actcol">', page)
 
     def test_the_detail_panel_states_the_age(self):
         page = render_with(self.UNITS)

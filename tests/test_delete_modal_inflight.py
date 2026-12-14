@@ -87,7 +87,7 @@ class InFlightDeleteTests(unittest.TestCase):
 
     def test_escape_and_the_backdrop_go_through_the_same_guard(self):
         self.assertIn("if (e.key === 'Escape' && modal && !modal.hidden) abModalCancel();", web.SCRIPT)
-        self.assertIn('<div class="ab-modal-backdrop" onclick="abModalCancel()"></div>', web.PAGE)
+        self.assertIn('<div class="ab-modal-backdrop" data-on-click="abModalCancel()"></div>', web.PAGE)
 
 
 if __name__ == "__main__":

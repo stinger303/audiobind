@@ -153,7 +153,7 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         self.assertEqual(web.read_sort(self.state), ("title", "asc"))
         page = web.render(self.state, "all")
         self.assertLess(page.index("61 Hours"), page.index("The Burning Room"))
-        self.assertIn('window.AB_SORT_COLUMN = "title"', page)
+        self.assertIn('"AB_SORT_COLUMN": "title"', page)
 
     def test_bad_stored_sort_falls_back(self):
         self.state.set_meta("sort_column", "evil")
@@ -175,9 +175,9 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         page = web.render(self.state)
         self.assertIn("td.ab-bookcell{display:flex;flex-direction:column;gap:1px;min-width:0;max-width:min(720px,100%)}", web.STYLES)
         # Book: no width, takes the rest; Status (LIBRARY-REDESIGN) follows it
-        self.assertIn("<col style=\"width:50px\"><col><col class=\"ab-col-status\" style=\"width:120px\">"
-                      "<col class=\"ab-col-why\"", page)
-        self.assertIn('<col class="ab-col-tier" style="width:150px">', page)
+        self.assertIn('<col class="ab-cw-50px"><col><col class="ab-col-status ab-cw-120px">'
+                      '<col class="ab-col-why', page)
+        self.assertIn('<col class="ab-col-tier ab-cw-150px">', page)
         self.assertIn("text-overflow:ellipsis", web.STYLES)
 
     def test_the_table_layout_is_fixed_so_columns_never_grow(self):
@@ -452,7 +452,7 @@ class RowCapSearchTests(unittest.TestCase):
         with mock.patch.object(web, "MAX_ROWS", 100):  # "book" matches only 400 rows: cap below that
             page = self.render("all", "book")
         self.assertIn("showing the first 100 of 400 - matching this search, add a word to narrow it", page)
-        self.assertIn("window.AB_QUERY = \"book\";", page)
+        self.assertIn('"AB_QUERY": "book"', page)
 
     def test_the_empty_row_offers_a_whole_library_search_when_capped(self):
         row = re.search(r'<tr id="ab-empty".*?</tr>', self.render("all"), re.S).group(0)

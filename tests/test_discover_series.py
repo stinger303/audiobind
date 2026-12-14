@@ -427,7 +427,7 @@ class TestSearchPage(StateCase):
         plain = section_html(html, P1)
         self.assertIn("1 of 16 in your library", plain)
         self.assertIn("Add all 14 missing to wishlist", plain)
-        self.assertIn("onclick=\"abWantAll(this)\"", plain)
+        self.assertIn("data-on-click=\"abWantAll(this)\"", plain)
         listed = re.search(r'data-asins="([^"]*)"', plain).group(1).split(",")
         self.assertEqual(len(listed), 14)
         self.assertNotIn("B00CBXCSZY", listed)

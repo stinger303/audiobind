@@ -56,7 +56,7 @@ class TestActionScript(unittest.TestCase):
             finally:
                 st.close()
         self.assertNotIn("rowAction(", page)
-        self.assertNotIn("onclick=\"unitAction(", page)
+        self.assertNotIn("data-on-click=\"unitAction(", page)
         # LIBRARY-REDESIGN: the book window's Check match is the re-check (retry and recheck run the
         # same manual re-audit server-side)
         self.assertIn("abUnitAction(this,'recheck')", page)

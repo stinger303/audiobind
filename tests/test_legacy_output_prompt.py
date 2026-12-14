@@ -110,7 +110,8 @@ class LegacyOutputPromptTests(unittest.TestCase):
         self.assertEqual(out["posts"], [None, '{"Author/Book/cover.jpg": [1, 2]}'])
 
     def test_the_library_page_has_the_third_button_hidden(self):
-        self.assertIn('<button class="btn" id="ab-modal-keep" onclick="abLegacyKeep()" hidden disabled>',
+        self.assertIn('<button class="btn" id="ab-modal-keep" data-on-click="abLegacyKeep()" '
+                      'hidden disabled>',
                       web.PAGE)
         self.assertNotIn("window.confirm(", function_source(web.SCRIPT, "abModalConfirm"))
 

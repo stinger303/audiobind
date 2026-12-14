@@ -28,7 +28,7 @@ class AuditUsabilityTests(unittest.TestCase):
         for status in ("failed", "held", "review"):
             row = next(row for row in rows if f'data-group="{status}"' in row)
             self.assertNotIn("ab-row-detail", row)
-            self.assertIn('onclick="abOpenBook(this, event)"', row)
+            self.assertIn('data-on-click="abOpenBook(this, event)"', row)
             self.assertIn('aria-haspopup="menu"', row)
         self.assertIn('class="ab-detail-match" tabindex="-1"', page)
         self.assertIn('class="ab-detail-reason" tabindex="-1"', page)

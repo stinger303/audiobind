@@ -192,7 +192,7 @@ class DetailDialogTests(LibraryRedesignBase):
         self.assertIn('role="dialog"', win)
         self.assertIn('aria-modal="true"', win)
         self.assertIn('aria-labelledby="ab-book-title"', win)
-        self.assertIn('class="ab-bookwin-scrim" onclick="abCloseBook()"', win)
+        self.assertIn('class="ab-bookwin-scrim" data-on-click="abCloseBook()"', win)
         # the details wait outside the list and are moved into the dialog when opened
         store = page.split('<div id="ab-bookstore" hidden>')[1]
         self.assertEqual(store.count('<section class="dd"'), 3)
@@ -203,8 +203,8 @@ class DetailDialogTests(LibraryRedesignBase):
         page = web.render(self.state, "all")
         for row in re.findall(r'<tr class="urow"[^>]*>', page):
             self.assertIn('tabindex="0"', row)
-            self.assertIn('onclick="abOpenBook(this, event)"', row)
-            self.assertIn('onkeydown="abRowKey(event,this)"', row)
+            self.assertIn('data-on-click="abOpenBook(this, event)"', row)
+            self.assertIn('data-on-keydown="abRowKey(event,this)"', row)
             self.assertNotIn("aria-expanded", row)
 
     def test_the_book_window_exposes_tabs_close_and_the_match_reason(self):
@@ -325,7 +325,7 @@ class CoverTests(LibraryRedesignBase):
         img = re.search(r"<img [^>]*>", row).group(0)
         self.assertIn('loading="lazy"', img)
         self.assertIn('width="300" height="300"', img)
-        self.assertIn('onerror="abCoverFail(this)"', img)
+        self.assertIn('data-on-error="abCoverFail(this)"', img)
         self.assertIn('<span class="ab-cov-ini" aria-hidden="true">BR</span>', row)
         self.assertIn("aspect-ratio:1/1", web.STYLES)
 

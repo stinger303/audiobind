@@ -501,8 +501,8 @@ class TestSettingsCard(unittest.TestCase):
         self.assertIn("Match Audiobookshelf layout", html)
         self.assertIn("This moves and renames folders inside /output. Audiobookshelf may treat a renamed "
                       "folder as a new book and lose its listening progress.", html)
-        self.assertIn('onclick="abAbsPreview()">Preview</button>', html)
-        self.assertIn('disabled onclick="abAbsAsk()">Apply</button>', html)
+        self.assertIn('data-on-click="abAbsPreview()">Preview</button>', html)
+        self.assertIn('disabled data-on-click="abAbsAsk()">Apply</button>', html)
         self.assertIn('id="ab-modal"', html)
         self.assertIn("Renamed ' + n + ' book(s) to the Audiobookshelf layout.", html)
 

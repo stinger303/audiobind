@@ -157,7 +157,8 @@ class TestOneForm(TabsCase):
                 page = web.render_settings(self.state, tab)
                 self.assertEqual(page.count(">Save settings</button>"), 1)
                 self.assertEqual(the_form(page).count('<button class="ab-save" type="submit">Save settings</button>'), 1)
-                self.assertIn('onsubmit="abSaveSettings(); return false;"', page)
+                self.assertIn('data-on-submit="abSaveSettings()"', page)
+                self.assertIn("data-prevent-submit", page)
 
     def test_no_other_button_inside_the_form_submits_it(self):
         form = the_form(web.render_settings(self.state, "watcher"))
@@ -175,8 +176,9 @@ class TestOneForm(TabsCase):
         # its own forms cannot nest inside the settings form; the Save bar is hidden on that tab
         page = web.render_settings(self.state, "account")
         self.assertNotIn("data-acct=", the_form(page))
-        self.assertIn('<div class="ab-editbar" style="margin-top:8px;" hidden>', page)
-        self.assertNotIn('<div class="ab-editbar" style="margin-top:8px;" hidden>', web.render_settings(self.state, "watcher"))
+        self.assertIn('<div class="ab-editbar ab-editbar-tight" hidden>', page)
+        self.assertNotIn('<div class="ab-editbar ab-editbar-tight" hidden>',
+                         web.render_settings(self.state, "watcher"))
 
     def test_save_collects_from_every_panel(self):
         # the page script reads every [data-setting] in the document, hidden panels included

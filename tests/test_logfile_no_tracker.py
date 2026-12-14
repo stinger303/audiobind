@@ -109,7 +109,7 @@ class TestNoMam(unittest.TestCase):
         for field in ("tracker_url", "qbit_url", "qbit_user", "qbit_pass"):
             self.assertIn(f'data-setting="{field}"', settings)
         self.assertNotIn('id="ab-watch-run"', settings)
-        self.assertNotIn('onclick="abWatcher(', settings)
+        self.assertNotIn('data-on-click="abWatcher(', settings)
         # LIBRARY-REDESIGN: the ingest line is configuration and left the Library page for Settings
         self.assertIn("whether or not the watcher is configured", settings)
 

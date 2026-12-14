@@ -114,7 +114,7 @@ class TestLibraryStats(unittest.TestCase):
         self.assertNotIn("GB GB", page)
         self.assertIn('role="progressbar"', page)
         self.assertIn('aria-valuenow="50.0"', page)
-        self.assertIn('style="width:50.0%"', page)
+        self.assertIn('<i class="ab-w50"></i>', page)
         self.assertIn("<b>1</b> of 2 converted", page)
 
     def test_the_stats_bar_does_not_reuse_the_encode_bar_classes(self):

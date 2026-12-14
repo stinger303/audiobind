@@ -47,7 +47,7 @@ class IngestWebCase(LiveServerCase):
         """The table row and its book window section for one book (LIBRARY-REDESIGN: the section waits
         in #ab-bookstore, outside the list)."""
         attr = web._attr(key)
-        start = html.index(f'<tr class="urow" onclick="abOpenBook(this, event)" data-path="{attr}"')
+        start = html.index(f'<tr class="urow" data-on-click="abOpenBook(this, event)" data-path="{attr}"')
         row = html[start:html.index("</tr>", start)]
         found = re.search(rf'<section class="dd" data-path="{re.escape(attr)}".*?</section>', html, re.S)
         return row + found.group(0)
@@ -111,7 +111,7 @@ class TestIngestRows(IngestWebCase):
         self.assertNotIn('id="ab-shelf"', html)
         body = html.split('<tbody id="ab-body">')[1].split("</tbody>")[0]
         row_start = body.index(
-            f'<tr class="urow" onclick="abOpenBook(this, event)" data-path="{web._attr(KEY)}"')
+            f'<tr class="urow" data-on-click="abOpenBook(this, event)" data-path="{web._attr(KEY)}"')
         self.assertLess(body.index('<span class="ab-group-t">Review</span>'), row_start)
         row = body[row_start:body.index("</tr>", row_start)]
         why, _todo = explain("review", "LOW", "", {}, tier=str(CONFIG.auto_convert))

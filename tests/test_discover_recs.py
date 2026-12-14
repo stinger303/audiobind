@@ -274,7 +274,7 @@ class TestForYouPage(RecsCase):
         self.assertIn("No genre data yet.", html)
         self.assertIn("Updated <b>just now</b> &#183; 2 catalog requests (at most 10 per refresh)", html)
         self.assertIn('id="ab-recs" data-fetched="', html)
-        self.assertIn('onclick="abRecsRefresh(true)">Refresh</button>', html)
+        self.assertIn('data-on-click="abRecsRefresh(true)">Refresh</button>', html)
         self.assertNotIn("https://", html)
 
     def test_before_the_first_refresh(self):

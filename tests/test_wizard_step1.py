@@ -107,7 +107,7 @@ class TestTheThreeAnswers(Step1Case):
 
     def test_the_choice_is_a_labelled_form_the_keyboard_can_submit(self):
         page = self.get(wizard.PATH + "?step=1")[1]
-        self.assertIn('onsubmit="abWizardMode(); return false;"', page)
+        self.assertIn('data-on-submit="abWizardMode()" data-prevent-submit', page)
         self.assertEqual(len(re.findall(r'<label class="ab-wiz-choice"><input type="radio"', page)), 3)
         self.assertIn('type="submit" id="ab-wiz-continue"', page)
         self.assertIn('id="ab-wiz-fb" role="status"', page)
