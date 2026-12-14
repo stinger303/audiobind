@@ -10,6 +10,11 @@ from pathlib import Path
 from unittest import mock
 
 from audiobind import web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import UnitState
 
 try:
@@ -53,8 +58,14 @@ class RenderDoesNoDeleteWork(LiveServerCase):
                 for rel in BOOKS:
                     if view == "all":
                         self.assertIn(rel, page)
-        # the buttons are still there, and carry no warning text
-        page = web.render(self.state, "all")
+        # the Delete button lives in each book's window (fetched when the book opens, P7 item 1): it is
+        # there, carries no warning text, and building the window does no deletion work either
+        with mock.patch.object(web, "_delete_confirmation", side_effect=boom), \
+                mock.patch.object(web, "delete_preflight", side_effect=boom), \
+                mock.patch.object(web, "source_inventory_summary", side_effect=boom), \
+                mock.patch.object(web, "current_source_ownership", side_effect=boom), \
+                mock.patch.object(web.os, "statvfs", side_effect=boom):
+            page = render_with_details(self.state, "all")
         self.assertEqual(page.count('data-delete-preflight="/api/delete-preflight"'), len(BOOKS))
         self.assertNotIn("data-delete-summary", page)
         self.assertNotIn("This permanently", page)

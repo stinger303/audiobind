@@ -9,6 +9,11 @@ whole replacement lifecycle.
 import unittest
 
 from audiobind import web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import UnitState
 from tests.live import LiveServerCase
 
@@ -93,7 +98,7 @@ class RedownloadButtonTests(LiveServerCase):
     def page(self, asin=ASIN):
         self.state.save(UnitState(path="Child/Echo Burning", status="review", title="Echo Burning",
                                   author="Lee Child", confidence="LOW", asin=asin, hours=14.5))
-        return web.render(self.state)
+        return render_with_details(self.state)
 
     def button(self, page):
         return page.split('class="btn ab-bw-redl"')[1].split("</button>")[0]

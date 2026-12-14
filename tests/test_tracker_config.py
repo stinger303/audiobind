@@ -14,6 +14,7 @@ import urllib.parse
 from unittest import mock
 
 from audiobind import __version__
+
 try:
     from settingspage import full_settings
 except ImportError:

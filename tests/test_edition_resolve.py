@@ -15,6 +15,11 @@ import unittest
 from unittest import mock
 
 from audiobind import catalog, matching
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.catalog import Product
 from audiobind.state import SOURCE_INGEST
 from audiobind.units import BookUnit, Part
@@ -265,7 +270,6 @@ class TestEditionRowsShowTheNumber(unittest.TestCase):
         import pathlib
         import tempfile
 
-        from audiobind import web
         from audiobind.state import State, UnitState
 
         detail = {"action": "hold", "hours": FILE_HOURS, "match": {"asin": PIN, "title": TITLES[PIN][0]},
@@ -277,7 +281,7 @@ class TestEditionRowsShowTheNumber(unittest.TestCase):
             try:
                 state.save(UnitState(path=KEY, status="held", confidence="HIGH", asin=PIN,
                                      detail=json.dumps(detail), alternates=json.dumps(old_shape)))
-                page = web.render(state)
+                page = render_with_details(state)
             finally:
                 state.close()
         self.assertIn("Other editions seen", page)

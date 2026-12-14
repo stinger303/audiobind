@@ -3,6 +3,11 @@
 import unittest
 
 from audiobind import web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import UnitState
 
 try:
@@ -52,7 +57,7 @@ class TestActionScript(unittest.TestCase):
             st = State(pathlib.Path(d))
             try:
                 st.save(UnitState(path="A/B", status="review", title="B", confidence="LOW"))
-                page = web.render(st)
+                page = render_with_details(st)
             finally:
                 st.close()
         self.assertNotIn("rowAction(", page)

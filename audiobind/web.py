@@ -1993,38 +1993,84 @@ function abUseEdition(btn) {
       btn.textContent = label;
     });
 }
-// ---- the book window (LIBRARY-REDESIGN): one dialog. Each book's details wait in #ab-bookstore and are
-// moved into the dialog when its row is opened, so the list behind never reflows.
+// ---- the book window (LIBRARY-REDESIGN): one dialog. P7: the page carries ONE empty dialog and no book
+// detail at all. Opening a row asks GET /api/detail for that book's window (an HTML fragment the server
+// builds from the row as it is now) and puts it in the dialog; a book nobody opens is never fetched, and a
+// window is never older than the click that opened it.
 let abBookReturn = null;
+let abBookSeq = 0;
 function abBookWin() { return document.getElementById('ab-bookwin'); }
 function abBookOpen() { const w = abBookWin(); return !!(w && !w.hidden); }
-function abBookSection(path) {
-  return [...document.querySelectorAll('section.dd')].find(s => s.dataset.path === path) || null;
+function abBookNote(body, text, retry) {
+  body.textContent = '';
+  const note = document.createElement('p');
+  note.className = 'ab-bw-wait';
+  note.setAttribute('role', 'status');
+  note.textContent = text;
+  if (retry) {
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'ab-syn-retry';
+    again.textContent = 'Retry';
+    again.onclick = retry;
+    note.appendChild(document.createTextNode(' '));
+    note.appendChild(again);
+  }
+  body.appendChild(note);
 }
+// Resolves the book's <section> once it is in the dialog, or null (closed meanwhile, gone, or the fetch
+// failed - the dialog then says so and offers Retry).
 function abOpenBook(row, ev, tab) {
   // a click on the kebab, a button or a link does its own job and must not also open the book
   const hit = ev && ev.target && ev.target.closest
     ? ev.target.closest('a,button,input,select,textarea') : null;
   if (hit && row.contains(hit)) return null;
-  const section = abBookSection(row.dataset.path);
   const win = abBookWin();
   const body = document.getElementById('ab-bookwin-body');
-  if (!section || !win || !body) return null;
+  if (!win || !body) return null;
   if (abBookOpen()) abCloseBook(true);
-  body.appendChild(section);
-  const title = section.querySelector('.ab-bw-title');
-  if (title) title.id = 'ab-book-title';
   abBookReturn = row;
   win.hidden = false;
   document.body.classList.add('ab-book-on');
-  // a book in review or held opens on the tab that explains it (see NEEDS_MATCH_STATUSES)
-  abBookTab(section, tab || section.dataset.openTab || 'overview', false);
-  abLoadSynopsis(section);
-  abAckRecheck(section);
-  body.scrollTop = 0;
   const close = win.querySelector('.ab-bookwin-close');
   if (close) close.focus();
-  return section;
+  return abLoadBook(row, tab);
+}
+function abLoadBook(row, tab) {
+  const body = document.getElementById('ab-bookwin-body');
+  const seq = ++abBookSeq;
+  const current = () => seq === abBookSeq && abBookOpen();
+  abBookNote(body, 'Loading this book…');
+  return fetch('/api/detail?path=' + encodeURIComponent(row.dataset.path))
+    .then(r => {
+      if (r.status === 404) return {gone: true};
+      if (r.ok === false) throw new Error('HTTP ' + r.status);
+      return r.text().then(html => ({html: html}));
+    })
+    .then(got => {
+      if (!current()) return null;
+      if (got.gone) {
+        abBookNote(body, 'That book is no longer here - it may have been deleted in another tab. Reload the page.');
+        return null;
+      }
+      body.innerHTML = got.html;
+      const section = body.querySelector('section.dd');
+      if (!section) { abBookNote(body, 'This book could not be shown.', () => abLoadBook(row, tab)); return null; }
+      const title = section.querySelector('.ab-bw-title');
+      if (title) title.id = 'ab-book-title';
+      // a book in review or held opens on the tab that explains it (see NEEDS_MATCH_STATUSES)
+      abBookTab(section, tab || section.dataset.openTab || 'overview', false);
+      abLoadSynopsis(section);
+      abAckRecheck(section);
+      body.scrollTop = 0;
+      return section;
+    })
+    .catch(() => {
+      if (current()) {
+        abBookNote(body, 'This book could not be loaded just now.', () => abLoadBook(row, tab));
+      }
+      return null;
+    });
 }
 // The Overview tab's synopsis: one request per book, the first time its window opens.
 // The catalogue record is normally already cached, so this is usually answered without a request
@@ -2108,13 +2154,9 @@ function abSynMore(btn) {
 function abCloseBook(keepFocus) {
   const win = abBookWin();
   if (!win || win.hidden) return;
-  const store = document.getElementById('ab-bookstore');
   const body = document.getElementById('ab-bookwin-body');
-  [...body.children].forEach(section => {
-    const title = section.querySelector('.ab-bw-title');
-    if (title) title.removeAttribute('id');
-    store.appendChild(section);
-  });
+  abBookSeq += 1;  // an answer still on its way is for a window nobody is looking at
+  body.textContent = '';
   win.hidden = true;
   document.body.classList.remove('ab-book-on');
   const back = abBookReturn;
@@ -2184,17 +2226,21 @@ function abAckRecheck(section) {
   const rev = section.dataset.reopenRev;
   if (!section.hasAttribute('data-reopen') || !rev) return;
   section.removeAttribute('data-reopen');
+  const row = abFindRow(section.dataset.path);
+  if (row) row.removeAttribute('data-reopen');  // the page does not open it again on its next load
   fetch('/api/recheck-ack', {method:'POST', headers:{'Content-Type':'application/json'},
                              body: JSON.stringify({path: section.dataset.path, rev: rev})}).catch(() => {});
 }
 function abFocusAsin(row) {
-  const section = abOpenBook(row, null, 'match');
-  if (!section) return false;
-  const input = section.querySelector('input[data-asin]');
-  if (input) {
-    input.scrollIntoView({block: 'center', behavior: 'smooth'});
-    input.focus();
-  }
+  const opened = abOpenBook(row, null, 'match');
+  if (!opened) return false;
+  opened.then(section => {
+    const input = section && section.querySelector('input[data-asin]');
+    if (input) {
+      input.scrollIntoView({block: 'center', behavior: 'smooth'});
+      input.focus();
+    }
+  });
   return true;
 }
 function abFindRow(path) {
@@ -2815,8 +2861,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (e) {}
     if (abOpenBookFromLink(book)) return;
   }
-  const again = document.querySelector('#ab-bookstore section.dd[data-reopen]');
-  const back = again ? abFindRow(again.dataset.path) : null;
+  const back = document.querySelector('tr.urow[data-reopen]');
   if (back) abOpenBook(back, null);
 });
 abPollStart(tick, 2000);
@@ -3198,7 +3243,6 @@ PAGE = """<!doctype html>
     <div id="ab-bookwin-body"></div>
   </div>
 </div>
-<div id="ab-bookstore" hidden>{sections}</div>
 
 <div id="ab-modal" class="ab-modal" hidden>
   <div class="ab-modal-backdrop" data-on-click="abModalCancel()"></div>
@@ -9338,6 +9382,11 @@ def render_settings(state, tab: str = "") -> str:
     )
 
 
+#: P7: one book's detail window as an HTML fragment, fetched when the book is opened. HTML rather than JSON:
+#: the window is a deep server-rendered tree (escaping, 40 delegated handlers, tab ids) and JSON would mean
+#: rebuilding it in the browser with a second escaping path and a second place for the two to drift apart.
+DETAIL_ROUTE = "/api/detail"
+
 #: P7: one Settings panel's body as an HTML fragment, fetched the first time its tab is opened
 SETTINGS_PANEL_ROUTE = "/api/settings-panel"
 
@@ -9850,6 +9899,433 @@ def queue_reconcile_control(count: int) -> str:
     )
 
 
+def render_detail(state, unit) -> str:
+    """One book's detail window (P7: built when the book is opened, by GET /api/detail - never for every
+    row of a page). Header, the four tabs and the details rail, for ``unit`` as the database holds it now."""
+    now = time.time()
+    path = unit.path
+    data = _detail_dict(unit)
+    custom_overrides = state.get_overrides(path) or {}
+    locked = state.locked_fields(path)
+    asin_pin = state.get_asin_override(path)
+    pin_source = state.get_pin_source(path)
+    replacement = next((job for job in reversed(state.wishlist_all()) if job.get("replaces") == path), None)
+    series_view = _series_shelf(state)["by_path"].get(path)
+    ingest_row = is_ingest_row(unit)
+    src = data.get("source") or {}
+    out = data.get("output") or {}
+    if not out and unit.output:
+        out = {
+            "path": unit.output,
+            "mb": unit.out_mb,
+            "hours": unit.hours,
+            "chapters": unit.chapters,
+            "chapters_from": "",
+        }
+
+    mb = src.get("mb") or unit.src_mb
+    size = f"{mb:.0f} MB &middot; " if mb else ""
+    codecs = " + ".join(src.get("codecs") or [])
+    n_parts = src.get("parts", 1)
+    n_files = src.get("files") or unit.files
+    before = [
+        "{nf} audio file{fs} in {np} part{ps}".format(
+            nf=n_files, fs="" if n_files == 1 else "s", np=n_parts, ps="" if n_parts == 1 else "s"
+        ),
+        # a row with no match yet has no hours at all: say so instead of crashing the page
+        ("{sz}{hr:.2f} hours of audio".format(sz=size, hr=src.get("hours") or unit.hours)
+         if (src.get("hours") or unit.hours) else f"{size}length not measured yet"),
+        ("Audio format: " + codecs if codecs else "Audio format not detected in the files")
+        + (" &middot; {} ch".format(", ".join(src.get("channels") or [])) if src.get("channels") else ""),
+        (
+            # the container path of the torrent folder, which Audiobind only ever reads
+            "Watch folder source (read-only, still seeding): "
+            f'<span class="dim"><code>{_html(ingest_mod.source_dir(unit.path))}</code></span>'
+            if ingest_row
+            else f'<span class="dim"><code>{_html(unit.path)}</code></span>'
+        ),
+    ]
+    if out:
+        after = [
+            "<code>{nm}</code>".format(nm=_html(Path(out.get("path", "")).name)),
+            "{mb:.0f} MB &middot; {hr:.2f} h".format(mb=out.get("mb") or 0, hr=out.get("hours") or 0),
+            "{ch} chapters ({cf})".format(
+                ch=out.get("chapters", 0), cf=_html(str(out.get("chapters_from") or ""))
+            ),
+            '<span class="dim">{op}</span>'.format(op=_html(str(out.get("path") or ""))),
+        ]
+        if unit.output and not drift.resolve_output(unit):
+            # SELF-CORRECT-6: the row stays as it is (status, history); it just says so
+            after.insert(0, '<span class="ab-out-gone">The published file is no longer in the output '
+                            "folder, so it was moved or deleted outside Audiobind; check the output "
+                            "folder before you convert this book again.</span>")
+    else:
+        after = [
+            "Nothing converted yet &mdash; still in your source folder.",
+            "Once it converts: <b>one M4B</b> with chapters, cover and tags, filed into your library.",
+        ]
+
+    match_data = data.get("match") or {}
+    mtitle = match_data.get("title") or unit.title
+    decision = [f"Audible match: <b>{_html(mtitle)}</b>"]
+    authors = match_data.get("authors") or []
+    if authors:
+        decision.append("Author: <b>{a}</b>".format(a=_html("; ".join(authors))))
+    narrators = match_data.get("narrators") or []
+    if narrators:
+        decision.append("Narrated by <b>{n}</b>".format(n=_html("; ".join(narrators))))
+    if unit.confidence:
+        decision.append(f"Match confidence: <b>{_html(unit.confidence)}</b>")
+    if unit.asin:
+        decision.append(
+            f'ASIN <a class="ab-alink" href="https://www.audible.com/pd/{_attr(unit.asin)}" '
+            f'target="_blank" rel="noopener">{_attr(unit.asin)}</a>'
+        )
+    else:
+        decision.append("ASIN &mdash;")
+    if unit.note:
+        decision.append(_html(unit.note))
+
+    tier = str(effective_val("auto_convert") or "high")
+    why, todo = explain(unit.status, unit.confidence or "", unit.note, data, tier=tier)
+
+    # status-specific plain-English section titles
+    why_headers = {
+        "review": "Why it's waiting for you",
+        "held": "Why it's paused",
+        "failed": "Why it failed",
+        "ready": "Why nothing was written",
+        "interrupted": "Why it stopped",
+        "converted": "What happened",
+    }
+    why_header = why_headers.get(unit.status, "Status")
+
+    meter = ""
+    if unit.confidence in ("LOW", "MEDIUM", "HIGH"):
+        cells = "".join(
+            '<span class="{cls}">{t}</span>'.format(
+                cls="ab-on" if t == unit.confidence else "ab-off", t=t
+            )
+            for t in ("LOW", "MEDIUM", "HIGH")
+        )
+        meter = (
+            f'<div class="ab-meter">{cells}</div>'
+            f'<div class="ab-meterhint">{unit.confidence.capitalize()} confidence &middot; How sure we are this is the '
+            "right book</div>"
+        )
+
+    # a manual re-check (Retry now / Choose the exact Audible edition) that still ended in a
+    # decision-needed state says so up top
+    # The reason the conversion stopped, said where it is asked for. The failure advice used to
+    # send people to a "conversion error" view that no screen ever rendered: the message was
+    # recorded in units.note and only surfaced inside the Match tab's evidence list.
+    conv_error = ""
+    if unit.status in ("failed", "interrupted") and unit.note:
+        conv_error = (
+            '<div class="ab-bw-err" role="note">'
+            '<h4 class="ab-bw-err-head">What Audiobind recorded</h4>'
+            f'<p class="ab-bw-err-body">{_html(unit.note)}</p>'
+            '<p class="ab-bw-err-hint">Convert runs the conversion again. If it ends the same '
+            'way, the message above is what it hit.</p>'
+            "</div>"
+        )
+
+    banner = ""
+    if data.get("reopen") and unit.status in ("review", "held", "failed"):
+        tier = str(effective_val("auto_convert") or "high").lower()
+        if unit.status == "review":
+            if tier == "off":
+                btxt = (
+                    "<b>Re-checked &mdash; still needs your decision.</b> "
+                    "Auto-convert is off, so every book waits for your OK."
+                )
+            else:
+                btxt = (
+                    "<b>Re-checked &mdash; still not confident enough.</b> "
+                    "ASIN {a} matches at <b>{c}</b>, below your {t} "
+                    "auto-convert setting."
+                ).format(a=_html(unit.asin or "the one you set"), c=unit.confidence or "?", t=tier)
+        elif unit.status == "held":
+            btxt = (
+                "<b>Re-checked &mdash; still not a runtime match.</b> "
+                "This edition still disagrees with the catalog runtime."
+            )
+        else:
+            btxt = "<b>Re-checked &mdash; the conversion failed again.</b>"
+        banner = f'<div class="ab-rebanner">{btxt}</div>'
+
+    def block(title, items):
+        return f"<div><h4>{title}</h4><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul></div>"
+
+    custom = overrides_mod.describe(custom_overrides)
+    # Q-B12: the boxes' placeholders are the recorded series the file is tagged with when
+    # nothing is typed, and a fallback to the Audible search value says so
+    base_series, base_seq, _src = overrides_mod.series_of(match_data, {})
+    series_note = series_source_note(data, custom_overrides)
+    series_note_html = (
+        f'<p class="ab-hint ab-series-note">{_html(series_note)}</p>' if series_note else ""
+    )
+
+    def field(key, label_str, catalog_value, width_hint=""):
+        placeholder = _attr(catalog_value or "catalog value")
+        on = " ab-locked" if key in locked else ""
+        return (
+            f'<div class="ab-field{on}"><span class="ab-lab">{label_str}{lock_chip(key, key in locked)}</span>'
+            f'<input class="ab-in" data-field="{key}" value="{_attr(custom[key])}" '
+            f'placeholder="{placeholder}" spellcheck="false" autocomplete="off" '
+            f'aria-label="{_attr(label_str)}" '
+            f'data-on-keydown="abEnterClicks(event,this)"{width_hint}></div>'
+        )
+
+    # f-strings only: user text must never sit inside a str.format() template,
+    # or one brace in a folder name or override takes the whole page down
+    editor = (
+        f'<div class="ab-edit" data-path="{_attr(unit.path)}"><h4>Metadata</h4>'
+        '<p class="ab-hint">Editing a field locks it automatically &mdash; a rescan, '
+        "re-check or re-rip will never overwrite it again. One click unlocks. The lock "
+        "lives with the book, so it survives restarts and rescans. What you set wins over "
+        "the catalog when this book is converted - tags, metadata.json and the author/title "
+        "layout. Leave a box empty to use the catalog value; separate several names with a "
+        "semicolon.</p>"
+        '<div class="ab-grid">'
+        + field("title", "title", match_data.get("title") or unit.title)
+        + field(
+            "authors",
+            "author(s)",
+            "; ".join(match_data.get("authors") or ([unit.author] if unit.author else [])),
+        )
+        + field("narrator", "narrator(s)", "; ".join(match_data.get("narrators") or []))
+        + field("series", "series", base_series)
+        + field("series_index", "series index", base_seq)
+        + "</div>"
+        + series_note_html
+        + '<div class="ab-editbar">'
+        '<button class="ab-save" data-enter data-on-click="abSaveMeta(this)">Save metadata</button>'
+        '<span class="ab-fb" role="status"></span></div></div>'
+    )
+
+    # other editions the catalog search also scored highly, each one click to use
+    editions_html = ""
+    try:
+        alternates = json.loads(unit.alternates) if getattr(unit, "alternates", "") else []
+    except ValueError:
+        alternates = []
+    if not isinstance(alternates, list):
+        alternates = []
+    others = [
+        a for a in alternates if isinstance(a, dict) and a.get("asin") and a.get("asin") != unit.asin
+    ][:4]
+    # rows recorded since 0.15.0 carry the matcher's evidence: show the "why this match"
+    # block in place of the plain match list and the "Other editions seen" list
+    evidence = evidence_html(unit, data, alternates)
+    if evidence:
+        others = []
+    if others:
+        edition_rows = []
+        # AB-EDITION-RESOLVE: each edition's length against the files - the deciding number
+        files_hours = _num((data.get("source") or {}).get("hours")) or _num(data.get("hours"))
+        tolerance = _tolerance()
+        for alt in others:
+            edition_rows.append(
+                (
+                    '<div class="ab-edition">'
+                    '<span class="ab-edmain"><b>{ko}{ti}</b>'
+                    '<span class="ab-edsub">{au} &middot; '
+                    '<a class="ab-alink" href="https://www.audible.com/pd/{a}" '
+                    'target="_blank" rel="noopener">{a}</a> &middot; {rt}</span></span>'
+                    '<button title="Set this Audible entry as the book\'s ASIN (locks it), then '
+                    're-check against it." data-on-click="abUseEdition(this)" data-asin="{a}">'
+                    "Use this edition</button></div>"
+                ).format(
+                    ko=knockoff_badge(alt),
+                    ti=_html(str(alt.get("title") or "")),
+                    au=_html("; ".join(alt.get("authors") or [])),
+                    a=_attr(str(alt.get("asin"))),
+                    rt=edition_runtime(alt, files_hours, tolerance),
+                )
+            )
+        editions_html = (
+            '<div class="ab-editions"><h4>Other editions seen</h4>'
+            + "".join(edition_rows)
+            + '<p class="ab-hint">Audible entries the search also scored highly for '
+            "this book - different narrations or editions of the same title. "
+            "Using one sets it as this book's ASIN and locks it.</p></div>"
+        )
+
+    asin_btn = (
+        '<button data-enter title="Choose the exact Audible edition and check this book against it." '
+        'data-on-click="abUnitAction(this,\'set_asin\')">Choose the exact Audible edition</button>'
+    )
+
+    explain_html = (
+        '<div class="explain">'
+        + f'<div><h4 class="ab-detail-reason" tabindex="-1">{why_header}</h4>'
+        + f'<p>{_html(why)}</p>{meter}'
+        + f'<div class="ab-meterhint ab-panel-age">{_html(status_age(unit.status, unit.updated_at, now))}</div></div>'
+        + f'<div class="todo"><h4>Your options</h4><p>{_html(todo)}</p></div>'
+        + "</div>"
+    )
+    actions = (
+        '<div class="ab-pinrow">'
+        + '<span class="ab-pinlab">Paste the ASIN, the code for this edition on Audible.</span>'
+        + '<input data-asin value="{av}" placeholder="ASIN, e.g. B005EHN61O" '
+        'aria-label="ASIN, the code for this edition on Audible" '
+        'autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" '
+        'data-on-keydown="abEnterClicks(event,this)">'.format(av=_attr(unit.asin or ""))
+        + asin_btn
+        + lock_chip("asin", "asin" in locked)
+        + '<span class="ab-pinhint">Setting it locks the match - every future '
+        "scan checks this book against this exact entry instead of guessing. "
+        "Passes your confidence setting &rarr; converts automatically. Still "
+        "too unsure &rarr; this panel re-opens with the reason.</span>" + "</div>"
+    )
+    delete_source_attr = f' data-source="{SOURCE_INGEST}"' if ingest_row else ""
+    delete_label = "Remove from library" if ingest_row else "Delete"
+    reopen_attr = (
+        f' data-reopen="1" data-reopen-rev="{State.reopen_rev(unit.updated_at)}"'
+        if data.get("reopen") and unit.status in ("review", "held", "failed") else ""
+    )
+    after_title = "What you got" if out else "What you'll get"
+    toprow = '<div class="ab-toprow"><div class="ab-topmain">' + explain_html + actions + "</div></div>"
+
+    # LIBRARY-REDESIGN: the book window. Header (cover, title, author, status, match, the four
+    # existing actions), then Overview / Files / History tabs and the details rail. P7: built per request
+    # (GET /api/detail) and put in the one dialog when the row is opened.
+    n = 0  # one book window is on the page at a time, so its tab ids need no per-page counter
+    match_html, match_title = match_cell(
+        unit, data, custom_overrides, asin_pin,
+        pin_source=pin_source,
+    )
+    match_attr = f' title="{_attr(match_title)}"' if match_title else ""
+    # Re-download queues a replacement job and deletes nothing (P3-replace). A book with no ASIN has
+    # nothing to search for, so the button says why instead of queuing a search it cannot run.
+    _asin = (unit.asin or "").strip()
+    if valid_asin(_asin):
+        redownload_button = (
+            '<button type="button" class="btn ab-bw-redl" '
+            'title="Ask the tracker for a fresh copy. Nothing is deleted: this copy is kept until the '
+            'new one has converted." '
+            'data-on-click="unitRedownload(this)" '
+            f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}" '
+            f'data-asin="{_attr(_asin)}"{delete_source_attr}>Re-download</button>'
+        )
+    else:
+        redownload_button = (
+            '<button type="button" class="btn ab-bw-redl" disabled '
+            'title="Re-download needs an ASIN to search for: match this book, or paste its ASIN, '
+            'first.">Re-download</button>'
+        )
+    # A book whose conversion was refused because a file already sits at its output path: the
+    # owner's answer is "replace it and encode again", so the file is moved aside, named in the
+    # confirm, and only discarded once a fresh encode has landed.
+    replace_button = ""
+    if str(unit.note or "").startswith("Output collision:"):
+        # The file named in the refusal is what the operator has to judge; the folder is only
+        # known once the book has published, so never print a bare "." when it is not.
+        in_the_way = str(unit.note or "").split("Output collision:", 1)[1].split(" already exists", 1)[0]
+        folder = str(Path(str(unit.output)).parent) if str(unit.output or "").strip() else ""
+        replace_button = (
+            '<button type="button" class="warn" title="Move the existing file aside and encode '
+            'this book again" data-replace-file="' + _attr(in_the_way.strip())
+            + '" data-replace-folder="' + _attr("" if folder in ("", ".") else folder)
+            + '" data-on-click="abUnitAction(this,\'replace\')">Replace and convert</button>'
+        )
+    actions_row = (
+        '<div class="ab-bw-actions">'
+        '<button type="button" title="Ask Audible about this book again and convert it if it passes your '
+        "rules. An ASIN you set is kept.\" "
+        "data-on-click=\"abUnitAction(this,'recheck')\">Check match</button>"
+        '<button type="button" class="warn" title="Convert this book even though the automatic checks '
+        "flagged it.\" data-on-click=\"abUnitAction(this,'force')\">Convert</button>"
+        '<button type="button" title="Paste the exact Audible edition (its ASIN) for this book." '
+        'data-on-click="abUseAsin(this)">Use this ASIN</button>'
+        + replace_button
+        + redownload_button +
+        '<button type="button" class="btn danger ab-bw-delete" '
+        'title="Review what this delete will remove" '
+        f'data-delete-preflight="{DELETE_PREFLIGHT_ROUTE}" data-on-click="unitDelete(this)" '
+        f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}"'
+        f"{delete_source_attr}>{delete_label}</button></div>"
+    )
+    head = (
+        '<header class="ab-bw-head">'
+        + cover_tile(unit, big=True)
+        + '<div class="ab-bw-headmain">'
+        + f'<h2 class="ab-bw-title">{_html(unit.title or unit.path)}</h2>'
+        + f'<p class="ab-bw-author">{_html(unit.author or "") or DASH}</p>'
+        + f'<p class="ab-bw-pills">{status_pill(unit.status)}'
+        + f'<span class="ab-bw-match"{match_attr}>{match_html}</span></p>'
+        + (f'<p class="ab-bw-replace" role="status"><b>{_html(repl[0])}.</b> {_html(repl[1])}</p>'
+           if (repl := replacement_notice(replacement))[0] else "")
+        + actions_row
+        + "</div></header>"
+    )
+    tabs = (("overview", "Overview"), ("match", "Match"), ("files", "Files"), ("history", "History"))
+    # A book in review or held is in that state for one reason - its match - so the window opens
+    # on the evidence that explains it. A converted or ready book opens on Overview, which is
+    # about the book itself.
+    needs_match = unit.status in NEEDS_MATCH_STATUSES
+    first = "match" if needs_match else "overview"
+    tablist = (
+        '<div class="ab-bw-tabs" role="tablist" aria-label="Book details">'
+        + "".join(
+            f'<button type="button" role="tab" id="ab-bwt-{n}-{key}" aria-controls="ab-bwp-{n}-{key}" '
+            f'class="{"ab-tab-issue" if key == "match" and needs_match else ""}" '
+            f'data-tab="{key}" aria-selected="{"true" if key == first else "false"}" '
+            f'tabindex="{0 if key == first else -1}" data-on-click="abTabClick(this)" '
+            f'data-on-keydown="abTabKey(event,this)">{label}</button>'
+            for i, (key, label) in enumerate(tabs)
+        )
+        + "</div>"
+    )
+
+    def tabpanel(key: str, body: str) -> str:
+        hidden = "" if key == first else " hidden"
+        return (
+            f'<div class="ab-bw-panel" role="tabpanel" id="ab-bwp-{n}-{key}" '
+            f'aria-labelledby="ab-bwt-{n}-{key}" tabindex="0"{hidden}>{body}</div>'
+        )
+
+    # LIBRARY-REDESIGN: Overview answers "what is this book?", not "how was it matched".
+    # The synopsis is fetched once when the window opens (the catalogue record is normally
+    # already cached); the match evidence lives on its own tab.
+    synopsis = (
+        '<div class="ab-bw-syn" data-path="{path}">'
+        '<p class="ab-bw-syn-lede"></p>'
+        '<h4 class="ab-bw-syn-head">About this book</h4>'
+        '<div class="ab-bw-syn-wrap"><div class="ab-bw-syn-body ab-clamped">'
+        '<p class="ab-bw-syn-wait">Loading the description…</p></div></div>'
+        '<button type="button" class="ab-syn-more" hidden data-on-click="abSynMore(this)">Show '
+        'more</button>'
+        "</div>"
+    ).format(path=_attr(unit.path))
+    overview = conv_error + banner + synopsis + series_hook_html(series_view)
+    match = (
+        toprow
+        + '<div class="ab-detail-match" tabindex="-1" aria-label="The Audible match">'
+        + (evidence or block("The Audible match", decision))
+        + index_line(data)
+        + "</div>"
+        + editions_html
+        + editor
+    )
+    files = block("Your source files", before) + block(after_title, after)
+    history = block("History", book_history(unit, data, locked, pin_source, now))
+    rail = book_rail(unit, data, custom_overrides, src, out, now)
+    return (
+        f'<section class="dd" data-path="{_attr(unit.path)}" '
+        f'data-open-tab="{first}"{reopen_attr}>'
+        + head
+        + tablist
+        + tabpanel("overview", overview)
+        + tabpanel("match", match)
+        + tabpanel("files", files)
+        + tabpanel("history", history)
+        + rail
+        + "</section>"
+    )
+
+
 def render(state, status: str = "", query: str = "", view_mode: str = "", book: str = "") -> str:
     """The library page. ``view_mode`` is ?view= (grid / list / table); anything else is grid, and the
     page script then applies the mode remembered in localStorage unless the address names one.
@@ -9983,432 +10459,12 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             data = parsed_details[unit.path] = _detail_dict(unit)
         return data
 
-    #: path -> the number in its book window's tab ids (ab-bwt-<n>-overview ...), unique per page
-    section_ids: dict[str, int] = {}
     #: P3-replace: library key -> the replacement job (wishlist row) queued for it, read once per render
     replacements = {job["replaces"]: job for job in state.wishlist_all() if job.get("replaces")}
 
     def replacement_tag(path: str) -> str:
         label, line = replacement_notice(replacements.get(path))
         return f'<span class="ab-repl" title="{_attr(line)}">{_html(label)}</span>' if label else ""
-
-    def detail_panel(unit) -> str:
-        ingest_row = is_ingest_row(unit)
-        data = detail_of(unit)
-        src = data.get("source") or {}
-        out = data.get("output") or {}
-        if not out and unit.output:
-            out = {
-                "path": unit.output,
-                "mb": unit.out_mb,
-                "hours": unit.hours,
-                "chapters": unit.chapters,
-                "chapters_from": "",
-            }
-
-        mb = src.get("mb") or unit.src_mb
-        size = f"{mb:.0f} MB &middot; " if mb else ""
-        codecs = " + ".join(src.get("codecs") or [])
-        n_parts = src.get("parts", 1)
-        n_files = src.get("files") or unit.files
-        before = [
-            "{nf} audio file{fs} in {np} part{ps}".format(
-                nf=n_files, fs="" if n_files == 1 else "s", np=n_parts, ps="" if n_parts == 1 else "s"
-            ),
-            # a row with no match yet has no hours at all: say so instead of crashing the page
-            ("{sz}{hr:.2f} hours of audio".format(sz=size, hr=src.get("hours") or unit.hours)
-             if (src.get("hours") or unit.hours) else f"{size}length not measured yet"),
-            ("Audio format: " + codecs if codecs else "Audio format not detected in the files")
-            + (" &middot; {} ch".format(", ".join(src.get("channels") or [])) if src.get("channels") else ""),
-            (
-                # the container path of the torrent folder, which Audiobind only ever reads
-                "Watch folder source (read-only, still seeding): "
-                f'<span class="dim"><code>{_html(ingest_mod.source_dir(unit.path))}</code></span>'
-                if ingest_row
-                else f'<span class="dim"><code>{_html(unit.path)}</code></span>'
-            ),
-        ]
-        if out:
-            after = [
-                "<code>{nm}</code>".format(nm=_html(Path(out.get("path", "")).name)),
-                "{mb:.0f} MB &middot; {hr:.2f} h".format(mb=out.get("mb") or 0, hr=out.get("hours") or 0),
-                "{ch} chapters ({cf})".format(
-                    ch=out.get("chapters", 0), cf=_html(str(out.get("chapters_from") or ""))
-                ),
-                '<span class="dim">{op}</span>'.format(op=_html(str(out.get("path") or ""))),
-            ]
-            if unit.output and not drift.resolve_output(unit):
-                # SELF-CORRECT-6: the row stays as it is (status, history); it just says so
-                after.insert(0, '<span class="ab-out-gone">The published file is no longer in the output '
-                                "folder, so it was moved or deleted outside Audiobind; check the output "
-                                "folder before you convert this book again.</span>")
-        else:
-            after = [
-                "Nothing converted yet &mdash; still in your source folder.",
-                "Once it converts: <b>one M4B</b> with chapters, cover and tags, filed into your library.",
-            ]
-
-        match_data = data.get("match") or {}
-        mtitle = match_data.get("title") or unit.title
-        decision = [f"Audible match: <b>{_html(mtitle)}</b>"]
-        authors = match_data.get("authors") or []
-        if authors:
-            decision.append("Author: <b>{a}</b>".format(a=_html("; ".join(authors))))
-        narrators = match_data.get("narrators") or []
-        if narrators:
-            decision.append("Narrated by <b>{n}</b>".format(n=_html("; ".join(narrators))))
-        if unit.confidence:
-            decision.append(f"Match confidence: <b>{_html(unit.confidence)}</b>")
-        if unit.asin:
-            decision.append(
-                f'ASIN <a class="ab-alink" href="https://www.audible.com/pd/{_attr(unit.asin)}" '
-                f'target="_blank" rel="noopener">{_attr(unit.asin)}</a>'
-            )
-        else:
-            decision.append("ASIN &mdash;")
-        if unit.note:
-            decision.append(_html(unit.note))
-
-        tier = str(effective_val("auto_convert") or "high")
-        why, todo = explain(unit.status, unit.confidence or "", unit.note, data, tier=tier)
-
-        # status-specific plain-English section titles
-        why_headers = {
-            "review": "Why it's waiting for you",
-            "held": "Why it's paused",
-            "failed": "Why it failed",
-            "ready": "Why nothing was written",
-            "interrupted": "Why it stopped",
-            "converted": "What happened",
-        }
-        why_header = why_headers.get(unit.status, "Status")
-
-        meter = ""
-        if unit.confidence in ("LOW", "MEDIUM", "HIGH"):
-            cells = "".join(
-                '<span class="{cls}">{t}</span>'.format(
-                    cls="ab-on" if t == unit.confidence else "ab-off", t=t
-                )
-                for t in ("LOW", "MEDIUM", "HIGH")
-            )
-            meter = (
-                f'<div class="ab-meter">{cells}</div>'
-                f'<div class="ab-meterhint">{unit.confidence.capitalize()} confidence &middot; How sure we are this is the '
-                "right book</div>"
-            )
-
-        # a manual re-check (Retry now / Choose the exact Audible edition) that still ended in a
-        # decision-needed state says so up top
-        # The reason the conversion stopped, said where it is asked for. The failure advice used to
-        # send people to a "conversion error" view that no screen ever rendered: the message was
-        # recorded in units.note and only surfaced inside the Match tab's evidence list.
-        conv_error = ""
-        if unit.status in ("failed", "interrupted") and unit.note:
-            conv_error = (
-                '<div class="ab-bw-err" role="note">'
-                '<h4 class="ab-bw-err-head">What Audiobind recorded</h4>'
-                f'<p class="ab-bw-err-body">{_html(unit.note)}</p>'
-                '<p class="ab-bw-err-hint">Convert runs the conversion again. If it ends the same '
-                'way, the message above is what it hit.</p>'
-                "</div>"
-            )
-
-        banner = ""
-        if data.get("reopen") and unit.status in ("review", "held", "failed"):
-            tier = str(effective_val("auto_convert") or "high").lower()
-            if unit.status == "review":
-                if tier == "off":
-                    btxt = (
-                        "<b>Re-checked &mdash; still needs your decision.</b> "
-                        "Auto-convert is off, so every book waits for your OK."
-                    )
-                else:
-                    btxt = (
-                        "<b>Re-checked &mdash; still not confident enough.</b> "
-                        "ASIN {a} matches at <b>{c}</b>, below your {t} "
-                        "auto-convert setting."
-                    ).format(a=_html(unit.asin or "the one you set"), c=unit.confidence or "?", t=tier)
-            elif unit.status == "held":
-                btxt = (
-                    "<b>Re-checked &mdash; still not a runtime match.</b> "
-                    "This edition still disagrees with the catalog runtime."
-                )
-            else:
-                btxt = "<b>Re-checked &mdash; the conversion failed again.</b>"
-            banner = f'<div class="ab-rebanner">{btxt}</div>'
-
-        def block(title, items):
-            return f"<div><h4>{title}</h4><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul></div>"
-
-        custom = overrides_mod.describe(overrides_by_path.get(unit.path, {}))
-        locked = locks.get(unit.path, set())
-        # Q-B12: the boxes' placeholders are the recorded series the file is tagged with when
-        # nothing is typed, and a fallback to the Audible search value says so
-        base_series, base_seq, _src = overrides_mod.series_of(match_data, {})
-        series_note = series_source_note(data, overrides_by_path.get(unit.path, {}))
-        series_note_html = (
-            f'<p class="ab-hint ab-series-note">{_html(series_note)}</p>' if series_note else ""
-        )
-
-        def field(key, label_str, catalog_value, width_hint=""):
-            placeholder = _attr(catalog_value or "catalog value")
-            on = " ab-locked" if key in locked else ""
-            return (
-                f'<div class="ab-field{on}"><span class="ab-lab">{label_str}{lock_chip(key, key in locked)}</span>'
-                f'<input class="ab-in" data-field="{key}" value="{_attr(custom[key])}" '
-                f'placeholder="{placeholder}" spellcheck="false" autocomplete="off" '
-                f'aria-label="{_attr(label_str)}" '
-                f'data-on-keydown="abEnterClicks(event,this)"{width_hint}></div>'
-            )
-
-        # f-strings only: user text must never sit inside a str.format() template,
-        # or one brace in a folder name or override takes the whole page down
-        editor = (
-            f'<div class="ab-edit" data-path="{_attr(unit.path)}"><h4>Metadata</h4>'
-            '<p class="ab-hint">Editing a field locks it automatically &mdash; a rescan, '
-            "re-check or re-rip will never overwrite it again. One click unlocks. The lock "
-            "lives with the book, so it survives restarts and rescans. What you set wins over "
-            "the catalog when this book is converted - tags, metadata.json and the author/title "
-            "layout. Leave a box empty to use the catalog value; separate several names with a "
-            "semicolon.</p>"
-            '<div class="ab-grid">'
-            + field("title", "title", match_data.get("title") or unit.title)
-            + field(
-                "authors",
-                "author(s)",
-                "; ".join(match_data.get("authors") or ([unit.author] if unit.author else [])),
-            )
-            + field("narrator", "narrator(s)", "; ".join(match_data.get("narrators") or []))
-            + field("series", "series", base_series)
-            + field("series_index", "series index", base_seq)
-            + "</div>"
-            + series_note_html
-            + '<div class="ab-editbar">'
-            '<button class="ab-save" data-enter data-on-click="abSaveMeta(this)">Save metadata</button>'
-            '<span class="ab-fb" role="status"></span></div></div>'
-        )
-
-        # other editions the catalog search also scored highly, each one click to use
-        editions_html = ""
-        try:
-            alternates = json.loads(unit.alternates) if getattr(unit, "alternates", "") else []
-        except ValueError:
-            alternates = []
-        if not isinstance(alternates, list):
-            alternates = []
-        others = [
-            a for a in alternates if isinstance(a, dict) and a.get("asin") and a.get("asin") != unit.asin
-        ][:4]
-        # rows recorded since 0.15.0 carry the matcher's evidence: show the "why this match"
-        # block in place of the plain match list and the "Other editions seen" list
-        evidence = evidence_html(unit, data, alternates)
-        if evidence:
-            others = []
-        if others:
-            edition_rows = []
-            # AB-EDITION-RESOLVE: each edition's length against the files - the deciding number
-            files_hours = _num((data.get("source") or {}).get("hours")) or _num(data.get("hours"))
-            tolerance = _tolerance()
-            for alt in others:
-                edition_rows.append(
-                    (
-                        '<div class="ab-edition">'
-                        '<span class="ab-edmain"><b>{ko}{ti}</b>'
-                        '<span class="ab-edsub">{au} &middot; '
-                        '<a class="ab-alink" href="https://www.audible.com/pd/{a}" '
-                        'target="_blank" rel="noopener">{a}</a> &middot; {rt}</span></span>'
-                        '<button title="Set this Audible entry as the book\'s ASIN (locks it), then '
-                        're-check against it." data-on-click="abUseEdition(this)" data-asin="{a}">'
-                        "Use this edition</button></div>"
-                    ).format(
-                        ko=knockoff_badge(alt),
-                        ti=_html(str(alt.get("title") or "")),
-                        au=_html("; ".join(alt.get("authors") or [])),
-                        a=_attr(str(alt.get("asin"))),
-                        rt=edition_runtime(alt, files_hours, tolerance),
-                    )
-                )
-            editions_html = (
-                '<div class="ab-editions"><h4>Other editions seen</h4>'
-                + "".join(edition_rows)
-                + '<p class="ab-hint">Audible entries the search also scored highly for '
-                "this book - different narrations or editions of the same title. "
-                "Using one sets it as this book's ASIN and locks it.</p></div>"
-            )
-
-        asin_btn = (
-            '<button data-enter title="Choose the exact Audible edition and check this book against it." '
-            'data-on-click="abUnitAction(this,\'set_asin\')">Choose the exact Audible edition</button>'
-        )
-
-        explain_html = (
-            '<div class="explain">'
-            + f'<div><h4 class="ab-detail-reason" tabindex="-1">{why_header}</h4>'
-            + f'<p>{_html(why)}</p>{meter}'
-            + f'<div class="ab-meterhint ab-panel-age">{_html(status_age(unit.status, unit.updated_at, now))}</div></div>'
-            + f'<div class="todo"><h4>Your options</h4><p>{_html(todo)}</p></div>'
-            + "</div>"
-        )
-        actions = (
-            '<div class="ab-pinrow">'
-            + '<span class="ab-pinlab">Paste the ASIN, the code for this edition on Audible.</span>'
-            + '<input data-asin value="{av}" placeholder="ASIN, e.g. B005EHN61O" '
-            'aria-label="ASIN, the code for this edition on Audible" '
-            'autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" '
-            'data-on-keydown="abEnterClicks(event,this)">'.format(av=_attr(unit.asin or ""))
-            + asin_btn
-            + lock_chip("asin", "asin" in locked)
-            + '<span class="ab-pinhint">Setting it locks the match - every future '
-            "scan checks this book against this exact entry instead of guessing. "
-            "Passes your confidence setting &rarr; converts automatically. Still "
-            "too unsure &rarr; this panel re-opens with the reason.</span>" + "</div>"
-        )
-        delete_source_attr = f' data-source="{SOURCE_INGEST}"' if ingest_row else ""
-        delete_label = "Remove from library" if ingest_row else "Delete"
-        reopen_attr = (
-            f' data-reopen="1" data-reopen-rev="{State.reopen_rev(unit.updated_at)}"'
-            if data.get("reopen") and unit.status in ("review", "held", "failed") else ""
-        )
-        after_title = "What you got" if out else "What you'll get"
-        toprow = '<div class="ab-toprow"><div class="ab-topmain">' + explain_html + actions + "</div></div>"
-
-        # LIBRARY-REDESIGN: the book window. Header (cover, title, author, status, match, the four
-        # existing actions), then Overview / Files / History tabs and the details rail. It waits in
-        # #ab-bookstore and the page script moves it into the one dialog when the row is opened.
-        n = len(section_ids)
-        section_ids[unit.path] = n
-        match_html, match_title = match_cell(
-            unit, data, overrides_by_path.get(unit.path, {}), asin_pins.get(unit.path, ""),
-            pin_source=pin_sources.get(unit.path, ""),
-        )
-        match_attr = f' title="{_attr(match_title)}"' if match_title else ""
-        # Re-download queues a replacement job and deletes nothing (P3-replace). A book with no ASIN has
-        # nothing to search for, so the button says why instead of queuing a search it cannot run.
-        _asin = (unit.asin or "").strip()
-        if valid_asin(_asin):
-            redownload_button = (
-                '<button type="button" class="btn ab-bw-redl" '
-                'title="Ask the tracker for a fresh copy. Nothing is deleted: this copy is kept until the '
-                'new one has converted." '
-                'data-on-click="unitRedownload(this)" '
-                f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}" '
-                f'data-asin="{_attr(_asin)}"{delete_source_attr}>Re-download</button>'
-            )
-        else:
-            redownload_button = (
-                '<button type="button" class="btn ab-bw-redl" disabled '
-                'title="Re-download needs an ASIN to search for: match this book, or paste its ASIN, '
-                'first.">Re-download</button>'
-            )
-        # A book whose conversion was refused because a file already sits at its output path: the
-        # owner's answer is "replace it and encode again", so the file is moved aside, named in the
-        # confirm, and only discarded once a fresh encode has landed.
-        replace_button = ""
-        if str(unit.note or "").startswith("Output collision:"):
-            # The file named in the refusal is what the operator has to judge; the folder is only
-            # known once the book has published, so never print a bare "." when it is not.
-            in_the_way = str(unit.note or "").split("Output collision:", 1)[1].split(" already exists", 1)[0]
-            folder = str(Path(str(unit.output)).parent) if str(unit.output or "").strip() else ""
-            replace_button = (
-                '<button type="button" class="warn" title="Move the existing file aside and encode '
-                'this book again" data-replace-file="' + _attr(in_the_way.strip())
-                + '" data-replace-folder="' + _attr("" if folder in ("", ".") else folder)
-                + '" data-on-click="abUnitAction(this,\'replace\')">Replace and convert</button>'
-            )
-        actions_row = (
-            '<div class="ab-bw-actions">'
-            '<button type="button" title="Ask Audible about this book again and convert it if it passes your '
-            "rules. An ASIN you set is kept.\" "
-            "data-on-click=\"abUnitAction(this,'recheck')\">Check match</button>"
-            '<button type="button" class="warn" title="Convert this book even though the automatic checks '
-            "flagged it.\" data-on-click=\"abUnitAction(this,'force')\">Convert</button>"
-            '<button type="button" title="Paste the exact Audible edition (its ASIN) for this book." '
-            'data-on-click="abUseAsin(this)">Use this ASIN</button>'
-            + replace_button
-            + redownload_button +
-            '<button type="button" class="btn danger ab-bw-delete" '
-            'title="Review what this delete will remove" '
-            f'data-delete-preflight="{DELETE_PREFLIGHT_ROUTE}" data-on-click="unitDelete(this)" '
-            f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}"'
-            f"{delete_source_attr}>{delete_label}</button></div>"
-        )
-        head = (
-            '<header class="ab-bw-head">'
-            + cover_tile(unit, big=True)
-            + '<div class="ab-bw-headmain">'
-            + f'<h2 class="ab-bw-title">{_html(unit.title or unit.path)}</h2>'
-            + f'<p class="ab-bw-author">{_html(unit.author or "") or DASH}</p>'
-            + f'<p class="ab-bw-pills">{status_pill(unit.status)}'
-            + f'<span class="ab-bw-match"{match_attr}>{match_html}</span></p>'
-            + (f'<p class="ab-bw-replace" role="status"><b>{_html(repl[0])}.</b> {_html(repl[1])}</p>'
-               if (repl := replacement_notice(replacements.get(unit.path)))[0] else "")
-            + actions_row
-            + "</div></header>"
-        )
-        tabs = (("overview", "Overview"), ("match", "Match"), ("files", "Files"), ("history", "History"))
-        # A book in review or held is in that state for one reason - its match - so the window opens
-        # on the evidence that explains it. A converted or ready book opens on Overview, which is
-        # about the book itself.
-        needs_match = unit.status in NEEDS_MATCH_STATUSES
-        first = "match" if needs_match else "overview"
-        tablist = (
-            '<div class="ab-bw-tabs" role="tablist" aria-label="Book details">'
-            + "".join(
-                f'<button type="button" role="tab" id="ab-bwt-{n}-{key}" aria-controls="ab-bwp-{n}-{key}" '
-                f'class="{"ab-tab-issue" if key == "match" and needs_match else ""}" '
-                f'data-tab="{key}" aria-selected="{"true" if key == first else "false"}" '
-                f'tabindex="{0 if key == first else -1}" data-on-click="abTabClick(this)" '
-                f'data-on-keydown="abTabKey(event,this)">{label}</button>'
-                for i, (key, label) in enumerate(tabs)
-            )
-            + "</div>"
-        )
-
-        def tabpanel(key: str, body: str) -> str:
-            hidden = "" if key == first else " hidden"
-            return (
-                f'<div class="ab-bw-panel" role="tabpanel" id="ab-bwp-{n}-{key}" '
-                f'aria-labelledby="ab-bwt-{n}-{key}" tabindex="0"{hidden}>{body}</div>'
-            )
-
-        # LIBRARY-REDESIGN: Overview answers "what is this book?", not "how was it matched".
-        # The synopsis is fetched once when the window opens (the catalogue record is normally
-        # already cached); the match evidence lives on its own tab.
-        synopsis = (
-            '<div class="ab-bw-syn" data-path="{path}">'
-            '<p class="ab-bw-syn-lede"></p>'
-            '<h4 class="ab-bw-syn-head">About this book</h4>'
-            '<div class="ab-bw-syn-wrap"><div class="ab-bw-syn-body ab-clamped">'
-            '<p class="ab-bw-syn-wait">Loading the description…</p></div></div>'
-            '<button type="button" class="ab-syn-more" hidden data-on-click="abSynMore(this)">Show '
-            'more</button>'
-            "</div>"
-        ).format(path=_attr(unit.path))
-        overview = conv_error + banner + synopsis + series_hook_html(series_shelf["by_path"].get(unit.path))
-        match = (
-            toprow
-            + '<div class="ab-detail-match" tabindex="-1" aria-label="The Audible match">'
-            + (evidence or block("The Audible match", decision))
-            + index_line(data)
-            + "</div>"
-            + editions_html
-            + editor
-        )
-        files = block("Your source files", before) + block(after_title, after)
-        history = block("History", book_history(unit, data, locked, pin_sources.get(unit.path, ""), now))
-        rail = book_rail(unit, data, overrides_by_path.get(unit.path, {}), src, out, now)
-        return (
-            f'<section class="dd" data-path="{_attr(unit.path)}" '
-            f'data-open-tab="{first}"{reopen_attr}>'
-            + head
-            + tablist
-            + tabpanel("overview", overview)
-            + tabpanel("match", match)
-            + tabpanel("files", files)
-            + tabpanel("history", history)
-            + rail
-            + "</section>"
-        )
 
     def row(unit, group: str = "", paged: bool = False) -> str:
         tier = str(effective_val("auto_convert") or "high")
@@ -10434,6 +10490,10 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             pin_source=pin_sources.get(unit.path, ""),
         )
         match_attr = f' title="{_attr(match_title)}"' if match_title else ""
+        # a re-check that still needs a decision: the page opens this book's window on load (P2-4). The
+        # revision it shows travels with the window itself, so what is acknowledged is what was displayed.
+        reopen_row = ' data-reopen="1"' if (
+            detail_data.get("reopen") and unit.status in ("review", "held", "failed")) else ""
         ingest = is_ingest_row(unit)
         row_src_badge = INGEST_BADGE if ingest else ""
         group_attr = f' data-group="{_attr(group)}"' if group else ""
@@ -10450,7 +10510,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             f'title="{_attr(status_age(unit.status, unit.updated_at, now))}" '
             f'data-search="{_attr(haystack)}" data-status="{_attr(unit.status)}" '
             f'data-source="{SOURCE_INGEST if ingest else SOURCE_LIBRARY}" '
-            f'data-series="{_attr(series_name or "")}" '
+            f'data-series="{_attr(series_name or "")}"{reopen_row} '
             f'{data}{group_attr}{" hidden" if paged else ""}>'
             f'<td class="ab-covcell">{cover_tile(unit)}</td>'
             f'<td class="ab-bookcell"><span class="ab-btitle">{_html(unit.title or unit.path)}{badge}'
@@ -10463,12 +10523,12 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             f'<td class="ab-actcol">{kebab_menu(unit)}</td></tr>'
         )
 
-    # the book windows wait outside the list (#ab-bookstore): opening one adds no row
+    # P7: no book window is built here. The page holds one empty dialog; opening a row fetches that book's
+    # window from /api/detail, so a page of 400 books carries 0 detail panels instead of 400
     if view == "attention":
         rows = grouped_rows(units, row, lambda _u: "", total_columns=total_columns, detail_of=detail_of)
     else:
         rows = "".join(row(u) for u in units)
-    sections = "".join(detail_panel(u) for u in units)
     # the Series filter offers the series the listed books are in
     series_names = set()
     for u in units:
@@ -10702,7 +10762,6 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         sort_options=sort_options,
         view_switch=view_switch,
         view_mode=mode,
-        sections=sections,
         overflow=overflow,
         rows=rows,
         headers=headers,
@@ -12612,6 +12671,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/cover"):
             self._send_cover(params.get("asin", ""), params.get("path", ""))
+            return
+        if path.rstrip("/") == DETAIL_ROUTE:
+            unit = self.state.get(params.get("path", ""))
+            if unit is None:
+                gone = {"error": "That book is no longer here - it may have been deleted in another tab. "
+                                 "Reload the page."}
+                self._send(404, json.dumps(gone).encode(), "application/json")
+                return
+            self._send(200, render_detail(self.state, unit).encode(), "text/html; charset=utf-8",
+                       {"Cache-Control": "no-store"})
             return
         if path.startswith("/api/units"):
             if "path" in params:  # F03: one book, for a manual action's outcome poll - not the whole library

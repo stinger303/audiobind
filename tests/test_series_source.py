@@ -15,6 +15,11 @@ import unittest
 from unittest.mock import patch
 
 from audiobind import catalog, encode, pipeline, series, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind import overrides as overrides_mod
 from audiobind.catalog import Product
 from audiobind.config import CONFIG
@@ -110,7 +115,7 @@ class TestPanelEqualsTagMap(SeriesCase):
         row = self.state.get(PATH)
         row.status = "converted"
         self.state.save(row)
-        page = web.render(self.state, "")
+        page = render_with_details(self.state, "")
         self.assertIn(f'<span class="ab-match-lead">{tags["series"]}</span>', page)
         self.assertNotIn("Discworld #4", page)
         # the series boxes' placeholders are the value used when nothing is typed
@@ -180,9 +185,9 @@ class TestAudnexAbsentFallsBack(SeriesCase):
 
     def test_the_note_is_on_the_panel_only_for_a_fallback(self):
         self.convert_and_record(NO_SERIES)
-        self.assertIn("ab-series-note", web.render(self.state, ""))
+        self.assertIn("ab-series-note", render_with_details(self.state, ""))
         self.convert_and_record(AUDNEX)
-        self.assertNotIn("ab-series-note", web.render(self.state, ""))
+        self.assertNotIn("ab-series-note", render_with_details(self.state, ""))
 
     def test_a_row_recorded_before_q_b12_reads_as_it_always_did(self):
         detail = {"match": {"series": "Discworld", "sequence": "4"}}

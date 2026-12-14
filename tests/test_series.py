@@ -17,6 +17,11 @@ import urllib.parse
 from unittest import mock
 
 from audiobind import catalog, covers, series, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.config import CONFIG
 from audiobind.state import State, UnitState
 
@@ -195,7 +200,7 @@ class TestBadgeAndDegraded(StateCase):
               [entry(str(n), f"B0000000R{n}", f"R{n}") for n in range(1, 6)])  # 3 missing
         self.owned(1, 2, 3, 4, 5, name="Lincoln Lawyer", author="Michael Connelly")  # size unknown
         self.assertEqual(series.missing_total(self.state), 5)
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertRegex(page, r'href="/series">\s*<span class="ab-glyph">&#9878;</span> Series\s*'
                                r'<span class="ab-count"[^>]*>5</span>')
         self.assertIn('class="ab-rail-item" href="/series"', page)  # an opportunity, not an alarm
@@ -203,7 +208,7 @@ class TestBadgeAndDegraded(StateCase):
                       web.render_settings(self.state))
 
     def test_series_tab_sits_directly_under_library(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         lib, ser, sett = page.index("</span> Library"), page.index("</span> Series"), page.index("</span> Settings")
         self.assertLess(lib, ser)
         self.assertLess(ser, sett)
@@ -256,7 +261,7 @@ class TestRefreshStaysOffTheRenderPath(StateCase):
 
         self.owned(1, 2, 3)
         with mock.patch.object(series, "FETCH") as fetch:
-            web.render(self.state)
+            render_with_details(self.state)
             web.render_series(self.state)
             self.assertFalse(any(call.args[1] for call in self.scheduled.call_args_list))
             daemon.refresh_series(self.state)
@@ -385,7 +390,7 @@ class TestPages(StateCase):
         self.assertIn("12.0 hrs &middot; ASIN B000000019 &middot; Audible.com", html)
 
     def test_detail_panel_hook_for_a_book_in_a_shelf_series(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn("Jack Reacher &mdash; you're 18 of 31", page)
         self.assertIn("13 books missing from this series, starting with #19 Personal", page)
         self.assertIn('href="/series#jack-reacher">See what you\'re missing</a>', page)
@@ -397,20 +402,20 @@ class TestPages(StateCase):
 
     def test_no_hook_for_a_book_outside_any_shelf_series(self):
         self.state.save(UnitState(path="Solo/Book", status="converted", title="Standalone", author="Nobody"))
-        page = web.render(self.state, query="Standalone")
+        page = render_with_details(self.state, query="Standalone")
         panel = re.search(r'<section class="dd" data-path="Solo/Book".*?</section>', page, re.S).group(0)
         self.assertNotIn("ab-series-hook", panel)
 
     def test_brace_in_a_series_title_renders(self):
         self.owned(1, 2, name="Dune {Saga}", author="Frank {Herbert}")
         self.assertIn("Dune {Saga}", web.render_series(self.state))
-        web.render(self.state)
+        render_with_details(self.state)
 
     def test_hook_strip_tiles_carry_the_same_hrefs_as_the_card(self):
         """AB-SERIES-TILE-LINK: the hook strip renders the same _series_tile, so it links the same way."""
         card = re.search(r'<article class="ab-series-card" id="ab-series-jack-reacher".*?</article>',
                          web.render_series(self.state), re.S).group(0)
-        hooks = re.findall(r'<div class="ab-series-hook">.*?</a></div>', web.render(self.state), re.S)
+        hooks = re.findall(r'<div class="ab-series-hook">.*?</a></div>', render_with_details(self.state), re.S)
         hook = next(h for h in hooks if "Jack Reacher" in h)
         card_hrefs = re.findall(r'<a class="ab-series-tile" href="([^"]*)"', card)
         hook_hrefs = re.findall(r'<a class="ab-series-tile" href="([^"]*)"', hook)
@@ -471,13 +476,13 @@ class TestTileLink(StateCase):
         for n in range(1, 5):
             self.state.save(book(f"Shelf/{n}", f"Book {n}"))
         target = 'data-path="Shelf/4"'
-        self.assertNotIn(target, web.render(self.state))  # the default is Needs your review
-        self.assertIn(target, web.render(self.state, book="Shelf/4"))
+        self.assertNotIn(target, render_with_details(self.state))  # the default is Needs your review
+        self.assertIn(target, render_with_details(self.state, book="Shelf/4"))
         with mock.patch.object(web, "MAX_ROWS", 2):
-            capped = web.render(self.state, status="all")
+            capped = render_with_details(self.state, status="all")
             dropped = [f"Shelf/{n}" for n in range(1, 5) if f'data-path="Shelf/{n}"' not in capped]
             self.assertTrue(dropped)  # the cap really hid some rows
-            linked = web.render(self.state, status="all", book=dropped[0])
+            linked = render_with_details(self.state, status="all", book=dropped[0])
         self.assertIn(f'data-path="{dropped[0]}"', linked)
         self.assertIn("showing the first 2 of", linked)
 

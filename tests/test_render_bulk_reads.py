@@ -7,6 +7,11 @@ import unittest
 from unittest import mock
 
 from audiobind import abs_layout, discover, series, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import State, UnitState
 from audiobind.util import loads_dict
 
@@ -131,7 +136,8 @@ class TestRenderReadsInBulk(unittest.TestCase):
 
         self.assertIn('<span class="ab-count" id="ab-rail-total">4</span>', page)  # p7-perf item 4 added the id
         self.assertIn("Target shown", page)
-        self.assertIn("Audio format: test codec", page)
+        self.assertNotIn("Audio format: test codec", page)  # P7: the window is fetched when the book opens
+        self.assertIn("Audio format: test codec", web.render_detail(self.state, self.state.get("A/Shown")))
         self.assertIn("showing the first 1 of 2", page)
         self.assertIn('<option value="attention">Needs your review (3)</option>', page)
         self.assertNotIn("Target queued", page)
@@ -151,7 +157,7 @@ class TestRenderReadsInBulk(unittest.TestCase):
     def test_an_override_still_shows_in_the_detail_panel(self):
         self.state.save(UnitState(path="A/One", status="review", title="One"))
         self.state.set_overrides("A/One", {"title": "Corrected Title"})
-        self.assertIn("Corrected Title", web.render(self.state, "review"))
+        self.assertIn("Corrected Title", render_with_details(self.state, "review"))
 
     def test_rendering_leaves_the_reopen_flag_alone(self):  # P2-4: only an acknowledgement clears it
         self.state.save(UnitState(path="A/One", status="review", title="One", detail=json.dumps({"reopen": True})))

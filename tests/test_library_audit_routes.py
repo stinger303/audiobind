@@ -1,10 +1,14 @@
 import io
 import json
-import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from audiobind import cli, drift, web
+from audiobind import cli, drift
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.config import CONFIG
 from audiobind.state import UnitState
 from tests.live import LiveServerCase
@@ -141,7 +145,7 @@ class TestRowSaysItsFileIsGone(DriftCase):
                                   output_root=str(self.out)))
         self.state.save(UnitState("B", "converted", title="Gone", output="/output/B/B.m4b",
                                   output_root=str(self.out)))
-        page = web.render(self.state, status="all")
+        page = render_with_details(self.state, status="all")
         self.assertEqual(page.count(self.GONE), 1)
         gone_panel = page.split(self.GONE, 1)[0].rsplit('<section class="dd"', 1)[1]
         self.assertIn('data-path="B"', gone_panel)

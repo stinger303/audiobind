@@ -4,10 +4,14 @@ import pathlib
 import re
 import tempfile
 import unittest
-
 from unittest import mock
 
 from audiobind import web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.control import CONTROL
 from audiobind.state import State, UnitState
 
@@ -130,20 +134,20 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         self.dir.cleanup()
 
     def test_search_box_and_sortable_headers_are_rendered(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn('id="ab-search"', page)
         self.assertIn('class="ab-search"', page)
         for column in web.SORT_COLUMNS:
             self.assertIn(f'data-column="{column}"', page)
 
     def test_rows_carry_search_and_sort_data(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         self.assertIn("Michael Connelly", page)  # in the data-search haystack
         self.assertIn('data-sort-runtime="12.0"', page)
         self.assertIn('data-sort-tier="0"', page)  # HIGH
 
     def test_server_side_query_narrows_the_table(self):
-        page = web.render(self.state, "", "connelly")
+        page = render_with_details(self.state, "", "connelly")
         self.assertIn("The Burning Room", page)
         self.assertNotIn("61 Hours</td>", page)
 
@@ -151,7 +155,7 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         self.state.set_meta("sort_column", "title")
         self.state.set_meta("sort_dir", "asc")
         self.assertEqual(web.read_sort(self.state), ("title", "asc"))
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         self.assertLess(page.index("61 Hours"), page.index("The Burning Room"))
         self.assertIn('"AB_SORT_COLUMN": "title"', page)
 
@@ -162,17 +166,17 @@ class TestRenderedSearchAndSort(unittest.TestCase):
 
     def test_quotes_in_titles_do_not_break_attributes(self):
         self.state.save(UnitState(path='Odd/Book "Quoted"', status="ready", title='A "Quoted" Title'))
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         self.assertNotIn('data-search="A "Quoted"', page)
         self.assertIn("&quot;Quoted&quot;", page)
 
     def test_fixed_column_widths_are_declared(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn("<colgroup>", page)
         self.assertIn('class="ab-tbl"', page)
 
     def test_book_cell_has_max_width_and_actcol_is_fixed(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn("td.ab-bookcell{display:flex;flex-direction:column;gap:1px;min-width:0;max-width:min(720px,100%)}", web.STYLES)
         # Book: no width, takes the rest; Status (LIBRARY-REDESIGN) follows it
         self.assertIn('<col class="ab-cw-50px"><col><col class="ab-col-status ab-cw-120px">'
@@ -182,20 +186,20 @@ class TestRenderedSearchAndSort(unittest.TestCase):
 
     def test_the_table_layout_is_fixed_so_columns_never_grow(self):
         """Auto table layout let long titles push columns past any max-width."""
-        page = inline_assets(web.render(self.state))
+        page = inline_assets(render_with_details(self.state))
         self.assertIn("table-layout:fixed", page)
         self.assertIn("white-space:nowrap", web.STYLES.split(".ab-bookcell .ab-btitle{")[1][:200])
         self.assertNotIn("max-width:38%", web.STYLES)
 
     def test_the_sticky_header_spans_every_column(self):
         """A .ab-bookcell th once got display:flex from the cell rule and broke the bar."""
-        page = inline_assets(web.render(self.state))
+        page = inline_assets(render_with_details(self.state))
         self.assertNotIn('<th class="ab-sort ab-bookcell"', page)
         self.assertIn("td.ab-bookcell{", page)
         self.assertNotIn("\n.ab-bookcell{", page)
 
     def test_rail_glyphs_are_real_html_entities(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertNotIn("&flag;", page)
         self.assertNotIn("&boxur;", page)
 
@@ -205,7 +209,7 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         page = web.render_settings(self.state)
         self.assertIn("<b>library</b>", page)
         self.assertIn("<b>output</b>", page)
-        library_rail = web.render(self.state).split('<aside class="ab-rail">')[1].split("</aside>")[0]
+        library_rail = render_with_details(self.state).split('<aside class="ab-rail">')[1].split("</aside>")[0]
         self.assertNotIn("<b>library</b>", library_rail)
         self.assertNotIn("<b>output</b>", library_rail)
 
@@ -234,18 +238,18 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         self.assertIn('title="/mnt/user/data/media/audiobooks-fixed-long-path"', page)
 
     def test_the_action_toast_exists(self):
-        page = inline_assets(web.render(self.state))
+        page = inline_assets(render_with_details(self.state))
         self.assertIn('id="ab-toast"', page)
         self.assertIn("function abToast(", page)
 
     def test_control_buttons_carry_hover_tooltips(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn('title="Re-check every book in the library', page)
         # Pause after this book / Stop now exist only while a book is encoding
         self.assertNotIn('title="Finish the book that is encoding', page)
         self.assertNotIn('title="Abort the current conversion immediately', page)
         with mock.patch.object(CONTROL, "current_unit", "Some/Book"):
-            running = web.render(self.state)
+            running = render_with_details(self.state)
         self.assertIn('title="Finish the book that is encoding', running)
         self.assertIn('title="Abort the current conversion immediately', running)
         self.assertIn('title="Preview mode: reports what it would do', page)
@@ -256,7 +260,7 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         self.assertIn('title="Review what this delete will remove"', page)
 
     def test_dry_run_sits_with_the_other_controls(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         controls = page.split('aria-label="Controls"')[1].split("</section>")[0]
         dry_at = controls.find(">Preview library conversions")
         spacer_at = controls.find("ab-spacer")
@@ -340,14 +344,14 @@ class TestSortAttributes(unittest.TestCase):
         self.dir.cleanup()
 
     def test_every_row_carries_its_sort_attributes(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         for column in ("title", "why", "tier", "runtime", "scan"):
             self.assertIn("data-sort-%s=" % column, page)
         self.assertNotIn("{}=", page)
 
     def test_sort_attributes_survive_the_reason_line(self):
         """The reason block used to shadow the sort-attribute string."""
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         row = [
             seg
             for seg in page.split('<tr class="urow"')
@@ -414,7 +418,7 @@ class RowCapSearchTests(unittest.TestCase):
     def render(self, *args):
         with mock.patch.object(web, "read_sort", return_value=("scan", "desc")), \
                 mock.patch.object(web, "in_flight_units", return_value=set()):
-            return web.render(self.state, *args)
+            return render_with_details(self.state, *args)
 
     def test_a_book_past_the_cap_is_hidden_from_the_capped_page(self):
         page = self.render("all")

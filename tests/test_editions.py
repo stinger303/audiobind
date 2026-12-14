@@ -5,7 +5,10 @@ import pathlib
 import tempfile
 import unittest
 
-from audiobind import web
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 
 try:
     from settingspage import full_settings
@@ -78,7 +81,7 @@ class TestEditions(unittest.TestCase):
         self.dir.cleanup()
 
     def page(self):
-        return web.render(self.state)
+        return render_with_details(self.state)
 
     def test_narrator_shown_as_a_book_fact(self):
         self.assertIn("Narrated by <b>Scott Brick</b>", self.page())

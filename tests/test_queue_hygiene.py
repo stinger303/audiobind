@@ -11,6 +11,11 @@ import unittest
 from unittest import mock
 
 from audiobind import matching, pipeline, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.catalog import Product
 from audiobind.control import CONTROL
 from audiobind.state import LOCKABLE_FIELDS, State, UnitState
@@ -340,7 +345,7 @@ class TestEmDash(unittest.TestCase):
                 state.save(UnitState(path="Mystery/Folder", status="review"))
                 with state._lock:
                     state.connection.execute("UPDATE units SET updated_at = 0")
-                page = web.render(state, "all")
+                page = render_with_details(state, "all")
             finally:
                 state.close()
         row = page.split('<tr class="urow"')[1].split("</tr>")[0]
@@ -363,7 +368,7 @@ def render_with(units, pins=None, **extra):
             for path, fields in extra.get("locks", {}).items():
                 state.set_overrides(path, {f: "x" for f in fields})
                 state.lock_fields(path, fields)
-            return web.render(state, extra.get("status", ""))
+            return render_with_details(state, extra.get("status", ""))
         finally:
             state.close()
 

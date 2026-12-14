@@ -11,6 +11,11 @@ import urllib.request
 from unittest import mock
 
 from audiobind import catalog, covers, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.config import CONFIG
 from audiobind.state import State, UnitState
 
@@ -232,7 +237,7 @@ class TestCoverEndpointAndMarkup(CoverBase):
 
     def test_table_and_panel_carry_cover_boxes(self):
         self.state.save(UnitState(path="A/B", status="ready", asin="B005EHN61O", title="B"))
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn('class="ab-covcell"', page)
         self.assertIn('class="ab-cov-img"', page)
         self.assertIn('ab-cov-big"', page)  # bigger one in the book window
@@ -240,7 +245,7 @@ class TestCoverEndpointAndMarkup(CoverBase):
 
     def test_a_unit_with_nothing_to_show_gets_the_initials_tile(self):
         self.state.save(UnitState(path="A/Unmatched", status="review", title="Unmatched"))
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertRegex(page, r'<div class="ab-cov ab-tile-\d">'
                                r'<span class="ab-cov-ini" aria-hidden="true">U</span></div>')
         self.assertNotIn("/cover?asin=", page)
@@ -255,12 +260,12 @@ class TestCoverEndpointAndMarkup(CoverBase):
                 output="/output/A/Done/Done.m4b",
             )
         )
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn("/cover?path=A%2FDone", page)
 
     def test_colspan_counts_the_cover_column(self):
         self.state.save(UnitState(path="A/B", status="ready", title="B"))
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         # cover + Book + Status + the other COLUMNS + actions
         self.assertEqual(web.TOTAL_COLUMNS, len(web.COLUMNS) + 3)
         self.assertIn(f'colspan="{web.TOTAL_COLUMNS}"', page)

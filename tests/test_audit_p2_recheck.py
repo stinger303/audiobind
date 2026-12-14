@@ -5,6 +5,11 @@ import re
 import urllib.request
 
 from audiobind import web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import State, UnitState
 
 try:
@@ -35,11 +40,15 @@ class RecheckAckCase(LiveServerCase):
 class RenderIsReadOnlyTests(RecheckAckCase):
     def test_rendering_a_page_with_several_pending_notices_clears_none_of_them(self):
         page = web.render(self.state, "review")
+        # the rows ask for their window again; no window is built by the page
         self.assertEqual(page.count(' data-reopen="1"'), 3)
+        self.assertEqual(page.count('class="dd"'), 0)
+        windows = render_with_details(self.state, "review")
+        self.assertEqual(windows.count(' data-reopen="1"'), 6)  # three rows + the three windows opened after
         self.assertEqual(self.flagged(), dict.fromkeys(BOOKS, True))
 
     def test_the_page_names_each_notice_with_the_revision_it_shows(self):
-        page = web.render(self.state, "review")
+        page = render_with_details(self.state, "review")
         for path in BOOKS:
             self.assertIn(f'data-path="{path}" data-open-tab="', page)
             self.assertIn(f'data-reopen-rev="{self.rev(path)}"', page)
@@ -76,6 +85,10 @@ class AcknowledgementTests(RecheckAckCase):
 
     def test_a_deep_linked_book_is_the_only_one_acknowledged(self):
         status, body = self.request("/?book=A/Three", raw=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.flagged(), dict.fromkeys(BOOKS, True))  # the page itself acknowledges nothing
+        # the window the deep link opens is fetched, and it names the revision it shows
+        status, body = self.request("/api/detail?path=A%2FThree", raw=True)
         self.assertEqual(status, 200)
         shown = re.search(
             r'data-path="A/Three" data-open-tab="\w+" data-reopen="1" data-reopen-rev="([\d.]+)"',

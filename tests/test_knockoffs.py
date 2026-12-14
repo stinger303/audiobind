@@ -8,7 +8,12 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from audiobind import pipeline, web
+from audiobind import pipeline
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.catalog import Product
 from audiobind.matching import Match, corroborated, grade, is_knockoff, match_unit
 from audiobind.state import State, UnitState
@@ -350,7 +355,7 @@ class TestPanelBadges(unittest.TestCase):
                 hours=10.5,
             )
         )
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         start = page.index(start_at)
         return page[start : page.index(end_at, start)]
 

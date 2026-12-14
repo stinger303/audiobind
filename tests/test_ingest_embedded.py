@@ -12,7 +12,12 @@ import tempfile
 import unittest
 from unittest import mock
 
-from audiobind import catalog, ingest, pipeline, probe, web
+from audiobind import catalog, ingest, pipeline, probe
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.catalog import Product
 from audiobind.config import CONFIG
 from audiobind.state import State, UnitState
@@ -214,7 +219,7 @@ class TestEmbeddedSourceInThePanel(unittest.TestCase):
             UnitState(path="ingest:Junk", status="review", confidence="LOW", asin="B0FD4CV4BF",
                       title="The Power of Habit", detail=evidence_detail(**match_kw), hours=10.5)
         )
-        return web.render(self.state)
+        return render_with_details(self.state)
 
     def test_an_embedded_match_says_so(self):
         self.assertIn("embedded tags, not the torrent name", self.page_for(name_source="embedded"))

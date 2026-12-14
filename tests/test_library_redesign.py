@@ -14,6 +14,11 @@ from dataclasses import replace
 from unittest import mock
 
 from audiobind import catalog, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import State, UnitState
 
 try:
@@ -107,7 +112,7 @@ class LibraryRedesignBase(unittest.TestCase):
 class OneFilterMechanismTests(LibraryRedesignBase):
     def test_the_page_has_exactly_one_filter_mechanism(self):
         for status in ("", "all", "converted", "attention"):
-            main = _main(web.render(self.state, status))
+            main = _main(render_with_details(self.state, status))
             # no count chips anywhere in the page body, and no second filter box
             self.assertNotIn('class="chip', main, status)
             self.assertNotIn("ab-library-chips", main, status)
@@ -125,14 +130,14 @@ class OneFilterMechanismTests(LibraryRedesignBase):
             self.assertNotIn('href="/?status=', main, status)
 
     def test_the_counts_live_in_the_status_filter(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         select = re.search(r'<select id="ab-f-status".*?</select>', page, re.S).group(0)
         self.assertIn("Needs your review (2)", select)
         self.assertIn("Converted (1)", select)
         self.assertIn("All (3)", select)
         self.assertRegex(select, r'<option value="all" selected>')
         # the heading names the view and carries no count of its own
-        attention = web.render(self.state, "attention")
+        attention = render_with_details(self.state, "attention")
         heading = re.search(r"<h1>.*?</h1>", attention, re.S).group(0)
         self.assertIn("Needs your review", heading)
         self.assertNotIn("&middot;", heading)
@@ -148,11 +153,11 @@ class ViewModeTests(LibraryRedesignBase):
         return page.split('<tbody id="ab-body">')[1].split("</tbody>")[0]
 
     def test_each_view_parameter_renders_its_mode_and_grid_is_the_default(self):
-        self.assertEqual(self._mode(web.render(self.state, "all")), "grid")
-        self.assertEqual(self._mode(web.render(self.state, "all", "", "")), "grid")
-        self.assertEqual(self._mode(web.render(self.state, "all", "", "nonsense")), "grid")
+        self.assertEqual(self._mode(render_with_details(self.state, "all")), "grid")
+        self.assertEqual(self._mode(render_with_details(self.state, "all", "", "")), "grid")
+        self.assertEqual(self._mode(render_with_details(self.state, "all", "", "nonsense")), "grid")
         for mode in ("grid", "list", "table"):
-            page = web.render(self.state, "all", "", mode)
+            page = render_with_details(self.state, "all", "", mode)
             self.assertEqual(self._mode(page), mode)
             switch = re.search(r'<div class="ab-viewswitch".*?</div>', page, re.S).group(0)
             self.assertEqual(switch.count('role="radio"'), 3)
@@ -162,26 +167,26 @@ class ViewModeTests(LibraryRedesignBase):
     def test_the_three_modes_read_the_same_rows(self):
         rows = {}
         for mode in ("grid", "list", "table"):
-            body = self._body(web.render(self.state, "all", "", mode))
+            body = self._body(render_with_details(self.state, "all", "", mode))
             rows[mode] = re.findall(r'<tr class="urow"[^>]*data-path="([^"]+)"', body)
         self.assertEqual(rows["grid"], rows["list"])
         self.assertEqual(rows["grid"], rows["table"])
         self.assertEqual(len(rows["grid"]), 3)
 
     def test_the_chosen_mode_is_remembered_in_local_storage(self):
-        page = inline_assets(web.render(self.state, "all"))
+        page = inline_assets(render_with_details(self.state, "all"))
         self.assertIn("localStorage.setItem(AB_VIEW_KEY", page)
         self.assertIn("localStorage.getItem(AB_VIEW_KEY", page)
 
     def test_the_table_mode_has_a_34px_thumbnail_and_a_status_column(self):
-        self.assertIn('data-column="status"', web.render(self.state, "all", "", "table"))
+        self.assertIn('data-column="status"', render_with_details(self.state, "all", "", "table"))
         self.assertRegex(web.STYLES,
                          r"\.ab-books\[data-view=\"table\"\] \.ab-covcell \.ab-cov\{[^}]*width:34px")
 
 
 class DetailDialogTests(LibraryRedesignBase):
     def test_the_detail_is_a_dialog_not_an_inline_expansion(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         body = page.split('<tbody id="ab-body">')[1].split("</tbody>")[0]
         # every <tr> in the list is a book row (or the hidden empty-search row): opening a book
         # adds none, because the detail is not a row
@@ -200,7 +205,7 @@ class DetailDialogTests(LibraryRedesignBase):
         self.assertNotIn("toggleRow", page)
 
     def test_rows_are_focusable_and_open_the_window(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         for row in re.findall(r'<tr class="urow"[^>]*>', page):
             self.assertIn('tabindex="0"', row)
             self.assertIn('data-on-click="abOpenBook(this, event)"', row)
@@ -208,7 +213,7 @@ class DetailDialogTests(LibraryRedesignBase):
             self.assertNotIn("aria-expanded", row)
 
     def test_the_book_window_exposes_tabs_close_and_the_match_reason(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         self.assertRegex(page, r'<button type="button" class="ab-bookwin-close" aria-label="Close[^"]*"')
         section = self.window(page, "Child/Echo Burning")
         tablist = re.search(r'<div class="ab-bw-tabs" role="tablist"[^>]*>(.*?)</div>',
@@ -248,7 +253,7 @@ class DetailDialogTests(LibraryRedesignBase):
         self.assertIn("Jack Reacher #5", rail)
 
     def test_the_window_has_the_existing_actions(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         section = self.section(page, "Child/Echo Burning")
         actions = re.search(r'<div class="ab-bw-actions">.*?</div>', section, re.S).group(0)
         for needle in ("abUnitAction(this,'recheck')", "abUnitAction(this,'force')", "abUseAsin(this)",
@@ -256,7 +261,7 @@ class DetailDialogTests(LibraryRedesignBase):
             self.assertIn(needle, actions)
 
     def test_escape_focus_trap_and_focus_return_are_wired(self):
-        page = inline_assets(web.render(self.state, "all"))
+        page = inline_assets(render_with_details(self.state, "all"))
         script = page.split("<script>")[1]
         self.assertIn("abBookTrap", script)
         self.assertIn("abBookReturn", script)
@@ -265,7 +270,7 @@ class DetailDialogTests(LibraryRedesignBase):
 
 class RowActionTests(LibraryRedesignBase):
     def test_one_kebab_per_row_with_the_four_actions_and_no_reading_path_buttons(self):
-        page = web.render(self.state, "attention")
+        page = render_with_details(self.state, "attention")
         self.assertNotIn("Check Audible match", page)
         self.assertNotIn("ab-row-detail", page)
         body = page.split('<tbody id="ab-body">')[1].split("</tbody>")[0]
@@ -281,7 +286,7 @@ class RowActionTests(LibraryRedesignBase):
                       web.STYLES)
 
     def test_status_and_match_are_one_pill_each(self):
-        body = web.render(self.state, "all").split('<tbody id="ab-body">')[1].split("</tbody>")[0]
+        body = render_with_details(self.state, "all").split('<tbody id="ab-body">')[1].split("</tbody>")[0]
         for row in re.findall(r'<tr class="urow".*?</tr>', body, re.S):
             self.assertEqual(row.count('class="ab-statuscell"'), 1)
             self.assertEqual(row.count('class="pill '), 1)
@@ -290,7 +295,7 @@ class RowActionTests(LibraryRedesignBase):
 
 class ColourTokenTests(LibraryRedesignBase):
     def test_every_colour_literal_in_the_served_page_lives_in_root(self):
-        page = inline_assets(web.render(self.state, "all"))
+        page = inline_assets(render_with_details(self.state, "all"))
         styles = "".join(re.findall(r"<style>(.*?)</style>", page, re.S))
         root = re.search(r":root\s*\{[^}]*\}", styles).group(0)
         outside = styles.replace(root, "")
@@ -305,7 +310,7 @@ class ColourTokenTests(LibraryRedesignBase):
 
 class CoverTests(LibraryRedesignBase):
     def test_a_book_with_no_cover_renders_the_initials_tile(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         row = self.row(page, "Unknown/Quiet Hours")
         self.assertNotIn("<img", row)
         self.assertRegex(row, r'<div class="ab-cov ab-tile-\d">'
@@ -320,7 +325,7 @@ class CoverTests(LibraryRedesignBase):
         self.assertEqual(web.cover_initials(""), "?")
 
     def test_a_fetched_cover_sits_on_the_tile_lazily_with_a_fixed_ratio(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         row = self.row(page, "Connelly/Burning Room")
         img = re.search(r"<img [^>]*>", row).group(0)
         self.assertIn('loading="lazy"', img)
@@ -332,7 +337,7 @@ class CoverTests(LibraryRedesignBase):
 
 class ConfigurationMovedTests(LibraryRedesignBase):
     def test_the_container_paths_are_gone_from_the_rail(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         rail = _rail(page)
         for word in ("<b>library</b>", "<b>output</b>", "<b>ingest</b>", "Files dropped in the ingest"):
             self.assertNotIn(word, rail)
@@ -341,7 +346,7 @@ class ConfigurationMovedTests(LibraryRedesignBase):
         self.assertIn("<b>library</b>", web.render_settings(self.state))
 
     def test_the_feed_card_left_the_library_page_for_the_watcher_tab(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertNotIn("Fetch books too?", page)
         self.assertNotIn('id="ab-wizcard"', page)
         line = re.findall(r'<p class="ab-feedline">.*?</p>', page, re.S)
@@ -522,7 +527,7 @@ class ConversionErrorNoteTests(unittest.TestCase):
         fields.update(changes)
         unit = replace(review_unit(), **fields)
         self.state.save(unit)
-        return web.render(self.state)
+        return render_with_details(self.state)
 
     def overview(self, page: str) -> str:
         return page.split('role="tabpanel" id="ab-bwp-0-overview"')[1].split('role="tabpanel"')[0]

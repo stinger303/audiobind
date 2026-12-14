@@ -9,6 +9,11 @@ import unittest
 from unittest import mock
 
 from audiobind import auth as auth_mod
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind import discover, series, web
 from audiobind.config import CONFIG
 from tests.tracker_cfg import tracker_cfg
@@ -98,7 +103,7 @@ class TestUnknownTotals(StateCase):
         self.owned(1, 2)
         self.state.series_cache_put(series.group_key("Jack Reacher", "Lee Child"), False,
                                     {"reason": "not_found"}, [])
-        self.assertIn("Unlisted on Audible", web.render(self.state))
+        self.assertIn("Unlisted on Audible", render_with_details(self.state))
 
     def test_api_reports_the_source(self):
         self.owned(1, 2)
@@ -147,7 +152,7 @@ class TestWantButtons(StateCase):
 
     def test_rendering_adds_nothing(self):
         web.render_series(self.state)
-        web.render(self.state)
+        render_with_details(self.state)
         self.assertEqual(self.state.wishlist_count(), 0)
 
 

@@ -11,6 +11,11 @@ import unittest
 from unittest.mock import patch
 
 from audiobind import config, matching, pipeline, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.catalog import Product
 from audiobind.matching import language_penalized, match_unit, runtime_delta_pct
 from audiobind.state import State, UnitState
@@ -325,7 +330,7 @@ class TestEvidencePanel(unittest.TestCase):
         )
 
     def panel(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         start = page.index('<div class="ab-ev">')
         return page[start : page.index('<div class="ab-edit"', start)]
 
@@ -437,7 +442,7 @@ class TestEvidencePanel(unittest.TestCase):
         for key in ("score", "title_sim", "author_sim", "language_penalized", "runtime_delta_pct"):
             legacy["match"].pop(key)
         self.save(detail=json.dumps(legacy), alternates=[{"asin": "B0OLD", "title": "Old", "score": 0.9}])
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertNotIn('class="ab-ev"', page)
         self.assertIn("Other editions seen", page)
 
@@ -446,7 +451,7 @@ class TestEvidencePanel(unittest.TestCase):
         import subprocess
 
         self.save()
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         # P5: nothing executable is inline; the page's code is its two /assets/ scripts
         self.assertEqual(re.findall(r"<script>(.*?)</script>", page, re.S), [])
         sources = re.findall(r'<script src="(/assets/[^"]+)" defer>', page)

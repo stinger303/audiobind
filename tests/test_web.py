@@ -6,6 +6,11 @@ import urllib.error
 import urllib.request
 
 from audiobind import web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.config import CONFIG
 from audiobind.state import State, UnitState
 
@@ -48,7 +53,7 @@ class TestEncodingBookHidden(unittest.TestCase):
 
     def test_encoding_book_leaves_table_chips_and_needs_you(self):
         self.control.begin_unit("A/Zorblax")
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         table, chips = self.sections(page)
         self.assertNotIn("Zorblax Saga", table)
         self.assertNotIn("Zorblax Saga", page)  # nowhere else either; banner shows the path
@@ -61,12 +66,12 @@ class TestEncodingBookHidden(unittest.TestCase):
         self.control.enqueue("A/Zorblax")
         self.control.current_unit = "A/Zorblax"  # both at once, as a race could leave it
         self.assertEqual(web.rail_counts(self.state, self.state.counts())["review"], 0)
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertNotIn('value="attention"', self.sections(page)[1])
         self.assertEqual(web.rail_counts(self.state, self.state.counts())["attention"], 0)
 
     def test_idle_book_still_listed(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         table, chips = self.sections(page)
         self.assertIn("Zorblax Saga", table)
         self.assertIn('<option value="review">Check matches (1)</option>', chips)
@@ -96,12 +101,12 @@ class TestRender(unittest.TestCase):
         self.dir.cleanup()
 
     def test_shows_every_book_not_just_a_page_of_them(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         for i in range(6):
             self.assertIn(f"Book {i}", page)
 
     def test_status_filter_narrows_the_table(self):
-        page = web.render(self.state, "ready")
+        page = render_with_details(self.state, "ready")
         # Table rows show only ready books; there is no shelf repeating problem books any more
         self.assertIn("Book 1", page)
         self.assertIn("Book 2", page)
@@ -111,30 +116,30 @@ class TestRender(unittest.TestCase):
         self.assertNotIn("Book 3", body_content)
 
     def test_status_filter_carries_counts(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn('<option value="ready">Ready (2)</option>', page)
 
     def test_unknown_filter_falls_back_to_everything(self):
-        page = web.render(self.state, "nonsense")
+        page = render_with_details(self.state, "nonsense")
         self.assertIn("Book 0", page)
 
     def test_detail_panel_carries_source_and_output(self):
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         self.assertIn("Author/Book 0", page)  # source path in the panel
         self.assertIn("120 MB", page)
 
     def test_version_string_is_real(self):
         from audiobind import __version__
 
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn(f"v{__version__}", page)
 
     def test_encoding_strip_hidden_when_idle(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertNotIn('class="ab-queue"', page)
 
     def test_status_filters_are_offered_in_the_status_control(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         statuses = page.split('<select id="ab-f-status"', 1)[1].split("</select>", 1)[0]
         page = statuses + page.split("</aside>", 1)[0]
         self.assertIn('<option value="review"', page)
@@ -144,7 +149,7 @@ class TestRender(unittest.TestCase):
         self.assertIn('class="ab-count"', page)
 
     def test_needs_you_renders_from_held_review_failed(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         # 3 problem units: review, held, failed - the default view, no shelf
         self.assertNotIn('id="ab-shelf"', page)
         self.assertIn('<option value="attention" selected>Needs your review (3)</option>', page)
@@ -168,7 +173,7 @@ class TestRender(unittest.TestCase):
         try:
             s.save(UnitState(path="Done/Book", status="converted", title="Done", hours=1))
             s.save(UnitState(path="Ready/Book", status="ready", title="Ready", hours=1))
-            page = web.render(s)
+            page = render_with_details(s)
             self.assertIn("Nothing needs your review.</p>", page)
             self.assertNotIn("ab-shelf", page)
             statuses = page.split('<select id="ab-f-status"', 1)[1].split("</select>", 1)[0]
@@ -224,18 +229,18 @@ class TestReasonLine(unittest.TestCase):
         self.dir.cleanup()
 
     def test_held_rows_render_a_reason_line(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn('class="ab-why"', page)
         self.assertNotIn("ab-breason", page)
         self.assertIn("5.2", page)  # hours in the reason
 
     def test_failed_rows_render_a_short_reason(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn('<span class="ab-why-l">Conversion failed</span>', page)
 
     def test_converted_rows_do_not_render_a_reason(self):
         self.state.save(UnitState(path="Author/Done", status="converted", title="Done", hours=1, files=1))
-        page = web.render(self.state, "all")
+        page = render_with_details(self.state, "all")
         # Only the Done row itself should have no reason
         done_row_start = page.find('data-path="Author/Done"')
         done_row = page[done_row_start:page.find("</tr>", done_row_start)]
@@ -256,7 +261,7 @@ class TestCompactActions(unittest.TestCase):
         self.dir.cleanup()
 
     def test_row_actions_are_a_visible_kebab_not_hover_buttons(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertNotIn("ab-rowact", page)  # the hover-only button strip is gone
         self.assertNotIn("tr:hover .ab-", web.STYLES)  # hover is orientation only
         self.assertIn(".ab-tbl tbody tr:hover{background", web.STYLES)
@@ -264,7 +269,7 @@ class TestCompactActions(unittest.TestCase):
         self.assertIn('class="ab-kebab"', row)
 
     def test_actions_still_render_for_problem_rows(self):
-        page = inline_assets(web.render(self.state))
+        page = inline_assets(render_with_details(self.state))
         # LIBRARY-REDESIGN: the book window's action row and the kebab carry the four actions
         self.assertIn(">Check match</button>", page)
         self.assertIn(">Convert</button>", page)
@@ -286,7 +291,7 @@ class TestDeleteUI(unittest.TestCase):
         self.dir.cleanup()
 
     def test_delete_button_is_in_detail_panel_not_the_row(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         # Delete appears in the book window's action row (the section waiting in #ab-bookstore)
         detail_section = page.split('<section class="dd"')[1].split("</section>")[0]
         self.assertIn(">Delete<", detail_section)
@@ -298,7 +303,7 @@ class TestDeleteUI(unittest.TestCase):
         self.assertNotIn('id="ab-shelf"', page)
 
     def test_confirm_strip_warns_of_permanent_deletion(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         # the warning leads with the permanence (fetched when Delete opens, P7), and the second step is
         # an explicit button
         self.assertIn("This permanently ", web.delete_preflight(self.state, "Author/Book")["summary"])
@@ -310,7 +315,7 @@ class TestDeleteUI(unittest.TestCase):
         self.assertNotIn("Type DELETE", page)
 
     def test_delete_js_functions_present(self):
-        page = inline_assets(web.render(self.state))
+        page = inline_assets(render_with_details(self.state))
         self.assertIn("function unitDelete(", page)
         self.assertIn("function abModalConfirm(", page)
         self.assertIn("function abModalCancel(", page)

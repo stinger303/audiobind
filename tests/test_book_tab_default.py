@@ -14,6 +14,11 @@ import unittest
 from dataclasses import replace
 
 from audiobind import web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import State, UnitState
 
 try:
@@ -46,7 +51,7 @@ class BookTabDefaultTests(unittest.TestCase):
 
     def page(self, status: str) -> str:
         self.state.save(unit(status))
-        return web.render(self.state)
+        return render_with_details(self.state)
 
     def section(self, status: str) -> str:
         page = self.page(status)

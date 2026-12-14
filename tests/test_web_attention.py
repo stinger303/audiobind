@@ -8,6 +8,11 @@ from contextlib import closing
 from unittest import mock
 
 from audiobind import web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import State, UnitState
 
 try:
@@ -22,7 +27,7 @@ def render_with(units, status=""):
         try:
             for u in units:
                 state.save(u)
-            return web.render(state, status)
+            return render_with_details(state, status)
         finally:
             state.close()
 
@@ -105,7 +110,7 @@ class TestNeedsYouView(unittest.TestCase):
                 state.start_run()
                 state.heartbeat()
                 with mock.patch.object(web.CONTROL._paused, "is_set", return_value=True):
-                    page = web.render(state)
+                    page = render_with_details(state)
         header = page.split('<header', 1)[1].split('</header>', 1)[0]
         self.assertIn("Last scan finished 10m ago", header)
         self.assertIn("Service alive", header)
@@ -342,7 +347,7 @@ class TestMockupFixPass(unittest.TestCase):
                 with state._lock:  # save() stamps "now"; age the rows by hand
                     state.connection.execute("UPDATE units SET updated_at = ? WHERE path = 'A/6'", (now - 6 * 86400,))
                     state.connection.execute("UPDATE units SET updated_at = ? WHERE path = 'A/40'", (now - 40 * 86400,))
-                page = web.render(state, "all")
+                page = render_with_details(state, "all")
             finally:
                 state.close()
         # 0.21.0-dev4: the age is the row's tooltip (and the detail panel's line), never a date
@@ -380,7 +385,7 @@ class TestStatusAgeAndRailPath(unittest.TestCase):
             # LIBRARY-REDESIGN: the paths left the Library page's rail; the Settings rail keeps them
             with tempfile.TemporaryDirectory() as tmp, closing(State(pathlib.Path(tmp))) as state:
                 page = web.render_settings(state)
-                library = web.render(state)
+                library = render_with_details(state)
         finally:
             CONFIG.host_library, CONFIG.host_output = saved
         foot = page.split('<div class="ab-rail-foot">')[1].split("</div>")[0]
@@ -439,7 +444,7 @@ class TestViewNamesItself(unittest.TestCase):
             try:
                 for u in self.UNITS:
                     state.save(u)
-                return web.render(state, "", query)
+                return render_with_details(state, "", query)
             finally:
                 state.close()
 

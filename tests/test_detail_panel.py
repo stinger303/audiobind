@@ -6,6 +6,11 @@ import tempfile
 import unittest
 
 from audiobind import web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import State, UnitState
 
 
@@ -44,7 +49,7 @@ class DetailMatchWrapperSpansThePanel(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state = State(pathlib.Path(tmp))
             state.save(review_unit())
-            page = web.render(state)
+            page = render_with_details(state)
             state.close()
         self.assertIn('class="ab-detail-match"', page)
         # LIBRARY-REDESIGN: the row's deep-link buttons are gone, and the match wrapper lives on the
@@ -67,7 +72,7 @@ class TestDetailPanelCopy(unittest.TestCase):
         self.dir.cleanup()
 
     def page(self):
-        return web.render(self.state)
+        return render_with_details(self.state)
 
     def test_section_headers_are_plain_english(self):
         page = self.page()
@@ -109,6 +114,7 @@ class TestDetailPanelCopy(unittest.TestCase):
         # Audible stopped serving /pd?asin=<ASIN>; the working form is /pd/<ASIN>.
         self.assertNotIn("audible.com/pd?asin=", self.page())
         import pathlib
+
         import audiobind.web
         self.assertNotIn("audible.com/pd?asin=", pathlib.Path(audiobind.web.__file__).read_text(encoding="utf-8"))
 
@@ -130,7 +136,7 @@ class TestReopenBanner(unittest.TestCase):
         self.dir.cleanup()
 
     def page(self):
-        return web.render(self.state)
+        return render_with_details(self.state)
 
     def test_a_recheck_that_still_fails_reopens_the_panel(self):
         self.state.save(review_unit(reopen=True))

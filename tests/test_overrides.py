@@ -8,6 +8,11 @@ import urllib.error
 import urllib.request
 
 from audiobind import encode, overrides, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.catalog import Product
 from audiobind.config import CONFIG
 from audiobind.matching import Match
@@ -211,26 +216,26 @@ class TestEditorUI(unittest.TestCase):
         self.dir.cleanup()
 
     def test_panel_has_an_input_per_editable_field(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         for name in overrides.FIELDS:
             self.assertIn(f'data-field="{name}"', page)
         self.assertIn('class="ab-edit"', page)
         self.assertIn("abSaveMeta(this)", page)
 
     def test_catalog_values_are_offered_as_placeholders_not_values(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn('placeholder="Moneyball"', page)
         self.assertIn('data-field="title" value=""', page)
 
     def test_lock_chips_follow_the_locked_fields(self):
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn('class="ab-lock ab-lock-off" data-field="title"', page)
         self.assertIn(">Unlocked</button>", page)
         self.assertNotIn(">Locked by you</button>", page)
         self.assertIn('locked by you" hidden>locked</span>', page)  # row badge, hidden
         self.state.set_overrides("Lewis/Moneyball", {"title": "Corrected"})
         self.state.lock_fields("Lewis/Moneyball", {"title"})
-        page = web.render(self.state)
+        page = render_with_details(self.state)
         self.assertIn('class="ab-lock ab-lock-on" data-field="title"', page)
         self.assertIn(">Locked by you</button>", page)
         self.assertIn('class="ab-lock ab-lock-off" data-field="narrator"', page)

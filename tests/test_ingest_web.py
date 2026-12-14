@@ -5,6 +5,11 @@ import unittest
 from unittest import mock
 
 from audiobind import ingest, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.advice import explain
 from audiobind.config import CONFIG
 from audiobind.state import UnitState
@@ -55,7 +60,7 @@ class IngestWebCase(LiveServerCase):
 
 class TestIngestRows(IngestWebCase):
     def test_ingest_rows_carry_the_badge_and_library_rows_do_not(self):
-        html = web.render(self.state)
+        html = render_with_details(self.state)
         ingest_row = self.row_html(html, KEY)
         library_row = self.row_html(html, "Author/Book")
         self.assertIn('class="ab-ingest-badge"', ingest_row)
@@ -73,13 +78,13 @@ class TestIngestRows(IngestWebCase):
         """Live, 2026-12-07: two interrupted ingests had no match and no hours, and the book window
         crashed the whole library page with a TypeError on {hr:.2f} - the app was unreachable."""
         self.state.save(UnitState(path=KEY, status="review", note="", hours=None))
-        html = web.render(self.state)
+        html = render_with_details(self.state)
         panel = self.row_html(html, KEY)
         self.assertIn("length not measured yet", panel)
         self.assertNotIn("hours of audio", panel)
 
     def test_detail_panel_shows_the_container_source_dir(self):
-        html = web.render(self.state)
+        html = render_with_details(self.state)
         expected = web._html(str(self.ingest_root / TORRENT))
         self.assertIn(f"Watch folder source (read-only, still seeding): <span class=\"dim\"><code>{expected}</code>",
                       self.row_html(html, KEY))
@@ -89,7 +94,7 @@ class TestIngestRows(IngestWebCase):
         self.assertNotIn("Watch folder source", library_row)
 
     def test_delete_controls_are_marked_for_ingest_rows_only(self):
-        html = web.render(self.state)
+        html = render_with_details(self.state)
         ingest_row = self.row_html(html, KEY)
         library_row = self.row_html(html, "Author/Book")
         # the row (the Source filter reads it) + the kebab + the book window's Delete
@@ -105,12 +110,12 @@ class TestIngestRows(IngestWebCase):
         self.assertIn("This permanently ", web.delete_preflight(self.state, "Author/Book")["summary"])
 
     def test_search_for_ingest_narrows_to_ingest_rows(self):
-        body = re.search(r'<tbody id="ab-body">(.*?)</tbody>', web.render(self.state, query="ingest"), re.S)
+        body = re.search(r'<tbody id="ab-body">(.*?)</tbody>', render_with_details(self.state, query="ingest"), re.S)
         self.assertIn("Project Hail Mary", body.group(1))
         self.assertNotIn("Library Book", body.group(1))
 
     def test_unmatched_ingest_row_is_in_needs_you_with_the_usual_wording(self):
-        html = web.render(self.state)
+        html = render_with_details(self.state)
         self.assertNotIn('id="ab-shelf"', html)
         body = html.split('<tbody id="ab-body">')[1].split("</tbody>")[0]
         row_start = body.index(
@@ -128,7 +133,7 @@ class TestIngestRows(IngestWebCase):
     def test_no_badge_anywhere_when_there_are_no_ingest_rows(self):
         self.state.delete(KEY)
         CONFIG.ingest_dir = ""
-        html = web.render(self.state)
+        html = render_with_details(self.state)
         self.assertNotIn('class="ab-ingest-badge"', html)
         self.assertNotIn('data-source="ingest"', html)
 

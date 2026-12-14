@@ -10,6 +10,11 @@ import unittest
 from unittest import mock
 
 from audiobind import daemon, library, series, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.config import CONFIG
 from audiobind.state import State, UnitState
 from audiobind.units import discover_units, find_unit
@@ -206,7 +211,7 @@ class RenderTests(unittest.TestCase):
     def test_confidence_is_escaped(self):
         self.state.save(UnitState(path="A/B", status="review", title="B", confidence="<i>X</i>"))
         with mock.patch.object(series.REFRESHER, "schedule", return_value=False):
-            page = web.render(self.state)
+            page = render_with_details(self.state)
         self.assertIn("Match confidence: <b>&lt;i&gt;X&lt;/i&gt;</b>", page)
 
     def test_daemon_refresh_survives_errors(self):

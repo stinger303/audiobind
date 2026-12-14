@@ -336,15 +336,31 @@ check("?status=all: no unexpanded {placeholders}",
 badges = html.count('class="ab-ingest-badge"')
 check("ingest badge on the row (and nowhere else)", badges == 1, f"found {badges}")
 check("ingest badge uses a numeric ref", "&#8675; watch folder" in html)
-check("ingest detail shows the container source dir",
+# P7: no page carries a book's window. It is fetched when the book is opened (GET /api/detail).
+def detail(path: str) -> str:
+    return get("/api/detail?path=" + urllib.parse.quote(path, safe=""))
+
+
+ingest_row = re.search(r'<tr [^>]*data-source="ingest"[^>]*>', html)
+ingest_path = (re.search(r'data-path="([^"]*)"', ingest_row.group(0)) if ingest_row else None)
+ingest_path = ingest_path and ingest_path.group(1).replace("&amp;", "&")
+ingest_window = detail(ingest_path) if ingest_path else ""
+check("ingest detail shows the container source dir (fetched when the book opens)",
       'Watch folder source (read-only, still seeding): <span class="dim"><code>'
-      "/ingest/Andy Weir - Project Hail Mary [TRACKER] {B08G9PRS1K}</code>" in html)
+      "/ingest/Andy Weir - Project Hail Mary [TRACKER] {B08G9PRS1K}</code>" in ingest_window)
 markers = html.count('data-source="ingest"')
-check("ingest row and its Delete controls marked (row + kebab + book window), no library row marked",
-      markers == 3 and html.count('data-delete-preflight="') == 4 and "data-delete-summary" not in html,
-      f"found {markers} markers, {html.count('data-delete-preflight=')} delete buttons with a preflight")
-check("detail panels rendered", all_html.count('class="dd"') == len(BOOKS) + len(SERIES_BOOKS)
-      and html.count('class="dd"') == 4)
+check("ingest row and its kebab marked on the page, its Delete in the fetched window, no library row marked",
+      markers == 2 and html.count('data-delete-preflight="') == 0 and "data-delete-summary" not in html
+      and ingest_window.count('data-source="ingest"') == 1
+      and ingest_window.count('data-delete-preflight="') == 1 and "data-delete-summary" not in ingest_window,
+      f"found {markers} page markers, {html.count('data-delete-preflight=')} page delete buttons, "
+      f"{ingest_window.count('data-delete-preflight=')} in the window")
+check("no detail panels on the page: one empty dialog, none per book",
+      all_html.count('class="dd"') == 0 and html.count('class="dd"') == 0
+      and html.count('<div id="ab-bookwin-body"></div>') == 1 and "ab-bookstore" not in html,
+      str(all_html.count("class=" + chr(34) + "dd" + chr(34))) + " on ?status=all")
+check("a book's window is built for that book only, with its tabs",
+      ingest_window.count('<section class="dd"') == 1 and ingest_window.count('role="tabpanel"') == 4)
 check("no CDN references", "http://" not in html + all_html and "https://" not in html + all_html)
 
 script = re.findall(r"<script>(.*?)</script>", html, re.S)
@@ -442,8 +458,10 @@ print("series page:")
 check("rail has a Series tab under Library with the missing badge",
       re.search(r'</span> Library.*?href="/series">\s*<span class="ab-glyph">&#9878;</span> Series\s*'
                 r'<span class="ab-count"[^>]*>2</span>.*?</span> Settings', html, re.S) is not None)
-check("library detail panel carries the series hook",
-      "Jack Reacher &mdash; you're 3 of 5" in all_html and 'href="/series#jack-reacher"' in all_html)
+reacher_window = detail("Lee Child/Jack Reacher/3")
+check("a library book's window (fetched) carries the series hook",
+      "Jack Reacher &mdash; you're 3 of 5" in reacher_window
+      and 'href="/series#jack-reacher"' in reacher_window)
 page = get("/series")
 check("series: no unexpanded {placeholders}",
       not re.search(r"\{(version|styles|series_script|series_item|body|rail_total)\}", page))

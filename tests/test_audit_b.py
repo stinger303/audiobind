@@ -11,6 +11,11 @@ from pathlib import Path
 from unittest import mock
 
 from audiobind import web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import State, UnitState
 
 
@@ -23,7 +28,7 @@ class AuditUsabilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, closing(State(Path(temp))) as state:
             for status in ("failed", "held", "review"):
                 state.save(UnitState(path="Books/" + status, status=status, confidence="MEDIUM"))
-            page = web.render(state)
+            page = render_with_details(state)
         rows = re.findall(r'<tr class="urow".*?</tr>', page, re.S)
         for status in ("failed", "held", "review"):
             row = next(row for row in rows if f'data-group="{status}"' in row)
@@ -43,7 +48,7 @@ class AuditUsabilityTests(unittest.TestCase):
 
     def test_library_filters_wrap_on_phones(self):
         with tempfile.TemporaryDirectory() as temp, closing(State(Path(temp))) as state:
-            page = web.render(state)
+            page = render_with_details(state)
         # LIBRARY-REDESIGN: the one filter bar wraps to three columns, then two on a phone
         self.assertIn('<form id="ab-searchform" class="ab-filterbar"', page)
         self.assertIn(".ab-filterbar{flex-basis:100%;grid-template-columns:repeat(3,minmax(0,1fr))}",
@@ -54,7 +59,7 @@ class AuditUsabilityTests(unittest.TestCase):
     def test_missing_ingest_warning_has_main_pane_disclosure(self):
         with tempfile.TemporaryDirectory() as temp, closing(State(Path(temp))) as state:
             with mock.patch.object(web.ingest_mod, "configured_dir", return_value=temp + "/missing"):
-                library = web.render(state)
+                library = render_with_details(state)
                 settings = web.render_settings(state)
         for page in (library, settings):
             main = page.split('<main class="ab-main">', 1)[1]
@@ -64,7 +69,7 @@ class AuditUsabilityTests(unittest.TestCase):
 
     def test_preview_controls_explain_their_scope(self):
         with tempfile.TemporaryDirectory() as temp, closing(State(Path(temp))) as state:
-            library = web.render(state)
+            library = render_with_details(state)
             status = web.watcher_mod.WATCHER.status(state)
             status.update(configured=True, enabled=True)
             with mock.patch.object(web.watcher_mod.WATCHER, "status", return_value=status):

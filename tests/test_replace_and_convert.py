@@ -19,7 +19,12 @@ import tempfile
 import unittest
 
 from audiobind import pipeline, web
-from audiobind.state import UnitState, State
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
+from audiobind.state import State, UnitState
 
 
 def book(note: str = "", output: str = "") -> UnitState:
@@ -96,7 +101,7 @@ class ButtonTests(unittest.TestCase):
         state = State(pathlib.Path(state_dir.name))
         self.addCleanup(state.close)
         state.save(book(note=note))
-        return web.render(state)
+        return render_with_details(state)
 
     def test_the_action_appears_only_for_an_output_collision(self):
         self.assertIn("Replace and convert", self.page(COLLISION))

@@ -7,9 +7,9 @@ all fakes.
 import http.server
 import json
 import logging
-import threading
 import pathlib
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -17,6 +17,7 @@ import urllib.request
 from unittest import mock
 
 from audiobind import __version__, config, egress, tracker, watcher, web
+
 try:
     from settingspage import full_settings
 except ImportError:

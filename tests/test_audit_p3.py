@@ -17,6 +17,11 @@ import unittest
 from pathlib import Path
 
 from audiobind import watcher, web
+
+try:
+    from detailpage import render_with_details
+except ImportError:
+    from tests.detailpage import render_with_details
 from audiobind.state import UnitState
 
 try:
@@ -59,7 +64,7 @@ class ReplacementCase(LiveServerCase):
         self.assertEqual(row.output, str(self.published))
 
     def page(self):
-        return web.render(self.state)
+        return render_with_details(self.state)
 
 
 class QueuedNotCompletedTests(ReplacementCase):
