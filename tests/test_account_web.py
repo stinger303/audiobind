@@ -11,6 +11,11 @@ import urllib.request
 from unittest import mock
 
 from audiobind import auth as auth_mod
+
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
 from audiobind import web
 from audiobind.config import CONFIG
 from audiobind.control import CONTROL
@@ -599,7 +604,7 @@ class LegacyTokenTests(AccountCase):
     def test_settings_offers_to_create_the_account(self):
         _, headers, _ = self.login("admin", TOKEN)
         jar = self.jar(headers)
-        page = self.raw("/settings", headers=jar)[2].decode()
+        page = self.raw("/settings?tab=account", headers=jar)[2].decode()
         self.assertIn('data-acct="create"', page)
         self.assertNotIn('data-acct="password"', page)
         status, _, body = self.account(
@@ -625,7 +630,7 @@ class SettingsAccountTests(AccountCase):
         self.jar_b = self.jar(headers)
 
     def test_settings_page_has_the_account_section(self):
-        page = inline_assets(self.raw("/settings", headers=self.jar_a)[2].decode())
+        page = inline_assets(self.raw("/settings?tab=account", headers=self.jar_a)[2].decode())
         self.assertIn('class="ab-acct"', page)
         self.assertIn(f'<b id="ab-acct-user">{USER}</b>', page)
         self.assertIn('data-acct="password"', page)
@@ -734,6 +739,7 @@ class NoLeakTests(AccountCase):
                 self.raw("/api/state", headers=jar)[2],
                 self.raw("/api/units", headers=jar)[2],
                 self.raw("/settings", headers=jar)[2],
+                self.raw("/settings?tab=account", headers=jar)[2],
                 self.raw("/", headers=jar)[2],
             ]
             logging.getLogger("audiobind").info("probe")  # assertLogs needs one record at least
@@ -760,7 +766,7 @@ class RenderTests(AccountCase):
         self.assertNotIn("/logout", web.render(self.state))
         self.state.create_credentials(USER, auth_mod.hash_password(PASSWORD))
         self.assertIn("/logout", web.render(self.state))
-        self.assertIn("/logout", web.render_settings(self.state))
+        self.assertIn("/logout", full_settings(self.state))
 
     def test_pages_use_numeric_refs_and_own_classes(self):
         setup = web.render_setup()

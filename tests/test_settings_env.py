@@ -6,6 +6,11 @@ import unittest
 from unittest import mock
 
 from audiobind import config, watcher, web
+
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
 from audiobind.config import CONFIG
 
 try:
@@ -32,7 +37,7 @@ class EnvCase(LiveServerCase):
         super().tearDown()
 
     def setting_html(self, key):
-        page = web.render_settings(self.state)
+        page = full_settings(self.state)
         found = re.search(rf'<div class="ab-setting" data-setting="{key}">(.*?)</div></div>|'
                           rf'<div class="ab-setting" data-setting="{key}">(.*?)</select></div>', page, re.S)
         self.assertIsNotNone(found, key)

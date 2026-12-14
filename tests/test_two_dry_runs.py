@@ -6,6 +6,11 @@ import unittest
 from unittest import mock
 
 from audiobind import daemon, watcher, web
+
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
 from audiobind.config import CONFIG
 from audiobind.control import CONTROL
 from audiobind.state import State
@@ -183,13 +188,13 @@ class TestControlApiAndPages(LiveServerCase):
 
     def test_watcher_panel_reflects_only_the_watcher_switch(self):
         CONTROL.set_dry_run(True)
-        html = web.render_settings(self.state)
+        html = full_settings(self.state)
         self.assertIn('id="ab-watch-dry"', html)
         self.assertIn('data-on-click="abWatcherDry(true)"', html)
         self.assertRegex(html, r'id="ab-watch-dry"[^>]*aria-pressed="false"')
         CONTROL.set_dry_run(False)
         CONTROL.set_watcher_dry_run(True)
-        html = web.render_settings(self.state)
+        html = full_settings(self.state)
         self.assertIn('data-on-click="abWatcherDry(false)"', html)
         self.assertIn('class="btn dry on" id="ab-watch-dry"', html)
         self.assertRegex(html, r'id="ab-watch-dry"[^>]*aria-pressed="true"')
@@ -200,7 +205,7 @@ class TestControlApiAndPages(LiveServerCase):
             for watch in (False, True):
                 CONTROL.set_dry_run(pipeline)
                 CONTROL.set_watcher_dry_run(watch)
-                html = web.render_settings(self.state)
+                html = full_settings(self.state)
                 self.assertIn('data-on-click="abWatcherDry(%s)"' % ("false" if watch else "true"), html)
                 self.assertNotIn('id="ab-watch-dry" disabled', html)
 

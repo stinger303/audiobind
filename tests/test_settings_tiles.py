@@ -10,6 +10,11 @@ from contextlib import closing
 from unittest import mock
 
 from audiobind import config, overview, web
+
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
 from audiobind.config import CONFIG
 from audiobind.state import State
 
@@ -82,7 +87,7 @@ class SettingsCase(unittest.TestCase):
         CONFIG.library_root, CONFIG.output_root, CONFIG.host_output = saved
 
     def page(self, tab="library"):
-        return web.render_settings(self.state, tab)
+        return full_settings(self.state, tab)
 
 
 class TestNumbering(SettingsCase):
@@ -269,7 +274,7 @@ class TestTabSwitching(SettingsCase):
         self.assertNotIn("location.reload", dry)
 
     def test_anchor_into_a_closed_tile_opens_it(self):
-        self.assertIn("function abOpenHash()", web.SETTINGS_SCRIPT)
+        self.assertIn("function abOpenHash(", web.SETTINGS_SCRIPT)
         self.assertIn('id="library"', panels(self.page())["library"])  # the old #library anchor
 
 

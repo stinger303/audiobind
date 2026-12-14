@@ -6,6 +6,11 @@ import tempfile
 import unittest
 
 from audiobind import web
+
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
 from audiobind.state import State, UnitState
 
 try:
@@ -117,7 +122,7 @@ class TestSettingsPageProfiles(unittest.TestCase):
         self.dir.cleanup()
 
     def page(self):
-        return web.render_settings(self.state)
+        return full_settings(self.state)
 
     def test_profile_select_present_with_three_named_profiles(self):
         page = self.page()

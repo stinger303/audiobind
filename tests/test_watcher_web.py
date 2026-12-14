@@ -11,11 +11,16 @@ import unittest
 from unittest import mock
 
 from audiobind import auth as auth_mod
-from audiobind import tracker, series, watcher, web
+
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
+from audiobind import series, tracker, watcher, web
 from audiobind.config import CONFIG
 from audiobind.control import CONTROL
 from audiobind.state import State
-from tests.tracker_cfg import tracker_cfg, make_client, SEARCH_URL
+from tests.tracker_cfg import SEARCH_URL, make_client, tracker_cfg
 
 try:
     from live import LiveServerCase, seed_account
@@ -105,7 +110,7 @@ class TestWishlistTab(StateCase):
 
 class TestSettingsSection(StateCase):
     def test_off(self):
-        html = web.render_settings(self.state)
+        html = full_settings(self.state)
         self.assertIn('id="watcher"', html)
         self.assertIn("Acquisition source (optional)", html)
         self.assertIn('id="ab-watch-missing">Still to fill in: Tracker URL', html)
@@ -114,7 +119,7 @@ class TestSettingsSection(StateCase):
 
     def test_missing_qbit_credentials_warn(self):
         with tracker_cfg("x"), mock.patch.object(CONFIG, "qbit_url", "http://qbit.example:8080"):
-            html = web.render_settings(self.state)
+            html = full_settings(self.state)
         self.assertIn('class="ab-hintbox ab-watch-warn" role="alert">', html)
         self.assertIn("Set the qBittorrent user and password below", html)
         self.assertIn("no login set", html)
@@ -125,7 +130,7 @@ class TestSettingsSection(StateCase):
         self.state.set_meta(watcher.META_LAST_ERROR, {"at": time.time() - 60, "message": "the tracker answered HTTP 503"})
         with tracker_cfg("SECRET-SESSION-COOKIE"), mock.patch.object(CONFIG, "qbit_user", "u"), \
                 mock.patch.object(CONFIG, "qbit_pass", "SECRET-QBIT-PASS"):
-            html = web.render_settings(self.state)
+            html = full_settings(self.state)
             self.assertIn('<span class="ok">Enabled</span>', html)
             self.assertIn("every 60 min, at most 5 books per cycle", html)
             self.assertIn("2h ago (timer) &#8212; 3 searched, 1 sent to qBittorrent, 2 not found", html)
@@ -134,7 +139,7 @@ class TestSettingsSection(StateCase):
                           "run is enabled")
             self.assertIn("Pause watcher", html)
             watcher.WATCHER.set_paused(self.state, True)
-            paused = web.render_settings(self.state)
+            paused = full_settings(self.state)
         for page in (html, paused):
             self.assertNotIn("SECRET-SESSION-COOKIE", page)
             self.assertNotIn("SECRET-QBIT-PASS", page)
@@ -155,7 +160,7 @@ class TestSettingsSection(StateCase):
 
     def test_settings_page_carries_both_unit_forms_for_each_number_field(self):
         with tracker_cfg("x"):
-            html = web.render_settings(self.state)
+            html = full_settings(self.state)
         for one, many in (("minute", "minutes"), ("book", "books"), ("credit", "credits"), ("torrent", "torrents")):
             self.assertIn(f'data-unit-one="{one}" data-unit-many="{many}"', html)
         self.assertEqual(html.count("data-unit-one="), html.count('type="number"'))

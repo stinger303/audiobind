@@ -14,6 +14,10 @@ import urllib.parse
 from unittest import mock
 
 from audiobind import __version__
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
 from audiobind import config, tracker, watcher, web
 from audiobind.config import CONFIG, DEPRECATED_ENV, Config
 from audiobind.state import State
@@ -220,7 +224,7 @@ class TestSettingsPage(unittest.TestCase):
 
     def test_off_names_what_is_missing(self):
         with mock.patch.multiple(CONFIG, **{**{k: "" for k in SETTINGS}, "tracker_session": "", "tracker_search_method": "POST"}):
-            html = web.render_settings(self.state)
+            html = full_settings(self.state)
         missing = html.split('id="ab-watch-missing">')[1].split("</span>")[0]
         for label in ("Tracker URL", "Search path", "Search request body", "Download path",
                       "Session cookie name", "Session cookie value"):
@@ -228,14 +232,14 @@ class TestSettingsPage(unittest.TestCase):
 
     def test_a_partly_configured_install_lists_only_what_is_missing(self):
         with tracker_cfg(""):
-            html = web.render_settings(self.state)
+            html = full_settings(self.state)
         missing = html.split('id="ab-watch-missing">')[1].split("</span>")[0]
         self.assertEqual(missing, "Still to fill in: Session cookie value.")
 
     def test_on_shows_the_host_not_the_url(self):
         with tracker_cfg("SECRET-SESSION"), mock.patch.object(CONFIG, "qbit_user", "u"), \
                 mock.patch.object(CONFIG, "qbit_pass", "p"):
-            html = web.render_settings(self.state)
+            html = full_settings(self.state)
             status = watcher.WATCHER.status(self.state)
         self.assertEqual(status["tracker_host"], "tracker.example")
         self.assertIn("<dt>Tracker</dt><dd>tracker.example</dd>", html)
@@ -251,7 +255,7 @@ class TestSettingsPage(unittest.TestCase):
 
     def test_no_user_facing_page_names_a_site(self):
         with tracker_cfg("x"), mock.patch.object(CONFIG, "qbit_user", "u"), mock.patch.object(CONFIG, "qbit_pass", "p"):
-            pages = web.render_settings(self.state) + web.render_discover(self.state, "wishlist")
+            pages = full_settings(self.state) + web.render_discover(self.state, "wishlist")
         for word in ("".join(("my", "anonamouse")), "wedge", "VIP"):
             visible = re.sub(r"wedge_(?:reserve|per_cycle|per_day)", "", pages.lower())  # setting keys, never shown
             visible = visible.replace("tracker_vip", "").replace('data-setting="vip"', "").replace('data-field="vip"', "")

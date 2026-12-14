@@ -17,6 +17,10 @@ import urllib.request
 from unittest import mock
 
 from audiobind import __version__, config, egress, tracker, watcher, web
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
 from audiobind.config import CONFIG, Config
 from audiobind.state import State
 from tests.tracker_cfg import endpoints, make_client, tracker_cfg
@@ -521,7 +525,7 @@ class TestGuardUI(unittest.TestCase):
 
     def test_ok_shows_what_the_tracker_sees_and_the_guard(self):
         self.record(VPN)
-        html = web.render_settings(self.state)
+        html = full_settings(self.state)
         self.assertIn(f"The tracker sees <b>{VPN}</b>", html)
         self.assertIn("Checked ", html)
         self.assertIn(f"refuses to run from your home IP ({HOME})", html)
@@ -529,7 +533,7 @@ class TestGuardUI(unittest.TestCase):
 
     def test_blocked_notice_on_settings_and_the_wishlist_bar(self):
         self.record(HOME)
-        html = web.render_settings(self.state)
+        html = full_settings(self.state)
         self.assertIn("Stopped: the tracker would not see the allowed address.", html)
         self.assertIn("which is your home connection", html)
         self.assertIn("start your VPN container (or fix TRACKER_PROXY)", html)
@@ -548,7 +552,7 @@ class TestGuardUI(unittest.TestCase):
 
     def test_unarmed_says_so(self):
         with mock.patch.object(CONFIG, "tracker_home_ip", ""):
-            html = web.render_settings(self.state)
+            html = full_settings(self.state)
         self.assertIn("not armed (set the allowed IP, or TRACKER_HOME_IP", html)
         self.assertNotIn("Advanced tab", html)
 
@@ -716,7 +720,7 @@ class TestExpectedSetting(LiveServerCase):
         self.assertEqual(config.effective_val("tracker_expected_egress_ip"), VPN)
         self.assertEqual(watcher._setting("tracker_expected_egress_ip"), VPN)
         self.assertEqual(self.w_status()["egress_expected"], VPN)
-        page = web.render_settings(self.state)
+        page = full_settings(self.state)
         self.assertIn('data-setting="expected_egress"', page)
         self.assertIn(f'value="{VPN}" data-initial="{VPN}"', page)
         self.assertIn("Only reach the tracker from one IP", page)
@@ -724,7 +728,7 @@ class TestExpectedSetting(LiveServerCase):
 
     def test_blank_turns_it_off_even_over_an_env_value(self):
         with mock.patch.object(CONFIG, "tracker_expected_egress_ip", VPN):
-            page = web.render_settings(self.state)
+            page = full_settings(self.state)
             self.assertIn(f'value="{VPN}" data-initial="{VPN}"', page, "the env value is the visible default")
             status, body = self.post({"expected_egress": ""})
             self.assertEqual(status, 200, body)
@@ -746,7 +750,7 @@ class TestExpectedUI(TestGuardUI):
         with mock.patch.object(CONFIG, "tracker_expected_egress_ip", VPN), \
                 mock.patch.object(CONFIG, "tracker_home_ip", ""):
             self.record(OTHER)
-            html = web.render_settings(self.state)
+            html = full_settings(self.state)
         self.assertIn(f"The tracker sees <b>{OTHER}</b>", html)
         self.assertIn(f"expected <b>{VPN}</b>", html)
         self.assertIn("blocked", html)
@@ -758,7 +762,7 @@ class TestExpectedUI(TestGuardUI):
         with mock.patch.object(CONFIG, "tracker_expected_egress_ip", VPN), \
                 mock.patch.object(CONFIG, "tracker_home_ip", ""):
             self.record(VPN)
-            html = web.render_settings(self.state)
+            html = full_settings(self.state)
         self.assertIn('<span class="ok">allowed</span>', html)
 
 # Pass 2 review build: the Settings page hides the acquisition source (web.ACQUISITION_HIDDEN). These tests

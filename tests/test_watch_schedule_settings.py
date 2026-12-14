@@ -2,9 +2,13 @@
 
 import re
 import unittest
-from unittest import mock
 
-from audiobind import config, watcher, web
+from audiobind import config, watcher
+
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
 from audiobind.config import CONFIG
 from tests.tracker_cfg import tracker_cfg
 
@@ -38,13 +42,13 @@ class ScheduleCase(LiveServerCase):
         return body
 
     def field(self, key):
-        page = web.render_settings(self.state)
+        page = full_settings(self.state)
         found = re.search(rf'<div class="ab-setting" data-setting="{key}"[^>]*>(.*?)</div></div>', page, re.S)
         self.assertIsNotNone(found, key)
         return found.group(0)
 
     def schedule_line(self):
-        page = web.render_settings(self.state)
+        page = full_settings(self.state)
         found = re.search(r"<dt>Schedule</dt><dd>(.*?)</dd>", page)
         self.assertIsNotNone(found)
         return found.group(1)
@@ -52,7 +56,7 @@ class ScheduleCase(LiveServerCase):
 
 class TestScheduleFields(ScheduleCase):
     def test_schedule_fields_follow_watcher_operating_controls(self):
-        page = web.render_settings(self.state)
+        page = full_settings(self.state)
         block = page[page.index('id="watcher"'):]
         for key in ("watch_interval", "watch_per_cycle"):
             self.assertIn(f'data-setting="{key}"', block)
@@ -135,9 +139,9 @@ class TestScheduleSave(ScheduleCase):
 
 
 try:
-    from test_watcher import WatcherCase, NOTHING
+    from test_watcher import NOTHING, WatcherCase
 except ImportError:
-    from tests.test_watcher import WatcherCase, NOTHING
+    from tests.test_watcher import NOTHING, WatcherCase
 
 
 class TestCycleReadsSavedCap(WatcherCase):
@@ -171,7 +175,7 @@ class TestNoMam(ScheduleCase):
     SESSION = ""
 
     def test_without_a_tracker_the_watcher_block_and_both_fields_are_absent(self):
-        page = web.render_settings(self.state)
+        page = full_settings(self.state)
         self.assertNotIn('data-setting="watch_interval"', page)
         self.assertNotIn('data-setting="watch_per_cycle"', page)
         self.assertNotIn("Run a cycle now</button>", page)

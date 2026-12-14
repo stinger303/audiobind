@@ -13,6 +13,11 @@ import urllib.request
 from unittest import mock
 
 from audiobind import config, qbit, tracker, watcher, web
+
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
 from audiobind.config import CONFIG
 
 try:
@@ -81,7 +86,7 @@ class WatcherSettingsCase(LiveServerCase):
         return status, json.loads(body or "{}"), body
 
     def page(self):
-        return web.render_settings(self.state)
+        return full_settings(self.state)
 
     def field(self, key, page=None):
         page = page if page is not None else self.page()

@@ -2977,9 +2977,59 @@ function abTileDry(btn) {
       fb.textContent = 'Could not reach Audiobind - nothing was changed.';
     });
 }
-// ---- Settings tabs: every panel is already in the page, so a tab click only shows another panel. Nothing
-// is reloaded: an unsaved edit in another tab stays as typed and no check runs again. The links stay
-// plain links (?tab=), so a bookmark, a refresh, a new tab or no script at all still lands on the tab.
+// ---- Settings tabs. P7: the page is sent with the panel that was asked for; the others are empty
+// placeholders (data-lazy) fetched from /api/settings-panel the first time their tab is opened. A panel
+// that has been opened stays mounted, so an unsaved edit in it survives switching tabs and nothing is
+// fetched twice. The links stay plain links (?tab=), so a bookmark, a refresh, a new tab or no script at
+// all still lands on the tab. Save only ever posts the fields that are on the page and differ from what
+// the server last had, so a panel that is not mounted can never reset a saved value.
+const abPanelLoads = {};
+let abHintSeq = 0;
+function abPanelMounted(panel) {
+  if (typeof abNameSettings === 'function') abNameSettings(panel);
+  if (typeof abInitProfile === 'function') abInitProfile();
+  if (typeof abIndexResume === 'function') abIndexResume();
+}
+function abMountPanel(panel) {
+  const name = panel.dataset.tab;
+  if (!panel.hasAttribute('data-lazy')) return Promise.resolve(true);
+  if (abPanelLoads[name]) return abPanelLoads[name];
+  panel.setAttribute('aria-busy', 'true');
+  const wait = document.createElement('p');
+  wait.className = 'ab-hint';
+  wait.textContent = 'Loading this section\u2026';
+  panel.textContent = '';
+  panel.appendChild(wait);
+  const load = fetch('/api/settings-panel?tab=' + encodeURIComponent(name))
+    .then(r => {
+      if (r.ok === false) throw new Error('HTTP ' + r.status);
+      return r.text();
+    })
+    .then(html => {
+      panel.innerHTML = html;
+      panel.removeAttribute('data-lazy');
+      panel.removeAttribute('aria-busy');
+      abPanelMounted(panel);
+      return true;
+    })
+    .catch(() => {
+      delete abPanelLoads[name];  // the next click on the tab asks again
+      panel.removeAttribute('aria-busy');
+      const bad = document.createElement('p');
+      bad.className = 'ab-hint ab-bad';
+      bad.appendChild(document.createTextNode('This section could not be loaded. Click its tab again, or '));
+      const link = document.createElement('a');
+      link.href = '/settings?tab=' + encodeURIComponent(name);
+      link.textContent = 'open it on its own page';
+      bad.appendChild(link);
+      bad.appendChild(document.createTextNode('.'));
+      panel.textContent = '';
+      panel.appendChild(bad);
+      return false;
+    });
+  abPanelLoads[name] = load;
+  return load;
+}
 function abShowTab(name, push) {
   const panel = document.getElementById('ab-tab-' + name);
   if (!panel || !panel.classList.contains('ab-tabpanel')) return false;
@@ -2992,6 +3042,7 @@ function abShowTab(name, push) {
   const bar = document.querySelector('#ab-settings-form > .ab-editbar');
   if (bar) bar.hidden = name === 'account';
   if (push) history.pushState({tab: name}, '', '/settings?tab=' + name);
+  if (panel.hasAttribute('data-lazy')) abMountPanel(panel);
   return true;
 }
 document.addEventListener('click', ev => {
@@ -3004,12 +3055,18 @@ window.addEventListener('popstate', () => {
   const name = (new URLSearchParams(location.search).get('tab') || '').toLowerCase();
   if (!abShowTab(name, false)) abShowTab('library', false);
 });
-// An anchor (#ab-tile-output, #library, ...) that lands inside a closed tile or the Optional group opens it
-function abOpenHash() {
+// An anchor (#ab-tile-output, #library, ...) that lands inside a closed tile or the Optional group opens it.
+// An anchor into a panel that has not been fetched yet fetches the panels first, once, then looks again.
+function abOpenHash(retried) {
   if (!location.hash) return;
   let el = null;
   try { el = document.querySelector(location.hash); } catch (e) { return; }
-  if (!el) return;
+  if (!el) {
+    const lazy = Array.from(document.querySelectorAll('.ab-tabpanel[data-lazy]'));
+    if (retried === true || !lazy.length) return;
+    Promise.all(lazy.map(abMountPanel)).then(() => abOpenHash(true));
+    return;
+  }
   const panel = el.closest('.ab-tabpanel');
   if (panel && panel.hidden) abShowTab(panel.dataset.tab, false);
   const own = el.querySelector(':scope > details');
@@ -3019,8 +3076,8 @@ function abOpenHash() {
   }
   el.scrollIntoView();
 }
-document.addEventListener('DOMContentLoaded', abOpenHash);
-window.addEventListener('hashchange', abOpenHash);
+document.addEventListener('DOMContentLoaded', () => abOpenHash());
+window.addEventListener('hashchange', () => abOpenHash());
 """
 
 STYLES += OVERVIEW_STYLES
@@ -3773,8 +3830,8 @@ function abApplyProfile(name) {
 // Each setting's label is a <span> beside its control, so a screen reader met an unnamed box. Name the
 // control from the label's own text (not the "set here" / Reset badges inside it) and point it at
 // the hint, which holds the unit, the limits and what the setting does.
-document.addEventListener('DOMContentLoaded', () => {
-  document.querySelectorAll('.ab-setting').forEach((wrap, i) => {
+function abNameSettings(root) {
+  root.querySelectorAll('.ab-setting').forEach(wrap => {
     const label = wrap.querySelector('.ab-setting-label');
     const control = wrap.querySelector('select, textarea, input:not([type=checkbox]):not([type=hidden])');
     const first = label && label.firstChild;
@@ -3783,11 +3840,12 @@ document.addEventListener('DOMContentLoaded', () => {
     control.setAttribute('aria-label', name);
     const hint = wrap.querySelector('.ab-setting-hint');
     if (hint) {
-      hint.id = hint.id || 'ab-sh-' + i;
+      hint.id = hint.id || 'ab-sh-' + (abHintSeq++);
       control.setAttribute('aria-describedby', hint.id);
     }
   });
-});
+}
+document.addEventListener('DOMContentLoaded', () => abNameSettings(document));
 // The tabs, the rail and a refresh are all plain page loads, so a typed-but-unsaved value used to vanish
 // without a word. Every control remembers what the server last had (data-initial; Save and Reset both
 // update it before any reload), so "differs from that" is exactly "not saved yet".
@@ -3802,13 +3860,19 @@ window.addEventListener('beforeunload', function (e) {
   e.preventDefault();
   e.returnValue = '';  // the browser shows its own "leave site? changes you made may not be saved"
 });
-document.addEventListener('DOMContentLoaded', () => {
+// the profile picker follows the two settings it fills in; it lives in the Library panel, which may be
+// mounted at load or later
+function abInitProfile() {
   abSyncProfile();
   ['auto_convert', 'audio_bitrate'].forEach(key => {
     const el = abProfileField(key);
-    if (el) el.addEventListener('change', abSyncProfile);
+    if (el && !el.dataset.profileBound) {
+      el.dataset.profileBound = '1';
+      el.addEventListener('change', abSyncProfile);
+    }
   });
-});
+}
+document.addEventListener('DOMContentLoaded', abInitProfile);
 """
 
 SETTINGS_SCRIPT += OVERVIEW_SCRIPT
@@ -7159,16 +7223,20 @@ function abIndexUpdate() {
     fb.textContent = 'could not reach the daemon';
   });
 }
-(function() {
-  function resume() {
-    const line = document.getElementById('ab-idx-status');
-    if (line && line.dataset.active === '1') {
-      document.getElementById('ab-idx-update').disabled = true;
-      abIndexPoll();
-    }
+// the index line picks its progress poll back up when its panel is on the page: at load, or when the
+// Library panel is mounted later (P7). A second call while a poll runs is harmless: it only re-arms the
+// button.
+function abIndexResume() {
+  const line = document.getElementById('ab-idx-status');
+  const button = document.getElementById('ab-idx-update');
+  if (line && button && line.dataset.active === '1' && !line.dataset.resumed) {
+    line.dataset.resumed = '1';
+    button.disabled = true;
+    abIndexPoll();
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', resume); else resume();
-})();
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', abIndexResume);
+else abIndexResume();
 // ---- Settings > Library: Match Audiobookshelf layout (preview, then apply behind the confirm modal)
 function abAbsRel(path, root) {
   path = String(path || '');
@@ -9089,10 +9157,8 @@ function abToast(text) {
 """
 
 
-def render_settings(state, tab: str = "") -> str:
-    """Render the settings page with current effective values, on the tab named by ?tab=."""
-    counts = state.counts()
-    total = sum(counts.values())
+def _settings_builders(state) -> dict:
+    """tab name -> a function that builds that tab's panel body (P7: only the one asked for is called)."""
     set_effective(state)
 
     fields: dict[str, str] = {}
@@ -9214,11 +9280,34 @@ def render_settings(state, tab: str = "") -> str:
         )
     )
 
-    tab = settings_tab(tab)
+    return {
+        "library": lambda: _library_tab(state, library_stats(state)["converted"], fields),
+        "watcher": lambda: _watcher_tab(state),
+        "advanced": lambda: _advanced_tab(region),
+        "account": lambda: _account_tab(state),
+    }
 
-    def panel(name: str, body: str) -> str:
-        hidden = "" if name == tab else " hidden"
-        return f'<div class="ab-tabpanel" id="ab-tab-{name}" data-tab="{name}"{hidden}>{body}</div>'
+
+def render_settings_panel(state, tab: str) -> str | None:
+    """One Settings panel's body (what GET /api/settings-panel sends); None for a tab that does not exist."""
+    name = str(tab or "").strip().lower()
+    if name not in dict(SETTINGS_TABS):
+        return None
+    return _settings_builders(state)[name]()
+
+
+def render_settings(state, tab: str = "") -> str:
+    """The settings page on the tab named by ?tab=. P7: only that tab's panel is built and sent; the others
+    are empty placeholders the page script fills the first time their tab is opened."""
+    counts = state.counts()
+    total = sum(counts.values())
+    tab = settings_tab(tab)
+    builders = _settings_builders(state)
+
+    def panel(name: str) -> str:
+        if name == tab:
+            return f'<div class="ab-tabpanel" id="ab-tab-{name}" data-tab="{name}">{builders[name]()}</div>'
+        return f'<div class="ab-tabpanel" id="ab-tab-{name}" data-tab="{name}" data-lazy="1" hidden></div>'
 
     rc = rail_counts(state, counts)
     return SETTINGS_PAGE.format(
@@ -9241,13 +9330,16 @@ def render_settings(state, tab: str = "") -> str:
         ingest_line=_ingest_line(),
         ingest_warning=_ingest_warning(),
         settings_tabs=settings_tab_bar(tab),
-        library_panel=panel("library", _library_tab(state, library_stats(state)["converted"], fields)),
-        watcher_panel=panel("watcher", _watcher_tab(state)),
-        advanced_panel=panel("advanced", _advanced_tab(region)),
-        account_panel=panel("account", _account_tab(state)),
+        library_panel=panel("library"),
+        watcher_panel=panel("watcher"),
+        advanced_panel=panel("advanced"),
+        account_panel=panel("account"),
         savebar_hidden=" hidden" if tab == "account" else "",
     )
 
+
+#: P7: one Settings panel's body as an HTML fragment, fetched the first time its tab is opened
+SETTINGS_PANEL_ROUTE = "/api/settings-panel"
 
 #: the Settings page's tabs, in order: (?tab= value, label). The first is the default.
 SETTINGS_TABS = (("library", "Library"), ("watcher", "Watcher"), ("account", "Account"), ("advanced", "Advanced"))
@@ -12629,6 +12721,14 @@ class Handler(BaseHTTPRequestHandler):
             page = render_wizard(self.state, params.get("step"), self._request_host(),
                                  params.get("filled", ""), params.get("site", ""))
             self._send(200, page.encode(), "text/html; charset=utf-8")
+            return
+        if path.rstrip("/") == SETTINGS_PANEL_ROUTE:
+            fragment = render_settings_panel(self.state, params.get("tab", ""))
+            if fragment is None:
+                missing = {"error": "There is no such settings section. Reload the page and pick a tab."}
+                self._send(404, json.dumps(missing).encode(), "application/json")
+                return
+            self._send(200, fragment.encode(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             return
         if path == "/settings" or path.startswith("/settings"):
             body = render_settings(self.state, params.get("tab", ""))

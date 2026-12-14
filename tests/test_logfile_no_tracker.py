@@ -8,6 +8,11 @@ import unittest
 from unittest import mock
 
 from audiobind import cli, series, watcher, web
+
+try:
+    from settingspage import full_settings
+except ImportError:
+    from tests.settingspage import full_settings
 from audiobind.config import CONFIG, Config
 from audiobind.state import State
 from tests.tracker_cfg import tracker_cfg
@@ -103,7 +108,7 @@ class TestNoMam(unittest.TestCase):
         self.assertNotIn("abWant(", web._disc_row(ITEM, "search"))
         self.assertNotIn("Add to wishlist", web._disc_row(ITEM, "search"))
         self.assertNotIn("abSeriesWant", web._series_row(SROW, "1"))
-        settings = web.render_settings(self.state)
+        settings = full_settings(self.state)
         self.assertIn("Acquisition source (optional)", settings)
         self.assertIn('href="#ab-qbit-address"', settings)
         for field in ("tracker_url", "qbit_url", "qbit_user", "qbit_pass"):
@@ -124,7 +129,7 @@ class TestNoMam(unittest.TestCase):
             self.assertIn('id="ab-rail-wanted"', web.render(self.state))
             self.assertIn("abWant(", web._disc_row(ITEM, "search"))
             self.assertIn("abSeriesWant(", web._series_row(SROW, "1"))
-            settings = web.render_settings(self.state)
+            settings = full_settings(self.state)
             self.assertIn('id="ab-watch-run"', settings)
             self.assertNotIn("Acquisition source (optional)", settings)
 
