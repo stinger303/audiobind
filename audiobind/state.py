@@ -1740,6 +1740,50 @@ class State:
             )
         return True
 
+    def wishlist_redownload(self, asin: str) -> tuple[str, dict | None]:
+        """P1-7: put one row back in the watcher's queue and confirm it, in ONE transaction.
+
+        Returns ``(outcome, row)``; ``row`` is the stored row read back inside the same transaction
+        (None unless the outcome is a confirmed pending row or a conflict):
+
+        * ``"requeued"``  - a downloading / downloaded / in_library row moved to wanted
+        * ``"retried"``   - a not_found / error row moved to wanted
+        * ``"pending"``   - the row was already wanted; nothing changed
+        * ``"removed"``   - there is no such row (removed by another click); nothing was created
+        * ``"conflict"``  - the row is in a state this cannot move, or did not end up wanted
+
+        Only ``requeued``, ``retried`` and ``pending`` mean the book is waiting for the watcher."""
+        now = time.time()
+        with self._lock, self._txn():
+            row = self.connection.execute("SELECT status FROM wishlist WHERE asin = ?", (asin,)).fetchone()
+            if row is None:
+                return "removed", None
+            current = row["status"] or WISHLIST_WANTED
+            if current == WISHLIST_WANTED:
+                outcome = "pending"
+            elif current in WISHLIST_REQUEUEABLE or current in WISHLIST_RETRYABLE:
+                requeue = current in WISHLIST_REQUEUEABLE
+                stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
+                note = f"re-queued ({stamp})" if requeue else f"retry requested ({stamp})"
+                moved = self.connection.execute(
+                    "UPDATE wishlist SET status = ?, misses = 0, checked_at = 0, updated_at = ?, note = ? "
+                    "WHERE asin = ? AND status = ?",
+                    (WISHLIST_WANTED, now, note, asin, current),
+                )
+                if moved.rowcount != 1:
+                    return "conflict", None
+                outcome = "requeued" if requeue else "retried"
+            else:
+                return "conflict", self._wishlist_row(
+                    self.connection.execute("SELECT * FROM wishlist WHERE asin = ?", (asin,)).fetchone())
+            fresh = self.connection.execute("SELECT * FROM wishlist WHERE asin = ?", (asin,)).fetchone()
+            if fresh is None:
+                return "removed", None
+            stored = self._wishlist_row(fresh)
+            if (stored.get("status") or WISHLIST_WANTED) != WISHLIST_WANTED:
+                return "conflict", stored
+            return outcome, stored
+
     # ------------------------------------------------- books a Discover page showed
     def catalog_seen_put(self, products: list[dict]) -> None:
         """Remember catalog results (search, recommendations) by ASIN. This is what lets the

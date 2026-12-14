@@ -454,3 +454,131 @@ class SortPairTests(RawServerCase):
         with self.assertRaises(TypeError):
             self.state.set_meta_many({"sort_column": "status", "sort_dir": object()})
         self.assertEqual(web.read_sort(self.state), ("title", "asc"))
+
+
+class RedownloadConfirmationTests(RawServerCase):
+    """P1-7: "queued" is said only for a row confirmed pending."""
+
+    def setUp(self):
+        super().setUp()
+        self.state.save(UnitState(path="Child/Echo Burning", status="review", title="Echo Burning",
+                                  author="Lee Child", confidence="LOW", asin=ASIN, hours=14.5))
+
+    def redownload(self):
+        return self.post({"action": "redownload", "path": "Child/Echo Burning"})
+
+    def seed(self, status):
+        self.state.wishlist_add({"asin": ASIN, "title": "Echo Burning", "origin": "search"})
+        if status != "wanted":
+            with self.state._lock:
+                self.state.connection.execute("UPDATE wishlist SET status = ? WHERE asin = ?", (status, ASIN))
+
+    def test_p1_7_the_happy_path_still_queues(self):
+        status, body = self.redownload()
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["message"].startswith("queued for a fresh download"), body["message"])
+        self.assertEqual(self.state.wishlist_get(ASIN)["status"], "wanted")
+        for old, said in (("in_library", "queued again"), ("downloaded", "queued again"),
+                          ("not_found", "queued again"), ("error", "queued again"),
+                          ("wanted", "already waiting")):
+            with self.subTest(old=old):
+                self.state.wishlist_remove(ASIN)
+                self.seed(old)
+                status, body = self.redownload()
+                self.assertEqual(status, 200, body)
+                self.assertTrue(body["message"].startswith(said), body["message"])
+                self.assertEqual(body["wishlist_status"], "wanted")
+                self.assertEqual(self.state.wishlist_get(ASIN)["status"], "wanted")
+
+    def test_p1_7_a_removal_between_the_read_and_the_transition_is_reported_honestly(self):
+        self.seed("in_library")
+        real_get = self.state.wishlist_get
+
+        def get_then_lose_the_row(asin):
+            row = real_get(asin)
+            self.state.wishlist_remove(asin)  # another tab removes it right after this read
+            return row
+
+        with mock.patch.object(self.state, "wishlist_get", side_effect=get_then_lose_the_row):
+            status, body = self.redownload()
+        self.assertEqual(status, 409, body)
+        self.assertIn("removed", body["error"])
+        self.assertNotIn("message", body)
+        self.assertIsNone(real_get(ASIN))
+        self.assertEqual(self.state.wishlist_count(), 0)
+
+    def test_p1_7_a_removal_right_after_a_fresh_add_is_reported_and_leaves_no_row(self):
+        real_add = discover_mod.add
+
+        def add_then_lose_the_row(state, payload):
+            real_add(state, payload)
+            state.wishlist_remove(ASIN)
+            return None, True, ""
+
+        with mock.patch.object(discover_mod, "add", side_effect=add_then_lose_the_row):
+            status, body = self.redownload()
+        self.assertEqual(status, 409, body)
+        self.assertIn("removed", body["error"])
+        self.assertEqual(self.state.wishlist_count(), 0)
+
+    def test_p1_7_the_state_transition_reports_every_outcome(self):
+        self.assertEqual(self.state.wishlist_redownload(ASIN), ("removed", None))
+        self.assertEqual(self.state.wishlist_count(), 0)  # asking about a missing row creates none
+        for old, outcome in (("wanted", "pending"), ("in_library", "requeued"), ("downloading", "requeued"),
+                             ("downloaded", "requeued"), ("not_found", "retried"), ("error", "retried")):
+            with self.subTest(old=old):
+                self.state.wishlist_remove(ASIN)
+                self.seed(old)
+                got, row = self.state.wishlist_redownload(ASIN)
+                self.assertEqual(got, outcome)
+                self.assertEqual(row["status"], "wanted")
+        self.state.wishlist_remove(ASIN)
+        self.seed("mystery")
+        got, row = self.state.wishlist_redownload(ASIN)
+        self.assertEqual(got, "conflict")
+        self.assertEqual(row["status"], "mystery")
+
+    def test_p1_7_a_conflicting_state_is_a_409_naming_it(self):
+        self.seed("mystery")
+        status, body = self.redownload()
+        self.assertEqual(status, 409, body)
+        self.assertIn("mystery", body["error"])
+        self.assertEqual(self.state.wishlist_get(ASIN)["status"], "mystery")
+
+    def race_once(self):
+        """One removal racing one re-download, released together; the re-download's answer."""
+        results = []
+        gate = threading.Barrier(2)
+
+        def remover():
+            gate.wait()
+            self.state.wishlist_remove(ASIN)
+
+        def asker():
+            gate.wait()
+            results.append(self.state.wishlist_redownload(ASIN))
+
+        threads = [threading.Thread(target=remover), threading.Thread(target=asker)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return results[0]
+
+    def test_p1_7_concurrent_removal_and_redownload_never_leave_an_orphan_or_a_false_queue(self):
+        for round_ in range(20):
+            self.state.wishlist_remove(ASIN)
+            self.seed("in_library")
+            outcome, row = self.race_once()
+            final = self.state.wishlist_get(ASIN)
+            with self.subTest(round=round_, outcome=outcome):
+                self.assertIsNone(final)  # the removal always wins in the end: no orphan
+                if outcome == "removed":
+                    self.assertIsNone(row)
+                else:  # queued (and confirmed) before the removal landed
+                    self.assertEqual(outcome, "requeued")
+                    self.assertEqual(row["status"], "wanted")
+
+
+if __name__ == "__main__":
+    unittest.main()

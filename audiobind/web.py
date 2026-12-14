@@ -12045,31 +12045,45 @@ class Handler(BaseHTTPRequestHandler):
                     "application/json",
                 )
                 return
-            row = state.wishlist_get(asin)
-            if row is None:
-                item, _added, error = discover_mod.add(state, {
+            # P1-7: the transition and its readback are one transaction (state.wishlist_redownload),
+            # and "queued" is said only for a row confirmed pending - never for the stale copy read
+            # before a concurrent removal or change
+            added = False
+            if state.wishlist_get(asin) is None:
+                item, added, error = discover_mod.add(state, {
                     "asin": asin,
                     "title": str(payload.get("title") or (unit.title if unit else rel) or rel),
                     "authors": [unit.author] if (unit and unit.author) else [],
                     "hours": (unit.hours if unit else 0) or 0,
                     "origin": "redownload",
                 })
-                if item is None:
-                    self._send(400, json.dumps({"error": error or "that book could not be queued"}).encode(),
-                               "application/json")
+                if item is None and error:
+                    self._send(400, json.dumps({"error": error}).encode(), "application/json")
                     return
-                said = "queued for a fresh download"
-            else:
-                current = str(row.get("status") or "")
-                if current in ("downloading", "downloaded", "in_library"):
-                    state.wishlist_requeue(asin)
-                    said = "queued again for a fresh download"
-                elif current in ("not_found", "error"):
-                    state.wishlist_retry(asin)
-                    said = "queued again for a fresh download"
-                else:
-                    said = "already waiting for the watcher"
-                row = state.wishlist_get(asin) or row
+            outcome, row = state.wishlist_redownload(asin)
+            if outcome == "removed":
+                self._send(
+                    409,
+                    json.dumps({"error": "This book was removed from the wishlist while the re-download was "
+                                         "being queued, so nothing was queued. Add it again from Discover "
+                                         "if you still want it."}).encode(),
+                    "application/json",
+                )
+                return
+            if outcome == "conflict":
+                now_status = str((row or {}).get("status") or "changed")
+                self._send(
+                    409,
+                    json.dumps({"error": f"The wishlist entry for this book changed at the same moment "
+                                         f"(it is now {now_status}), so it was not queued. "
+                                         "Check the Wishlist, then try again."}).encode(),
+                    "application/json",
+                )
+                return
+            if outcome == "pending":
+                said = "queued for a fresh download" if added else "already waiting for the watcher"
+            else:  # requeued / retried
+                said = "queued again for a fresh download"
             logging.getLogger("audiobind").info("re-download queued: %s (%s)", rel, asin)
             self._send(
                 200,
