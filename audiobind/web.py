@@ -1411,6 +1411,40 @@ function abReloadKeepPlace() {
   abKeepPlace();
   location.reload();
 }
+// P7: the one status poller. A setInterval fires whether or not the last request came back, in a tab
+// nobody is looking at, against a server that may be down. This one schedules the NEXT poll only after
+// the previous one has settled, does nothing while the tab is hidden, and spaces polls out while nothing
+// is happening: run() resolves 'active' (something is running or changed) or 'idle', and rejects when the
+// poll failed. Each idle answer doubles the wait and so does each failure, from `base` up to `ceiling`
+// (30 s); an active answer goes back to `base`; coming back to the tab polls at once.
+function abPollStart(run, base, ceiling) {
+  const top = ceiling || 30000;
+  let timer = null, running = false, quiet = 0, fails = 0;
+  const arm = ms => {
+    if (timer) clearTimeout(timer);
+    timer = document.hidden ? null : setTimeout(go, ms);
+  };
+  function go() {
+    timer = null;
+    if (running || document.hidden) return;
+    running = true;
+    Promise.resolve().then(run).then(
+      outcome => { fails = 0; quiet = outcome === 'idle' ? quiet + 1 : 0; },
+      () => { fails += 1; }
+    ).then(() => {
+      running = false;
+      arm(Math.min(top, base * Math.pow(2, fails || quiet)));
+    });
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (timer) clearTimeout(timer); timer = null; return; }
+    quiet = 0;
+    fails = 0;
+    if (!running) { if (timer) clearTimeout(timer); go(); }
+  });
+  arm(base);
+  return {poll: go};
+}
 function abRestorePlace() {
   let place = null;
   try { place = JSON.parse(sessionStorage.getItem('abPlace') || 'null'); } catch (e) { place = null; }
@@ -2651,6 +2685,8 @@ function abScanIdle() {
 }
 function abAuthed(r) {
   if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+  // a refusal from a running server (503 at the connection cap) is a failed poll, not an empty answer
+  if (r.ok === false) throw new Error('HTTP ' + r.status);
   return r.json();
 }
 function abDur(s) {
@@ -2720,20 +2756,42 @@ function abMarkEncoding(d) {
   pill.textContent = 'Converting';
   row.classList.add('ab-converting');
 }
+// P7: the rail's two numbers, patched from the poll while a scan runs instead of reloading the page for
+// them. The server computes them the way the page does (/api/state "rail").
+function abPatchRail(rail) {
+  if (!rail) return;
+  const total = document.getElementById('ab-rail-total');
+  const need = document.getElementById('ab-rail-attention');
+  if (total) total.textContent = String(rail.total);
+  if (need) {
+    need.textContent = String(rail.attention);
+    if (need.parentElement) need.parentElement.classList.toggle('ab-alert', rail.attention > 0);
+  }
+}
+// One status poll. Resolves 'active' while something is running, scanning, waiting or has just moved,
+// 'idle' when nothing is happening (the poller then waits longer); rejects when the answer did not come.
+// A reload happens only when rows have to change: the books moved (rev / waiting list), or the encode
+// card is on a page where nothing encodes any more. Progress, the scan line and the rail counts are
+// patched in place.
 function tick() {
-  fetch('/api/state').then(abAuthed).then(d => {
-    abWatchState(d);
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const cut = ctl ? setTimeout(() => ctl.abort(), 15000) : 0;  // a connection that never answers is a failure
+  return fetch('/api/state', ctl ? {signal: ctl.signal} : undefined).then(abAuthed).then(d => {
+    clearTimeout(cut);
+    const moved = abWatchState(d);
     abScanFinishedToast(d);
     abMarkEncoding(d);
     const scanning = !!(d.scan && d.scan.scanning);
-    if (scanning) abScanUI(d.scan, d.scan_label, d.running); else abScanIdle();
+    if (scanning) { abScanUI(d.scan, d.scan_label, d.running); abPatchRail(d.rail); } else abScanIdle();
+    const active = scanning || !!d.running || !!(d.waiting && d.waiting.length) || moved;
     const bar = document.getElementById('ab-qfill');
-    if (!bar) return;
+    if (!bar) return active ? 'active' : 'idle';
     // a scan encodes inline, so the card is driven by the same encode as the scan line: it
     // keeps counting during a scan instead of freezing at the percent the page was built with
-    if (d.running) { abQBar(d); return; }
-    if (!scanning && !abBusy()) location.reload();
-  }).catch(() => {});
+    if (d.running) { abQBar(d); return 'active'; }
+    if (!scanning && !moved && !abBusy()) abReloadKeepPlace();
+    return 'active';
+  }, err => { clearTimeout(cut); throw err; });
 }
 document.addEventListener('DOMContentLoaded', () => {
   // ?open=<path> (Use this ASIN for a book another view held) opens its window at the ASIN box;
@@ -2761,7 +2819,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const back = again ? abFindRow(again.dataset.path) : null;
   if (back) abOpenBook(back, null);
 });
-setInterval(tick, 2000);
+abPollStart(tick, 2000);
 let lastCounts = null;
 // F12: reads the /api/state answer tick() already fetched - it used to fetch its own every 5 s, so
 // each open tab asked twice for the same snapshot, both times through the State lock
@@ -2770,8 +2828,10 @@ function abWatchState(d) {
   // Retry now / Choose the exact Audible edition always gets its fresh detail rendered
   const sig = JSON.stringify(d.counts) + '|' + d.running + '|' + (d.rev || '') + '|'
     + (d.scan && d.scan.scanning ? 'S' : '') + '|' + JSON.stringify(d.waiting || []);
-  if (lastCounts === null) { lastCounts = sig; return; }
-  if (sig !== lastCounts && !abBusy() && !(d.scan && d.scan.scanning)) { abReloadKeepPlace(); }
+  if (lastCounts === null) { lastCounts = sig; return false; }
+  const moved = sig !== lastCounts;
+  if (moved && !abBusy() && !(d.scan && d.scan.scanning)) { abReloadKeepPlace(); }
+  return moved;
 }
 """
 
@@ -2981,10 +3041,10 @@ PAGE = """<!doctype html>
   <nav class="ab-rail-section" aria-label="Main">
     <a class="ab-rail-item{lib_active}" href="/?status=all"{lib_current}>
       <span class="ab-glyph">&#8962;</span> Library
-      <span class="ab-count">{rail_total}</span></a>
+      <span class="ab-count" id="ab-rail-total">{rail_total}</span></a>
     <a class="ab-rail-item{rail_attention_alert}{att_active}" href="/?status=attention"{att_current}>
       <span class="ab-glyph">&#9888;</span> Needs your review
-      <span class="ab-count">{rail_attention_count}</span></a>
+      <span class="ab-count" id="ab-rail-attention">{rail_attention_count}</span></a>
     {series_item}
     {discover_item}
     <a class="ab-rail-item" href="/settings">
@@ -3980,14 +4040,18 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 const abSeriesRev = document.querySelector('[data-series-rev]').dataset.seriesRev;
 function abSeriesWatch() {
-  fetch('/api/state').then(r => {
+  return fetch('/api/state').then(r => {
     if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+    if (r.ok === false) throw new Error('HTTP ' + r.status);
     return r.json();
   }).then(d => {
-    if (d.rev && d.rev !== abSeriesRev && !abSeriesBusy()) abReloadKeepPlace();
-  }).catch(() => {});
+    const moved = !!(d.rev && d.rev !== abSeriesRev);
+    if (moved && !abSeriesBusy()) abReloadKeepPlace();
+    return moved ? 'active' : 'idle';
+  });
 }
-setInterval(abSeriesWatch, 5000);
+// P7: one poll at a time, none while the tab is hidden, longer gaps while the page is unchanged
+abPollStart(abSeriesWatch, 5000);
 """
 
 
@@ -10585,6 +10649,17 @@ def _page_revision(state) -> str:
     return f"{state.rev()}|s{state.series_rev()}"
 
 
+def _rail_numbers(state) -> dict:
+    """The two rail numbers the library page prints (total, needs your review), as render() computes them:
+    books waiting for a manual conversion leave both. /api/state carries them so the page can patch them."""
+    counts = state.counts()
+    queued_by_status = Counter(state.statuses_of(in_flight_units()).values())
+    return {
+        "total": sum(counts.values()) - sum(queued_by_status.values()),
+        "attention": rail_counts(state, counts, queued_by_status)["attention"],
+    }
+
+
 def snapshot(state) -> dict:
     set_effective(state)
     return {
@@ -10594,6 +10669,7 @@ def snapshot(state) -> dict:
         # so the page notices a manual Retry / ASIN re-check and reloads - and when a
         # series listing arrives or a book is marked "I have this" (series shelf, badge)
         "rev": _page_revision(state),
+        "rail": _rail_numbers(state),
         "stats": library_stats(state),
         "last_run": state.last_run() or {},
         "heartbeat_age_seconds": state.heartbeat_age(),

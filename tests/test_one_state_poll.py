@@ -46,9 +46,10 @@ AFTER = {**BEFORE, "rev": "r2"}
 class OneStatePollTests(unittest.TestCase):
     def test_the_library_page_polls_state_once(self):
         script = web.SCRIPT
-        self.assertEqual(len(re.findall(r"fetch\('/api/state'\)", script)), 1)
-        self.assertEqual(script.count("setInterval("), 1)
-        self.assertIn("setInterval(tick, 2000);", script)
+        self.assertEqual(len(re.findall(r"fetch\('/api/state'", script)), 1)
+        # P7: no fixed interval - the poller schedules each poll after the last one settled
+        self.assertEqual(script.count("setInterval("), 0)
+        self.assertIn("abPollStart(tick, 2000);", script)
 
     def run_ticks(self, answers, busy=False) -> dict:
         node = shutil.which("node")

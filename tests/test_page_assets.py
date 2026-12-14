@@ -83,7 +83,7 @@ class TestPageAssets(unittest.TestCase):
         self.assertIn("abScanUI(d.scan, d.scan_label, d.running)", web.SCRIPT)
         self.assertIn("text.textContent = running ? counter : (label || counter)", web.SCRIPT)
         # the card must be refreshed before any early return, scan or not
-        self.assertIn("if (d.running) { abQBar(d); return; }", web.SCRIPT)
+        self.assertIn("if (d.running) { abQBar(d); return 'active'; }", web.SCRIPT)
         self.assertNotIn("abScanUI(d.scan, d.scan_label); return;", web.SCRIPT)
         # the button still reads "Scanning..." and is disabled for the whole pass
         self.assertIn("btn.disabled = true; btn.textContent = 'Scanning…'", web.SCRIPT)

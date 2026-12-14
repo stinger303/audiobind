@@ -136,7 +136,7 @@ const location = {reload() { reloads++; }};
 // abSeriesWatch asks the shared place-keeper to reload (the scroll mechanics live in NAV_SCRIPT and
 // are covered by test_page_assets); what this test pins is WHEN the series watcher reloads.
 function abReloadKeepPlace() { reloads++; }
-function setInterval() {}
+function abPollStart() {}
 function fetch() { return Promise.resolve({json: () => payload}); }
 """
         fixtures = f"const baseline = {json.dumps(before)};\n"
