@@ -74,7 +74,7 @@ from .config import (
     setting_env_defaults,
     valid_ip_or_empty,
 )
-from .control import CONTROL, DELETE_IN_FLIGHT
+from .control import CONTROL, DELETE_IN_FLIGHT, ModeSaveError
 from .covers import resolve as resolve_cover
 from .covers import valid_asin
 from . import pipeline as pipeline_mod
@@ -13509,13 +13509,18 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         action = str(payload.get("action", "")).lower()
-        if action == "pause":
-            CONTROL.pause()
-            self.state.set_meta("paused", True)
-        elif action == "resume":
-            CONTROL.resume()
-            self.state.set_meta("paused", False)
-        elif action == "scan":
+        try:
+            if self._control_mode_change(action, payload):
+                self._send(200, json.dumps({"ok": True, **CONTROL.describe()}).encode(), "application/json")
+                return
+        except ValueError as refused:
+            self._send(400, json.dumps({"error": str(refused)}).encode(), "application/json")
+            return
+        except ModeSaveError as exc:
+            # P2-2: the save failed, so nothing was applied - say so rather than pretend
+            self._send(503, json.dumps({"error": str(exc)}).encode(), "application/json")
+            return
+        if action == "scan":
             CONTROL.request_scan()
         elif action == "recheck":
             CONTROL.request_scan(force=True)
@@ -13523,22 +13528,6 @@ class Handler(BaseHTTPRequestHandler):
             counts = queue_reconcile.reconcile(self.state, clear_notice=True)
             self._send(200, json.dumps({"ok": True, **counts}).encode(), "application/json")
             return
-        elif action == "stop":
-            CONTROL.stop()
-            self.state.set_meta("paused", True)
-        elif action in ("dry_run", "watcher_dry_run"):
-            # P1-1: an explicit JSON boolean or nothing. A missing value used to toggle (a replayed
-            # stale POST could turn real downloads back on) and "false" used to become True.
-            desired = payload.get("value")
-            if not isinstance(desired, bool):
-                self._send(400, b'{"error":"value must be true or false"}', "application/json")
-                return
-            if action == "dry_run":
-                CONTROL.set_dry_run(desired)
-            else:
-                # the watcher's own switch: never touches the pipeline's dry_run
-                CONTROL.set_watcher_dry_run(desired)
-            self.state.set_meta(action, desired)
         elif action == "sort":
             column = str(payload.get("column", "scan"))
             direction = str(payload.get("direction", "desc")).lower()
@@ -13552,6 +13541,27 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, b'{"error":"unknown action"}', "application/json")
             return
         self._send(200, json.dumps({"ok": True, **CONTROL.describe()}).encode(), "application/json")
+
+    def _control_mode_change(self, action: str, payload: dict) -> bool:
+        """P2-2: pause, resume, stop and the two dry-run switches, through CONTROL's one
+        coordinator (save, then apply). False: not a mode action. ValueError: a bad request."""
+        if action == "pause":
+            CONTROL.change_paused(self.state, True)
+        elif action == "resume":
+            CONTROL.change_paused(self.state, False)
+        elif action == "stop":
+            CONTROL.change_stop(self.state)
+        elif action in ("dry_run", "watcher_dry_run"):
+            # P1-1: an explicit JSON boolean or nothing. A missing value used to toggle (a replayed
+            # stale POST could turn real downloads back on) and "false" used to become True.
+            desired = payload.get("value")
+            if not isinstance(desired, bool):
+                raise ValueError("value must be true or false")
+            # the watcher's own switch never touches the pipeline's dry_run
+            CONTROL.change_dry_run(self.state, action, desired)
+        else:
+            return False
+        return True
 
     def log_message(self, *args):
         return

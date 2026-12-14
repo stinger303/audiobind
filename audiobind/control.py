@@ -34,8 +34,17 @@ HEARTBEAT_EVERY_S = 30.0
 DELETE_IN_FLIGHT = "this book is already being deleted"
 
 
+class ModeSaveError(Exception):
+    """A runtime switch could not be saved, so it was not applied: the running state is still
+    the last one that was saved."""
+
+
 class Control:
     def __init__(self) -> None:
+        #: P2-2: ONE lock for pause / stop / the two dry-run switches. A change takes it, saves the
+        #: desired mode, and only then applies it; readers take it too, so nobody sees half a change.
+        #: Re-entrant because describe() and the appliers read the properties while holding it.
+        self._mode_lock = threading.RLock()
         self._scan = threading.Event()
         self._paused = threading.Event()
         self._stop = threading.Event()
@@ -69,15 +78,59 @@ class Control:
     # ---------------------------------------------------------------- pause
     @property
     def paused(self) -> bool:
-        return self._paused.is_set()
+        with self._mode_lock:
+            return self._paused.is_set()
 
     def pause(self) -> None:
-        self._paused.set()
+        with self._mode_lock:
+            self._paused.set()
 
     def resume(self) -> None:
-        self._paused.clear()
-        self._stop.clear()
+        with self._mode_lock:
+            self._paused.clear()
+            self._stop.clear()
         self.request_scan()  # resuming should not wait for the next interval
+
+    # ------------------------------------------- P2-2: the one coordinator for saved switches
+    # pause()/resume()/set_dry_run()/set_watcher_dry_run() only APPLY a mode (the daemon uses them
+    # to restore what was saved). A change made from the UI goes through the three change_*
+    # methods: save first, apply only when the save worked, all under _mode_lock.
+    def _persist(self, state, key: str, value: bool) -> None:
+        try:
+            state.set_meta(key, value)
+        except Exception as exc:  # noqa: BLE001 - any failed save means "not applied"
+            logging.getLogger("audiobind").error("could not save the %s setting: %s", key, exc)
+            raise ModeSaveError(f"could not save the setting ({exc}); nothing was changed") from exc
+
+    def change_paused(self, state, paused: bool) -> None:
+        with self._mode_lock:
+            self._persist(state, "paused", bool(paused))
+            if paused:
+                self.pause()
+            else:
+                self.resume()
+
+    def change_stop(self, state) -> None:
+        """Stop = hold + abort the running ffmpeg. The hold is saved and applied under the lock;
+        the (slow) process termination happens after it is released."""
+        with self._mode_lock:
+            self._persist(state, "paused", True)
+            self._stop.set()
+            self._paused.set()
+            with self._lock:
+                proc = self._proc
+        self._terminate(proc)
+
+    def change_dry_run(self, state, key: str, value: bool) -> None:
+        """``key`` is "dry_run" (the pipeline) or "watcher_dry_run" (acquisition only)."""
+        if key not in ("dry_run", "watcher_dry_run"):
+            raise ValueError(key)
+        with self._mode_lock:
+            self._persist(state, key, bool(value))
+            if key == "dry_run":
+                self.set_dry_run(value)
+            else:
+                self.set_watcher_dry_run(value)
 
     # ---------------------------------------------------------------- stop
     def stop(self) -> None:
@@ -85,13 +138,17 @@ class Control:
         self._stop.set()
         with self._lock:
             proc = self._proc
+        self._terminate(proc)
+        self.pause()
+
+    @staticmethod
+    def _terminate(proc) -> None:
         if proc is not None and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
-        self.pause()
 
     @property
     def stop_requested(self) -> bool:
@@ -238,27 +295,33 @@ class Control:
     @property
     def dry_run(self) -> bool:
         """Effective dry-run state: the UI override wins over the DRY_RUN environment."""
-        return CONFIG.dry_run if self._dry_run is None else self._dry_run
+        with self._mode_lock:
+            return CONFIG.dry_run if self._dry_run is None else self._dry_run
 
     def set_dry_run(self, value: bool) -> None:
-        self._dry_run = bool(value)
+        with self._mode_lock:
+            self._dry_run = bool(value)
 
     @property
     def dry_run_source(self) -> str:
-        return "default" if self._dry_run is None else "set in UI"
+        with self._mode_lock:
+            return "default" if self._dry_run is None else "set in UI"
 
     # ------------------------------------------------- watcher dry run (separate switch)
     @property
     def watcher_dry_run(self) -> bool:
         """Acquisition only: search and decide, never download. Independent of dry_run."""
-        return CONFIG.watch_dry_run if self._watcher_dry_run is None else self._watcher_dry_run
+        with self._mode_lock:
+            return CONFIG.watch_dry_run if self._watcher_dry_run is None else self._watcher_dry_run
 
     def set_watcher_dry_run(self, value: bool) -> None:
-        self._watcher_dry_run = bool(value)
+        with self._mode_lock:
+            self._watcher_dry_run = bool(value)
 
     @property
     def watcher_dry_run_source(self) -> str:
-        return "default" if self._watcher_dry_run is None else "set in UI"
+        with self._mode_lock:
+            return "default" if self._watcher_dry_run is None else "set in UI"
 
     # ---------------------------------------------------------------- scan progress
     def begin_scan(self, total: int) -> None:
@@ -314,13 +377,17 @@ class Control:
     # ---------------------------------------------------------------- helpers
     def describe(self) -> dict:
         scan = self.scan_progress()
+        with self._mode_lock:  # the mode fields all come from one moment
+            modes = {
+                "paused": self.paused,
+                "dry_run": self.dry_run,
+                "dry_run_source": self.dry_run_source,
+                "watcher_dry_run": self.watcher_dry_run,
+                "watcher_dry_run_source": self.watcher_dry_run_source,
+            }
         return {
-            "paused": self.paused,
+            **modes,
             "scan_pending": self.scan_requested(),
-            "dry_run": self.dry_run,
-            "dry_run_source": self.dry_run_source,
-            "watcher_dry_run": self.watcher_dry_run,
-            "watcher_dry_run_source": self.watcher_dry_run_source,
             "running": self.running,
             "current_unit": self.current_unit,
             "current_title": self.current_title,
