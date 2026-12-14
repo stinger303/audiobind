@@ -852,24 +852,33 @@ class State:
             row = self.connection.execute("SELECT MAX(updated_at), COUNT(*) FROM units").fetchone()
         return f"{row[0] or 0.0:.6f}|{row[1]}"
 
-    def clear_reopen(self, path: str) -> None:
-        """The status page has shown this book's re-check banner - stop re-opening it.
+    @staticmethod
+    def reopen_rev(updated_at: float) -> str:
+        """The revision a page shows for a book's re-check notice (the row's updated_at)."""
+        return f"{float(updated_at or 0.0):.6f}"
 
-        Read and write happen under one lock hold: a record() from a manual re-check that
-        lands in between must not be overwritten with the stale detail read here.
+    def clear_reopen(self, path: str, rev: str) -> bool:
+        """The owner has seen this book's re-check banner - stop re-opening it. True when cleared.
+
+        Only for the revision that was displayed: a re-check that landed since (a new updated_at)
+        is a new notice nobody has seen, and is left alone. Read and write happen under one lock
+        hold, so a record() cannot land in between and be overwritten with the stale detail read here.
         """
         with self._lock:
-            row = self.connection.execute("SELECT detail FROM units WHERE path=?", (path,)).fetchone()
-            if not row or not row["detail"]:
-                return
+            row = self.connection.execute(
+                "SELECT detail, updated_at FROM units WHERE path=?", (path,)
+            ).fetchone()
+            if not row or not row["detail"] or self.reopen_rev(row["updated_at"]) != rev:
+                return False
             try:
                 d = json.loads(row["detail"])
             except ValueError:
-                return
+                return False
             if not isinstance(d, dict) or not d.get("reopen"):
-                return
+                return False
             d["reopen"] = False
             self.connection.execute("UPDATE units SET detail=? WHERE path=?", (json.dumps(d), path))
+        return True
 
     def has_asin(self, asin: str) -> bool:
         """True when some book in the library is matched or pinned to this ASIN."""
@@ -1940,7 +1949,8 @@ class State:
             cursor = self.connection.execute(
                 "UPDATE credentials SET password_hash=?, salt=?, algo=?, iterations=?, updated_at=?, "
                 "version = version + 1 WHERE id = 1 AND version = ?",
-                (hashed.digest, hashed.salt, hashed.algo, int(hashed.iterations), time.time(), int(expected_version)),
+                (hashed.digest, hashed.salt, hashed.algo, int(hashed.iterations), time.time(),
+                 int(expected_version)),
             )
             if cursor.rowcount == 0:
                 return 0
@@ -1951,7 +1961,8 @@ class State:
         Returns the new version (0: no account, or it changed since it was verified)."""
         with self._lock, self._txn():
             cursor = self.connection.execute(
-                "UPDATE credentials SET username=?, updated_at=?, version = version + 1 WHERE id = 1 AND version = ?",
+                "UPDATE credentials SET username=?, updated_at=?, version = version + 1 "
+                "WHERE id = 1 AND version = ?",
                 (username, time.time(), int(expected_version)),
             )
             if cursor.rowcount == 0:

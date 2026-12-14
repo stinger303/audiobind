@@ -101,7 +101,10 @@ NO_REDIRECT = urllib.request.build_opener(_NoRedirect)
 
 def fetch(path: str, data: bytes | None = None, headers: dict | None = None):
     """(status, headers, body text) without following redirects."""
-    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data=data, headers=headers or {})
+    headers = dict(headers or {})
+    if data is not None:  # P2-3: a browser always says where a POST came from
+        headers.setdefault("Origin", f"http://127.0.0.1:{PORT}")
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data=data, headers=headers)
     try:
         with NO_REDIRECT.open(req, timeout=10) as resp:
             return resp.status, resp.headers, resp.read().decode()
@@ -343,7 +346,8 @@ check("/api/state reports the ingest dir", api_state.get("ingest_dir") == "/inge
 def post_unit(payload: dict) -> tuple[int, dict]:
     try:
         with urllib.request.urlopen(urllib.request.Request(
-                f"http://127.0.0.1:{PORT}/api/unit", headers={"Content-Type": "application/json", "Cookie": COOKIE},
+                f"http://127.0.0.1:{PORT}/api/unit",
+                headers={"Content-Type": "application/json", "Cookie": COOKIE, "Origin": f"http://127.0.0.1:{PORT}"},
                 data=json.dumps(payload).encode()), timeout=10) as resp:
             return resp.status, json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as exc:

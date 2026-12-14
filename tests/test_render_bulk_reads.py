@@ -153,10 +153,10 @@ class TestRenderReadsInBulk(unittest.TestCase):
         self.state.set_overrides("A/One", {"title": "Corrected Title"})
         self.assertIn("Corrected Title", web.render(self.state, "review"))
 
-    def test_the_reopen_flag_is_still_consumed_once(self):
+    def test_rendering_leaves_the_reopen_flag_alone(self):  # P2-4: only an acknowledgement clears it
         self.state.save(UnitState(path="A/One", status="review", title="One", detail=json.dumps({"reopen": True})))
         web.render(self.state, "review")
-        self.assertFalse(json.loads(self.state.get("A/One").detail)["reopen"])
+        self.assertTrue(json.loads(self.state.get("A/One").detail)["reopen"])
 
 
 if __name__ == "__main__":

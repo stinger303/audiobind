@@ -24,6 +24,7 @@ class TestClearReopenAtomic(unittest.TestCase):
     def test_a_record_landing_mid_clear_is_not_overwritten(self):
         self.state.save(UnitState(path="A/B", status="review", detail=json.dumps({"reopen": True, "v": "old"})))
         read_done = threading.Event()
+        rev = State.reopen_rev(self.state.get("A/B").updated_at)
 
         def slow_loads(text):
             value = json.loads(text)
@@ -34,7 +35,7 @@ class TestClearReopenAtomic(unittest.TestCase):
         fake_json = types.SimpleNamespace(loads=slow_loads, dumps=json.dumps)
         fresh = json.dumps({"reopen": True, "v": "new"})
         with mock.patch.object(state_mod, "json", fake_json):
-            clearer = threading.Thread(target=self.state.clear_reopen, args=("A/B",))
+            clearer = threading.Thread(target=self.state.clear_reopen, args=("A/B", rev))
             clearer.start()
             self.assertTrue(read_done.wait(5))
             # a manual re-check records fresh detail while the clear is in progress
@@ -50,7 +51,8 @@ class TestClearReopenAtomic(unittest.TestCase):
 
     def test_clear_reopen_still_clears(self):
         self.state.save(UnitState(path="A/B", status="review", detail=json.dumps({"reopen": True})))
-        self.state.clear_reopen("A/B")
+        rev = State.reopen_rev(self.state.get("A/B").updated_at)
+        self.assertTrue(self.state.clear_reopen("A/B", rev))
         self.assertFalse(json.loads(self.state.get("A/B").detail)["reopen"])
 
 

@@ -92,7 +92,8 @@ class StaleAccountChangeTests(AccountCase):
             if ok and not fired:
                 fired.append(1)
                 self.assertEqual(
-                    self.state.create_credentials("first", auth_mod.hash_password("first password 1", FAST)), 1)
+                    self.state.create_credentials("first", auth_mod.hash_password("first password 1", FAST)),
+                    1)
             return ok
 
         with mock.patch.object(auth_mod, "token_matches", match_then_lose_the_race):

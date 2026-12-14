@@ -27,7 +27,7 @@ class OriginCase(LiveServerCase):
 
     @property
     def own(self):
-        return "127.0.0.1:%d" % CONFIG.web_port
+        return f"127.0.0.1:{CONFIG.web_port}"
 
     def behind_proxy(self):
         """TRUSTED_PROXY on, this machine the trusted peer, both public names allowed."""

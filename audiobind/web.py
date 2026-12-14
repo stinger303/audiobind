@@ -85,6 +85,7 @@ from .state import (
     SOURCE_INGEST,
     SOURCE_LIBRARY,
     WISHLIST_REQUEUEABLE,
+    State,
     WriterBusy,
     file_claim,
     key_source,
@@ -1850,6 +1851,7 @@ function abOpenBook(row, ev, tab) {
   // a book in review or held opens on the tab that explains it (see NEEDS_MATCH_STATUSES)
   abBookTab(section, tab || section.dataset.openTab || 'overview', false);
   abLoadSynopsis(section);
+  abAckRecheck(section);
   body.scrollTop = 0;
   const close = win.querySelector('.ab-bookwin-close');
   if (close) close.focus();
@@ -2006,6 +2008,15 @@ function abUseAsin(btn) {
   abBookTab(section, 'match', false);
   const input = section.querySelector('input[data-asin]');
   if (input) { input.scrollIntoView({block: 'center', behavior: 'smooth'}); input.focus(); }
+}
+// P2-4: a re-check notice is acknowledged when its book window is on screen - never by the page
+// merely being built. Names the book and the revision this page showed.
+function abAckRecheck(section) {
+  const rev = section.dataset.reopenRev;
+  if (!section.hasAttribute('data-reopen') || !rev) return;
+  section.removeAttribute('data-reopen');
+  fetch('/api/recheck-ack', {method:'POST', headers:{'Content-Type':'application/json'},
+                             body: JSON.stringify({path: section.dataset.path, rev: rev})}).catch(() => {});
 }
 function abFocusAsin(row) {
   const section = abOpenBook(row, null, 'match');
@@ -9221,6 +9232,7 @@ HARDCOVER_TEST_ROUTE = "/api/hardcover/test"
 ABS_TEST_ROUTE = "/api/abs/test"
 #: Settings > Library > Enhanced matching: Update index now (POST only); progress is GET INDEX_STATUS_ROUTE
 INDEX_REFRESH_ROUTE = "/api/index/refresh"
+RECHECK_ACK_ROUTE = "/api/recheck-ack"
 INDEX_STATUS_ROUTE = "/api/index/status"
 
 #: routes do_POST serves and do_GET does not: a GET on one is 405 + "Allow: POST", never the page
@@ -9243,6 +9255,7 @@ POST_ONLY_ROUTES = {
     HARDCOVER_TEST_ROUTE: "a connection test is a POST",
     ABS_TEST_ROUTE: "a connection test is a POST",
     INDEX_REFRESH_ROUTE: "an index update is a POST",
+    RECHECK_ACK_ROUTE: "acknowledging a re-check is a POST",
     WATCHER_PRESET_ROUTE: "filling from the preset file is a POST",
 }
 
@@ -9712,7 +9725,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         delete_source_attr = f' data-source="{SOURCE_INGEST}"' if ingest_row else ""
         delete_label = "Remove from library" if ingest_row else "Delete"
         reopen_attr = (
-            ' data-reopen="1"' if data.get("reopen") and unit.status in ("review", "held", "failed") else ""
+            f' data-reopen="1" data-reopen-rev="{State.reopen_rev(unit.updated_at)}"'
+            if data.get("reopen") and unit.status in ("review", "held", "failed") else ""
         )
         after_title = "What you got" if out else "What you'll get"
         toprow = '<div class="ab-toprow"><div class="ab-topmain">' + explain_html + actions + "</div></div>"
@@ -9951,12 +9965,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             '<a href="/settings?tab=watcher">set up downloading in Settings &rsaquo; Watcher</a>.</p>'
         )
 
-    # a re-opened panel shows its banner once; the flag is consumed so the next
-    # page load starts collapsed again
-    for u in units:
-        flagged = bool(detail_of(u).get("reopen"))
-        if flagged and u.status in ("review", "held", "failed"):
-            state.clear_reopen(u.path)
+    # P2-4: rendering never consumes a re-check notice. The browser opens one panel and says so
+    # (POST /api/recheck-ack, naming that book and the revision it showed); a deep link, a HEAD
+    # request or a second flagged book on the same page keeps its notice until it is displayed.
     if not units:
         if first_run:
             empty = (f"No books found in {_html(str(CONFIG.library_root))} yet. If a scan has finished and this is "
@@ -13235,6 +13246,19 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, json.dumps({"ok": True, "started": started, "running": not started}).encode(),
                    "application/json")
 
+    def _handle_recheck_ack(self) -> None:
+        """POST /api/recheck-ack: {"path", "rev"} - the browser displayed this book's re-check notice.
+        Clears that one book's flag, and only while the book is still at the revision that was shown."""
+        payload = self._read_json()
+        if payload is None:
+            return
+        path, rev = payload.get("path"), payload.get("rev")
+        if not isinstance(path, str) or not path or not isinstance(rev, str) or not rev:
+            self._send(400, b'{"error":"path and rev are required"}', "application/json")
+            return
+        cleared = self.state.clear_reopen(path, rev)
+        self._send(200, json.dumps({"ok": True, "cleared": cleared}).encode(), "application/json")
+
     def _handle_watcher(self) -> None:
         """POST /api/watcher: {"action": "run" | "pause" | "resume" | "use_current_ip"}. The last only
         while IP_UPDATER is not off; with it off the action is unknown, exactly as before."""
@@ -13497,6 +13521,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == INDEX_REFRESH_ROUTE:
             self._handle_index_refresh()
+            return
+        if path == RECHECK_ACK_ROUTE:
+            self._handle_recheck_ack()
             return
         if path == WATCHER_PRESET_ROUTE:
             self._handle_watcher_preset()

@@ -30,7 +30,8 @@ class ControlCoordinatorTests(unittest.TestCase):
 
     @staticmethod
     def _running(control):
-        return {"paused": control.paused, "dry_run": control.dry_run, "watcher_dry_run": control.watcher_dry_run}
+        return {"paused": control.paused, "dry_run": control.dry_run,
+                "watcher_dry_run": control.watcher_dry_run}
 
     def _saved(self):
         return {k: self.state.get_meta(k) for k in ("paused", "dry_run", "watcher_dry_run")}
@@ -110,7 +111,8 @@ class ControlCoordinatorTests(unittest.TestCase):
         self.state = State(Path(self.tmp.name))
         fresh = Control()
         with mock.patch.object(daemon, "CONTROL", fresh), \
-                mock.patch.object(CONFIG, "dry_run", False), mock.patch.object(CONFIG, "watch_dry_run", False):
+                mock.patch.object(CONFIG, "dry_run", False), \
+                mock.patch.object(CONFIG, "watch_dry_run", False):
             daemon.restore_controls(self.state)
         self.assertEqual(self._running(fresh), {"paused": True, "dry_run": True, "watcher_dry_run": True})
         self.assertEqual(self._running(fresh), self._saved())
@@ -121,7 +123,8 @@ class ControlRouteTests(RawServerCase):
 
     def test_a_failed_save_answers_with_an_error_and_changes_nothing_running(self):
         self.assertEqual(self.post({"action": "dry_run", "value": True}, "/api/control")[0], 200)
-        with mock.patch.object(self.state, "set_meta", side_effect=sqlite3.OperationalError("database is locked")):
+        locked = sqlite3.OperationalError("database is locked")
+        with mock.patch.object(self.state, "set_meta", side_effect=locked):
             for body in ({"action": "pause"}, {"action": "stop"},
                          {"action": "dry_run", "value": False}, {"action": "watcher_dry_run", "value": True}):
                 status, reply = self.post(body, "/api/control")
