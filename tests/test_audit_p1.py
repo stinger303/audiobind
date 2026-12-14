@@ -389,3 +389,68 @@ class ExactRouteTests(RawServerCase):
                 self.assertEqual(status, 404)
                 shelf.assert_not_called()
                 mark.assert_not_called()
+
+
+class SortPairTests(RawServerCase):
+    """P1-6: column and direction are written and read as one pair."""
+
+    PAIRS = (("title", "asc"), ("status", "desc"))
+
+    def sort(self, column, direction):
+        return self.post({"action": "sort", "column": column, "direction": direction}, path="/api/control")
+
+    def test_p1_6_the_pair_is_one_write_and_one_read(self):
+        with mock.patch.object(State, "set_meta", side_effect=AssertionError("separate write")), \
+                mock.patch.object(State, "get_meta", side_effect=AssertionError("separate read")):
+            status, body = self.sort("title", "asc")
+            self.assertEqual(status, 200, body)
+            self.assertEqual(web.read_sort(self.state), ("title", "asc"))
+
+    def test_p1_6_concurrent_opposing_updates_leave_one_coherent_pair(self):
+        seen = []
+        stop = threading.Event()
+
+        def reader():
+            while not stop.is_set():
+                seen.append(web.read_sort(self.state))
+
+        def writer(pair):
+            for _ in range(25):
+                self.sort(*pair)
+
+        watcher = threading.Thread(target=reader)
+        watcher.start()
+        writers = [threading.Thread(target=writer, args=(pair,)) for pair in self.PAIRS]
+        for t in writers:
+            t.start()
+        for t in writers:
+            t.join()
+        stop.set()
+        watcher.join()
+        allowed = set(self.PAIRS) | {("scan", "desc")}  # the default before the first write lands
+        self.assertTrue(seen)
+        self.assertLessEqual(set(seen), allowed)
+        self.assertIn(web.read_sort(self.state), set(self.PAIRS))
+
+    def test_p1_6_a_legacy_two_row_store_still_reads(self):
+        self.state.set_meta("sort_column", "title")
+        self.state.set_meta("sort_dir", "asc")
+        self.assertEqual(web.read_sort(self.state), ("title", "asc"))
+        self.state.set_meta("sort_dir", "sideways")  # a damaged half of the pair falls back alone
+        self.assertEqual(web.read_sort(self.state), ("title", "desc"))
+        self.state.set_meta("sort_column", ["nope"])
+        self.assertEqual(web.read_sort(self.state), ("scan", "desc"))
+
+    def test_p1_6_an_invalid_pair_is_a_400_and_writes_nothing(self):
+        self.sort("title", "asc")
+        for column, direction in (("nope", "asc"), ("title", "up"), ("", "asc"), ("title", "")):
+            with self.subTest(column=column, direction=direction):
+                status, _ = self.sort(column, direction)
+                self.assertEqual(status, 400)
+                self.assertEqual(web.read_sort(self.state), ("title", "asc"))
+
+    def test_p1_6_a_failed_write_leaves_the_old_pair_whole(self):
+        self.sort("title", "asc")
+        with self.assertRaises(TypeError):
+            self.state.set_meta_many({"sort_column": "status", "sort_dir": object()})
+        self.assertEqual(web.read_sort(self.state), ("title", "asc"))

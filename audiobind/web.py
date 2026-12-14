@@ -4650,11 +4650,13 @@ def hardcover_line(data: dict) -> str:
 
 
 def read_sort(state) -> tuple:
-    column = state.get_meta("sort_column", "scan")
-    direction = state.get_meta("sort_dir", "desc")
-    if column not in SORT_KEYS:
+    # P1-6: both rows in one snapshot (one query, one lock hold); a legacy two-row store reads the same
+    stored = state.get_meta_many(("sort_column", "sort_dir"))
+    column = stored.get("sort_column", "scan")
+    direction = stored.get("sort_dir", "desc")
+    if not isinstance(column, str) or column not in SORT_KEYS:
         column = "scan"
-    if direction not in ("asc", "desc"):
+    if not isinstance(direction, str) or direction not in ("asc", "desc"):
         direction = "desc"
     return column, direction
 
@@ -13529,8 +13531,9 @@ class Handler(BaseHTTPRequestHandler):
             if column not in SORT_KEYS or direction not in ("asc", "desc"):
                 self._send(400, b'{"error":"bad sort"}', "application/json")
                 return
-            self.state.set_meta("sort_column", column)
-            self.state.set_meta("sort_dir", direction)
+            # P1-6: the pair is stored in one transaction - never a column from one tab and a
+            # direction from another, never half a write
+            self.state.set_meta_many({"sort_column": column, "sort_dir": direction})
         else:
             self._send(400, b'{"error":"unknown action"}', "application/json")
             return
