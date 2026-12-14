@@ -11711,11 +11711,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         old_version = self._session_version(creds)
         if action == "password":
-            version = self.state.set_password(auth_mod.hash_password(new_password))
+            version = self.state.set_password(auth_mod.hash_password(new_password), creds.version)
         elif action == "username":
-            version = self.state.set_username(username)
-        else:
-            version = self.state.set_credentials(username, auth_mod.hash_password(new_password))
+            version = self.state.set_username(username, creds.version)
+        else:  # create: the single INSERT, so it cannot overwrite an account made a moment ago
+            version = self.state.create_credentials(username, auth_mod.hash_password(new_password))
         if not version:
             self._send(409, b'{"error":"the account changed meanwhile - reload the page"}', "application/json")
             return

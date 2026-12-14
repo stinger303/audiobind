@@ -152,7 +152,7 @@ class CredentialsTableTests(unittest.TestCase):
     def test_no_plaintext_and_fresh_salt_on_every_change(self):
         self.state.create_credentials("alice", auth_mod.hash_password("plain-text-1", FAST))
         first = self.state.get_credentials()
-        self.state.set_password(auth_mod.hash_password("plain-text-1", FAST))
+        self.state.set_password(auth_mod.hash_password("plain-text-1", FAST), 1)
         second = self.state.get_credentials()
         self.assertNotEqual(first.salt, second.salt)
         self.assertNotEqual(first.password_hash, second.password_hash)
@@ -164,16 +164,16 @@ class CredentialsTableTests(unittest.TestCase):
     def test_every_change_bumps_the_version(self):
         self.state.create_credentials("alice", auth_mod.hash_password("password-1", FAST))
         self.assertEqual(self.state.credentials_version(), 1)
-        self.assertEqual(self.state.set_password(auth_mod.hash_password("password-2", FAST)), 2)
-        self.assertEqual(self.state.set_username("alicia"), 3)
+        self.assertEqual(self.state.set_password(auth_mod.hash_password("password-2", FAST), 1), 2)
+        self.assertEqual(self.state.set_username("alicia", 2), 3)
         self.assertEqual(self.state.set_credentials("root", auth_mod.hash_password("password-3", FAST)), 4)
         creds = self.state.get_credentials()
         self.assertEqual((creds.username, creds.version), ("root", 4))
         self.assertTrue(auth_mod.verify_password("password-3", creds))
 
     def test_change_without_account_is_a_no_op(self):
-        self.assertEqual(self.state.set_password(auth_mod.hash_password("password-1", FAST)), 0)
-        self.assertEqual(self.state.set_username("alice"), 0)
+        self.assertEqual(self.state.set_password(auth_mod.hash_password("password-1", FAST), 1), 0)
+        self.assertEqual(self.state.set_username("alice", 1), 0)
         self.assertIsNone(self.state.get_credentials())
 
     def test_survives_reopen(self):

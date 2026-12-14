@@ -1932,24 +1932,27 @@ class State:
             )
             return int(self.connection.execute("SELECT version FROM credentials WHERE id = 1").fetchone()[0])
 
-    def set_password(self, hashed) -> int:
-        """A new password for the existing account. Returns the new version (0: no account)."""
+    def set_password(self, hashed, expected_version: int) -> int:
+        """A new password for the existing account, but only while it is still at
+        ``expected_version`` - the version the caller verified the old password against.
+        Returns the new version (0: no account, or it changed since it was verified)."""
         with self._lock, self._txn():
             cursor = self.connection.execute(
                 "UPDATE credentials SET password_hash=?, salt=?, algo=?, iterations=?, updated_at=?, "
-                "version = version + 1 WHERE id = 1",
-                (hashed.digest, hashed.salt, hashed.algo, int(hashed.iterations), time.time()),
+                "version = version + 1 WHERE id = 1 AND version = ?",
+                (hashed.digest, hashed.salt, hashed.algo, int(hashed.iterations), time.time(), int(expected_version)),
             )
             if cursor.rowcount == 0:
                 return 0
             return int(self.connection.execute("SELECT version FROM credentials WHERE id = 1").fetchone()[0])
 
-    def set_username(self, username: str) -> int:
-        """Rename the existing account. Returns the new version (0: no account)."""
+    def set_username(self, username: str, expected_version: int) -> int:
+        """Rename the existing account, but only while it is still at ``expected_version``.
+        Returns the new version (0: no account, or it changed since it was verified)."""
         with self._lock, self._txn():
             cursor = self.connection.execute(
-                "UPDATE credentials SET username=?, updated_at=?, version = version + 1 WHERE id = 1",
-                (username, time.time()),
+                "UPDATE credentials SET username=?, updated_at=?, version = version + 1 WHERE id = 1 AND version = ?",
+                (username, time.time(), int(expected_version)),
             )
             if cursor.rowcount == 0:
                 return 0
