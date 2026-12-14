@@ -129,7 +129,7 @@ class TestRenderReadsInBulk(unittest.TestCase):
         finally:
             self.state.connection.set_trace_callback(None)
 
-        self.assertIn('<span class="ab-count">4</span>', page)
+        self.assertIn('<span class="ab-count" id="ab-rail-total">4</span>', page)
         self.assertIn("Target shown", page)
         self.assertIn("Audio format: test codec", page)
         self.assertIn("showing the first 1 of 2", page)
