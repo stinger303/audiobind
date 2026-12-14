@@ -341,8 +341,8 @@ check("ingest detail shows the container source dir",
       "/ingest/Andy Weir - Project Hail Mary [TRACKER] {B08G9PRS1K}</code>" in html)
 markers = html.count('data-source="ingest"')
 check("ingest row and its Delete controls marked (row + kebab + book window), no library row marked",
-      markers == 3 and html.count('data-delete-summary="') == 4,
-      f"found {markers} markers, {html.count('data-delete-summary=')} delete summaries")
+      markers == 3 and html.count('data-delete-preflight="') == 4 and "data-delete-summary" not in html,
+      f"found {markers} markers, {html.count('data-delete-preflight=')} delete buttons with a preflight")
 check("detail panels rendered", all_html.count('class="dd"') == len(BOOKS) + len(SERIES_BOOKS)
       and html.count('class="dd"') == 4)
 check("no CDN references", "http://" not in html + all_html and "https://" not in html + all_html)

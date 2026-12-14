@@ -299,8 +299,10 @@ class TestDeleteUI(unittest.TestCase):
 
     def test_confirm_strip_warns_of_permanent_deletion(self):
         page = web.render(self.state)
-        # the warning leads with the permanence, and the second step is an explicit button
-        self.assertIn("This permanently ", page)
+        # the warning leads with the permanence (fetched when Delete opens, P7), and the second step is
+        # an explicit button
+        self.assertIn("This permanently ", web.delete_preflight(self.state, "Author/Book")["summary"])
+        self.assertNotIn("This permanently ", page)
         self.assertIn("DELETE PERMANENTLY", page)
         self.assertNotIn("if the checks pass", page)
         self.assertIn(">Cancel<", page)

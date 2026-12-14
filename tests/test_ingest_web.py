@@ -94,12 +94,15 @@ class TestIngestRows(IngestWebCase):
         library_row = self.row_html(html, "Author/Book")
         # the row (the Source filter reads it) + the kebab + the book window's Delete
         self.assertEqual(ingest_row.count('data-source="ingest"'), 3)
-        self.assertIn("keep seeding", ingest_row)  # the window button's tooltip
+        # P7: the wording is no longer in the page; it is fetched when Delete is opened
+        self.assertNotIn("keep seeding", ingest_row)
+        self.assertIn(f'data-delete-preflight="{web.DELETE_PREFLIGHT_ROUTE}"', ingest_row)
+        self.assertIn("keep seeding", web.delete_preflight(self.state, KEY)["summary"])
         self.assertIn(">Remove from library</button>", ingest_row)
         self.assertNotIn(">Remove from library</button>", library_row)
         self.assertNotIn('data-source="ingest"', library_row)
         self.assertEqual(library_row.count('data-source="library"'), 1)  # the row only
-        self.assertIn("This permanently ", library_row)
+        self.assertIn("This permanently ", web.delete_preflight(self.state, "Author/Book")["summary"])
 
     def test_search_for_ingest_narrows_to_ingest_rows(self):
         body = re.search(r'<tbody id="ab-body">(.*?)</tbody>', web.render(self.state, query="ingest"), re.S)
@@ -188,9 +191,11 @@ class TestPageScript(unittest.TestCase):
         start = web.SCRIPT.index("function abOpenDeleteModal")
         body = web.SCRIPT[start:web.SCRIPT.index("function abModalCancel", start)]
         self.assertIn("dataset.source === 'ingest'", body)
-        self.assertNotIn("fetch(", body)  # no instant request any more: the modal confirms first
+        # the modal confirms first: the only request it makes is the read-only warning (P7), never the delete
+        self.assertIn("fetch('/api/delete-preflight?path='", body)
+        self.assertNotIn("'/api/unit'", body)
         self.assertIn("'Remove from Audiobind?'", body)
-        self.assertRegex(body, r"textContent =\s*summary")
+        self.assertIn("warning.textContent = result.summary", body)
         self.assertIn("'Remove from library'", body)
         self.assertIn("'DELETE PERMANENTLY'", body)  # a library row puts the usual label back
 

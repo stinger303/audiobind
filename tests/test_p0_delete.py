@@ -129,8 +129,8 @@ class DeleteRegressionTests(LiveServerCase):
         (folder / "cover.jpg").write_bytes(b"art")
         self.state.save(UnitState(path="Author/Book", status="review"))
 
-        page = web.render(self.state)
-        self.assertIn("will delete everything in Author/Book: 3 files", page)
+        warning = web.delete_preflight(self.state, "Author/Book")["summary"]
+        self.assertIn("will delete everything in Author/Book: 3 files", warning)
 
         status, body = self.delete()
         self.assertEqual(status, 200, body)

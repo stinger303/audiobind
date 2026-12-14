@@ -102,7 +102,7 @@ class TestC2LooseFileIsNotAFolder(LiveServerCase):
 
     def test_confirmation_describes_a_read_only_loose_source(self):
         with mock.patch.object(web.os, "statvfs", return_value=mock.Mock(f_flag=web.os.ST_RDONLY)):
-            page = web.render(self.state)
+            page = web.delete_preflight(self.state, self.REL)["summary"]
         self.assertIn("The source file stays because the library is read-only.", page)
         self.assertIn("There is no converted copy to remove.", page)
         self.assertNotIn("source folder and its published files", page)

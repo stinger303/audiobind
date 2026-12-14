@@ -1704,7 +1704,7 @@ function abBookTitle(path) {
   return ((first && first.textContent) || path || 'this book').trim();
 }
 function unitDelete(btn) {
-  abOpenDeleteModal(btn, btn.dataset.deleteSummary);
+  abOpenDeleteModal(btn);
 }
 let abDeleteTrigger = null;
 // P3-replace: Re-download deletes nothing. It is ONE request that writes the durable replacement job
@@ -1719,18 +1719,41 @@ function unitRedownload(trigger) {
                'finished, and the old one is kept as a .bak- copy.')) return;
   abUnitAction(trigger, 'redownload');
 }
-function abOpenDeleteModal(trigger, summary) {
+// P7: the warning is not in the page. It is fetched when Delete is opened, because building it reads the
+// disk (mounts, the source folder, the output folder) and a page of books must not do that for every
+// book nobody deletes. DELETE PERMANENTLY stays disabled until the answer arrives, and the server checks
+// everything again when the delete is confirmed - this text authorises nothing.
+let abDeleteSeq = 0;
+function abOpenDeleteModal(trigger) {
   abDeleteTrigger = trigger;
+  const seq = ++abDeleteSeq;
   const ingest = trigger.dataset.source === 'ingest';
+  const modal = document.getElementById('ab-modal');
+  const warning = document.getElementById('ab-modal-warning');
   document.getElementById('ab-modal-title').textContent =
     ingest ? 'Remove from Audiobind?' : 'Delete this book?';
-  document.getElementById('ab-modal-warning').textContent =
-    summary || 'File removal could not be checked. Cancel and open the book details.';
+  warning.textContent = 'Checking what this delete will remove\u2026';
   const confirmBtn = document.getElementById('ab-modal-confirm');
-  confirmBtn.disabled = !summary;
+  confirmBtn.disabled = true;
   confirmBtn.textContent = ingest ? 'Remove from library' : 'DELETE PERMANENTLY';
-  document.getElementById('ab-modal').hidden = false;
+  modal.hidden = false;
   document.getElementById('ab-modal-cancel').focus();
+  // an answer for a window that was closed, or reopened for another book, is not for this one
+  const current = () =>
+    seq === abDeleteSeq && !modal.hidden && abDeleteTrigger === trigger && !abLegacyChoice;
+  const unchecked = 'File removal could not be checked. Cancel and open the book details.';
+  fetch('/api/delete-preflight?path=' + encodeURIComponent(trigger.dataset.path || ''))
+    .then(abJson)
+    .then(result => {
+      if (!current()) return;
+      if (result && result.ok && result.summary) {
+        warning.textContent = result.summary;
+        confirmBtn.disabled = false;
+      } else {
+        warning.textContent = (result && result.error) || unchecked;
+      }
+    })
+    .catch(() => { if (current()) warning.textContent = unchecked; });
 }
 
 // F06: set from DELETE PERMANENTLY until the outcome: Cancel, Escape and the backdrop cannot back out
@@ -2318,9 +2341,7 @@ function abMenuPick(item) {
     abUnitAction(item, act);
   } else if (act === 'delete') {
     // the kebab is the trigger: Cancel returns focus to something that is still visible
-    const section = abBookSection(row.dataset.path);
-    const button = section && section.querySelector('[data-delete-summary]');
-    abOpenDeleteModal(kebab, button && button.dataset.deleteSummary);
+    abOpenDeleteModal(kebab);
   }
 }
 document.addEventListener('click', function(e) {
@@ -9806,17 +9827,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             data = parsed_details[unit.path] = _detail_dict(unit)
         return data
 
-    # F13: from the stored strings - resolve() here lstat'ed every parent of every converted book's
-    # output on each render, not just the <= MAX_ROWS rows shown
-    output_counts = Counter()
-    for _, output in state.outputs():
-        folder = _output_folder_key(output)
-        output_counts.update((folder, *folder.parents))
-
     #: path -> the number in its book window's tab ids (ab-bwt-<n>-overview ...), unique per page
     section_ids: dict[str, int] = {}
-    #: AUDIT-TOP5-1: one library walk per render for every row's delete wording, not two per row
-    ownership_memo: dict = {}
     #: P3-replace: library key -> the replacement job (wishlist row) queued for it, read once per render
     replacements = {job["replaces"]: job for job in state.wishlist_all() if job.get("replaces")}
 
@@ -10095,7 +10107,6 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             "Passes your confidence setting &rarr; converts automatically. Still "
             "too unsure &rarr; this panel re-opens with the reason.</span>" + "</div>"
         )
-        delete_title = _delete_confirmation(unit, ingest_row, output_counts, ownership_memo)
         delete_source_attr = f' data-source="{SOURCE_INGEST}"' if ingest_row else ""
         delete_label = "Remove from library" if ingest_row else "Delete"
         reopen_attr = (
@@ -10161,7 +10172,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             + redownload_button +
             '<button type="button" class="btn danger ab-bw-delete" '
             'title="Review what this delete will remove" '
-            f'data-delete-summary="{_attr(delete_title)}" data-on-click="unitDelete(this)" '
+            f'data-delete-preflight="{DELETE_PREFLIGHT_ROUTE}" data-on-click="unitDelete(this)" '
             f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}"'
             f"{delete_source_attr}>{delete_label}</button></div>"
         )
@@ -11047,6 +11058,34 @@ def _delete_confirmation(unit, ingest_row: bool, output_counts: Counter, memo: d
         lead = f"This permanently removes {name} from Audiobind."
         tail = "Your files stay on disk, so the next scan finds the book again."
     return f"{lead} {source} {output} {tail}"
+
+
+#: P7: the delete warning is built when Delete is opened, never while a page renders
+DELETE_PREFLIGHT_ROUTE = "/api/delete-preflight"
+DELETE_UNCHECKED = "File removal could not be checked. Cancel and open the book details."
+
+
+def delete_preflight(state, rel: str) -> dict | None:
+    """What deleting ``rel`` will do, in words, read from the disk as it is *now* (None: no such book).
+
+    This is the only caller of the deletion wording. It touches the filesystem (resolves paths, stats
+    the mounts, inventories the source folder), which is why it runs when someone opens Delete and not
+    in every render. It authorises nothing: the executor in ``_handle_unit_action`` re-reads the
+    ownership and re-checks every target (``removal_unsafe``) when the delete is confirmed."""
+    unit = state.get(rel)
+    if unit is None:
+        return None
+    output_counts = Counter()
+    for _, output in state.outputs():
+        folder = _output_folder_key(output)
+        output_counts.update((folder, *folder.parents))
+    ingest_row = is_ingest_row(unit)
+    return {
+        "ok": True,
+        "path": unit.path,
+        "ingest": ingest_row,
+        "summary": _delete_confirmation(unit, ingest_row, output_counts, {}),
+    }
 
 
 def conversion_claim(rel: str) -> str:
@@ -12438,6 +12477,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/api/state"):
             self._send(200, json.dumps(snapshot(self.state)).encode(), "application/json")
+            return
+        if path.rstrip("/") == DELETE_PREFLIGHT_ROUTE:
+            try:
+                found = delete_preflight(self.state, params.get("path", ""))
+            except Exception:  # noqa: BLE001 - a warning that cannot be built leaves Delete disabled
+                logging.getLogger("audiobind").debug("delete preflight failed", exc_info=True)
+                failed = {"ok": False, "error": DELETE_UNCHECKED}
+                self._send(500, json.dumps(failed).encode(), "application/json")
+                return
+            if found is None:
+                gone = {"ok": False, "error": "That book is no longer here - it may have been deleted "
+                                              "in another tab. Reload the page."}
+                self._send(404, json.dumps(gone).encode(), "application/json")
+                return
+            self._send(200, json.dumps(found).encode(), "application/json", {"Cache-Control": "no-store"})
             return
         if path.startswith("/api/series"):
             shelf = _series_shelf(self.state)

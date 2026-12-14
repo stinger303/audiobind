@@ -541,7 +541,7 @@ class TestKebabMenu(unittest.TestCase):
         self.assertIn("e.key === 'Escape'", menu_js)
         self.assertIn("e.key === 'ArrowDown'", menu_js)
         self.assertIn("e.key === 'ArrowUp'", menu_js)
-        self.assertIn("abOpenDeleteModal(kebab, button && button.dataset.deleteSummary)", menu_js)
+        self.assertIn("abOpenDeleteModal(kebab)", menu_js)
         self.assertIn("abEditAsin(row)", menu_js)  # Use this ASIN keeps its behavior
         self.assertIn("act === 'recheck' || act === 'force'", menu_js)
         self.assertIn("abUnitAction(item, act)", menu_js)
