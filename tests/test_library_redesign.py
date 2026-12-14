@@ -430,17 +430,18 @@ class SynopsisTests(LiveServerCase):
         self.assertEqual(body["summary"], "A short pitch.")
         self.assertEqual(body["paragraphs"], ["The real first paragraph."])
 
-    def test_an_outage_is_an_empty_synopsis_not_a_broken_window(self):
+    def test_an_outage_is_unavailable_not_an_empty_synopsis(self):
+        # P1-4: the window stays whole and offers Retry; it no longer claims "no description"
         with mock.patch.object(catalog, "cached_book", return_value=None), \
-                mock.patch.object(catalog, "book", side_effect=RuntimeError("catalog down")):
+                mock.patch.object(catalog, "book_strict", side_effect=RuntimeError("catalog down")):
             status, body = self.describe()
-        self.assertEqual(status, 200)
-        self.assertEqual(body, {"summary": "", "paragraphs": []})
+        self.assertEqual(status, 503)
+        self.assertIs(body["unavailable"], True)
 
     def test_no_asin_means_no_lookup(self):
         self.state.save(replace(review_unit(), asin=""))
         with mock.patch.object(catalog, "cached_book") as cached, \
-                mock.patch.object(catalog, "book") as live:
+                mock.patch.object(catalog, "book_strict") as live:
             status, body = self.describe()
         self.assertEqual(status, 200)
         self.assertEqual(body["paragraphs"], [])

@@ -593,6 +593,7 @@ body.ab-book-on{overflow:hidden}
   background:linear-gradient(to bottom,transparent 0%,var(--ab-panel) 85%);pointer-events:none}
 .ab-syn-more{margin-top:8px;height:28px;padding:0 10px;font-size:13px}
 .ab-syn-more[hidden]{display:none}
+.ab-syn-retry{height:28px;padding:0 10px;font-size:13px}
 .ab-bw-syn-wait{margin:0;font-size:14px;color:var(--ab-text4);font-style:italic}
 /* the recorded reason a conversion stopped, at the top of Overview */
 .ab-bw-err{margin:0 0 18px;padding:12px 14px;border-radius:8px;max-width:64ch;
@@ -1861,14 +1862,41 @@ function abLoadSynopsis(section) {
   const box = section && section.querySelector('.ab-bw-syn');
   if (!box || box.dataset.loaded) return;
   box.dataset.loaded = '1';
+  // P1-4: a failed lookup is not "no description". The loaded flag is cleared and a Retry button
+  // shown, so a catalogue outage lasts as long as the outage and not until the next navigation.
+  const failed = () => {
+    box.dataset.loaded = '';
+    const body = box.querySelector('.ab-bw-syn-body');
+    if (!body) return;
+    body.textContent = '';
+    const note = document.createElement('p');
+    note.className = 'ab-bw-syn-wait';
+    note.textContent = 'The description could not be loaded right now. ';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'ab-syn-retry';
+    retry.textContent = 'Retry';
+    retry.onclick = () => {
+      body.textContent = '';
+      const wait = document.createElement('p');
+      wait.className = 'ab-bw-syn-wait';
+      wait.textContent = 'Loading the description…';
+      body.appendChild(wait);
+      abLoadSynopsis(section);
+    };
+    note.appendChild(retry);
+    body.appendChild(note);
+  };
   fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
                      body: JSON.stringify({action:'describe', path: box.dataset.path})})
-    .then(r => r.json())
+    .then(r => (r.ok ? r.json() : null))
     .then(d => {
+      if (!d || typeof d !== 'object' || d.error || d.unavailable
+          || typeof d.summary !== 'string' || !Array.isArray(d.paragraphs)) { failed(); return; }
       const lede = box.querySelector('.ab-bw-syn-lede');
       const body = box.querySelector('.ab-bw-syn-body');
-      const summary = (d && d.summary) || '';
-      const paragraphs = (d && d.paragraphs) || [];
+      const summary = d.summary;
+      const paragraphs = d.paragraphs;
       if (lede) { lede.textContent = summary; lede.hidden = !summary; }
       if (!body) return;
       body.textContent = '';
@@ -1888,7 +1916,7 @@ function abLoadSynopsis(section) {
       });
       abSynMoreState(box);
     })
-    .catch(() => { box.dataset.loaded = ''; });
+    .catch(failed);
 }
 // the clamp is only worth a button when it actually hides something
 function abSynMoreState(box) {
@@ -11947,10 +11975,14 @@ class Handler(BaseHTTPRequestHandler):
             record = catalog.cached_book(asin)
             if record is None:
                 try:
-                    record = catalog.book(asin)
-                except Exception:  # noqa: BLE001 - an outage is an empty synopsis, never a 500
+                    # P1-4: book_strict raises when the catalogue could not answer; plain book()
+                    # folds an outage into {} and so cannot tell "down" from "no description"
+                    record = catalog.book_strict(asin)
+                except Exception:  # noqa: BLE001 - an outage is "unavailable", never a 500 and never "empty"
                     logging.getLogger("audiobind").debug("description lookup failed for %s", asin, exc_info=True)
-                    record = {}
+                    body = {"unavailable": True, "error": "The description could not be fetched just now. Press Retry."}
+                    self._send(503, json.dumps(body).encode(), "application/json")
+                    return
             record = record or {}
             raw = str(record.get("description") or "")
             paragraphs = [

@@ -236,3 +236,106 @@ class CachePolicyTests(RawServerCase):
         self.assertEqual(headers.get("content-encoding"), "gzip")
         self.assertEqual(headers.get("vary"), "Accept-Encoding")
         self.assertEqual(headers.get("cache-control"), self.NO_STORE)
+
+
+DESCRIBE_JS = """
+class El {
+  constructor(tag) {
+    this.tag = tag; this.children = []; this.dataset = {}; this._text = '';
+    this.hidden = false; this.className = ''; this.found = {};
+  }
+  set textContent(v) { this._text = v; if (v === '') this.children = []; }
+  get textContent() { return this._text; }
+  appendChild(c) { this.children.push(c); return c; }
+  querySelector(sel) { return this.found[sel] || null; }
+  all() { return [this._text].concat(...this.children.map(c => c.all())); }
+}
+const document = {createElement: tag => new El(tag)};
+function abSynMoreState() {}
+%s
+async function run(response) {
+  const box = new El('div');
+  box.dataset.path = 'Author/Book';
+  box.found['.ab-bw-syn-lede'] = new El('p');
+  box.found['.ab-bw-syn-body'] = new El('div');
+  global.fetch = () => (response === 'down' ? Promise.reject(new Error('down')) : Promise.resolve(response));
+  abLoadSynopsis({querySelector: sel => (sel === '.ab-bw-syn' ? box : null)});
+  await new Promise(r => setTimeout(r, 30));
+  const body = box.found['.ab-bw-syn-body'];
+  const retry = body.children.length && body.children[0].children[0];
+  return {loaded: box.dataset.loaded || '', text: body.all().join('|'),
+          retry: retry ? retry.textContent : null, lede: box.found['.ab-bw-syn-lede'].textContent};
+}
+const reply = (status, payload) => ({ok: status < 400, status, json: () => Promise.resolve(payload)});
+(async () => {
+  const out = {};
+  out.unavailable = await run(reply(503, {unavailable: true, error: 'x'}));
+  out.server_error = await run(reply(500, {error: 'boom'}));
+  out.ok_but_error_payload = await run(reply(200, {error: 'x'}));
+  out.malformed = await run(reply(200, {summary: 5, paragraphs: 'no'}));
+  out.not_an_object = await run(reply(200, null));
+  out.network = await run('down');
+  out.empty = await run(reply(200, {summary: '', paragraphs: []}));
+  out.good = await run(reply(200, {summary: 'Pitch.', paragraphs: ['One.', 'Two.']}));
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+class SynopsisStateTests(RawServerCase):
+    """P1-4: an unreachable catalogue is not "no description"."""
+
+    def setUp(self):
+        super().setUp()
+        self.state.save(UnitState(path="Child/Echo Burning", status="review", title="Echo Burning",
+                                  author="Lee Child", confidence="LOW", asin=ASIN, hours=14.5))
+
+    def describe(self):
+        return self.post({"action": "describe", "path": "Child/Echo Burning"})
+
+    def test_p1_4_a_catalogue_failure_is_unavailable_not_empty(self):
+        for failure in (catalog.CatalogUnavailable("down"), RuntimeError("boom"), OSError("net")):
+            with self.subTest(failure=type(failure).__name__), \
+                    mock.patch.object(catalog, "cached_book", return_value=None), \
+                    mock.patch.object(catalog, "book_strict", side_effect=failure):
+                status, body = self.describe()
+            self.assertEqual(status, 503)
+            self.assertIs(body.get("unavailable"), True)
+            self.assertNotIn("paragraphs", body)
+
+    def test_p1_4_a_real_outage_reaches_the_answer_not_just_a_patched_one(self):
+        # the unpatched lookup path: the HTTP layer fails, the synopsis must say unavailable
+        with mock.patch.object(catalog, "cached_book", return_value=None), \
+                mock.patch.object(catalog, "_get_json", side_effect=catalog.CatalogUnavailable("down")):
+            status, body = self.describe()
+        self.assertEqual(status, 503)
+        self.assertIs(body.get("unavailable"), True)
+
+    def test_p1_4_an_edition_with_no_description_still_reads_as_empty(self):
+        with mock.patch.object(catalog, "cached_book", return_value=None), \
+                mock.patch.object(catalog, "book_strict", return_value={}):
+            status, body = self.describe()
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"summary": "", "paragraphs": []})
+
+    def test_p1_4_the_browser_checks_status_and_shape_and_offers_retry(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required to run the page-script tests")
+        with tempfile.TemporaryDirectory() as tmp:
+            js = Path(tmp) / "synopsis.js"
+            js.write_text(DESCRIBE_JS % function_source(web.SCRIPT, "abLoadSynopsis"), encoding="utf-8")
+            proc = subprocess.run([node, str(js)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        for failure in ("unavailable", "server_error", "ok_but_error_payload", "malformed", "not_an_object",
+                        "network"):
+            with self.subTest(failure=failure):
+                self.assertEqual(out[failure]["loaded"], "", "the loaded flag must be cleared for Retry")
+                self.assertEqual(out[failure]["retry"], "Retry")
+                self.assertNotIn("No description is recorded", out[failure]["text"])
+        self.assertIn("No description is recorded for this edition.", out["empty"]["text"])
+        self.assertIsNone(out["empty"]["retry"])
+        self.assertEqual(out["empty"]["loaded"], "1")
+        self.assertEqual(out["good"]["lede"], "Pitch.")
+        self.assertIn("One.", out["good"]["text"])
+        self.assertEqual(out["good"]["loaded"], "1")
