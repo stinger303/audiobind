@@ -164,6 +164,70 @@ def password_problem(password: str, confirm: str | None = None) -> str:
     return ""
 
 
+# ---------------------------------------------------------------- API credentials (P6)
+
+#: a token reads ``abk_<key id>_<secret>``: the key id is public (it finds the row and is what the
+#: Settings list shows), the secret is 256 random bits shown once at creation and stored only as a
+#: PBKDF2 hash, the same way an account password is
+API_KEY_PREFIX = "abk_"
+#: the fixed scope set, weakest first; ``write`` includes ``read``
+API_SCOPES = ("read", "write")
+#: what a route may require: a scope, or the owner (the interactive session / the legacy password
+#: bearer) - never granted to an API credential
+OWNER = "owner"
+LABEL_MAX = 64
+#: so the list stays a list, and a leaked write token cannot be used to fill the table
+API_KEY_LIMIT = 20
+
+
+def new_api_key(iterations: int | None = None) -> tuple[str, str, PasswordHash]:
+    """(token, key id, hash of the secret). The token is the only copy of the secret."""
+    key_id = secrets.token_hex(8)
+    secret = secrets.token_urlsafe(32)
+    return f"{API_KEY_PREFIX}{key_id}_{secret}", key_id, hash_password(secret, iterations)
+
+
+def parse_api_key(given: str) -> tuple[str, str] | None:
+    """(key id, secret) when ``given`` has the shape of an API token, else None (it is then
+    tried as the account password / legacy token)."""
+    if not given.startswith(API_KEY_PREFIX):
+        return None
+    key_id, sep, secret = given[len(API_KEY_PREFIX):].partition("_")
+    if not sep or len(key_id) != 16 or not secret:
+        return None
+    try:
+        int(key_id, 16)
+    except ValueError:
+        return None
+    return key_id, secret
+
+
+def verify_api_key(secret: str, row) -> bool:
+    """Constant-time check of the secret half against a stored api_keys row."""
+    return verify_password(secret, PasswordHash(row.algo, int(row.iterations), row.salt, row.secret_hash))
+
+
+def scope_allows(held: str, needed: str) -> bool:
+    """True when a principal holding ``held`` ('owner', 'write' or 'read') may use a route that
+    needs ``needed``. The owner may do anything; an API credential never reaches an OWNER route."""
+    if held == OWNER:
+        return True
+    if needed == OWNER or held not in API_SCOPES or needed not in API_SCOPES:
+        return False
+    return API_SCOPES.index(held) >= API_SCOPES.index(needed)
+
+
+def label_problem(label: str) -> str:
+    """'' when the (already stripped) label is acceptable, else what is wrong with it."""
+    if not label:
+        return "Give the credential a label, so you can tell it apart later."
+    if len(label) > LABEL_MAX:
+        return f"The label can be at most {LABEL_MAX} characters."
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in label):
+        return "The label cannot contain control characters."
+    return ""
+
+
 class BearerCache:
     """Remembers recently accepted API passwords, so a polling script does not pay (and make
     the server pay) a 600k-round PBKDF2 on every request.
@@ -459,6 +523,38 @@ class FailLimiter:
 SESSIONS = Sessions()
 LIMITER = FailLimiter()
 BEARERS = BearerCache()
+#: secrets of API credentials already proven, so a polling script skips the PBKDF2. Only the
+#: PBKDF2 is skipped: the row (and so its scope, and whether it still exists) is read from the
+#: database on every request, so a revoke needs no cache clearing to take effect.
+API_KEY_PROOFS = BearerCache(size=64)
+
+
+class WarnOnce:
+    """Rate-limits a repeating warning to one per ``every`` seconds per key."""
+
+    def __init__(self, every: float = 600.0, clock: Callable[[], float] = time.time):
+        self.every = every
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._last: dict[str, float] = {}
+
+    def due(self, key: str) -> bool:
+        now = self.clock()
+        with self._lock:
+            if now - self._last.get(key, float("-inf")) < self.every:
+                return False
+            if len(self._last) >= MAX_TRACKED_IPS:
+                self._last.clear()
+            self._last[key] = now
+            return True
+
+    def clear(self) -> None:
+        with self._lock:
+            self._last.clear()
+
+
+#: the deprecated password-as-Bearer path: one warning per client address per 10 minutes
+LEGACY_BEARER_WARNINGS = WarnOnce()
 
 
 def cookie_value(header: str | None, name: str = COOKIE_NAME) -> str:

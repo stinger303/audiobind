@@ -188,9 +188,14 @@ API call needs the account.
   pre-fills the username box; unticked, none is set. It is
   a convenience, never a credential: a request carrying just that cookie is still signed out.
   Signing out keeps it.
-* **Scripts:** send the account password as a Bearer token:
-  `curl -H "Authorization: Bearer $AUDIOBIND_PASSWORD" localhost:8080/api/state`. Wrong
-  passwords count towards the same lockout.
+* **Scripts:** create an [API credential](#api-credentials) in **Settings → Account** and send it as a
+  Bearer token: `curl -H "Authorization: Bearer $AUDIOBIND_API_KEY" localhost:8080/api/state`. Wrong
+  credentials count towards the same lockout as wrong passwords.
+* **Deprecated: the account password as a Bearer token.** Sending your password
+  (`Authorization: Bearer <password>`) still works, with the owner's full powers, but it makes every
+  script hold your password and it cannot be revoked on its own. Each time a client uses it Audiobind
+  logs a warning (at most one per client address every ten minutes; the password is never in it). Move
+  your scripts to an API credential; the password Bearer will be removed in a later release.
 * **Spaces:** a new password cannot start or end with a space (or a tab): setup, Settings and
   `reset-password` refuse one that does, and the sign-in page and Bearer both ignore spaces at
   the start and end of what is typed or sent. Spaces inside the password are fine. An older
@@ -223,6 +228,32 @@ and no account exists, the setup page is skipped. You sign in with any username 
 the account in **Settings → Account** (it asks for the token to confirm) or with
 `reset-password`. From then on the account is the only way in: `AUTH_TOKEN` stops working
 and you can remove it.
+
+### API credentials
+
+For a script or monitor, make it its own credential instead of giving it your password. In
+**Settings → Account → API credentials**, give it a label (what it is for), pick a scope and enter
+your current password. The credential, which starts `abk_`, is shown **once**, in a box under the list:
+copy it then, because Audiobind keeps only a salted PBKDF2-SHA256 hash of its secret (the same way as
+the password) and can never show it again. Lose it and you revoke it and make another.
+
+The list shows each credential's label, scope, when it was created and when it was last used
+(updated at most once a minute), and a **Revoke** button. Revoking asks first, and takes effect on the
+very next request: nothing is cached and nothing needs a restart. Revoking one never touches the others,
+your password or your browser sessions, and changing your password does not revoke credentials. You can
+have up to 20.
+
+| Scope | What it can do |
+|---|---|
+| **read** | every `GET` under `/api/`: the library, state, series, wishlist, watcher status, search |
+| **write** | everything `read` does, plus the actions that change the library, the controls (pause, resume, scan, sort, dry run) and the settings, including the wishlist, series and the connection tests |
+
+Neither scope can change the account, make or revoke credentials, or reach anything else the
+signed-in owner does: those answer **403** with a JSON `error`, and so does a `read` credential on any
+`POST`. A route Audiobind has not classified is refused to credentials too. A wrong or revoked
+credential gets **401**. Only the interactive session (and the deprecated password Bearer) is the
+owner. A credential only works on `/api/` paths, never on the pages, and a credential can't be
+created while you are still on the legacy `AUTH_TOKEN` (create the account first).
 
 ## Upgrading
 

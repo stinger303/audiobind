@@ -828,6 +828,13 @@ input[type=number].ab-in{max-width:100px}
 .ab-acct-lbl{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ab-text3)}
 .ab-acct-lbl .ab-in{max-width:300px}
 .ab-acct-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:2px}
+.ab-keys{list-style:none;margin:6px 0 0;padding:0}
+.ab-key{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 0;
+  border-top:1px solid var(--ab-border-subtle);font-size:13.5px;color:var(--ab-text2)}
+.ab-key-name{font-weight:500;color:var(--ab-text);flex:1 1 180px;overflow-wrap:anywhere}
+.ab-key-meta{color:var(--ab-text3);font-size:12.5px}
+.ab-key-new{margin:8px 0;padding:10px 12px;border:1px solid var(--ab-border-strong);border-radius:8px}
+.ab-key-new .ab-in{max-width:none;width:100%;font-family:var(--ab-mono, monospace)}
 .ab-abs-panel{margin-top:12px}
 .ab-abs-line{font-size:13px;color:var(--ab-text2);padding:4px 0;border-top:1px solid var(--ab-border);overflow-wrap:anywhere}
 .ab-abs-line code{font-size:12.5px}
@@ -3327,6 +3334,68 @@ ACCOUNT_LEGACY_HTML = """<section class="ab-acct" aria-labelledby="ab-acct-head"
   </form>
 </section>"""
 
+API_KEY_SCOPE_WORDS = {
+    "read": "Read: see the library and its state, change nothing",
+    "write": "Write: read, and run actions and change library, control and settings",
+}
+
+API_KEYS_HTML = """<section class="ab-acct" aria-labelledby="ab-keys-head">
+  <h2 class="ab-acct-head" id="ab-keys-head">API credentials</h2>
+  <div class="ab-acct-who">For scripts and monitors. Each credential has its own label and scope, and you can
+    revoke it on its own without touching your password. A script sends it as
+    <code>Authorization: Bearer &hellip;</code>. A credential never manages the account or other
+    credentials.</div>
+  <div class="ab-key-new" id="ab-key-new" role="status" hidden>
+    <b>Copy it now.</b> This is the only time the credential is shown. Reload the page to see it in the list.
+    <input class="ab-in" id="ab-key-token" type="text" readonly spellcheck="false"
+           aria-label="The new credential" data-on-click="abSelectSelf(this)">
+  </div>
+  <ul class="ab-keys" id="ab-keys">{rows}</ul>
+  <form class="ab-acct-form" data-on-submit="abKeyCreate(this)">
+    <span class="ab-acct-title">New credential</span>
+    <label class="ab-acct-lbl">Label (what it is for)
+      <input class="ab-in" name="label" type="text" maxlength="{label_max}" autocomplete="off"
+             required></label>
+    <label class="ab-acct-lbl">Scope
+      <select class="ab-in" name="scope">{scope_options}</select></label>
+    <label class="ab-acct-lbl">Current password
+      <input class="ab-in" name="current" type="password" autocomplete="current-password" required></label>
+    <div class="ab-acct-row"><button class="ab-save" type="submit">Create credential</button>
+      <span class="ab-fb" data-key-fb role="status"></span></div>
+  </form>
+</section>"""
+
+
+def _api_key_row(key) -> str:
+    def when(ts) -> str:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts)))
+
+    used = f"last used {when(key.last_used_at)}" if key.last_used_at else "never used"
+    name = _html(key.label)
+    return (
+        f'<li class="ab-key"><span class="ab-key-name">{name}</span>'
+        f'<span class="ab-key-meta">{_html(key.scope)}</span>'
+        f'<span class="ab-key-meta">created {_html(when(key.created_at))}</span>'
+        f'<span class="ab-key-meta">{_html(used)}</span>'
+        f'<span class="ab-key-meta"><code>{_html(auth_mod.API_KEY_PREFIX + key.key_id)}</code></span>'
+        f'<button class="btn" type="button" data-key="{_attr(key.key_id)}" data-label="{_attr(key.label)}" '
+        f'aria-label="Revoke {_attr(key.label)}" data-on-click="abKeyRevoke(this)">Revoke</button></li>'
+    )
+
+
+def render_api_keys_section(state) -> str:
+    """Settings > Account: the API credentials (list, create, revoke). Only once an account exists:
+    a credential is created with the account password, and the legacy AUTH_TOKEN has none."""
+    if state.get_credentials() is None:
+        return ""
+    keys = state.list_api_keys()
+    rows = "".join(_api_key_row(k) for k in keys) or (
+        '<li class="ab-key"><span class="ab-key-meta">No credentials yet.</span></li>')
+    options = "".join(
+        f'<option value="{s}">{_html(API_KEY_SCOPE_WORDS[s])}</option>' for s in auth_mod.API_SCOPES)
+    return API_KEYS_HTML.format(rows=rows, scope_options=options, label_max=auth_mod.LABEL_MAX)
+
+
 ACCOUNT_SCRIPT = """
 // ---- Settings > Account: each form posts JSON to /api/account; passwords never leave the form otherwise
 function abAccountSubmit(form) {
@@ -3364,6 +3433,68 @@ function abAccountSubmit(form) {
     })
     .finally(() => { if (submit) submit.disabled = false; });
   return false;
+}
+
+// ---- Settings > Account > API credentials: create shows the token once; revoke asks first
+function abKeyPost(path, body) {
+  return fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+    .then(r => {
+      if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+      return r.json().then(res => ({ok: r.ok, res: res}));
+    });
+}
+
+function abKeyCreate(form) {
+  const fb = form.querySelector('[data-key-fb]');
+  const body = {};
+  form.querySelectorAll('input, select').forEach(el => { body[el.name] = el.value; });
+  fb.className = 'ab-fb';
+  fb.textContent = 'creating...';
+  const submit = form.querySelector('button[type=submit]');
+  if (submit) submit.disabled = true;
+  abKeyPost('/api/credentials', body)
+    .then(out => {
+      if (!out.ok) {
+        fb.className = 'ab-fb ab-bad';
+        fb.textContent = out.res.error || 'could not create it';
+        return;
+      }
+      form.reset();
+      const box = document.getElementById('ab-key-new');
+      const field = document.getElementById('ab-key-token');
+      field.value = out.res.token;
+      box.hidden = false;
+      field.select();
+      fb.className = 'ab-fb ab-good';
+      fb.textContent = 'created';
+    })
+    .catch(err => {
+      if (String(err && err.message) === 'signed out') return;
+      fb.className = 'ab-fb ab-bad';
+      fb.textContent = 'could not reach the daemon';
+    })
+    .finally(() => { if (submit) submit.disabled = false; });
+  return false;
+}
+
+function abKeyRevoke(btn) {
+  const label = btn.dataset.label || 'this credential';
+  if (!confirm('Revoke \\u201c' + label + '\\u201d?\\n\\nAnything using it stops working on its next ' +
+               'request. This cannot be undone.')) return;
+  btn.disabled = true;
+  abKeyPost('/api/credentials/revoke', {id: btn.dataset.key})
+    .then(out => {
+      if (!out.ok) {
+        btn.disabled = false;
+        alert(out.res.error || 'could not revoke it');
+        return;
+      }
+      location.reload();
+    })
+    .catch(err => {
+      btn.disabled = false;
+      if (String(err && err.message) !== 'signed out') alert('could not reach the daemon');
+    });
 }
 """
 
@@ -7705,7 +7836,8 @@ def _advanced_tab(region_field: str) -> str:
 
 def _account_tab(state) -> str:
     """Settings > Account: the existing forms, unchanged, as one unnumbered card (they are not a sequence)."""
-    return f'<div class="ab-ov-card">{render_account_section(state)}{SIGNOUT_PANEL_HTML}</div>'
+    return (f'<div class="ab-ov-card">{render_account_section(state)}{render_api_keys_section(state)}'
+            f'{SIGNOUT_PANEL_HTML}</div>')
 
 
 def _watcher_tab(state) -> str:
@@ -9422,6 +9554,8 @@ INDEX_STATUS_ROUTE = "/api/index/status"
 POST_ONLY_ROUTES = {
     "/logout": "sign out with POST",
     "/api/account": "account changes are a POST",
+    "/api/credentials": "creating a credential is a POST",
+    "/api/credentials/revoke": "revoking a credential is a POST",
     "/api/unit": "unit actions are a POST",
     "/api/settings": "settings are saved with a POST",
     "/api/series/prefer": "series preferences are saved with a POST",
@@ -9440,6 +9574,57 @@ POST_ONLY_ROUTES = {
     RECHECK_ACK_ROUTE: "acknowledging a re-check is a POST",
     WATCHER_PRESET_ROUTE: "filling from the preset file is a POST",
 }
+
+#: P6: the scope an API credential needs for each POST route ("read" < "write"). OWNER routes are for the
+#: signed-in owner only (the browser session, or the deprecated account-password Bearer): no API
+#: credential ever reaches them. A POST route missing from this table is OWNER, so a new route is
+#: refused to credentials until someone classifies it. Every GET is a read (GET_OWNER_ONLY aside).
+ROUTE_SCOPES = {
+    # the owner's account and the credentials themselves
+    "/api/account": auth_mod.OWNER,
+    "/api/credentials": auth_mod.OWNER,
+    "/api/credentials/revoke": auth_mod.OWNER,
+    # library, control and settings
+    "/api/unit": "write",  # and /api/unit/<anything>, see route_scope()
+    "/api/settings": "write",
+    "/api/series": "write",
+    "/api/series/prefer": "write",
+    "/api/wishlist": "write",
+    "/api/wishlist/remove": "write",
+    "/api/wishlist/retry": "write",
+    "/api/wishlist/requeue": "write",
+    "/api/wishlist/title": "write",
+    "/api/discover/want-series": "write",
+    "/api/discover/recommendations": "write",  # the POST refreshes the stored result
+    "/api/watcher": "write",
+    "/api/watcher/preset": "write",
+    "/api/index/refresh": "write",
+    "/api/recheck-ack": "write",
+    "/api/library/abs-layout": "write",
+    "/api/control": "write",
+    wizard_mod.API: "write",
+    # connection tests and the overview probes store nothing, but they make the server call out
+    # (to a URL / token the request may carry), so a read credential does not get them
+    **dict.fromkeys(WATCHER_TEST_ROUTES, "write"),
+    HARDCOVER_TEST_ROUTE: "write",
+    ABS_TEST_ROUTE: "write",
+    OVERVIEW_CHECK_ROUTE: "write",
+}
+#: GET paths that are not plain reads
+GET_OWNER_ONLY = ("/api/credentials", "/api/account")
+
+
+def route_scope(method: str, path: str) -> str:
+    """The scope a request needs: "read", "write" or OWNER."""
+    clean = path.partition("?")[0].rstrip("/")
+    if method in ("GET", "HEAD"):
+        if any(clean == p or clean.startswith(p + "/") for p in GET_OWNER_ONLY):
+            return auth_mod.OWNER
+        return "read"
+    if clean.startswith("/api/unit/"):
+        clean = "/api/unit"
+    return ROUTE_SCOPES.get(clean, auth_mod.OWNER)
+
 
 #: ?status= values that open the "Needs you" view
 ATTENTION_ALIASES = ("attention", "needs-you")
@@ -11762,6 +11947,9 @@ class Handler(BaseHTTPRequestHandler):
     SETUP_EXEMPT = AUTH_EXEMPT + ("/setup", HEALTH_PATH)
     #: _auth_status code for "no account yet - go to /setup"
     SETUP_NEEDED = 428
+    #: _auth_status code for "a valid API credential, but its scope does not cover this route"
+    SCOPE_REFUSED = 403
+    _scope_error = ""
 
     def _session_version(self, creds) -> int:
         """What a session is stamped with: the account's version, or - before an account exists -
@@ -11811,21 +11999,65 @@ class Handler(BaseHTTPRequestHandler):
         version = self._session_version(creds)
         sid = auth_mod.cookie_value(self.headers.get("Cookie"))
         if sid and auth_mod.SESSIONS.valid(sid, version):
-            return 0
+            return 0  # the interactive session: the owner
         header = self.headers.get("Authorization") or ""
         scheme, _, given = header.partition(" ")
         # SEC-06b: passed on as sent; _bearer_ok tries it as is, then trimmed, like the sign-in form
         if path.startswith("/api/") and scheme.lower() == "bearer" and auth_mod.login_secret(given):
             ip = self._client_ip()
+            parsed = auth_mod.parse_api_key(auth_mod.login_secret(given)) if creds is not None else None
+            if parsed is not None:
+                return self._api_key_status(path, parsed, ip)
             if creds is not None and auth_mod.BEARERS.hit(given, creds.version):
+                self._warn_legacy_bearer(ip)
                 return 0  # a password already proven: no PBKDF2, nothing to count
             if not auth_mod.LIMITER.attempt(ip):  # counted before verifying, cleared on success
                 return 429
             if self._bearer_ok(given, creds):
                 auth_mod.LIMITER.reset(ip)
+                self._warn_legacy_bearer(ip)
                 return 0
             logging.getLogger("audiobind").warning("wrong API credentials from %s", ip)
         return 401
+
+    def _warn_legacy_bearer(self, ip: str) -> None:
+        """P6: the account password (or the legacy AUTH_TOKEN) sent as a Bearer still works, but it is
+        deprecated. One warning per client address per ten minutes, never the secret."""
+        if auth_mod.LEGACY_BEARER_WARNINGS.due(ip):
+            logging.getLogger("audiobind").warning(
+                "deprecated: %s signed in to the API with the account password as a Bearer token. Create an "
+                "API credential in Settings > Account and send that instead; the password Bearer will be "
+                "removed in a later release.", ip,
+            )
+
+    def _api_key_status(self, path: str, parsed: tuple[str, str], ip: str) -> int:
+        """P6: a Bearer that has the shape of an API token. The credential row is read on every request,
+        so a revoke ends it at once; only the PBKDF2 of a secret already proven is remembered. 0 when it
+        is valid and its scope covers this route, 401 unknown/wrong, 429 locked out, 403 wrong scope."""
+        key_id, secret = parsed
+        row = self.state.get_api_key(key_id)
+        if row is None or not auth_mod.API_KEY_PROOFS.hit(secret, row.id):
+            if not auth_mod.LIMITER.attempt(ip):
+                return 429
+            if row is None or not auth_mod.verify_api_key(secret, row):
+                logging.getLogger("audiobind").warning("wrong API credentials from %s", ip)
+                return 401
+            auth_mod.LIMITER.reset(ip)
+            auth_mod.API_KEY_PROOFS.add(secret, row.id)
+        needed = route_scope(self.command, path)
+        if not auth_mod.scope_allows(row.scope, needed):
+            self._scope_error = (
+                "This credential can only read. Use a write credential, or sign in, to change anything."
+                if needed == "write" and row.scope == "read"
+                else "Only the signed-in owner can do this; an API credential cannot."
+            )
+            logging.getLogger("audiobind").warning(
+                "API credential %s%s (%s) refused on %s %s: needs %s", auth_mod.API_KEY_PREFIX, row.key_id,
+                row.scope, self.command, path, needed,
+            )
+            return self.SCOPE_REFUSED
+        self.state.touch_api_key(row.key_id, time.time())
+        return 0
 
     def _auth_refused(self, path: str) -> bool:
         code = self._auth_status(path)
@@ -11839,6 +12071,8 @@ class Handler(BaseHTTPRequestHandler):
                 "application/json",
                 {"Retry-After": str(wait)},
             )
+        elif code == self.SCOPE_REFUSED:
+            self._send(403, json.dumps({"error": self._scope_error}).encode(), "application/json")
         elif code == self.SETUP_NEEDED:
             if self.command == "GET" and not path.startswith(("/api/", "/cover")):
                 self._send(303, b"", "text/plain", {"Location": "/setup"})
@@ -12059,6 +12293,64 @@ class Handler(BaseHTTPRequestHandler):
             json.dumps({"ok": True, "username": current_creds.username if current_creds else ""}).encode(),
             "application/json",
         )
+
+    def _handle_credentials(self, revoke: bool = False) -> None:
+        """P6, Settings > Account > API credentials. Owner only (ROUTE_SCOPES: no API credential gets here).
+        Creating needs the current password, like every other account change, so a hijacked session
+        cannot mint a credential that outlives a password change. The plaintext token is in this one
+        response and nowhere else: only a hash is stored, and it is never logged."""
+        payload = self._read_json()
+        if payload is None:
+            return
+        ip = self._client_ip()
+        creds = self.state.get_credentials()
+        if creds is None:
+            self._send(409, b'{"error":"Create an account first: credentials are made with its password."}',
+                       "application/json")
+            return
+        if revoke:
+            key_id = str(payload.get("id") or "").strip()
+            if not self.state.revoke_api_key(key_id):
+                gone = b'{"error":"That credential is already gone. Reload the page."}'
+                self._send(404, gone, "application/json")
+                return
+            auth_mod.API_KEY_PROOFS.clear()
+            logging.getLogger("audiobind").info(
+                "api credential %s%s revoked from %s", auth_mod.API_KEY_PREFIX, key_id, ip)
+            self._send(200, b'{"ok":true}', "application/json")
+            return
+        if not auth_mod.LIMITER.attempt(ip):  # counted before verifying, cleared on success
+            message, wait = self._locked_out_message(ip)
+            self._send(429, json.dumps({"error": message}).encode(), "application/json",
+                       {"Retry-After": str(wait)})
+            return
+        if not auth_mod.verify_login_password(str(payload.get("current") or ""), creds):
+            logging.getLogger("audiobind").warning("wrong current password on Settings from %s", ip)
+            wrong = b'{"error":"The current password is not right. Try it again."}'
+            self._send(403, wrong, "application/json")
+            return
+        auth_mod.LIMITER.reset(ip)
+        label = str(payload.get("label") or "").strip()
+        scope = str(payload.get("scope") or "")
+        problem = auth_mod.label_problem(label)
+        if not problem and scope not in auth_mod.API_SCOPES:
+            problem = "Pick a scope: read or write."
+        if problem:
+            self._send(400, json.dumps({"error": problem}).encode(), "application/json")
+            return
+        token, key_id, hashed = auth_mod.new_api_key()
+        key = self.state.create_api_key(key_id, label, scope, hashed, limit=auth_mod.API_KEY_LIMIT)
+        if key is None:
+            message = (f"You already have {auth_mod.API_KEY_LIMIT} credentials. "
+                       "Revoke one you no longer use first.")
+            self._send(409, json.dumps({"error": message}).encode(), "application/json")
+            return
+        logging.getLogger("audiobind").info(
+            "api credential %s%s created (%s, %s) from %s", auth_mod.API_KEY_PREFIX, key_id, scope, label, ip
+        )
+        shown = {"id": key.key_id, "label": key.label, "scope": key.scope}
+        body = {"ok": True, "token": token, "credential": shown}
+        self._send(200, json.dumps(body).encode(), "application/json", {"Cache-Control": "no-store"})
 
     def _handle_logout(self) -> None:
         """POST only, through the same origin check as every other POST (a cross-site GET or
@@ -13809,6 +14101,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/account":
             self._handle_account()
+            return
+        if path in ("/api/credentials", "/api/credentials/revoke"):
+            self._handle_credentials(revoke=path.endswith("/revoke"))
             return
         # B10: the path segment, never a bare prefix - /api/units is another route's name
         if path == "/api/unit" or path.startswith("/api/unit/"):

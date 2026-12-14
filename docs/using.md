@@ -24,7 +24,7 @@ has a **Check** button instead. **Save settings** at the bottom still saves ever
 |---|---|
 | **Library** | **1 Output folder**: the Output path and the converted-book count. **Check** writes one hidden test file into the output folder and deletes it. It never touches books, and it refuses to run if the output folder overlaps the library. **2 Publishing rules**: quality profile, output format, quality floor and the Audiobookshelf naming layout (Preview / Apply). **3 Scanning**: scan interval, CPU priority, **Books converting at once** (1-6, default 2) and **Waiting list size** (0-500, default 100) - both apply on Save, no restart; a value outside the range is pulled back in and the save says so - and the library **Dry run** switch. **Optional** (collapsed): auto-convert tier, wrong-edition tolerance, Hardcover evidence, **Enhanced matching** (a local community recording index: one *unverified* line in the Match tab for a book the match could not settle; off by default, never changes a grade) and Reset |
 | **Watcher** | A short status header first: the watcher's state, **Run a cycle now**, **Pause watcher**, **Preview tracker downloads** and the setup guide (**Set up downloading** while it is not set up; its step 4 offers the same tracker preset as the preset box below). Then **1 Tracker**: the preset box, tracker URL, search path, request body, method, encoding and category, the download path and parameters, User-Agent, and **Save and test tracker**. **2 Session**: why Audiobind needs its own session, the cookie name and value, and **Test**. **3 Download client**: which client, its address, login and category (or label), and **Save and test**. Audiobind has no save-path setting: the client's category decides where downloads go. **4 Watching**: VIP / Premium, how often it looks, books per cycle and the download and freeleech limits (the cadence fields appear once the tracker and session are set). **Optional** (collapsed): the container-only `TRACKER_PROXY` / `TRACKER_HOME_IP` note, the guard and address-seen rows, the allowed IP with **Check IP**, and the allowed-IP updater. Each status row sits in the tile it is about. With `ACQUISITION_HIDDEN` set in the code, the tab shows one line instead: *Acquisition source — hidden in this review build.* |
-| **Account** | Change password and username, and sign out, in one card. These forms are not numbered |
+| **Account** | Change password and username, **API credentials** (a list of each credential's label, scope, created and last-used time with a **Revoke** button that asks first, and a form to make a new one: it is shown once), and sign out, in one card. These forms are not numbered. See [API credentials](install.md#api-credentials) |
 | **Advanced** | One **Optional** group with the Audible store |
 
 In the setup guide, step 4 (**Your tracker**) offers a list headed **Choose your site**. One definition ships with
@@ -109,10 +109,11 @@ The status page is also the control panel:
 | **Resume** | continues, and scans immediately |
 | **Preview library conversions** | switches between deciding-only and writing. Persisted, so a restart keeps your choice; `DRY_RUN=true` always starts dry, whatever was saved (the switch can turn it off afterwards), while `DRY_RUN=false` leaves the saved choice in charge |
 
-Both toggles survive container restarts. Scripted equivalent:
+Both toggles survive container restarts. Scripted equivalent (these change things, so the credential needs the
+**write** scope; a **read** credential gets a 403 and nothing changes):
 
 ```bash
-AUTH="Authorization: Bearer $AUDIOBIND_PASSWORD"
+AUTH="Authorization: Bearer $AUDIOBIND_API_KEY"   # a write credential, see install.md#api-credentials
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"action":"pause"}'    localhost:8080/api/control
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"action":"resume"}'   localhost:8080/api/control
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"action":"scan"}'     localhost:8080/api/control
@@ -130,8 +131,8 @@ one, `Referer`) must be this server's own origin - the same scheme, host and por
 trusted reverse proxy that origin is built from `X-Forwarded-Host` (its first value only) and
 `X-Forwarded-Proto`, so the proxy has to send `X-Forwarded-Proto: https` when the browser uses
 https. Anything else, including a session POST with neither header, gets a 403. That stops
-another website you visit from pressing these buttons for you. Scripts that send the Bearer
-password, like the `curl` lines above, need neither header
+another website you visit from pressing these buttons for you. Scripts that send a Bearer
+credential, like the `curl` lines above, need neither header
 (see [Signing in](install.md#signing-in)). Keep the port on your LAN all the same.
 
 When an ASIN in a watch folder book's name belongs to a different book from the suggested match,

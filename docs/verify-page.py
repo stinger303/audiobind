@@ -637,7 +637,16 @@ check("settings: Account tab names the signed-in user",
       'class="ab-acct"' in account_tab and '<b id="ab-acct-user">verify</b>' in account_tab)
 check("settings: change-password and change-username forms",
       'data-acct="password"' in account_tab and 'data-acct="username"' in account_tab
-      and account_tab.count('name="current"') == 2)
+      and account_tab.count('name="current"') == 3)  # password, username, and (P6) the new-credential form
+check("settings: API credentials panel (list, new-credential form with label, scope and password, "
+      "revoke asks first, token shown once and never in the page)",
+      'id="ab-keys-head">API credentials<' in account_tab and 'id="ab-keys"' in account_tab
+      and 'data-on-submit="abKeyCreate(this)"' in account_tab
+      and 'name="label"' in account_tab and '<option value="read"' in account_tab
+      and '<option value="write"' in account_tab
+      and 'id="ab-key-new"' in account_tab and "id=\"ab-key-token\"" in account_tab
+      and re.search(r"function abKeyRevoke[\s\S]*?confirm\(", web.ACCOUNT_SCRIPT)
+      and "abk_" not in account_tab.replace("API credentials", ""))
 check("settings: reset-password hint", "docker exec -it audiobind audiobind reset-password" in account_tab)
 check("settings: sign-out is a POST form to /logout", 'method="post" action="/logout"' in account_tab)
 check("settings: the Save bar is hidden on the Account tab (nothing to save there)",

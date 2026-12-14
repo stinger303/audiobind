@@ -103,6 +103,18 @@ CREATE TABLE IF NOT EXISTS credentials (
     updated_at    REAL NOT NULL,
     version       INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS api_keys (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    key_id       TEXT NOT NULL UNIQUE,
+    label        TEXT NOT NULL,
+    scope        TEXT NOT NULL CHECK (scope IN ('read', 'write')),
+    secret_hash  TEXT NOT NULL,
+    salt         TEXT NOT NULL,
+    algo         TEXT NOT NULL,
+    iterations   INTEGER NOT NULL,
+    created_at   REAL NOT NULL,
+    last_used_at REAL
+);
 CREATE TABLE IF NOT EXISTS sessions (
     sid_hash   TEXT PRIMARY KEY,
     expires_at REAL NOT NULL,
@@ -276,6 +288,23 @@ class Credentials:
     created_at: float = 0.0
     updated_at: float = 0.0
     version: int = 0
+
+
+@dataclass(frozen=True)
+class ApiKey:
+    """One API credential (P6). ``secret_hash``/``salt`` are hex PBKDF2 output of the secret half
+    of the token (auth.hash_password); the token itself is never stored. repr() hides them."""
+
+    id: int
+    key_id: str
+    label: str
+    scope: str
+    secret_hash: str = field(repr=False)
+    salt: str = field(repr=False)
+    algo: str = ""
+    iterations: int = 0
+    created_at: float = 0.0
+    last_used_at: float | None = None
 
 
 WRITER_BUSY = "another run is working on this book"
@@ -1982,6 +2011,57 @@ class State:
             if cursor.rowcount == 0:
                 return 0
             return int(self.connection.execute("SELECT version FROM credentials WHERE id = 1").fetchone()[0])
+
+    # ------------------------------------------------- API credentials (P6)
+    # Only a salted hash of the secret is stored. Authorisation is read from this table on every
+    # request (nothing is cached around it), so deleting a row ends that credential at once.
+    _API_KEY_COLUMNS = ("id, key_id, label, scope, secret_hash, salt, algo, iterations, created_at, "
+                        "last_used_at")
+
+    def create_api_key(self, key_id: str, label: str, scope: str, hashed, limit: int = 0) -> ApiKey | None:
+        """Store a new credential. None when ``limit`` (if set) credentials already exist."""
+        now = time.time()
+        with self._lock, self._txn():
+            if limit and self.connection.execute("SELECT COUNT(*) FROM api_keys").fetchone()[0] >= limit:
+                return None
+            self.connection.execute(
+                "INSERT INTO api_keys (key_id, label, scope, secret_hash, salt, algo, iterations, "
+                "created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (key_id, label, scope, hashed.digest, hashed.salt, hashed.algo, int(hashed.iterations), now),
+            )
+            row = self.connection.execute(
+                f"SELECT {self._API_KEY_COLUMNS} FROM api_keys WHERE key_id = ?", (key_id,)
+            ).fetchone()
+        return ApiKey(**{k: row[k] for k in row.keys()})
+
+    def get_api_key(self, key_id: str) -> ApiKey | None:
+        with self._lock:
+            row = self.connection.execute(
+                f"SELECT {self._API_KEY_COLUMNS} FROM api_keys WHERE key_id = ?", (key_id,)
+            ).fetchone()
+        return ApiKey(**{k: row[k] for k in row.keys()}) if row else None
+
+    def list_api_keys(self) -> list[ApiKey]:
+        with self._lock:
+            rows = self.connection.execute(
+                f"SELECT {self._API_KEY_COLUMNS} FROM api_keys ORDER BY created_at, id"
+            ).fetchall()
+        return [ApiKey(**{k: r[k] for k in r.keys()}) for r in rows]
+
+    def revoke_api_key(self, key_id: str) -> bool:
+        """Delete one credential. False when there was none by that id."""
+        with self._lock, self._txn():
+            return self.connection.execute("DELETE FROM api_keys WHERE key_id = ?", (key_id,)).rowcount > 0
+
+    def touch_api_key(self, key_id: str, now: float, min_gap: float = 60.0) -> None:
+        """Record a use. At most one write per ``min_gap`` seconds per credential, so a script
+        that polls every few seconds does not turn into a database write per request."""
+        with self._lock:
+            self.connection.execute(
+                "UPDATE api_keys SET last_used_at = ? WHERE key_id = ? AND (last_used_at IS NULL OR "
+                "last_used_at <= ?)",
+                (now, key_id, now - min_gap),
+            )
 
     # ------------------------------------------------- sign-in sessions
     # Only a SHA-256 of the session id is stored, never the id (the cookie value) itself.
