@@ -339,3 +339,53 @@ class SynopsisStateTests(RawServerCase):
         self.assertEqual(out["good"]["lede"], "Pitch.")
         self.assertIn("One.", out["good"]["text"])
         self.assertEqual(out["good"]["loaded"], "1")
+
+
+class ExactRouteTests(RawServerCase):
+    """P1-5: settings, series and control match the whole path."""
+
+    def test_p1_5_every_documented_route_still_resolves(self):
+        cases = [
+            ("/api/settings", {}),
+            ("/api/settings/", {}),
+            ("/api/settings?x=1", {}),
+            ("/api/series", {"action": "refresh"}),
+            ("/api/series/", {"action": "refresh"}),
+            ("/api/series/prefer", {"series": "x", "preference": "any"}),
+            ("/api/control", {"action": "sort"}),
+            ("/api/control/", {"action": "sort"}),
+            ("/api/control?x=1", {"action": "sort"}),
+        ]
+        for path, payload in cases:
+            with self.subTest(path=path), \
+                    mock.patch.object(web, "_series_shelf", return_value=web._EMPTY_SHELF):
+                status, body = self.request(path, payload)
+                # a handler may answer 404 for its own reasons (an unknown series); the router's
+                # "not here" answer is the one that must not appear
+                self.assertNotIn("not here any more", str(body.get("error", "")), (path, status))
+
+    def test_p1_5_a_near_miss_on_control_is_a_404_and_changes_nothing(self):
+        for path in ("/api/controls", "/api/control/pause", "/api/control-pause", "/api/controlx",
+                     "/api/control//pause", "/api/Control"):
+            with self.subTest(path=path):
+                status, _ = self.request(path, {"action": "pause"})
+                self.assertEqual(status, 404)
+                self.assertFalse(CONTROL.paused)
+                self.assertIsNone(self.state.get_meta("paused"))
+
+    def test_p1_5_a_near_miss_on_settings_is_a_404_and_changes_nothing(self):
+        self.state.set_meta("setting_watch_interval", 90)
+        for path in ("/api/settingsx", "/api/settings/reset", "/api/settings-old"):
+            with self.subTest(path=path):
+                status, _ = self.request(path, {"reset": True})
+                self.assertEqual(status, 404)
+                self.assertEqual(self.state.get_meta("setting_watch_interval"), 90)
+
+    def test_p1_5_a_near_miss_on_series_is_a_404_and_runs_nothing(self):
+        for path in ("/api/seriesx", "/api/series/refresh", "/api/series/prefer/x", "/api/series/preferx"):
+            with self.subTest(path=path), mock.patch.object(web, "_series_shelf") as shelf, \
+                    mock.patch.object(self.state, "set_owned_mark") as mark:
+                status, _ = self.request(path, {"action": "refresh", "series": "x", "preference": "any"})
+                self.assertEqual(status, 404)
+                shelf.assert_not_called()
+                mark.assert_not_called()

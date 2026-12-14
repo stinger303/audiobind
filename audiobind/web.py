@@ -13409,13 +13409,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/unit" or path.startswith("/api/unit/"):
             self._handle_unit()
             return
-        if self.path.startswith("/api/settings"):
+        # P1-5: settings, series and control match the whole normalised path, never a prefix - a
+        # misspelled or retired route is a 404, not somebody else's valid action
+        if path == "/api/settings":
             self._handle_settings()
             return
         if path == "/api/series/prefer":
             self._handle_series_prefer()
             return
-        if self.path.startswith("/api/series"):
+        if path == "/api/series":
             self._handle_series()
             return
         if path == "/api/wishlist":
@@ -13483,7 +13485,7 @@ class Handler(BaseHTTPRequestHandler):
             body = {"ok": True, "queued": queued, "refreshing": queued or discover_mod.RECS_REFRESHER.busy}
             self._send(200, json.dumps(body).encode(), "application/json")
             return
-        if not self.path.startswith("/api/control"):
+        if path != "/api/control":
             self._send(404, b'{"error":"That is not here any more. Reload the page."}', "application/json")
             return
         payload = self._read_json()
