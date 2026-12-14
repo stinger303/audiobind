@@ -248,20 +248,28 @@ is not defined`. Reading an undeclared identifier is a hard error in node, not `
 **Rule:** a function that the tests run in isolation may only touch what the harness provides. Carry
 per-click intent on the element (`data-redownload` on the button), not in a global.
 
-## Re-download: the book leaves Audiobookshelf for a while
+## Re-download never deletes first
 
-**Standing, by design.** Re-download deletes first and queues second, because two audio files in one
-folder read to Audiobookshelf as one book with two tracks — worse than a gap. The consequences:
+**Fixed (P3-replace).** Re-download used to delete the converted book and then rely on a second browser
+request to queue the fresh copy. A closed tab, a refused second request or a tracker with no copy left the
+owner with neither the book nor a job. It is now one server-side action: the durable wishlist row is
+written first, linked to the book (`wishlist.replaces`), and nothing is removed.
 
-- The published path is deterministic and carries the ASIN, so the fresh copy lands on the same path.
-  No duplicate item.
-- Between the delete and the new publish there is a window — minutes to hours, since the encoder runs
-  one book at a time — where Audiobookshelf has no copy.
-- Audiobookshelf keys items by folder path but assigns a **new item ID** when a book is re-added, so
-  that book's listening position and history reset. Features that hide the window do not fix this;
-  only an in-place file replacement would, and that is a different feature.
-- The post-publish scan is what makes the re-add prompt rather than eventual. It is best-effort:
-  Audiobookshelf being down logs a line and never fails a conversion.
+- The current copy stays in the library and the output until a fresh copy has downloaded, converted and the
+  owner presses **Replace and convert** on it. That path moves the old file to a `.bak-` copy beside it and
+  swaps the new one in only once the new encode is verified, so the book is not absent from the output
+  folder while the replacement is fetched and encoded.
+- The book's row and window say where the job is (queued, downloading, downloaded, not found, failed) and
+  always that the current copy is kept. The line is read from the wishlist row on every render.
+- `watcher.resolve_library` used to drop any wishlist row whose ASIN was already converted - which is the
+  job itself, the moment a re-download of an owned book was queued. A row with `replaces` set is now paired
+  against every library unit except the one it replaces.
+- Not settled here: once the fresh copy has replaced the file, the old library row still exists (its source
+  folder is still in the library) beside the new one. Delete the old row when you are happy; Delete keeps
+  an output another row also points at.
+
+**Rule:** never remove a book's files in the same step that asks for its replacement. The request that
+queues the job must be complete on its own; whatever finishes it must not need the page.
 
 ## A published file Audiobind cannot prove it wrote
 
@@ -294,8 +302,9 @@ and the same collision came back. The pipeline computes the destinations (`libra
 anchor), so that is the only place that knows which files are in the way. The audit carries the moved
 pairs (`audit.replaced`) and `run_manual` settles them once the run ends.
 
-The measured case that exposed this: a Re-download deletes the row that recorded Audiobind's own output,
-and the fresh download then collides with an orphaned file nothing can prove a claim to.
+The measured case that exposed this: an old Re-download deleted the row that recorded Audiobind's own
+output, and the fresh download then collided with an orphaned file nothing could prove a claim to.
+Re-download no longer deletes, so that row is still there when the fresh copy arrives.
 
 **Rule:** never "fix" a collision refusal by loosening the ownership proof. Add a way for the operator to
 say "yes, replace it" instead, and make the destructive half of it reversible until the new file exists.

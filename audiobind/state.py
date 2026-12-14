@@ -435,6 +435,11 @@ class State:
             # the row with its ingest unit even after that unit is re-pinned to another ASIN and title.
             # "" = not recorded (every row from before this column): pairing is by ASIN and title only.
             ("download_name", "TEXT NOT NULL DEFAULT ''"),
+            # P3-replace: the library row (state key) this row is a fresh copy OF. "" = an ordinary
+            # want. A row with a link is a durable replacement job: the original stays where it is
+            # until the owner confirms, and the book the link names never counts as "already in the
+            # library" for this row (that test would drop the job the moment it was queued).
+            ("replaces", "TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in existing:
                 self.connection.execute(f"ALTER TABLE wishlist ADD COLUMN {name} {ddl}")
@@ -1361,7 +1366,7 @@ class State:
     # its own. The Phase 3 watcher (watcher.py) moves rows along WISHLIST_TRANSITIONS.
     _WISHLIST_INSERT = (
         "INSERT OR IGNORE INTO wishlist (asin, title, authors, added_at, status, origin, series, "
-        "sequence, hours, hours_source) VALUES (?,?,?,?,?,?,?,?,?,?)"
+        "sequence, hours, hours_source, replaces) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
     )
 
     @staticmethod
@@ -1385,6 +1390,7 @@ class State:
             str(item.get("sequence") or ""),
             hours,
             source,
+            str(item.get("replaces") or ""),
         )
 
     @staticmethod
@@ -1412,6 +1418,7 @@ class State:
             "torrent_hash": row["torrent_hash"] or "",
             "search_title": row["search_title"] or "",
             "download_name": row["download_name"] or "",
+            "replaces": row["replaces"] or "",
         }
 
     def wishlist_add(self, item: dict) -> bool:
@@ -1749,7 +1756,7 @@ class State:
             )
         return True
 
-    def wishlist_redownload(self, asin: str) -> tuple[str, dict | None]:
+    def wishlist_redownload(self, asin: str, replaces: str = "") -> tuple[str, dict | None]:
         """P1-7: put one row back in the watcher's queue and confirm it, in ONE transaction.
 
         Returns ``(outcome, row)``; ``row`` is the stored row read back inside the same transaction
@@ -1761,13 +1768,20 @@ class State:
         * ``"removed"``   - there is no such row (removed by another click); nothing was created
         * ``"conflict"``  - the row is in a state this cannot move, or did not end up wanted
 
-        Only ``requeued``, ``retried`` and ``pending`` mean the book is waiting for the watcher."""
+        Only ``requeued``, ``retried`` and ``pending`` mean the book is waiting for the watcher.
+
+        P3-replace: ``replaces`` is the library row this job is a fresh copy of. It is written in the
+        same transaction as the queue transition, so there is never a moment where the job exists
+        without its link (the watcher would drop it as "already in the library") or the link exists
+        without the job."""
         now = time.time()
         with self._lock, self._txn():
             row = self.connection.execute("SELECT status FROM wishlist WHERE asin = ?", (asin,)).fetchone()
             if row is None:
                 return "removed", None
             current = row["status"] or WISHLIST_WANTED
+            if replaces:
+                self.connection.execute("UPDATE wishlist SET replaces = ? WHERE asin = ?", (replaces, asin))
             if current == WISHLIST_WANTED:
                 outcome = "pending"
             elif current in WISHLIST_REQUEUEABLE or current in WISHLIST_RETRYABLE:

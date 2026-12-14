@@ -27,7 +27,8 @@ class VocabularyTests(unittest.TestCase):
         self.assertNotIn("Retry now runs the conversion again", PAGE)
 
     def test_every_button_the_copy_names_exists_on_the_card(self):
-        card = PAGE.split('actions_row = (', 1)[1].split('ab-bw-actions-end', 1)[0]
+        card = PAGE.split('redownload_button = (', 1)[1].split('ab-bw-actions-end', 1)[0]
+        card = PAGE.split('actions_row = (', 1)[1].split('ab-bw-actions-end', 1)[0] + card
         for label in ("Convert", "Check match", "Use this ASIN", "Re-download"):
             self.assertIn(label, card, f"{label} is named in the copy but not on the card")
 

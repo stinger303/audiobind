@@ -799,11 +799,22 @@ def _library_units(rows: list[dict]) -> list[dict]:
     ]
 
 
-def _library_index(state):
-    """resolve_library's index, built for one row's check (WATCHER-RE-SNATCH)."""
+def _library_index(state, row: dict | None = None):
+    """resolve_library's index, built for one row's check (WATCHER-RE-SNATCH). A replacement row
+    (P3-replace) is checked against the library without the book it replaces."""
     from .discover import LibraryIndex  # discover pulls in the catalog; only needed here
 
-    return LibraryIndex(_library_units(state.series_rows()), set())
+    units = _library_units(state.series_rows())
+    return LibraryIndex(_without_replaced(units, row) if row else units, set())
+
+
+def _without_replaced(units: list[dict], row: dict) -> list[dict]:
+    """P3-replace: the units a row is paired against. A replacement row (``replaces`` names the library
+    row it is a fresh copy of) never counts the book it replaces as already in the library - that test
+    would drop the job the moment it was queued, and the owner would be left with the old copy and no
+    request for a new one. Every other row sees the units unchanged."""
+    replaced = row.get("replaces") or ""
+    return [u for u in units if u.get("path") != replaced] if replaced else units
 
 
 def _owns(index, row: dict) -> bool:
@@ -857,18 +868,23 @@ def resolve_library(state) -> list[str]:
         product = {"asin": row["asin"], "title": row["title"], "authors": row["authors"]}
         by_asin = {"asin": row["asin"], "title": "", "authors": []}
         verdict, unit = "", None
+        # P3-replace: a replacement row is paired against everything except the book it replaces
+        idx, hold = index, held
+        if row.get("replaces"):
+            idx = LibraryIndex(_without_replaced(units, row), set())
+            hold = LibraryIndex(_without_replaced(waiting, row), set())
         if row["status"] != WISHLIST_DOWNLOADED:  # not downloaded: (1) the ASIN, then the title test
-            verdict = WISHLIST_IN_LIBRARY if _owns(index, row) else ""
-        elif index.owner(by_asin):  # 1. the ASIN, in the library
+            verdict = WISHLIST_IN_LIBRARY if _owns(idx, row) else ""
+        elif idx.owner(by_asin):  # 1. the ASIN, in the library
             verdict = WISHLIST_IN_LIBRARY
         else:
             if row.get("download_name"):  # 2. the unit the download became (survives a re-pin)
                 verdict, unit = _download_verdict(_download_units(state, row["download_name"], paths))
-            if not verdict and (pick := held.owner(by_asin)):  # 3. the ASIN, waiting on the owner
+            if not verdict and (pick := hold.owner(by_asin)):  # 3. the ASIN, waiting on the owner
                 verdict, unit = pick["status"], state.get(pick["path"])
-            if not verdict and index.owner(product):  # 4. title and first author, in the library
+            if not verdict and idx.owner(product):  # 4. title and first author, in the library
                 verdict = WISHLIST_IN_LIBRARY
-            if not verdict and (pick := held.owner(product)):  # 5. title and first author, waiting
+            if not verdict and (pick := hold.owner(product)):  # 5. title and first author, waiting
                 verdict, unit = pick["status"], state.get(pick["path"])
         if verdict in ("held", "review") and unit is not None:
             note = _decision_note(verdict, unit)
@@ -1523,7 +1539,8 @@ class Watcher:
             gone = f"only match(es) already snatched but not in {label} (#{pick.tid}) - skipped"
             return self._not_found(state, row, gone, when)
         if done is None:
-            if _owns(_library_index(state), current):  # 1. you have the book: never download it again
+            # 1. you have the book: never download it again - unless the row is a replacement for it
+            if _owns(_library_index(state, current), current):
                 note = (f"already in the library ({when}) - you snatched #{pick.tid} before and it is no "
                         f"longer in {label}; nothing downloaded")
                 moved = state.wishlist_set_status(asin, WISHLIST_IN_LIBRARY, expect=WISHLIST_WANTED,

@@ -1,6 +1,9 @@
-"""F06: Escape, Cancel or a backdrop click while "Delete and re-download" runs must not look like a
-cancel. The delete was not aborted, so the book went anyway - and the cancel had cleared
-data-redownload, so the re-download the owner confirmed was silently never sent.
+"""F06: Escape, Cancel or a backdrop click while a delete runs must not look like a cancel - the delete
+was not aborted, so the book went anyway.
+
+P3-replace: this used to also guard the re-download chained after the delete (a cancel cleared
+data-redownload and the owner's re-download was silently never sent). Re-download no longer deletes
+and no longer rides on this modal, so the remaining guarantee is that the modal sends the delete alone.
 """
 
 import json
@@ -75,10 +78,12 @@ class InFlightDeleteTests(unittest.TestCase):
         self.assertFalse(during["modalHidden"], "the window closed as if the delete were cancelled")
         self.assertTrue(during["cancelDisabled"], "Cancel must say it cannot stop a running delete")
 
-    def test_the_confirmed_redownload_is_still_sent(self):
+    def test_a_delete_never_chains_a_second_request(self):
+        # P3-replace: the page used to send delete and then a second, browser-driven redownload, so a
+        # closed tab between the two left no book and no job. The harness still sets the old
+        # data-redownload flag on the trigger: the modal must ignore it and send the delete alone.
         out = self.run_harness()
-        self.assertEqual(out["actions"], ["delete", "redownload"])
-        self.assertEqual(out["asin"], "B00TEST001")
+        self.assertEqual(out["actions"], ["delete"])
 
     def test_escape_and_the_backdrop_go_through_the_same_guard(self):
         self.assertIn("if (e.key === 'Escape' && modal && !modal.hidden) abModalCancel();", web.SCRIPT)

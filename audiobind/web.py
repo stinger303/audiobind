@@ -606,6 +606,8 @@ body.ab-book-on{overflow:hidden}
 .ab-bw-err-hint{margin:0;font-size:13px;line-height:1.5;color:var(--ab-text3)}
 .ab-bw-title{font-size:20px;font-weight:600;letter-spacing:-.2px;color:var(--ab-text);overflow-wrap:anywhere}
 .ab-bw-author{margin:2px 0 0;font-size:14.5px;color:var(--ab-text3)}
+.ab-bw-replace{margin:8px 0 0;font-size:13px;color:var(--ab-amber)}
+.ab-repl{display:block;margin-top:3px;font-size:11px;color:var(--ab-text3);white-space:nowrap}
 .ab-bw-pills{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 0 0}
 .ab-bw-match{display:inline-flex;min-width:0;max-width:100%;font-size:13px;color:var(--ab-text2)}
 .ab-bw-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
@@ -1558,32 +1560,28 @@ function unitDelete(btn) {
   abOpenDeleteModal(btn, btn.dataset.deleteSummary);
 }
 let abDeleteTrigger = null;
-// Re-download is a delete that then queues a fresh download: the files go first, so the same modal
-// names exactly what leaves the disk before anything is queued. The intent rides on the button
-// (data-redownload) rather than a module flag, so the modal reads it and nothing global can be left
-// set by a previous click.
+// P3-replace: Re-download deletes nothing. It is ONE request that writes the durable replacement job
+// on the server (the wishlist row, linked to this book) and leaves the book, its source and its
+// converted copy exactly where they are. It used to delete first and send a second request to queue
+// the fresh copy, so a closed tab or a failed second request left no book and no job.
 function unitRedownload(trigger) {
-  trigger.dataset.redownload = '1';
-  abOpenDeleteModal(trigger, trigger.dataset.deleteSummary);
+  const title = abBookTitle(trigger.dataset.path);
+  if (!confirm('Ask the tracker for a fresh copy of \\u201c' + title + '\\u201d?\\n\\n' +
+               'Nothing is deleted. Your current copy stays where it is and keeps playing. When the ' +
+               'fresh copy has downloaded, its row offers \\u201cReplace and convert\\u201d, which swaps ' +
+               'it in only once the new file is finished and keeps the old one as a .bak- copy.')) return;
+  abUnitAction(trigger, 'redownload');
 }
 function abOpenDeleteModal(trigger, summary) {
   abDeleteTrigger = trigger;
   const ingest = trigger.dataset.source === 'ingest';
-  const again = trigger.dataset.redownload === '1';
   document.getElementById('ab-modal-title').textContent =
-    again ? 'Re-download this book?'
-      : (ingest ? 'Remove from Audiobind?' : 'Delete this book?');
+    ingest ? 'Remove from Audiobind?' : 'Delete this book?';
   document.getElementById('ab-modal-warning').textContent =
     summary || 'File removal could not be checked. Cancel and open the book details.';
-  if (again && summary) {
-    document.getElementById('ab-modal-warning').textContent =
-      summary + ' Then Audiobind asks the tracker for a fresh copy of this book. The new copy ' +
-      'arrives as its own source folder and converts on the next scan.';
-  }
   const confirmBtn = document.getElementById('ab-modal-confirm');
   confirmBtn.disabled = !summary;
-  confirmBtn.textContent = again ? 'DELETE AND RE-DOWNLOAD'
-    : (ingest ? 'Remove from library' : 'DELETE PERMANENTLY');
+  confirmBtn.textContent = ingest ? 'Remove from library' : 'DELETE PERMANENTLY';
   document.getElementById('ab-modal').hidden = false;
   document.getElementById('ab-modal-cancel').focus();
 }
@@ -1635,7 +1633,6 @@ function abModalCancel() {
   if (abLegacyChoice) { abLegacyChoice('stop'); return; }
   if (abDeleteBusy) return;
   document.getElementById('ab-modal').hidden = true;
-  if (abDeleteTrigger) delete abDeleteTrigger.dataset.redownload;
   if (abDeleteTrigger) abDeleteTrigger.focus();
 }
 
@@ -1644,10 +1641,7 @@ function abModalConfirm() {
   const path = abDeleteTrigger ? abDeleteTrigger.dataset.path : '';
   if (!path) return;
   const ingest = abDeleteTrigger.dataset.source === 'ingest';
-  // F06: what was confirmed, read now - a Cancel pressed while the delete runs used to clear
-  // data-redownload, so the book was deleted and the re-download silently dropped
   const trigger = abDeleteTrigger;
-  const again = trigger.dataset.redownload === '1';
   const btn = document.getElementById('ab-modal-confirm');
   const cancelBtn = document.getElementById('ab-modal-cancel');
   const label = btn.textContent;
@@ -1681,7 +1675,6 @@ function abModalConfirm() {
         btn.disabled = false;
         btn.textContent = label;
         busy(false);
-        delete trigger.dataset.redownload;
         if (trigger.focus) trigger.focus();
         abToast('Stopped - nothing was deleted.');
         return;
@@ -1730,34 +1723,6 @@ function abModalConfirm() {
       }
       const outcome = messages.join(' ');
       keep(outcome);
-      // F11: the book and its Re-download button are gone, so "press Re-download again" was a step
-      // nobody could take. Name one that still exists, with what it needs, and do not reload it away.
-      const notQueued = reason => {
-        const title = trigger.dataset.title || '';
-        const asin = trigger.dataset.asin || '';
-        keep(outcome + ' The fresh download was not queued (' + reason + '). To get it again, open ' +
-          'Discover, search for ' + (title ? '\u201c' + title + '\u201d' : 'the book') + ' and press ' +
-          'Add to wishlist' + (asin ? ' on the edition with ASIN ' + asin : '') + '.');
-        document.getElementById('ab-modal').hidden = true;
-        btn.disabled = false;
-        btn.textContent = label;
-        busy(false);
-      };
-      if (again) {
-        // the files are gone; now ask the tracker for a fresh copy. If this fails the book is still
-        // on the wishlist screen's reach - the message names that instead of pretending it worked.
-        fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({action:'redownload', path: path,
-            asin: trigger.dataset.asin || '', title: trigger.dataset.title || ''})})
-          .then(abJson)
-          .then(queued => {
-            if (!queued.ok) { notQueued(queued.error || 'unknown error'); return; }
-            keep(outcome + ' ' + (queued.message || 'Queued for a fresh download.'));
-            setTimeout(() => location.reload(), 1800);
-          })
-          .catch(() => notQueued('the daemon could not be reached'));
-        return;
-      }
       setTimeout(() => location.reload(), 500);
     })
     .catch(() => {
@@ -4222,6 +4187,42 @@ def status_pill(status: str) -> str:
     name = (status or "").lower()
     word = STATUS_DOTS.get(name, (name.capitalize() or "Unknown",))[0]
     return f'<span class="pill {_attr(name or "unknown")}"><span class="pdot"></span>{_html(word)}</span>'
+
+
+#: P3-replace: what each wishlist status of a replacement job means for the book it replaces. Every
+#: line says the same last thing - the current copy is kept - because that is true in every state:
+#: nothing here deletes a file. Derived from the durable row on each render, so it cannot go stale.
+_REPLACEMENT_LINES = {
+    "wanted": ("Replacement queued",
+               "A fresh copy was requested and is waiting for the watcher to search the tracker. "
+               "Your current copy is kept."),
+    "downloading": ("Replacement downloading",
+                    "The fresh copy is downloading. Your current copy is kept."),
+    "downloaded": ("Replacement downloaded",
+                   "The fresh copy has downloaded. Your current copy is kept until the new one has "
+                   "converted and you press Replace and convert on its row."),
+    "in_library": ("Replacement in the library",
+                   "The fresh copy is in the library. Your current copy is kept until you delete it."),
+    "not_found": ("Replacement not found",
+                  "The tracker has no usable copy of this book. Your current copy is kept. "
+                  "Press Retry on the Wishlist to search again."),
+    "error": ("Replacement failed",
+              "The fresh copy could not be fetched. Your current copy is kept. "
+              "Press Retry on the Wishlist to try again."),
+}
+
+
+def replacement_notice(job: dict | None) -> tuple[str, str]:
+    """(short label, sentence) for the replacement job a book has, or ("", "") when it has none."""
+    if not job:
+        return "", ""
+    label, line = _REPLACEMENT_LINES.get(
+        str(job.get("status") or ""),
+        ("Replacement pending", "A fresh copy was requested. Your current copy is kept."))
+    note = " ".join(str(job.get("note") or "").split())
+    if note and job.get("status") in ("not_found", "error", "downloaded"):
+        line = f"{line} ({note})"
+    return label, line
 
 
 def cover_html(unit, big: bool = False) -> str:
@@ -9450,6 +9451,12 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     section_ids: dict[str, int] = {}
     #: AUDIT-TOP5-1: one library walk per render for every row's delete wording, not two per row
     ownership_memo: dict = {}
+    #: P3-replace: library key -> the replacement job (wishlist row) queued for it, read once per render
+    replacements = {job["replaces"]: job for job in state.wishlist_all() if job.get("replaces")}
+
+    def replacement_tag(path: str) -> str:
+        label, line = replacement_notice(replacements.get(path))
+        return f'<span class="ab-repl" title="{_attr(line)}">{_html(label)}</span>' if label else ""
 
     def detail_panel(unit) -> str:
         ingest_row = is_ingest_row(unit)
@@ -9741,15 +9748,15 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             pin_source=pin_sources.get(unit.path, ""),
         )
         match_attr = f' title="{_attr(match_title)}"' if match_title else ""
-        # Re-download replaces the book: the files go first, then the tracker is asked for a fresh
-        # copy. A book with no ASIN has nothing to search for, so the button says why instead of
-        # deleting something it cannot replace.
+        # Re-download queues a replacement job and deletes nothing (P3-replace). A book with no ASIN has
+        # nothing to search for, so the button says why instead of queuing a search it cannot run.
         _asin = (unit.asin or "").strip()
         if valid_asin(_asin):
             redownload_button = (
                 '<button type="button" class="btn ab-bw-redl" '
-                'title="Delete this book\\u2019s files and ask the tracker for a fresh copy." '
-                f'data-delete-summary="{_attr(delete_title)}" onclick="unitRedownload(this)" '
+                'title="Ask the tracker for a fresh copy. Nothing is deleted: this copy is kept until the '
+                'new one has converted." '
+                'onclick="unitRedownload(this)" '
                 f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}" '
                 f'data-asin="{_attr(_asin)}"{delete_source_attr}>Re-download</button>'
             )
@@ -9798,6 +9805,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             + f'<p class="ab-bw-author">{_html(unit.author or "") or DASH}</p>'
             + f'<p class="ab-bw-pills">{status_pill(unit.status)}'
             + f'<span class="ab-bw-match"{match_attr}>{match_html}</span></p>'
+            + (f'<p class="ab-bw-replace" role="status"><b>{_html(repl[0])}.</b> {_html(repl[1])}</p>'
+               if (repl := replacement_notice(replacements.get(unit.path)))[0] else "")
             + actions_row
             + "</div></header>"
         )
@@ -9912,7 +9921,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             f"{row_src_badge}</span>"
             f'<span class="ab-bauthor">{_html(unit.author or "") or DASH}</span></td>'
             f'<td class="ab-seriescell">{_html(series) or DASH}</td>'
-            f'<td class="ab-statuscell">{status_pill(unit.status)}</td>'
+            f'<td class="ab-statuscell">{status_pill(unit.status)}{replacement_tag(unit.path)}</td>'
             f'{why_cell}'
             f'<td class="ab-match"{match_attr}>{match_html}</td>'
             f'<td class="ab-actcol">{kebab_menu(unit)}</td></tr>'
@@ -12025,15 +12034,18 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(body).encode(), "application/json")
             return
         if action == "redownload":
-            # Ask the tracker for this book again. Nothing in the library is touched: the fresh copy
-            # arrives as a new source folder and the existing file stays until you delete it, so this
-            # is safe to press on a book whose match looks wrong.
+            # P3-replace: ask the tracker for a fresh copy of this book. ONE request, nothing client-driven
+            # after it: the durable wishlist row is written first (carrying ``replaces`` = this book's key),
+            # and no file or row of the book is touched at all. The copy you have stays exactly where it is
+            # until a fresh copy has converted and you confirm the swap ("Replace and convert" on the new
+            # copy's row, which backs the old file up as .bak- beside it and swaps only once the new encode
+            # is verified). Closing the tab changes nothing: the job is in the table and the watcher owns it.
             state = self.state
             if state is None:
                 self._send(500, b'{"error":"Audiobind is still starting up. Wait a moment, then reload the page."}', "application/json")
                 return
-            # The Re-download button deletes the book first, so by the time this runs the row is
-            # usually gone: the ASIN and title travel with the request for exactly that reason.
+            # An older client deleted the book first and then called this, so the row can be gone: the
+            # ASIN and title travel with the request for exactly that reason.
             unit = state.get(rel)
             asin = ""
             if unit is not None:
@@ -12058,26 +12070,32 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # P1-7: the transition and its readback are one transaction (state.wishlist_redownload),
             # and "queued" is said only for a row confirmed pending - never for the stale copy read
-            # before a concurrent removal or change
+            # before a concurrent removal or change. P3-replace: a new row is inserted WITH its link, and
+            # an existing row gets the link in the same transaction as its queue transition.
+            replaces = rel if unit is not None else ""
             added = False
             if state.wishlist_get(asin) is None:
-                item, added, error = discover_mod.add(state, {
+                item, error = discover_mod.wishlist_item(state, {
                     "asin": asin,
                     "title": str(payload.get("title") or (unit.title if unit else rel) or rel),
                     "authors": [unit.author] if (unit and unit.author) else [],
                     "hours": (unit.hours if unit else 0) or 0,
                     "origin": "redownload",
                 })
-                if item is None and error:
-                    self._send(400, json.dumps({"error": error}).encode(), "application/json")
+                if item is None:
+                    message = error or "could not queue the re-download"
+                    self._send(400, json.dumps({"error": message}).encode(), "application/json")
                     return
-            outcome, row = state.wishlist_redownload(asin)
+                item["replaces"] = replaces
+                added = state.wishlist_add(item)
+            outcome, row = state.wishlist_redownload(asin, replaces=replaces)
             if outcome == "removed":
                 self._send(
                     409,
                     json.dumps({"error": "This book was removed from the wishlist while the re-download was "
-                                         "being queued, so nothing was queued. Add it again from Discover "
-                                         "if you still want it."}).encode(),
+                                         "being queued, so nothing was queued. Your current copy is "
+                                         "untouched. Add it again from Discover if you still "
+                                         "want it."}).encode(),
                     "application/json",
                 )
                 return
@@ -12086,8 +12104,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(
                     409,
                     json.dumps({"error": f"The wishlist entry for this book changed at the same moment "
-                                         f"(it is now {now_status}), so it was not queued. "
-                                         "Check the Wishlist, then try again."}).encode(),
+                                         f"(it is now {now_status}), so it was not queued. Your current "
+                                         "copy is untouched. Check the Wishlist, then try again."}).encode(),
                     "application/json",
                 )
                 return
@@ -12095,14 +12113,17 @@ class Handler(BaseHTTPRequestHandler):
                 said = "queued for a fresh download" if added else "already waiting for the watcher"
             else:  # requeued / retried
                 said = "queued again for a fresh download"
-            logging.getLogger("audiobind").info("re-download queued: %s (%s)", rel, asin)
+            logging.getLogger("audiobind").info("re-download queued: %s (%s), original kept", rel, asin)
             self._send(
                 200,
                 json.dumps({
                     "ok": True,
                     "asin": asin,
+                    "replaces": replaces,
+                    "original_kept": True,
                     "wishlist_status": (row or {}).get("status") or "wanted",
-                    "message": f"{said}. The watcher searches the tracker on its next cycle.",
+                    "message": f"{said}. The watcher searches the tracker on its next cycle; "
+                               "your current copy stays until you confirm the swap.",
                 }).encode(),
                 "application/json",
             )

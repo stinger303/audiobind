@@ -1,8 +1,9 @@
 """Re-download: replace a book whose match looks wrong with a fresh copy from the tracker.
 
-The button deletes first (the shared, audited delete path) and then calls this endpoint to queue the
-new search, so this module tests the queue step: what it refuses, what it re-queues, and that it
-never removes a file itself.
+The button is ONE request to this endpoint (P3-replace): it queues the new search as a durable wishlist
+row linked to the book, and never removes a file or a row itself. This module tests the queue step:
+what it refuses, what it re-queues, and that it deletes nothing. tests/test_audit_p3.py covers the
+whole replacement lifecycle.
 """
 
 import unittest
@@ -97,22 +98,23 @@ class RedownloadButtonTests(LiveServerCase):
     def button(self, page):
         return page.split('class="btn ab-bw-redl"')[1].split("</button>")[0]
 
-    def test_it_carries_the_delete_summary_and_the_asin(self):
+    def test_it_carries_the_asin_and_no_delete_summary(self):
+        # P3-replace: Re-download deletes nothing, so there is no file-removal summary to show
         page = self.page()
         self.assertIn("Re-download", page)
         button = self.button(page)
-        self.assertIn("data-delete-summary=", button)
+        self.assertNotIn("data-delete-summary=", button)
         self.assertIn(f'data-asin="{ASIN}"', button)
         self.assertIn("unitRedownload(this)", button)
+        self.assertIn("Nothing is deleted", button)
 
     def test_a_book_with_no_asin_gets_a_disabled_button_and_the_reason(self):
         button = self.button(self.page(asin=""))
         self.assertIn("disabled", button)
         self.assertIn("needs an ASIN", button)
 
-    def test_the_flow_deletes_before_it_queues(self):
-        script = web.SCRIPT
-        delete_at = script.index("action:'delete'")
-        queue_at = script.index("action:'redownload'")
-        self.assertLess(delete_at, queue_at)
-        self.assertIn("DELETE AND RE-DOWNLOAD", script)
+    def test_the_flow_never_deletes_and_is_one_request(self):
+        # P3-replace: it used to delete first and queue second (two client-driven steps)
+        self.assertNotIn("DELETE AND RE-DOWNLOAD", web.SCRIPT)
+        self.assertIn("abUnitAction(trigger, 'redownload')", web.SCRIPT)
+        self.assertNotIn("action:'redownload'", web.SCRIPT)
