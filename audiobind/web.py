@@ -13254,7 +13254,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, rev = payload.get("path"), payload.get("rev")
         if not isinstance(path, str) or not path or not isinstance(rev, str) or not rev:
-            self._send(400, b'{"error":"path and rev are required"}', "application/json")
+            self._send(400, b'{"error":"path and rev are required - reload the page"}', "application/json")
             return
         cleared = self.state.clear_reopen(path, rev)
         self._send(200, json.dumps({"ok": True, "cleared": cleared}).encode(), "application/json")
@@ -13572,8 +13572,8 @@ class Handler(BaseHTTPRequestHandler):
             if self._control_mode_change(action, payload):
                 self._send(200, json.dumps({"ok": True, **CONTROL.describe()}).encode(), "application/json")
                 return
-        except ValueError as refused:
-            self._send(400, json.dumps({"error": str(refused)}).encode(), "application/json")
+        except ValueError:  # the only refusal: a dry-run switch without a JSON boolean
+            self._send(400, b'{"error":"value must be true or false"}', "application/json")
             return
         except ModeSaveError as exc:
             # P2-2: the save failed, so nothing was applied - say so rather than pretend
@@ -13615,7 +13615,7 @@ class Handler(BaseHTTPRequestHandler):
             # stale POST could turn real downloads back on) and "false" used to become True.
             desired = payload.get("value")
             if not isinstance(desired, bool):
-                raise ValueError("value must be true or false")
+                raise ValueError(action)
             # the watcher's own switch never touches the pipeline's dry_run
             CONTROL.change_dry_run(self.state, action, desired)
         else:

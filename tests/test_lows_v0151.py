@@ -47,7 +47,9 @@ class LiveLows(LiveServerCase):
 
     def host(self) -> bytes:
         # Host plus the signed-in session (0.16.0-dev2: a fresh DB would otherwise answer /setup)
-        return f"Host: 127.0.0.1:{CONFIG.web_port}\r\nCookie: {self.cookie}\r\n".encode()
+        # P2-3: and the Origin a browser sends with a POST
+        return (f"Host: 127.0.0.1:{CONFIG.web_port}\r\nOrigin: http://127.0.0.1:{CONFIG.web_port}\r\n"
+                f"Cookie: {self.cookie}\r\n").encode()
 
     # -- headers -----------------------------------------------------------------------
 

@@ -194,7 +194,8 @@ class AuthLiveTests(LiveServerCase):
         self.assertEqual(status, 200)
         self.assertIn(b"Author/Book", body)
         status, _, _ = self.raw(
-            "/api/control", json.dumps({"action": "pause"}).encode(), {**jar, "Content-Type": "application/json"}
+            "/api/control", json.dumps({"action": "pause"}).encode(),
+            {**jar, "Content-Type": "application/json", "Origin": self.base},
         )
         self.assertEqual(status, 200)
         self.assertTrue(CONTROL.paused)
