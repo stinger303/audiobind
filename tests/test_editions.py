@@ -8,6 +8,11 @@ import unittest
 from audiobind import web
 from audiobind.state import State, UnitState
 
+try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
 
 def review_unit(**kw):
     # deliberately the pre-0.15.0 shape (no title_sim/score/language evidence): rows recorded
@@ -89,7 +94,7 @@ class TestEditions(unittest.TestCase):
         self.assertNotIn('data-asin="B00BEST"', self.page())
 
     def test_pin_button_uses_the_existing_asin_endpoint(self):
-        page = self.page()
+        page = inline_assets(self.page())
         self.assertIn("abUseEdition(this)", page)
         self.assertIn("action:'set_asin'", page)
 
@@ -125,7 +130,7 @@ class TestSettingsPageProfiles(unittest.TestCase):
         self.assertNotIn('data-setting="ab-profile"', self.page())
 
     def test_profile_script_defines_the_presets(self):
-        page = self.page()
+        page = inline_assets(self.page())
         self.assertIn("abApplyProfile", page)
         self.assertIn("abSyncProfile", page)
         self.assertIn("audio_bitrate: '64k'", page)  # source-match floor
@@ -137,7 +142,7 @@ class TestSettingsPageProfiles(unittest.TestCase):
         import shutil
         import subprocess
 
-        page = self.page()
+        page = inline_assets(self.page())
         scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
         self.assertEqual(len(scripts), 1)
         if shutil.which("node"):

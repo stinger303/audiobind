@@ -12,6 +12,11 @@ from audiobind.control import CONTROL
 from audiobind.state import State
 
 try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
+try:
     from test_first_run_checklist import FreshInstall
     from test_series import FIVE, book, entry, store
 except ImportError:
@@ -152,7 +157,7 @@ class TestRowMarkup(unittest.TestCase):
         self.assertRegex(page, r'<div id="ab-bookwin" class="ab-bookwin" hidden>')
 
     def test_css_and_script_open_the_book_from_click_and_keys(self):
-        page = web.render(self.state)
+        page = inline_assets(web.render(self.state))
         self.assertIn(".ab-tbl tbody tr.urow{cursor:pointer}", page)
         opener = page.split("function abOpenBook(row, ev, tab)")[1].split("function abCloseBook")[0]
         self.assertNotIn("window.event", opener)  # non-standard; Firefox has no window.event

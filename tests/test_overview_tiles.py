@@ -14,6 +14,11 @@ from audiobind.config import CONFIG
 from audiobind.state import State
 
 try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
+try:
     from live import LiveServerCase
     from test_series import book
 except ImportError:
@@ -343,7 +348,7 @@ class TestMarkup(FoldersCase):
         # preview show them on purpose); anything else in braces is an unexpanded placeholder.
         template_tokens = {"{title}", "{author}", "{series}", "{part}", "{narrator}", "{year}", "{category}",
                            "{publisher}"}
-        for page in (self.render(), self.settings()):
+        for page in (inline_assets(self.render()), inline_assets(self.settings())):
             body = page.split("</style>", 1)[1].split("<script>", 1)[0]
             leftovers = [t for t in re.findall(r"\{[a-z_]+\}", body) if t not in template_tokens]
             self.assertEqual(leftovers, [])

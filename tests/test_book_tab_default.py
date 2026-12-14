@@ -16,6 +16,11 @@ from dataclasses import replace
 from audiobind import web
 from audiobind.state import State, UnitState
 
+try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
 MATCH = {"asin": "B00LOWLOW1", "title": "Echo Burning", "authors": ["Lee Child"],
          "narrators": ["Dick Hill"], "score": 0.42, "title_sim": 0.5, "author_sim": 1.0,
          "confidence": "LOW"}
@@ -82,7 +87,7 @@ class BookTabDefaultTests(unittest.TestCase):
         self.assertRegex(waiting, r'data-tab="match"[^>]*>Match</button>')
 
     def test_the_page_script_follows_the_sections_default(self):
-        page = self.page("review")
+        page = inline_assets(self.page("review"))
         self.assertIn("tab || section.dataset.openTab || 'overview'", page)
 
     def test_the_colour_is_the_theme_token_not_a_literal(self):

@@ -138,8 +138,9 @@ class Http11LiveTests(LiveServerCase):
         self.assertEqual(body, page)
         self.assertEqual(
             sorted(headers),
-            # P1-3: an owner-specific page now also says it is never stored
-            sorted(["server", "date", "content-type", "content-length", "cache-control"]
+            # P1-3: an owner-specific page now also says it is never stored; P4: and that it is
+            # a page that may be compressed, so a cache keys it on Accept-Encoding
+            sorted(["server", "date", "content-type", "content-length", "cache-control", "vary"]
                    + [n.lower() for n, _ in web.SECURITY_HEADERS]),
         )
 

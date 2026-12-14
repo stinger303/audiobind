@@ -12,6 +12,11 @@ from audiobind.config import CONFIG
 from audiobind.state import State, UnitState
 
 try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
+try:
     from live import LiveServerCase
 except ImportError:
     from tests.live import LiveServerCase
@@ -489,7 +494,7 @@ class TestSettingsCard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state = State(pathlib.Path(tmp))
             try:
-                html = web.render_settings(state)
+                html = inline_assets(web.render_settings(state))
             finally:
                 state.close()
         self.assertIn('id="library"', html)

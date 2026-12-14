@@ -17,6 +17,11 @@ from audiobind.control import CONTROL
 from audiobind.state import UnitState
 
 try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
+try:
     from live import LiveServerCase
 except ImportError:
     from tests.live import LiveServerCase
@@ -124,6 +129,7 @@ class FirstRunTests(AccountCase):
     def test_setup_icons_and_health_stay_reachable(self):
         status, _, body = self.raw("/setup")
         self.assertEqual(status, 200)
+        body = inline_assets(body.decode()).encode()  # --ab-bg is in the stylesheet asset
         for needle in (b'name="username"', b'name="password"', b'name="confirm"', b'action="/setup"', b"--ab-bg"):
             self.assertIn(needle, body)
         self.assertIn(self.raw("/favicon.svg")[0], (200, 404))
@@ -619,7 +625,7 @@ class SettingsAccountTests(AccountCase):
         self.jar_b = self.jar(headers)
 
     def test_settings_page_has_the_account_section(self):
-        page = self.raw("/settings", headers=self.jar_a)[2].decode()
+        page = inline_assets(self.raw("/settings", headers=self.jar_a)[2].decode())
         self.assertIn('class="ab-acct"', page)
         self.assertIn(f'<b id="ab-acct-user">{USER}</b>', page)
         self.assertIn('data-acct="password"', page)

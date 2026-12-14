@@ -10,6 +10,11 @@ from audiobind.config import CONFIG
 from audiobind.state import State, UnitState
 
 try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
+try:
     from live import audited_row, published_row, sign_in_urllib, sign_out_urllib
 except ImportError:
     from tests.live import audited_row, published_row, sign_in_urllib, sign_out_urllib
@@ -259,7 +264,7 @@ class TestCompactActions(unittest.TestCase):
         self.assertIn('class="ab-kebab"', row)
 
     def test_actions_still_render_for_problem_rows(self):
-        page = web.render(self.state)
+        page = inline_assets(web.render(self.state))
         # LIBRARY-REDESIGN: the book window's action row and the kebab carry the four actions
         self.assertIn(">Check match</button>", page)
         self.assertIn(">Convert</button>", page)
@@ -303,7 +308,7 @@ class TestDeleteUI(unittest.TestCase):
         self.assertNotIn("Type DELETE", page)
 
     def test_delete_js_functions_present(self):
-        page = web.render(self.state)
+        page = inline_assets(web.render(self.state))
         self.assertIn("function unitDelete(", page)
         self.assertIn("function abModalConfirm(", page)
         self.assertIn("function abModalCancel(", page)

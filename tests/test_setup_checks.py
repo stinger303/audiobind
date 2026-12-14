@@ -21,6 +21,11 @@ from audiobind.config import CONFIG
 from audiobind.state import State
 
 try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
+try:
     from live import LiveServerCase
     from test_watcher_gui_settings import FakeTracker, WatcherSettingsCase
     from tracker_cfg import tracker_cfg
@@ -227,7 +232,7 @@ class TestCheckIp(WatcherSettingsCase):
         for session in ("ENV-SESSION-VALUE", ""):
             with self.subTest(session=session), mock.patch.object(CONFIG, "tracker_session", session):
                 config._EFFECTIVE.clear()
-                page = web.render_settings(self.state, "watcher")
+                page = inline_assets(web.render_settings(self.state, "watcher"))
                 self.assertIn('id="ab-checkip"', page)
                 self.assertIn(">Check IP</button>", page)
                 self.assertRegex(page, r'<input type="text" class="ab-in" id="ab-checkip-ip" readonly')

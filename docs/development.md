@@ -80,3 +80,15 @@ The status page looks up queued paths and statuses once for its rail and filter 
 The table loads details and alternate editions only for rows shown after filtering,
 sorting and applying the row limit. The series shelf still derives library-wide
 series membership from stored match metadata.
+
+## Web assets
+
+The stylesheet and the page scripts are not inlined. `web.py` registers each one at import time
+(`_register_asset`) and serves it at `/assets/<name>.<hash>.<css|js>`, where `<hash>` is the first 16 hex
+characters of the SHA-256 of the served bytes, so a changed byte is a new URL and nothing is maintained
+by hand. Those responses carry `Cache-Control: public, max-age=31536000, immutable` and
+`Vary: Accept-Encoding`, and are reachable without signing in (the login page needs its stylesheet). An
+unknown or stale hash is a 404. The gzip form of an asset is made once, on first use, and stored with it.
+Dynamic HTML is still compressed per request; every response that can be compressed carries `Vary`,
+plain or not. A page keeps only its per-request data inline (`window.AB_*`). A new page script or
+stylesheet needs a `_register_asset` line next to the others, after its constant is final.

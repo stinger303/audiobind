@@ -30,6 +30,7 @@ PORT = os.environ["WEB_PORT"]
 os.environ.pop("AUTH_TOKEN", None)
 
 import dataclasses                                           # noqa: E402
+import gzip                                                  # noqa: E402
 import json                                                  # noqa: E402
 import time                                                  # noqa: E402
 import urllib.parse                                          # noqa: E402
@@ -98,6 +99,49 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 NO_REDIRECT = urllib.request.build_opener(_NoRedirect)
 
+# P4: the stylesheet and the page scripts are separate /assets/<name>.<hash>.<ext> responses. The checks
+# below read the CSS and JS a browser ends up with, so a page that names an asset is fetched over HTTP -
+# signed out, as the login page needs it - and spliced back in. ASSET_SEEN keeps what each fetch said.
+ASSET_SEEN: dict[str, tuple[int, dict, str]] = {}
+_ASSET_TAG = re.compile(
+    r'<link rel="stylesheet" href="(/assets/[^"]+)">|<script src="(/assets/[^"]+)" defer></script>')
+
+
+def _asset(path: str) -> tuple[int, dict, str]:
+    if path not in ASSET_SEEN:
+        req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}")
+        try:
+            with NO_REDIRECT.open(req, timeout=10) as resp:
+                ASSET_SEEN[path] = (resp.status, dict(resp.headers), resp.read().decode())
+        except urllib.error.HTTPError as exc:
+            ASSET_SEEN[path] = (exc.code, dict(exc.headers), exc.read().decode())
+            exc.close()
+    return ASSET_SEEN[path]
+
+
+def expand(page: str) -> str:
+    """``page`` as a browser's DOM ends up: each stylesheet asset put back as <style>, and the shared script,
+    the inline data blob and the page's own script folded into the one <script> at the end of <body> the
+    pre-P4 page had, in the order they run (a missing asset becomes a visible marker)."""
+    sources: list[str] = []
+
+    def put(match):
+        path = match.group(1) or match.group(2)
+        status, _, body = _asset(path)
+        if status != 200:
+            return f"<!-- ASSET {path} -> {status} -->"
+        if match.group(1):
+            return f"<style>{body}</style>"
+        sources.append(body)
+        return ""
+    page = _ASSET_TAG.sub(put, page)
+    if not sources:
+        return page
+    inline = re.findall(r"<script>(.*?)</script>", page, re.S)
+    page = re.sub(r"<script>.*?</script>\n?", "", page, flags=re.S)
+    merged = "\n".join([sources[0], *inline, *sources[1:]])
+    return page.replace("</body>", f"<script>\n{merged}\n</script>\n</body>", 1)
+
 
 def fetch(path: str, data: bytes | None = None, headers: dict | None = None):
     """(status, headers, body text) without following redirects."""
@@ -107,7 +151,7 @@ def fetch(path: str, data: bytes | None = None, headers: dict | None = None):
     req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", data=data, headers=headers)
     try:
         with NO_REDIRECT.open(req, timeout=10) as resp:
-            return resp.status, resp.headers, resp.read().decode()
+            return resp.status, resp.headers, expand(resp.read().decode())
     except urllib.error.HTTPError as exc:
         out = exc.code, exc.headers, exc.read().decode()
         exc.close()
@@ -165,7 +209,7 @@ check("login: no unexpanded {placeholders}",
 
 def get(path: str) -> str:
     req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", headers={"Cookie": COOKIE})
-    return urllib.request.urlopen(req, timeout=10).read().decode()
+    return expand(urllib.request.urlopen(req, timeout=10).read().decode())
 
 
 html = get("/")
@@ -407,7 +451,8 @@ if tile_hrefs:
 external = set(re.findall(r"https?://[^\"' <>]+", page))
 check("series: the only external URLs are Audible book links",
       all(u.startswith("https://www.audible.com/pd/") for u in external), str(sorted(external))[:300])
-check("series: no external scripts or stylesheets", "<script src" not in page and 'rel="stylesheet"' not in page)
+check("series: no external scripts or stylesheets (the hashed /assets/ ones are put back inline here)",
+      "<script src" not in page and 'rel="stylesheet"' not in page)
 sscript = re.findall(r"<script>(.*?)</script>", page, re.S)
 check("series: exactly one inline script", len(sscript) == 1, f"found {len(sscript)}")
 if sscript and shutil.which("node"):
@@ -849,6 +894,47 @@ creds = state.get_credentials()
 served = html + settings_page + get("/api/state") + get("/api/units")
 check("no password, hash or salt in any served page",
       "verify-pass-1" not in served and creds.password_hash not in served and creds.salt not in served)
+
+# ---- P4: assets. The pages name hashed /assets/ URLs; a browser gets code from there, not from the HTML
+print("assets:")
+
+
+def raw_page(path: str, cookie: str = "") -> str:
+    headers = {"Cookie": cookie} if cookie else {}
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", headers=headers)
+    return urllib.request.urlopen(req, timeout=10).read().decode()
+
+
+for _name, _path, _cookie in (
+    ("login", "/login", ""), ("library", "/", COOKIE), ("settings", "/settings", COOKIE),
+    ("series", "/series", COOKIE), ("discover", "/discover", COOKIE),
+):
+    _raw = raw_page(_path, _cookie)
+    _refs = re.findall(r'(?:href|src)="(/assets/[^"]+)"', _raw)
+    check(f"{_name}: stylesheet is a hashed link, no <style> block",
+          _refs[:1] == [web.STYLES_HREF] and "<style" not in _raw.lower(), str(_refs[:2]))
+    _blocks = re.findall(r"<script>(.*?)</script>", _raw, re.S)
+    check(f"{_name}: inline scripts hold page data only",
+          all(ln.startswith("window.AB_") for b in _blocks for ln in b.strip().splitlines() if ln.strip()))
+    check(f"{_name}: no script payload inlined", "function abReloadKeepPlace" not in _raw)
+    if _name != "login":
+        check(f"{_name}: shared script and the page's own, both deferred",
+              _raw.count("defer></script>") == 2 and web.NAV_SRC in _refs)
+for _path, (_status, _headers, _body) in sorted(ASSET_SEEN.items()):
+    _gz = len(gzip.compress(_body.encode(), compresslevel=web.GZIP_LEVEL, mtime=0))
+    print(f"       {_path}  {len(_body.encode())} bytes, {_gz} gzip")
+    _h = {k.lower(): v for k, v in _headers.items()}
+    check(f"asset {_path.rsplit('/', 1)[1]}: 200, immutable year cache, Vary, type",
+          _status == 200 and _h.get("cache-control") == "public, max-age=31536000, immutable"
+          and _h.get("vary") == "Accept-Encoding"
+          and _h.get("content-type", "").startswith(("text/css", "application/javascript")),
+          str(_h))
+_req = urllib.request.Request(
+    f"http://127.0.0.1:{PORT}{web.STYLES_HREF}", headers={"Accept-Encoding": "gzip"})
+with urllib.request.urlopen(_req, timeout=10) as _resp:
+    _packed, _enc, _vary = _resp.read(), _resp.headers.get("Content-Encoding"), _resp.headers.get("Vary")
+check("stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source",
+      _enc == "gzip" and _vary == "Accept-Encoding" and gzip.decompress(_packed) == web.STYLES.encode())
 
 server.shutdown()
 state.close()

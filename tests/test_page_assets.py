@@ -28,12 +28,14 @@ class TestPageAssets(unittest.TestCase):
             self.assertNotIn(marker, page, f"page references {marker}")
 
     def test_braces_in_styles_and_script_are_not_format_placeholders(self):
-        """STYLES/SCRIPT are inserted, not formatted: a stray {} must stay harmless."""
+        """STYLES/SCRIPT are served as assets, never formatted: a stray {} must stay harmless. The page
+        template only carries their URLs."""
         self.assertIn("{", web.STYLES)
         self.assertIn("{", web.SCRIPT)
         placeholders = set(re.findall(r"\{(\w+)\}", web.PAGE))
-        self.assertIn("styles", placeholders)
-        self.assertIn("script", placeholders)
+        self.assertIn("styles_href", placeholders)
+        self.assertIn("page_src", placeholders)
+        self.assertIn("nav_src", placeholders)
 
     def test_automatic_reloads_keep_the_reading_position(self):
         """Live, 2026-12-06: "Show the 1 missing" opened the right panel and the page jumped away a

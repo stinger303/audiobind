@@ -11,6 +11,11 @@ import unittest
 from audiobind import web
 
 try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
+try:
     from test_wizard_entry import WATCHER_TAB, EntryCase
 except ImportError:
     from tests.test_wizard_entry import WATCHER_TAB, EntryCase
@@ -145,7 +150,7 @@ class TestThreeDifferentMessages(unittest.TestCase):
 class TestTheServedPages(EntryCase):
     def test_the_guide_and_the_watcher_tab_both_carry_the_helper_once(self):
         for path in ("/setup/downloading?step=1", WATCHER_TAB):
-            page = self.get(path)[1]
+            page = inline_assets(self.get(path)[1])
             self.assertEqual(page.count("function abFetchTimed("), 1, path)
             self.assertEqual(page.count("const AB_FETCH_TIMEOUT_MS = 20000;"), 1, path)
 

@@ -17,6 +17,11 @@ from audiobind import catalog, web
 from audiobind.state import State, UnitState
 
 try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
+try:
     from live import LiveServerCase
 except ImportError:
     from tests.live import LiveServerCase
@@ -164,7 +169,7 @@ class ViewModeTests(LibraryRedesignBase):
         self.assertEqual(len(rows["grid"]), 3)
 
     def test_the_chosen_mode_is_remembered_in_local_storage(self):
-        page = web.render(self.state, "all")
+        page = inline_assets(web.render(self.state, "all"))
         self.assertIn("localStorage.setItem(AB_VIEW_KEY", page)
         self.assertIn("localStorage.getItem(AB_VIEW_KEY", page)
 
@@ -191,7 +196,7 @@ class DetailDialogTests(LibraryRedesignBase):
         # the details wait outside the list and are moved into the dialog when opened
         store = page.split('<div id="ab-bookstore" hidden>')[1]
         self.assertEqual(store.count('<section class="dd"'), 3)
-        self.assertIn("function abOpenBook(", page)
+        self.assertIn("function abOpenBook(", inline_assets(page))
         self.assertNotIn("toggleRow", page)
 
     def test_rows_are_focusable_and_open_the_window(self):
@@ -251,7 +256,7 @@ class DetailDialogTests(LibraryRedesignBase):
             self.assertIn(needle, actions)
 
     def test_escape_focus_trap_and_focus_return_are_wired(self):
-        page = web.render(self.state, "all")
+        page = inline_assets(web.render(self.state, "all"))
         script = page.split("<script>")[1]
         self.assertIn("abBookTrap", script)
         self.assertIn("abBookReturn", script)
@@ -285,7 +290,7 @@ class RowActionTests(LibraryRedesignBase):
 
 class ColourTokenTests(LibraryRedesignBase):
     def test_every_colour_literal_in_the_served_page_lives_in_root(self):
-        page = web.render(self.state, "all")
+        page = inline_assets(web.render(self.state, "all"))
         styles = "".join(re.findall(r"<style>(.*?)</style>", page, re.S))
         root = re.search(r":root\s*\{[^}]*\}", styles).group(0)
         outside = styles.replace(root, "")
@@ -342,7 +347,7 @@ class ConfigurationMovedTests(LibraryRedesignBase):
         line = re.findall(r'<p class="ab-feedline">.*?</p>', page, re.S)
         self.assertEqual(len(line), 1)
         self.assertIn('href="/settings?tab=watcher"', line[0])
-        watcher = web.render_settings(self.state, "watcher")
+        watcher = inline_assets(web.render_settings(self.state, "watcher"))
         panel = watcher.split('id="ab-tab-watcher"')[1]
         self.assertIn('id="ab-wizcard"', panel)
         self.assertIn("Fetch books too?", panel)

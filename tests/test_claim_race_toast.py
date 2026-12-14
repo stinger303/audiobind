@@ -22,6 +22,11 @@ import unittest
 from pathlib import Path
 
 from audiobind import web
+
+try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
 from tests.live import LiveServerCase
 from tests.test_fix_b9_delete_toast import HARNESS, function_source
 
@@ -33,7 +38,7 @@ class ServedPageCarriesDuplicateHandling(LiveServerCase):
     def test_library_page_serves_the_already_branch(self):
         status, body = self.request("/", headers={}, raw=True)
         self.assertEqual(status, 200)
-        page = body.decode("utf-8")
+        page = inline_assets(body.decode("utf-8"))
         self.assertIn(DELETING, page)
         self.assertIn(GONE, page)
         start = page.index("function abModalConfirm()")

@@ -111,8 +111,11 @@ class TestAttrAndCsp(unittest.TestCase):
         self.assertNotIn("script-src", csp)
 
     def test_page_still_has_one_inline_script(self):
-        page = web.PAGE.replace("{script}", web.SCRIPT)
-        self.assertEqual(len(re.findall(r"<script\b", page)), 1)
+        """P4: the code is two deferred /assets/ scripts; the one inline <script> left is the page data."""
+        page = web.PAGE
+        self.assertEqual(len(re.findall(r"<script\b", page)), 3)
+        self.assertEqual(len(re.findall(r"<script>", page)), 1)
+        self.assertEqual(len(re.findall(r"<script src=\"[^\"]+\" defer></script>", page)), 2)
 
 
 class TestStartManualReturnsString(unittest.TestCase):

@@ -16,6 +16,11 @@ from audiobind.control import CONTROL
 from audiobind.state import UnitState
 
 try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
+try:
     from live import LiveServerCase
 except ImportError:
     from tests.live import LiveServerCase
@@ -171,7 +176,7 @@ class AuthLiveTests(LiveServerCase):
         status, _, body = self.raw("/login")
         self.assertEqual(status, 200)
         self.assertIn(b'type="password"', body)
-        self.assertIn(b"--ab-bg", body)  # the app's dark theme
+        self.assertIn(b"--ab-bg", inline_assets(body.decode()).encode())  # the app's dark theme
         self.assertEqual(self.raw("/favicon.svg")[0] in (200, 404), True)
 
     # -- login flow ------------------------------------------------------------------------

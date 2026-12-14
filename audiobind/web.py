@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import gzip
+import hashlib
 import ipaddress
 import json
 import logging
@@ -2804,7 +2805,9 @@ PAGE = """<!doctype html>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/favicon.svg">
 <meta name="theme-color" content="#5e6ad2">
-<style>{styles}</style></head><body>
+<link rel="stylesheet" href="{styles_href}">
+<script src="{nav_src}" defer></script>
+<script src="{page_src}" defer></script></head><body>
 <aside class="ab-rail">
   <div class="ab-rail-brand"><a href="/?status=all" title="Back to the library">Audiobind</a></div>
   <div class="ab-rail-label">Workspace</div>
@@ -2927,12 +2930,10 @@ PAGE = """<!doctype html>
 </div>
 
 <script>
-{nav_script}
 window.AB_QUERY = {query_js};
 window.AB_STATUS = {status_js};
 window.AB_SORT_COLUMN = {sort_column_js};
 window.AB_SORT_DIR = {sort_dir_js};
-{script}
 </script>
 </body></html>"""
 
@@ -2943,7 +2944,9 @@ SETTINGS_PAGE = """<!doctype html>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/favicon.svg">
 <meta name="theme-color" content="#5e6ad2">
-<style>{styles}</style></head><body>
+<link rel="stylesheet" href="{styles_href}">
+<script src="{nav_src}" defer></script>
+<script src="{page_src}" defer></script></head><body>
 <aside class="ab-rail">
   <div class="ab-rail-brand"><a href="/?status=all" title="Back to the library">Audiobind</a></div>
   <div class="ab-rail-label">Workspace</div>
@@ -3003,14 +3006,31 @@ SETTINGS_PAGE = """<!doctype html>
     </div>
   </div>
 </div>
-<script>
-{nav_script}
-{settings_script}
-{account_script}
-{watcher_script}
-{library_script}
-</script>
 </body></html>"""
+
+LOGIN_STYLES = """body{align-items:center;justify-content:center;overflow:auto}
+.ab-login{width:340px;max-width:calc(100vw - 32px);background:var(--ab-panel);
+  border:1px solid var(--ab-border);border-radius:12px;padding:28px 24px}
+.ab-login h1{font-size:19px;font-weight:600;margin-bottom:4px}
+.ab-login p{color:var(--ab-text3);font-size:14px;margin-bottom:18px}
+.ab-login label{display:block;color:var(--ab-text3);font-size:12.5px;margin-bottom:6px}
+.ab-login .ab-in{width:100%;margin-bottom:14px}
+.ab-login .ab-save{width:100%;justify-content:center}
+.ab-login .ab-remember{display:flex;align-items:center;gap:8px;margin-bottom:2px;cursor:pointer}
+.ab-login .ab-remember-hint{color:var(--ab-text3);font-size:12px;margin:0 0 14px 22px}
+.ab-login .ab-err{color:var(--ab-red);font-size:14px;margin:-4px 0 12px}
+"""
+
+SETUP_STYLES = """body{align-items:center;justify-content:center;overflow:auto}
+.ab-setup{width:380px;max-width:calc(100vw - 32px);background:var(--ab-panel);
+  border:1px solid var(--ab-border);border-radius:12px;padding:28px 24px}
+.ab-setup h1{font-size:19px;font-weight:600;margin-bottom:4px}
+.ab-setup p{color:var(--ab-text3);font-size:14px;line-height:1.5;margin-bottom:18px}
+.ab-setup label{display:block;color:var(--ab-text3);font-size:12.5px;margin-bottom:6px}
+.ab-setup .ab-in{width:100%;margin-bottom:14px}
+.ab-setup .ab-save{width:100%;justify-content:center}
+.ab-setup .ab-setup-err{color:var(--ab-red);font-size:14px;margin:-4px 0 12px}
+"""
 
 LOGIN_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -3018,19 +3038,8 @@ LOGIN_PAGE = """<!doctype html>
 <title>Audiobind &middot; Sign in</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <meta name="theme-color" content="#5e6ad2">
-<style>{styles}
-body{{align-items:center;justify-content:center;overflow:auto}}
-.ab-login{{width:340px;max-width:calc(100vw - 32px);background:var(--ab-panel);
-  border:1px solid var(--ab-border);border-radius:12px;padding:28px 24px}}
-.ab-login h1{{font-size:19px;font-weight:600;margin-bottom:4px}}
-.ab-login p{{color:var(--ab-text3);font-size:14px;margin-bottom:18px}}
-.ab-login label{{display:block;color:var(--ab-text3);font-size:12.5px;margin-bottom:6px}}
-.ab-login .ab-in{{width:100%;margin-bottom:14px}}
-.ab-login .ab-save{{width:100%;justify-content:center}}
-.ab-login .ab-remember{{display:flex;align-items:center;gap:8px;margin-bottom:2px;cursor:pointer}}
-.ab-login .ab-remember-hint{{color:var(--ab-text3);font-size:12px;margin:0 0 14px 22px}}
-.ab-login .ab-err{{color:var(--ab-red);font-size:14px;margin:-4px 0 12px}}
-</style></head><body>
+<link rel="stylesheet" href="{styles_href}">
+<link rel="stylesheet" href="{extra_href}"></head><body>
 <main class="ab-login">
   <h1>Audiobind</h1>
   <p>{login_hint}</p>
@@ -3057,17 +3066,8 @@ SETUP_PAGE = """<!doctype html>
 <title>Audiobind &#183; Create your account</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <meta name="theme-color" content="#5e6ad2">
-<style>{styles}
-body{{align-items:center;justify-content:center;overflow:auto}}
-.ab-setup{{width:380px;max-width:calc(100vw - 32px);background:var(--ab-panel);
-  border:1px solid var(--ab-border);border-radius:12px;padding:28px 24px}}
-.ab-setup h1{{font-size:19px;font-weight:600;margin-bottom:4px}}
-.ab-setup p{{color:var(--ab-text3);font-size:14px;line-height:1.5;margin-bottom:18px}}
-.ab-setup label{{display:block;color:var(--ab-text3);font-size:12.5px;margin-bottom:6px}}
-.ab-setup .ab-in{{width:100%;margin-bottom:14px}}
-.ab-setup .ab-save{{width:100%;justify-content:center}}
-.ab-setup .ab-setup-err{{color:var(--ab-red);font-size:14px;margin:-4px 0 12px}}
-</style></head><body>
+<link rel="stylesheet" href="{styles_href}">
+<link rel="stylesheet" href="{extra_href}"></head><body>
 <main class="ab-setup">
   <h1>Welcome to Audiobind</h1>
   <p>Create the account that signs in to this server. There is only one account; you can
@@ -3100,14 +3100,14 @@ def render_login(error: str = "", username: str = "", legacy: bool = False, reme
         else "Sign in to continue."
     )
     return LOGIN_PAGE.format(
-        styles=STYLES, login_error=err, login_username=_attr(username), login_hint=_html(hint)
+        styles_href=STYLES_HREF, extra_href=LOGIN_STYLES_HREF, login_error=err, login_username=_attr(username), login_hint=_html(hint)
     )
 
 
 def render_setup(error: str = "", username: str = "") -> str:
     err = f'<div class="ab-setup-err" role="alert">{_html(error)}</div>' if error else ""
     return SETUP_PAGE.format(
-        styles=STYLES, setup_error=err, setup_username=_attr(username), setup_min=auth_mod.PASSWORD_MIN
+        styles_href=STYLES_HREF, extra_href=SETUP_STYLES_HREF, setup_error=err, setup_username=_attr(username), setup_min=auth_mod.PASSWORD_MIN
     )
 
 
@@ -3470,7 +3470,9 @@ SERIES_PAGE = """<!doctype html>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/favicon.svg">
 <meta name="theme-color" content="#5e6ad2">
-<style>{styles}</style></head><body>
+<link rel="stylesheet" href="{styles_href}">
+<script src="{nav_src}" defer></script>
+<script src="{page_src}" defer></script></head><body>
 <aside class="ab-rail">
   <div class="ab-rail-brand"><a href="/?status=all" title="Back to the library">Audiobind</a></div>
   <div class="ab-rail-label">Workspace</div>
@@ -3507,10 +3509,6 @@ SERIES_PAGE = """<!doctype html>
   </div>
 </main>
 <div id="ab-toast" role="status" aria-live="polite"></div>
-<script>
-{nav_script}
-{series_script}
-</script>
 </body></html>"""
 
 SERIES_SCRIPT = """
@@ -5063,7 +5061,9 @@ def render_series(state) -> str:
     return SERIES_PAGE.format(
         **_rail_view_marks(None),
         signout=signout_html(state),
-        styles=STYLES,
+        styles_href=STYLES_HREF,
+        nav_src=NAV_SRC,
+        page_src=SERIES_PAGE_SRC,
         version=__version__,
         rail_total=sum(counts.values()),
         rail_attention_count=rc["attention"],
@@ -5075,8 +5075,6 @@ def render_series(state) -> str:
         output=_breakable_path(CONFIG.host_output or str(CONFIG.output_root)),
         output_attr=_attr(CONFIG.host_output or str(CONFIG.output_root)),
         body=body,
-        nav_script=NAV_SCRIPT,
-        series_script=SERIES_SCRIPT,
         series_rev=_attr(rev),
     )
 
@@ -5093,7 +5091,9 @@ DISCOVER_PAGE = """<!doctype html>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/favicon.svg">
 <meta name="theme-color" content="#5e6ad2">
-<style>{styles}</style></head><body>
+<link rel="stylesheet" href="{styles_href}">
+<script src="{nav_src}" defer></script>
+<script src="{page_src}" defer></script></head><body>
 <aside class="ab-rail">
   <div class="ab-rail-brand"><a href="/?status=all" title="Back to the library">Audiobind</a></div>
   <div class="ab-rail-label">Workspace</div>
@@ -5130,10 +5130,6 @@ DISCOVER_PAGE = """<!doctype html>
   </div>
 </main>
 <div id="ab-toast" role="status" aria-live="polite"></div>
-<script>
-{nav_script}
-{discover_script}
-</script>
 </body></html>"""
 
 DISCOVER_SCRIPT = """
@@ -7257,18 +7253,20 @@ def render_discover(state, tab: str = "search", title: str = "", author: str = "
             body = _discover_search_body(result)
         else:
             body = _discover_search_body({"title": "", "author": ""}) + _discover_recs_body(state)
-    return _discover_shell(state, page_title, body, DISCOVER_SCRIPT, active)
+    return _discover_shell(state, page_title, body, DISCOVER_PAGE_SRC, active)
 
 
-def _discover_shell(state, page_title: str, body: str, script: str, active: str = "") -> str:
+def _discover_shell(state, page_title: str, body: str, script_src: str, active: str = "") -> str:
     """The rail, the top bar and one content column (the Discover books page's frame; the Set up downloading
-    wizard uses it too). ``body`` and ``script`` go in as they are."""
+    wizard uses it too). ``body`` goes in as it is; ``script_src`` is the hashed path of the page's own script asset."""
     counts = state.counts()
     rc = rail_counts(state, counts)
     return DISCOVER_PAGE.format(
         **_rail_view_marks(None),
         signout=signout_html(state),
-        styles=STYLES,
+        styles_href=STYLES_HREF,
+        nav_src=NAV_SRC,
+        page_src=script_src,
         version=__version__,
         page_title=page_title,
         rail_total=sum(counts.values()),
@@ -7281,8 +7279,6 @@ def _discover_shell(state, page_title: str, body: str, script: str, active: str 
         output=_breakable_path(CONFIG.host_output or str(CONFIG.output_root)),
         output_attr=_attr(CONFIG.host_output or str(CONFIG.output_root)),
         disc_body=body,
-        nav_script=NAV_SCRIPT,
-        discover_script=script,
     )
 
 
@@ -8431,7 +8427,7 @@ def render_wizard(state, step_param=None, host: str = "", filled: str = "", site
         inner = (f'<h2 class="ab-wiz-title" id="ab-wiz-title">{_html(heading)}</h2>'
                  + _wizard_body(state, step, progress["mode"], host, filled, site))
     body = '<div class="ab-wiz">' + _wizard_indicator(step, progress["mode"]) + inner + "</div>"
-    return _discover_shell(state, "Set up downloading", body, WIZARD_SCRIPT)
+    return _discover_shell(state, "Set up downloading", body, WIZARD_PAGE_SRC)
 
 
 WIZARD_SCRIPT = """
@@ -8822,7 +8818,9 @@ def render_settings(state, tab: str = "") -> str:
     rc = rail_counts(state, counts)
     return SETTINGS_PAGE.format(
         signout=signout_html(state),
-        styles=STYLES,
+        styles_href=STYLES_HREF,
+        nav_src=NAV_SRC,
+        page_src=SETTINGS_PAGE_SRC,
         version=__version__,
         **_rail_view_marks(None),
         set_active=" ab-active",
@@ -8843,11 +8841,6 @@ def render_settings(state, tab: str = "") -> str:
         advanced_panel=panel("advanced", _advanced_tab(region)),
         account_panel=panel("account", _account_tab(state)),
         savebar_hidden=" hidden" if tab == "account" else "",
-        nav_script=NAV_SCRIPT,
-        settings_script=SETTINGS_SCRIPT,
-        account_script=ACCOUNT_SCRIPT,
-        watcher_script=WATCHER_SCRIPT,
-        library_script=LIBRARY_SCRIPT,
     )
 
 
@@ -10123,9 +10116,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     return PAGE.format(
         **_rail_view_marks(view),
         signout=signout_html(state),
-        styles=STYLES,
-        nav_script=NAV_SCRIPT,
-        script=SCRIPT,
+        styles_href=STYLES_HREF,
+        nav_src=NAV_SRC,
+        page_src=LIBRARY_PAGE_SRC,
         version=__version__,
         ingest_warning=_ingest_warning(),
         health_stale=health_stale,
@@ -11045,9 +11038,10 @@ SECURITY_HEADERS_CSP = "frame-ancestors 'none'; object-src 'none'; base-uri 'non
 #: added to every response (including BaseHTTPRequestHandler's own error pages)
 SECURITY_HEADERS = (
     ("X-Frame-Options", "DENY"),
-    # No script-src on purpose: the page is built on one inline <script> and inline onclick=
-    # handlers, so a script-src without 'unsafe-inline' breaks every button and one with it
-    # buys nothing. Do not "fix" this by adding one.
+    # No script-src on purpose: the page code is served from /assets/ now, but the pages still carry
+    # inline onclick= handlers and a small inline data <script>, so a script-src without
+    # 'unsafe-inline' breaks every button and one with it buys nothing. Do not "fix" this by adding
+    # one here; the CSP pass owns it.
     ("Content-Security-Policy", SECURITY_HEADERS_CSP),
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "same-origin"),
@@ -11056,6 +11050,76 @@ SECURITY_HEADERS = (
 NO_STORE_TYPES = frozenset({"text/html", "application/json"})
 #: the largest JSON body any endpoint accepts
 MAX_BODY = 64 * 1024
+# ---------------------------------------------------------------------------- static assets
+# P4: the stylesheet and the page scripts are stable code, so they are served as separate responses at
+# content-hashed URLs, cached for a year and compressed once, not inlined into every page. Only the
+# per-request data (the AB_* values) stays inline. The hash is taken from the bytes at import time: change
+# a byte and the URL changes, so a browser can never keep an old copy under a new page.
+ASSET_PREFIX = "/assets/"
+#: one year: the URL changes with the bytes, so a copy can never go stale
+ASSET_MAX_AGE = 31536000
+ASSET_CACHE_CONTROL = f"public, max-age={ASSET_MAX_AGE}, immutable"
+ASSET_HASH_LEN = 16
+
+
+class Asset:
+    """One static asset: its bytes, its hashed path, and its gzip form (made once, on first use)."""
+
+    __slots__ = ("name", "content_type", "body", "digest", "path", "_gzip", "_lock")
+
+    def __init__(self, name: str, text: str, content_type: str, ext: str):
+        self.name = name
+        self.content_type = content_type
+        self.body = text.encode("utf-8")
+        #: sha256 of the stored bytes, cut to ASSET_HASH_LEN hex characters
+        self.digest = hashlib.sha256(self.body).hexdigest()[:ASSET_HASH_LEN]
+        self.path = f"{ASSET_PREFIX}{name}.{self.digest}.{ext}"
+        self._gzip: bytes | None = None
+        self._lock = threading.Lock()
+
+    def gzipped(self) -> bytes:
+        """The gzip form of ``body``. Compressed the first time it is asked for and kept: a repeat
+        request (or another thread) gets the stored bytes, never a second compression."""
+        stored = self._gzip
+        if stored is None:
+            with self._lock:
+                if self._gzip is None:
+                    self._gzip = gzip.compress(self.body, compresslevel=GZIP_LEVEL, mtime=0)
+                stored = self._gzip
+        return stored
+
+
+#: hashed path -> Asset, for every static asset the pages reference
+ASSETS: dict[str, Asset] = {}
+
+
+def _register_asset(name: str, text: str, kind: str) -> str:
+    """Add one asset and return its hashed URL path. ``kind`` is "css" or "js"."""
+    content_type, ext = {
+        "css": ("text/css; charset=utf-8", "css"),
+        "js": ("application/javascript; charset=utf-8", "js"),
+    }[kind]
+    asset = Asset(name, text, content_type, ext)
+    ASSETS[asset.path] = asset
+    return asset.path
+
+
+# Registered after every STYLES/SCRIPT constant is final (STYLES and SETTINGS_SCRIPT are extended above).
+STYLES_HREF = _register_asset("styles", STYLES, "css")
+LOGIN_STYLES_HREF = _register_asset("login", LOGIN_STYLES, "css")
+SETUP_STYLES_HREF = _register_asset("setup", SETUP_STYLES, "css")
+#: shared by every page (the drawer, the reload that keeps your place, abFetchTimed)
+NAV_SRC = _register_asset("nav", NAV_SCRIPT, "js")
+#: the page's own code
+LIBRARY_PAGE_SRC = _register_asset("library", SCRIPT, "js")
+SETTINGS_PAGE_SRC = _register_asset(
+    "settings", "\n".join((SETTINGS_SCRIPT, ACCOUNT_SCRIPT, WATCHER_SCRIPT, LIBRARY_SCRIPT)), "js"
+)
+SERIES_PAGE_SRC = _register_asset("series", SERIES_SCRIPT, "js")
+DISCOVER_PAGE_SRC = _register_asset("discover", DISCOVER_SCRIPT, "js")
+WIZARD_PAGE_SRC = _register_asset("wizard", WIZARD_SCRIPT, "js")
+
+
 #: PERF-HTTP11: response compression. Only these text types, only between these sizes; level 6 is
 #: zlib's default speed/ratio point (a 200 KB page compresses in a couple of milliseconds)
 GZIP_TYPES = frozenset({"text/html", "application/json", "text/css", "application/javascript"})
@@ -11264,15 +11328,33 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return True
 
-    def _wants_gzip(self, body: bytes, content_type: str) -> bool:
-        """PERF-HTTP11: compress a text body of GZIP_MIN..GZIP_MAX bytes for a client that accepts
-        gzip. Covers, icons and anything else binary are never compressed (the type allowlist)."""
+    @staticmethod
+    def _gzip_eligible(body: bytes, content_type: str) -> bool:
+        """A text body of GZIP_MIN..GZIP_MAX bytes: one that is compressed for a client that accepts
+        gzip, and so one whose answer varies with Accept-Encoding. Covers, icons and anything else
+        binary are never compressed (the type allowlist)."""
         if not GZIP_MIN <= len(body) <= GZIP_MAX:
             return False
-        if content_type.split(";", 1)[0].strip().lower() not in GZIP_TYPES:
-            return False
+        return content_type.split(";", 1)[0].strip().lower() in GZIP_TYPES
+
+    def _accepts_gzip(self) -> bool:
         headers = getattr(self, "headers", None)
         return headers is not None and accepts_gzip(headers.get("Accept-Encoding", ""))
+
+    def _wants_gzip(self, body: bytes, content_type: str) -> bool:
+        """PERF-HTTP11: compress this body for this client (eligible, and the client accepts gzip)."""
+        return self._gzip_eligible(body, content_type) and self._accepts_gzip()
+
+    def _send_asset(self, path: str) -> None:
+        """P4: a hashed static asset (the stylesheet or one script). The URL carries the content hash,
+        so the answer never changes and may be kept for a year; an unknown or stale hash is a 404."""
+        asset = ASSETS.get(path)
+        if asset is None:
+            self._send(404, b"no such asset", "text/plain")
+            return
+        self._send(
+            200, asset.body, asset.content_type, {"Cache-Control": ASSET_CACHE_CONTROL}, asset=asset
+        )
 
     def do_HEAD(self):  # noqa: N802
         """The GET answer's status and headers (Content-Length included), without the body."""
@@ -11342,18 +11424,32 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return payload
 
-    def _send(self, code: int, body: bytes, content_type: str, headers: dict | None = None) -> None:
+    def _send(
+        self, code: int, body: bytes, content_type: str, headers: dict | None = None, asset: Asset | None = None
+    ) -> None:
+        """``asset``: ``body`` is that static asset's bytes. A gzip client then gets the form stored
+        with the asset (made once), not a fresh compression of ``body``."""
         if self._body_unread():
             # PERF-HTTP11: whatever is left of the request body would be read as the next request
             self.close_connection = True
-        gzipped = self._wants_gzip(body, content_type)
-        if gzipped:
-            body = gzip.compress(body, compresslevel=GZIP_LEVEL, mtime=0)
+        if asset is not None:
+            varies = True
+            gzipped = self._accepts_gzip()
+            if gzipped:
+                body = asset.gzipped()
+        else:
+            # P4: Vary goes on every answer that COULD be compressed, the plain one too, or a shared
+            # cache that stored the plain copy would hand it to a gzip client (and the reverse)
+            varies = self._gzip_eligible(body, content_type)
+            gzipped = varies and self._accepts_gzip()
+            if gzipped:
+                body = gzip.compress(body, compresslevel=GZIP_LEVEL, mtime=0)
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         if gzipped:
             self.send_header("Content-Encoding", "gzip")
+        if varies:
             self.send_header("Vary", "Accept-Encoding")
         for name, value in (headers or {}).items():
             for one in value if isinstance(value, list) else [value]:  # Set-Cookie may repeat
@@ -11495,6 +11591,8 @@ class Handler(BaseHTTPRequestHandler):
         SETUP_NEEDED (no account exists yet)."""
         clean = path.rstrip("/")
         creds = self.state.get_credentials()
+        if path in ASSETS:  # P4: public static code (the login page needs its stylesheet), never data
+            return 0
         if creds is None and not CONFIG.auth_token:
             return 0 if clean in self.SETUP_EXEMPT else self.SETUP_NEEDED
         if clean in self.AUTH_EXEMPT or clean == self.HEALTH_PATH:
@@ -11791,6 +11889,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(303, b"", "text/plain", {"Location": "/"})
             return
         if self._refuse_get_on_post_only(path):
+            return
+        if path.startswith(ASSET_PREFIX):
+            self._send_asset(path)
             return
         if path in ("/favicon.svg", "/icon.svg"):
             icon = ICON_PATH

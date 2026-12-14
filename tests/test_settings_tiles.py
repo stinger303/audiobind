@@ -14,6 +14,11 @@ from audiobind.config import CONFIG
 from audiobind.state import State
 
 try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
+try:
     from live import LiveServerCase
     from test_series import book
 except ImportError:
@@ -203,7 +208,7 @@ class TestWatcherTab(SettingsCase):
         self.assertIn('data-setting="tracker_url"', watcher)
         self.assertNotIn("hidden in this review build", page)
         self.assertIn("<code>TRACKER_PROXY</code>", panels(page)["advanced"])
-        self.assertIn("function abTestSession()", page)  # the watcher's script is still on the page
+        self.assertIn("function abTestSession()", inline_assets(page))  # the watcher's script is still on the page
 
 
 class TestAccountAndAdvanced(SettingsCase):

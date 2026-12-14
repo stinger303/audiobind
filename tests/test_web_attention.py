@@ -10,6 +10,11 @@ from unittest import mock
 from audiobind import web
 from audiobind.state import State, UnitState
 
+try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
 
 def render_with(units, status=""):
     with tempfile.TemporaryDirectory() as tmp:
@@ -460,7 +465,7 @@ class TestViewNamesItself(unittest.TestCase):
                     cells = len(re.findall(r"<td[ >]", row))
                     self.assertEqual(cells - row.count('<td class="ab-seriescell">'), len(heads))
                 self.assertIn('[data-view="table"] .ab-tbl tbody tr.urow>td.ab-seriescell{display:none}',
-                              page)
+                              inline_assets(page))
 
     def test_every_colspan_spans_the_table(self):
         self.assertEqual(web.TOTAL_COLUMNS, len(web.COLUMNS) + 3)

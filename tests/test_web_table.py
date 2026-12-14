@@ -11,6 +11,11 @@ from audiobind import web
 from audiobind.control import CONTROL
 from audiobind.state import State, UnitState
 
+try:
+    from pageassets import inline_assets
+except ImportError:
+    from tests.pageassets import inline_assets
+
 
 def unit(**kw):
     kw.setdefault("path", "Author/Book")
@@ -177,14 +182,14 @@ class TestRenderedSearchAndSort(unittest.TestCase):
 
     def test_the_table_layout_is_fixed_so_columns_never_grow(self):
         """Auto table layout let long titles push columns past any max-width."""
-        page = web.render(self.state)
+        page = inline_assets(web.render(self.state))
         self.assertIn("table-layout:fixed", page)
         self.assertIn("white-space:nowrap", web.STYLES.split(".ab-bookcell .ab-btitle{")[1][:200])
         self.assertNotIn("max-width:38%", web.STYLES)
 
     def test_the_sticky_header_spans_every_column(self):
         """A .ab-bookcell th once got display:flex from the cell rule and broke the bar."""
-        page = web.render(self.state)
+        page = inline_assets(web.render(self.state))
         self.assertNotIn('<th class="ab-sort ab-bookcell"', page)
         self.assertIn("td.ab-bookcell{", page)
         self.assertNotIn("\n.ab-bookcell{", page)
@@ -229,7 +234,7 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         self.assertIn('title="/mnt/user/data/media/audiobooks-fixed-long-path"', page)
 
     def test_the_action_toast_exists(self):
-        page = web.render(self.state)
+        page = inline_assets(web.render(self.state))
         self.assertIn('id="ab-toast"', page)
         self.assertIn("function abToast(", page)
 
