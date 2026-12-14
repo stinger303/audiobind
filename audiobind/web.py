@@ -13442,15 +13442,19 @@ class Handler(BaseHTTPRequestHandler):
         elif action == "stop":
             CONTROL.stop()
             self.state.set_meta("paused", True)
-        elif action == "dry_run":
-            desired = bool(payload.get("value", not CONTROL.dry_run))
-            CONTROL.set_dry_run(desired)
-            self.state.set_meta("dry_run", desired)
-        elif action == "watcher_dry_run":
-            # the watcher's own switch: never touches the pipeline's dry_run
-            desired = bool(payload.get("value", not CONTROL.watcher_dry_run))
-            CONTROL.set_watcher_dry_run(desired)
-            self.state.set_meta("watcher_dry_run", desired)
+        elif action in ("dry_run", "watcher_dry_run"):
+            # P1-1: an explicit JSON boolean or nothing. A missing value used to toggle (a replayed
+            # stale POST could turn real downloads back on) and "false" used to become True.
+            desired = payload.get("value")
+            if not isinstance(desired, bool):
+                self._send(400, b'{"error":"value must be true or false"}', "application/json")
+                return
+            if action == "dry_run":
+                CONTROL.set_dry_run(desired)
+            else:
+                # the watcher's own switch: never touches the pipeline's dry_run
+                CONTROL.set_watcher_dry_run(desired)
+            self.state.set_meta(action, desired)
         elif action == "sort":
             column = str(payload.get("column", "scan"))
             direction = str(payload.get("direction", "desc")).lower()

@@ -1,0 +1,122 @@
+"""AUDIT P1 quick wins - one class per item; every test name says which item (P1-n) it proves."""
+
+import json
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from audiobind import catalog, web
+from audiobind import discover as discover_mod
+from audiobind.config import CONFIG
+from audiobind.control import CONTROL
+from audiobind.state import State, UnitState
+
+try:
+    from live import LiveServerCase
+    from test_manual_outcome import function_source
+except ImportError:
+    from tests.live import LiveServerCase
+    from tests.test_manual_outcome import function_source
+
+ASIN = "B005EHN61O"
+
+
+class RawServerCase(LiveServerCase):
+    """LiveServerCase plus byte-level requests (the framing and cache tests need to say exactly
+    what is on the wire) and a restore of the process-wide CONTROL switches."""
+
+    def setUp(self):
+        super().setUp()
+        self._switches = (CONTROL._dry_run, CONTROL._watcher_dry_run)
+        CONTROL._paused.clear()
+
+    def tearDown(self):
+        CONTROL._dry_run, CONTROL._watcher_dry_run = self._switches
+        CONTROL._paused.clear()
+        CONTROL.clear_scan()
+        super().tearDown()
+
+    def raw(self, request: bytes) -> bytes:
+        with socket.create_connection(("127.0.0.1", CONFIG.web_port), timeout=10) as sock:
+            sock.sendall(request)
+            data = b""
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        self.settle()
+        return data
+
+    def reply(self, request: bytes) -> tuple[int, dict, bytes]:
+        data = self.raw(request)
+        head, _, body = data.partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        headers = {}
+        for line in lines[1:]:
+            name, _, value = line.partition(": ")
+            headers[name.lower()] = value
+        return int(lines[0].split(" ")[1]), headers, body
+
+    def host(self, cookie: bool = True) -> bytes:
+        jar = f"Cookie: {self.cookie}\r\n" if cookie else ""
+        return f"Host: 127.0.0.1:{CONFIG.web_port}\r\n{jar}".encode()
+
+    def post_bytes(self, path: str, body: bytes, extra: bytes = b"", length: bytes | None = None,
+                   cookie: bool = True, close: bool = True) -> tuple[int, dict, bytes]:
+        """One POST. ``close=False`` leaves the connection to the server: a reply that comes back
+        at all (rather than timing out) then proves the server itself closed it."""
+        head = (b"POST " + path.encode() + b" HTTP/1.1\r\n" + self.host(cookie)
+                + b"Content-Type: application/json\r\n")
+        if length is not None:
+            head += b"Content-Length: " + length + b"\r\n"
+        tail = b"Connection: close\r\n" if close else b""
+        return self.reply(head + extra + tail + b"\r\n" + body)
+
+    def get(self, path: str, cookie: bool = True) -> tuple[int, dict, bytes]:
+        return self.reply(b"GET " + path.encode() + b" HTTP/1.1\r\n" + self.host(cookie)
+                          + b"Connection: close\r\n\r\n")
+
+
+class DryRunBooleanTests(RawServerCase):
+    """P1-1: dry_run / watcher_dry_run need an explicit JSON boolean."""
+
+    SWITCHES = (("dry_run", "dry_run"), ("watcher_dry_run", "watcher_dry_run"))
+
+    def test_p1_1_a_real_boolean_sets_the_switch_and_the_meta_row(self):
+        for action, attr in self.SWITCHES:
+            for value in (True, False, True):
+                with self.subTest(action=action, value=value):
+                    status, body = self.post({"action": action, "value": value}, path="/api/control")
+                    self.assertEqual(status, 200, body)
+                    self.assertIs(getattr(CONTROL, attr), value)
+                    self.assertIs(self.state.get_meta(action), value)
+
+    def test_p1_1_anything_but_a_boolean_is_a_400_and_changes_nothing(self):
+        bad = {"missing": {}, "null": {"value": None}, "string": {"value": "false"},
+               "zero": {"value": 0}, "one": {"value": 1}, "text_true": {"value": "true"}}
+        for action, attr in self.SWITCHES:
+            for current in (True, False):
+                # establish a known state through the valid path, then try to move it
+                self.post({"action": action, "value": current}, path="/api/control")
+                for name, extra in bad.items():
+                    with self.subTest(action=action, current=current, shape=name):
+                        status, body = self.post({"action": action, **extra}, path="/api/control")
+                        self.assertEqual(status, 400, body)
+                        self.assertIn("error", body)
+                        self.assertIs(getattr(CONTROL, attr), current)
+                        self.assertIs(self.state.get_meta(action), current)
+
+    def test_p1_1_a_refused_request_leaves_an_unset_switch_unset(self):
+        CONTROL._dry_run = CONTROL._watcher_dry_run = None
+        for action, _attr in self.SWITCHES:
+            status, _ = self.post({"action": action}, path="/api/control")
+            self.assertEqual(status, 400)
+            self.assertIsNone(self.state.get_meta(action))
+        self.assertIsNone(CONTROL._dry_run)
+        self.assertIsNone(CONTROL._watcher_dry_run)

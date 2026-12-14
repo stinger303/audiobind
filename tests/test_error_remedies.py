@@ -35,6 +35,7 @@ INTERNAL = {
     "unknown setting",
     "unknown tile",
     "bad sort",
+    "value must be true or false",  # P1-1: the page's switches always send a JSON boolean
     'send "missing": "all" with a series',
     "source path escapes library root",
     "output path escapes output root",
