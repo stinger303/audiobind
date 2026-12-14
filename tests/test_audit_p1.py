@@ -120,3 +120,66 @@ class DryRunBooleanTests(RawServerCase):
             self.assertIsNone(self.state.get_meta(action))
         self.assertIsNone(CONTROL._dry_run)
         self.assertIsNone(CONTROL._watcher_dry_run)
+
+
+class RequestFramingTests(RawServerCase):
+    """P1-2: ambiguous framing is a 400 + close before any handler runs."""
+
+    PAUSE = b'{"action":"pause"}'
+
+    def assert_untouched(self):
+        self.assertFalse(CONTROL.paused)
+        self.assertIsNone(self.state.get_meta("paused"))
+
+    def refused(self, *args, **kwargs):
+        """A refusal must come back although the client never asked to close: the server hung up."""
+        status, headers, body = self.post_bytes(*args, close=False, **kwargs)
+        self.assertEqual(status, 400, body)
+        self.assertEqual(headers.get("connection"), "close")
+        self.assert_untouched()
+
+    def test_p1_2_transfer_encoding_is_refused_and_runs_nothing(self):
+        chunked = b"12\r\n" + self.PAUSE + b"\r\n0\r\n\r\n"
+        for extra in (b"Transfer-Encoding: chunked\r\n", b"Transfer-Encoding: identity\r\n"):
+            with self.subTest(extra=extra):
+                self.refused("/api/control", chunked, extra)
+
+    def test_p1_2_transfer_encoding_beside_a_content_length_is_refused(self):
+        self.refused("/api/control", self.PAUSE, b"Transfer-Encoding: chunked\r\n",
+                     length=str(len(self.PAUSE)).encode())
+
+    def test_p1_2_conflicting_content_lengths_are_refused(self):
+        size = len(self.PAUSE)
+        self.refused("/api/control", self.PAUSE, b"Content-Length: " + str(size + 4).encode() + b"\r\n",
+                     length=str(size).encode())
+
+    def test_p1_2_a_content_length_that_is_not_a_plain_integer_is_refused(self):
+        for value in (b"-1", b"lots", b"+18", b"1.5", b"0x12", b"", b"18, 18", b"\xd9\xa1"):
+            with self.subTest(value=value):
+                self.refused("/api/control", self.PAUSE, length=value)
+
+    def test_p1_2_the_same_content_length_twice_is_not_a_conflict(self):
+        body = json.dumps({"action": "sort", "column": "title", "direction": "asc"}).encode()
+        size = str(len(body)).encode()
+        twice = b"Content-Length: " + size + b"\r\n"
+        status, _, _ = self.post_bytes("/api/control", body, twice, length=size)
+        self.assertEqual(status, 200)
+
+    def test_p1_2_a_normal_post_still_works(self):
+        status, _, body = self.post_bytes("/api/control", self.PAUSE, length=str(len(self.PAUSE)).encode())
+        self.assertEqual(status, 200, body)
+        self.assertTrue(CONTROL.paused)
+        self.assertIs(self.state.get_meta("paused"), True)
+
+    def test_p1_2_a_get_with_framing_trouble_is_refused_too(self):
+        status, _, _ = self.reply(b"GET /api/state HTTP/1.1\r\n" + self.host()
+                                  + b"Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+        self.assertEqual(status, 400)
+
+    def test_p1_2_the_body_cap_is_unchanged(self):
+        status, _, _ = self.post_bytes("/api/control", b"{}", length=str(web.MAX_BODY + 1).encode())
+        self.assertEqual(status, 413)
+        self.assert_untouched()
+        ok = json.dumps({"action": "scan", "pad": "x" * (web.MAX_BODY - 40)}).encode()
+        status, _, _ = self.post_bytes("/api/control", ok, length=str(len(ok)).encode())
+        self.assertEqual(status, 200)

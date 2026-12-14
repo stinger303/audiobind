@@ -119,6 +119,11 @@ curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"action":"scan"
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"action":"dry_run","value":false}' localhost:8080/api/control
 ```
 
+`dry_run` and `watcher_dry_run` need `"value"` to be a JSON `true` or `false`; a missing, null, string or
+numeric value gets a 400 and changes nothing (there is no toggle). A request with a `Transfer-Encoding`
+header, a `Content-Length` that is not a plain non-negative integer, or two `Content-Length` headers that
+disagree, gets a 400 and the connection is closed.
+
 Every POST must be sent as `Content-Type: application/json` (anything else gets a 415).
 If the request carries an `Origin` or `Referer` header, it has to name this server's own
 host, or `X-Forwarded-Host` when you're behind a reverse proxy. Anything else gets a 403. That

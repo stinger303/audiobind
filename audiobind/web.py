@@ -11163,7 +11163,33 @@ class Handler(BaseHTTPRequestHandler):
         if ok and self.request_version != "HTTP/1.1":
             # PERF-HTTP11: an HTTP/1.0 client is answered exactly as before - one request, then close
             self.close_connection = True
+        if ok:
+            problem = self._framing_problem()
+            if problem:
+                # P1-2: ambiguous framing is refused before any handler runs, and the connection
+                # closes - the unread bytes could be parsed as a second, smuggled request
+                self.close_connection = True
+                self._send(400, json.dumps({"error": problem}).encode(), "application/json")
+                return False
         return ok
+
+    def _framing_problem(self) -> str:
+        """P1-2: why this request's body framing is ambiguous, or "" when it is plain.
+
+        Transfer-Encoding is never accepted (this server does not decode chunked bodies, so a proxy
+        in front could disagree about where the request ends); Content-Length must be one
+        non-negative decimal integer, repeated only with an identical value."""
+        headers = self.headers
+        if headers.get_all("Transfer-Encoding"):
+            return "Transfer-Encoding is not supported"
+        values = headers.get_all("Content-Length") or []
+        if not values:
+            return ""
+        if any(not (v.strip().isascii() and v.strip().isdigit()) for v in values):
+            return "bad Content-Length"
+        if len({int(v) for v in values}) > 1:
+            return "conflicting Content-Length"
+        return ""
 
     def send_response(self, code, message=None) -> None:
         self._responded = True

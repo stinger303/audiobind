@@ -80,8 +80,9 @@ class LiveLows(LiveServerCase):
         )
         return status.split(" ")[1]
 
-    def test_negative_content_length_is_413(self):
-        self.assertEqual(self.post_raw("/api/control", b"", "-1"), "413")
+    def test_negative_content_length_is_400(self):
+        # P1-2: a Content-Length that is not a non-negative integer is refused at parse time
+        self.assertEqual(self.post_raw("/api/control", b"", "-1"), "400")
 
     def test_huge_content_length_is_413(self):
         self.assertEqual(self.post_raw("/api/unit", b"{}", str(70 * 1024)), "413")
