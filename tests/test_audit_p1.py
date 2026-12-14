@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest import mock
 
 from audiobind import catalog, web
-from audiobind import discover as discover_mod
 from audiobind.config import CONFIG
 from audiobind.control import CONTROL
 from audiobind.state import State, UnitState
@@ -510,14 +509,14 @@ class RedownloadConfirmationTests(RawServerCase):
         self.assertEqual(self.state.wishlist_count(), 0)
 
     def test_p1_7_a_removal_right_after_a_fresh_add_is_reported_and_leaves_no_row(self):
-        real_add = discover_mod.add
+        real_add = self.state.wishlist_add  # P3-replace: the action inserts through state.wishlist_add
 
-        def add_then_lose_the_row(state, payload):
-            real_add(state, payload)
-            state.wishlist_remove(ASIN)
-            return None, True, ""
+        def add_then_lose_the_row(item):
+            added = real_add(item)
+            self.state.wishlist_remove(ASIN)
+            return added
 
-        with mock.patch.object(discover_mod, "add", side_effect=add_then_lose_the_row):
+        with mock.patch.object(self.state, "wishlist_add", side_effect=add_then_lose_the_row):
             status, body = self.redownload()
         self.assertEqual(status, 409, body)
         self.assertIn("removed", body["error"])

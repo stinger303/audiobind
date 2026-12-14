@@ -1568,8 +1568,8 @@ function unitRedownload(trigger) {
   const title = abBookTitle(trigger.dataset.path);
   if (!confirm('Ask the tracker for a fresh copy of \\u201c' + title + '\\u201d?\\n\\n' +
                'Nothing is deleted. Your current copy stays where it is and keeps playing. When the ' +
-               'fresh copy has downloaded, its row offers \\u201cReplace and convert\\u201d, which swaps ' +
-               'it in only once the new file is finished and keeps the old one as a .bak- copy.')) return;
+               'fresh copy has downloaded, its row offers to swap it in - only once the new file is ' +
+               'finished, and the old one is kept as a .bak- copy.')) return;
   abUnitAction(trigger, 'redownload');
 }
 function abOpenDeleteModal(trigger, summary) {
@@ -4200,7 +4200,7 @@ _REPLACEMENT_LINES = {
                     "The fresh copy is downloading. Your current copy is kept."),
     "downloaded": ("Replacement downloaded",
                    "The fresh copy has downloaded. Your current copy is kept until the new one has "
-                   "converted and you press Replace and convert on its row."),
+                   "converted and you confirm the swap on its row."),
     "in_library": ("Replacement in the library",
                    "The fresh copy is in the library. Your current copy is kept until you delete it."),
     "not_found": ("Replacement not found",
