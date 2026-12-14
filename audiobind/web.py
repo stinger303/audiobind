@@ -11002,6 +11002,8 @@ SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "same-origin"),
 )
+#: P1-3: response types that carry owner-specific content and are never stored
+NO_STORE_TYPES = frozenset({"text/html", "application/json"})
 #: the largest JSON body any endpoint accepts
 MAX_BODY = 64 * 1024
 #: PERF-HTTP11: response compression. Only these text types, only between these sizes; level 6 is
@@ -11306,6 +11308,12 @@ class Handler(BaseHTTPRequestHandler):
         for name, value in (headers or {}).items():
             for one in value if isinstance(value, list) else [value]:  # Set-Cookie may repeat
                 self.send_header(name, one)
+        if not any(name.lower() == "cache-control" for name in (headers or {})) and (
+            code >= 300 or content_type.split(";", 1)[0].strip().lower() in NO_STORE_TYPES
+        ):
+            # P1-3: pages and JSON are personalised to the signed-in owner (and a 401/redirect is
+            # the answer to "who are you"): no shared cache and no history copy may keep them
+            self.send_header("Cache-Control", "private, no-store")
         if self.close_connection and self.request_version == "HTTP/1.1":
             self.send_header("Connection", "close")  # a 1.0 client expects the close already
         self.end_headers()
@@ -11876,7 +11884,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(413, b"cover too large", "text/plain")
             return
         kind = "image/png" if found.suffix.lower() == ".png" else "image/jpeg"
-        self._send(200, body, kind, {"Cache-Control": "public, max-age=86400"})
+        self._send(200, body, kind, {"Cache-Control": "private, max-age=86400"})
 
     def _handle_unit(self) -> None:
         payload = self._read_json()

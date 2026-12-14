@@ -138,7 +138,8 @@ class Http11LiveTests(LiveServerCase):
         self.assertEqual(body, page)
         self.assertEqual(
             sorted(headers),
-            sorted(["server", "date", "content-type", "content-length"]
+            # P1-3: an owner-specific page now also says it is never stored
+            sorted(["server", "date", "content-type", "content-length", "cache-control"]
                    + [n.lower() for n, _ in web.SECURITY_HEADERS]),
         )
 
@@ -165,7 +166,7 @@ class Http11LiveTests(LiveServerCase):
             _, headers, body = self.raw(sock, "GET", "/cover?asin=B005EHN61O", {"Accept-Encoding": "gzip"})
         self.assertEqual(headers["content-type"], "image/jpeg")
         self.assertNotIn("content-encoding", headers)
-        self.assertEqual(headers["cache-control"], "public, max-age=86400")
+        self.assertEqual(headers["cache-control"], "private, max-age=86400")  # P1-3: never public
         self.assertEqual(body, cover.read_bytes())
 
     def test_every_page_path_response_carries_content_length(self):

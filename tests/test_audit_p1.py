@@ -183,3 +183,56 @@ class RequestFramingTests(RawServerCase):
         ok = json.dumps({"action": "scan", "pad": "x" * (web.MAX_BODY - 40)}).encode()
         status, _, _ = self.post_bytes("/api/control", ok, length=str(len(ok)).encode())
         self.assertEqual(status, 200)
+
+
+class CachePolicyTests(RawServerCase):
+    """P1-3: owner-specific responses are never stored; covers are private, not public."""
+
+    NO_STORE = "private, no-store"
+
+    def test_p1_3_an_authenticated_page_is_no_store(self):
+        for path in ("/", "/settings", "/series", "/account"):
+            with self.subTest(path=path):
+                status, headers, _ = self.get(path)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers.get("cache-control"), self.NO_STORE)
+
+    def test_p1_3_authenticated_json_is_no_store(self):
+        for path in ("/api/state", "/api/series", "/api/units"):
+            with self.subTest(path=path):
+                status, headers, _ = self.get(path)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers.get("cache-control"), self.NO_STORE)
+        body = b'{"action":"sort"}'
+        status, headers, _ = self.post_bytes("/api/control", body, length=str(len(body)).encode())
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("cache-control"), self.NO_STORE)
+
+    def test_p1_3_a_cover_is_private_never_public(self):
+        image = self.root / "cover.jpg"
+        image.write_bytes(b"\xff\xd8\xff\xe0 a cover")
+        with mock.patch.object(web, "resolve_cover", return_value=image):
+            for query in (f"asin={ASIN}", "path=Child/Echo%20Burning"):
+                with self.subTest(query=query):
+                    status, headers, body = self.get("/cover?" + query)
+                    self.assertEqual(status, 200)
+                    self.assertTrue(body.startswith(b"\xff\xd8"))
+                    cache = headers.get("cache-control", "")
+                    self.assertTrue(cache.startswith("private, max-age="), cache)
+                    self.assertNotIn("public", cache)
+
+    def test_p1_3_signed_out_answers_carry_the_policy_too(self):
+        cases = (("/", 303), ("/api/state", 401), ("/cover?asin=" + ASIN, 401), ("/login", 200))
+        for path, expected in cases:
+            with self.subTest(path=path):
+                status, headers, _ = self.get(path, cookie=False)
+                self.assertEqual(status, expected)
+                self.assertEqual(headers.get("cache-control"), self.NO_STORE)
+
+    def test_p1_3_vary_on_compressed_answers_is_untouched(self):
+        status, headers, _ = self.reply(b"GET / HTTP/1.1\r\n" + self.host()
+                                        + b"Accept-Encoding: gzip\r\nConnection: close\r\n\r\n")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("content-encoding"), "gzip")
+        self.assertEqual(headers.get("vary"), "Accept-Encoding")
+        self.assertEqual(headers.get("cache-control"), self.NO_STORE)
