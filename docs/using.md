@@ -125,11 +125,14 @@ header, a `Content-Length` that is not a plain non-negative integer, or two `Con
 disagree, gets a 400 and the connection is closed.
 
 Every POST must be sent as `Content-Type: application/json` (anything else gets a 415).
-If the request carries an `Origin` or `Referer` header, it has to name this server's own
-host, or `X-Forwarded-Host` when you're behind a reverse proxy. Anything else gets a 403. That
-stops another website you visit from pressing these buttons for you. Scripts that send
-neither header, like the `curl` lines above, keep working. They still need the Bearer
-password (see [Signing in](install.md#signing-in)). Keep the port on your LAN all the same.
+A POST made with your browser session has to say where it came from: its `Origin` (or, without
+one, `Referer`) must be this server's own origin - the same scheme, host and port. Behind a
+trusted reverse proxy that origin is built from `X-Forwarded-Host` (its first value only) and
+`X-Forwarded-Proto`, so the proxy has to send `X-Forwarded-Proto: https` when the browser uses
+https. Anything else, including a session POST with neither header, gets a 403. That stops
+another website you visit from pressing these buttons for you. Scripts that send the Bearer
+password, like the `curl` lines above, need neither header
+(see [Signing in](install.md#signing-in)). Keep the port on your LAN all the same.
 
 When an ASIN in a watch folder book's name belongs to a different book from the suggested match,
 the book’s window names both titles.

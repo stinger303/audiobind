@@ -12,9 +12,9 @@ from audiobind.control import CONTROL
 from audiobind.state import UnitState
 
 try:
-    from live import LiveServerCase, audited_row
+    from live import TEST_PASSWORD, LiveServerCase, audited_row
 except ImportError:
-    from tests.live import LiveServerCase, audited_row
+    from tests.live import TEST_PASSWORD, LiveServerCase, audited_row
 
 
 class TestPostGuard(LiveServerCase):
@@ -108,12 +108,18 @@ class TestPostGuard(LiveServerCase):
                 "Content-Type": "application/json",
                 "Origin": "https://books.example.net",
                 "X-Forwarded-Host": "books.example.net",
+                "X-Forwarded-Proto": "https",  # P2-3: the origin's scheme is part of the comparison
             },
         )
         self.assertEqual(status, 200)
 
     def test_curl_style_post_without_origin_is_allowed(self):
-        status, body = self.post({"action": "delete", "path": "Author/Book", "confirm": True})
+        # a script sends no Origin/Referer but does send the Bearer password (docs/using.md)
+        status, body = self.request(
+            "/api/unit",
+            json.dumps({"action": "delete", "path": "Author/Book", "confirm": True}).encode(),
+            {"Content-Type": "application/json", "Authorization": f"Bearer {TEST_PASSWORD}"},
+        )
         self.assertEqual(status, 200, body)
         self.assertFalse((self.lib / "Author" / "Book").exists())
 

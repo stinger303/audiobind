@@ -13374,27 +13374,59 @@ class Handler(BaseHTTPRequestHandler):
         * The body must be declared ``application/json``. A browser can only send that
           cross-origin after a CORS preflight, which this server never answers, so a page
           on another site cannot fire a no-cors ``text/plain`` POST at the API.
-        * When the browser says where the request came from (Origin, else Referer), that
-          host must be this server's own Host (or X-Forwarded-Host behind a proxy, when
-          TRUSTED_PROXY is on).
-          Requests with neither header - curl, scripts - stay allowed.
+        * The request's Origin (else Referer) must be this server's one external origin:
+          scheme, host and port (see _trusted_origin). A request that names neither is refused
+          unless it carries an explicit ``Authorization: Bearer`` credential - a script, which
+          a browser cannot be made to send cross-site (docs/using.md).
         """
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if ctype != "application/json":
             return 415, "requests must be sent as application/json"
-        return self._origin_refusal()
+        bearer = (self.headers.get("Authorization") or "").strip().lower().startswith("bearer ")
+        return self._origin_refusal(require_source=not bearer)
 
-    def _origin_refusal(self) -> tuple[int, str] | None:
-        """Origin/Referer, when sent, must name this server's own host."""
+    @staticmethod
+    def _origin_triple(scheme: str, host: str) -> tuple[str, str, int] | None:
+        """(scheme, hostname, effective port) for ``host`` (``name`` or ``name:port``) under
+        ``scheme``, or None when either is malformed."""
+        scheme = scheme.lower()
+        if scheme not in ("http", "https") or not host or any(c in host for c in "@/\\?# "):
+            return None
+        try:
+            parts = urlsplit("//" + host)
+            name, port = parts.hostname, parts.port
+        except ValueError:
+            return None
+        if not name:
+            return None
+        return scheme, name.lower(), port if port is not None else (443 if scheme == "https" else 80)
+
+    def _trusted_origin(self) -> tuple[str, str, int] | None:
+        """P2-3: the ONE origin this request may legitimately come from - the same effective host
+        _host_refused validates (X-Forwarded-Host's first value behind a trusted proxy, else
+        Host) and the same scheme the session cookie uses (X-Forwarded-Proto, https only behind
+        a trusted proxy)."""
+        return self._origin_triple("https" if self._https() else "http", self._request_host())
+
+    def _origin_refusal(self, require_source: bool = False) -> tuple[int, str] | None:
+        """Origin (else Referer), when sent, must be exactly this server's trusted origin.
+        With ``require_source`` a request that sends neither is refused too."""
         source = self.headers.get("Origin")
+        from_origin = source is not None
         if source is None:
             source = self.headers.get("Referer")
         if source is None:
-            return None
-        claimed = urlsplit(source.strip()).netloc.lower() if source.strip() not in ("", "null") else ""
-        forwarded = (self.headers.get("X-Forwarded-Host") or "").split(",") if self._proxy_trusted() else []
-        allowed = {h.strip().lower() for h in (self.headers.get("Host") or "", *forwarded) if h.strip()}
-        if not claimed or claimed not in allowed:
+            return (403, "cross-site request refused") if require_source else None
+        source = source.strip()
+        try:
+            parts = urlsplit(source)
+            claimed = self._origin_triple(parts.scheme, parts.netloc) if source != "null" else None
+            # an Origin is only ever scheme://host[:port]; a Referer may carry a path and query
+            if claimed is not None and from_origin and (parts.path not in ("", "/") or parts.query):
+                claimed = None
+        except ValueError:
+            claimed = None
+        if claimed is None or claimed != self._trusted_origin():
             return 403, "cross-site request refused"
         return None
 

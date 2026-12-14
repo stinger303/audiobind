@@ -78,8 +78,9 @@ class AccountCase(LiveServerCase):
         return self.raw(path, body, {"Content-Type": "application/x-www-form-urlencoded", **(headers or {})})
 
     def json_post(self, path, payload, headers=None):
-        status, hdrs, body = self.raw(
-            path, json.dumps(payload).encode(), {"Content-Type": "application/json", **(headers or {})}
+        status, hdrs, body = self.raw(  # P2-3: Origin as a browser sends it
+            path, json.dumps(payload).encode(),
+            {"Content-Type": "application/json", "Origin": self.base, **(headers or {})}
         )
         return status, hdrs, json.loads(body or b"{}")
 

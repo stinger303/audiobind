@@ -33,6 +33,10 @@ class _SessionCookie(urllib.request.BaseHandler):
     def http_request(self, req):
         if not req.has_header("Cookie") and not req.has_header("Authorization"):
             req.add_unredirected_header("Cookie", self.cookie)
+            # P2-3: a browser always says where a POST came from, and the server refuses a
+            # cookie-authenticated POST that does not - so this stand-in for a browser does too
+            if req.data is not None and not req.has_header("Origin") and not req.has_header("Referer"):
+                req.add_unredirected_header("Origin", f"http://{req.host}")
         return req
 
 

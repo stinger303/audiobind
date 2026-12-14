@@ -73,6 +73,8 @@ class RawServerCase(LiveServerCase):
         at all (rather than timing out) then proves the server itself closed it."""
         head = (b"POST " + path.encode() + b" HTTP/1.1\r\n" + self.host(cookie)
                 + b"Content-Type: application/json\r\n")
+        if cookie and b"origin:" not in extra.lower() and b"referer:" not in extra.lower():
+            head += f"Origin: http://127.0.0.1:{CONFIG.web_port}\r\n".encode()  # P2-3: as a browser sends
         if length is not None:
             head += b"Content-Length: " + length + b"\r\n"
         tail = b"Connection: close\r\n" if close else b""
