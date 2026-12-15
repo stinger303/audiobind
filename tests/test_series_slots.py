@@ -5,6 +5,7 @@ Fixtures only: no network, and never the real recording index (a tiny one is bui
 
 import json
 import pathlib
+import re
 import sqlite3
 import tempfile
 import time
@@ -500,7 +501,8 @@ class TestIndexOffGolden(IndexMixin, StateCase):
         """GOLDEN_JACK was captured from 0.26.8-dev1 (1cf8eac) for this very fixture. Two passes changed
         exactly two things: AB-SERIES-TILE-LINK made the three owned tiles (card and hook)
         <a class="ab-series-tile" href="/?book=j%2FN"> instead of <div>, and AB-EDITION-SELECT adds the
-        single edition control before the count line. Inner tile markup is unchanged."""
+        single edition control before the count line. Inner tile markup is unchanged. series-covers then
+        added the placeholder class and the list row's cover container (see the two replaces below)."""
         self.off()
         for n in (1, 2, 3):
             self.hold(f"j/{n}", f"Book {n}", f"B0000000J{n}", str(n), name="Jack Reacher", author="Lee Child")
@@ -520,7 +522,13 @@ class TestIndexOffGolden(IndexMixin, StateCase):
             '<option value="abridged">Abridged</option><option value="any">Any</option></select></label>'
         )
         old_count = '<div class="ab-series-count">'
-        self.assertEqual(html, GOLDEN_JACK.replace(old_count, control + old_count, 1))
+        expected = GOLDEN_JACK.replace(old_count, control + old_count, 1)
+        # series-covers: the placeholder class on the owned tiles, and the list row's image in its container
+        expected = expected.replace('<a class="ab-series-tile" href=',
+                                    '<a class="ab-series-tile ab-cover-ph" href=')
+        expected = re.sub(r'(<span class="ab-series-seq">\d</span>)(<img [^>]*>)',
+                          r'\1<span class="ab-cover-ph ab-series-cov">\2</span>', expected)
+        self.assertEqual(html, expected)
 
 
 # card + panel + detail hook for the fixture above, rendered by 0.26.8-dev1 (1cf8eac), JSON-encoded

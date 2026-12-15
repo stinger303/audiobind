@@ -11,6 +11,10 @@ Two sources, in order:
 
 A fetch that fails leaves a ``.miss`` marker so a broken cover is not re-requested on every
 two-second poll; the marker expires after six hours.
+
+A page request never waits on the network for a cover (``resolve``): a cover that is not on disk is a
+404 - the page's placeholder shows - and the download is queued once on the series worker, so the next
+page load finds it (``request_warm``).
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import catalog
+from . import catalog, series
 from .config import CONFIG
 from .state import State
 
@@ -31,6 +35,11 @@ MISS_TTL_SECONDS = 6 * 3600
 #: most cached covers kept; past this the oldest unprotected ones go (library covers never do)
 MAX_CACHED_COVERS = 2000
 ASIN_RE = re.compile(r"^[A-Z0-9]{8,14}$")
+#: ASIN -> when a background download of its cover was last queued. An ASIN is queued once per process, and
+#: asked for again only after MISS_TTL_SECONDS (the same time a failed fetch is remembered for)
+WARMED: dict[str, float] = {}
+WARMED_MAX = 5000
+_WARM_LOCK = threading.Lock()
 
 
 def cache_dir() -> Path:
@@ -185,6 +194,17 @@ def published_cover(state: State, rel_path: str) -> Path | None:
     return resolved if resolved.is_file() else None
 
 
+def may_fetch(state: State, asin: str) -> bool:
+    """Only books in the library, in a series listing the shelf fetched, or in catalog results a Discover
+    page showed get covers fetched: /cover?asin=<anything> must not trigger outbound requests or leave a
+    .miss file per made-up value."""
+    return (
+        state.has_asin(asin)
+        or state.series_image(asin) is not None
+        or state.catalog_seen_image(asin) is not None
+    )
+
+
 def fetch_by_asin(state: State, asin: str) -> Path | None:
     """Return a cached cover for this ASIN, downloading it once if we have never tried."""
     if not valid_asin(asin):
@@ -193,14 +213,7 @@ def fetch_by_asin(state: State, asin: str) -> Path | None:
     path = cached_path(asin)
     if path.is_file():
         return path  # served from disk forever after
-    if (
-        not state.has_asin(asin)
-        and state.series_image(asin) is None
-        and state.catalog_seen_image(asin) is None
-    ):
-        # only books in the library, in a series listing the shelf fetched, or in catalog
-        # results a Discover page showed get covers fetched: /cover?asin=<anything> must not
-        # trigger outbound requests or leave a .miss file per made-up value
+    if not may_fetch(state, asin):
         return None
     if _miss_is_fresh(asin):
         return None
@@ -224,14 +237,49 @@ def fetch_by_asin(state: State, asin: str) -> Path | None:
     return None
 
 
+def request_warm(state: State, asin: str) -> bool:
+    """Ask the background worker to download this ASIN's cover; True when a download was queued now.
+
+    Never blocks and never touches the network itself. Refused (False) for a made-up or unknown ASIN, one
+    already queued, and one whose last failed fetch is still remembered."""
+    if not valid_asin(asin):
+        return False
+    asin = asin.strip().upper()
+    if cached_path(asin).is_file() or _miss_is_fresh(asin) or not may_fetch(state, asin):
+        return False
+    now = time.time()
+    with _WARM_LOCK:
+        asked = WARMED.get(asin)
+        if asked is not None and now - asked < MISS_TTL_SECONDS:
+            return False
+        if len(WARMED) >= WARMED_MAX:
+            WARMED.clear()
+        WARMED[asin] = now
+    series.REFRESHER.warm(lambda: fetch_by_asin(state, asin))
+    return True
+
+
+def on_disk(state: State, asin: str) -> Path | None:
+    """The cached cover for an ASIN if it is already on disk; otherwise ask for it in the background and
+    answer None - the caller shows its placeholder."""
+    if not valid_asin(asin):
+        return None
+    path = cached_path(asin)
+    if path.is_file():
+        return path
+    request_warm(state, asin)
+    return None
+
+
 def resolve(state: State, asin: str = "", rel_path: str = "") -> Path | None:
-    """What /cover should send, or None for 'no cover - show the placeholder'."""
+    """What /cover should send, or None for 'no cover - show the placeholder'. Disk only: nothing here
+    waits on the network (a missing cover is queued by ``request_warm`` and serves on the next load)."""
     if rel_path:
         local = published_cover(state, rel_path)
         if local is not None:
             return local
         unit = state.get(rel_path)
         if unit is not None and unit.asin:
-            return fetch_by_asin(state, unit.asin)
+            return on_disk(state, unit.asin)
         return None
-    return fetch_by_asin(state, asin)
+    return on_disk(state, asin)

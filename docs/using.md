@@ -213,6 +213,15 @@ missing. **Copy Audible link** copies the book's Audible page address. Series li
 fetched in the background, at most once a day per series. `/api/series` returns the same
 data as JSON.
 
+**Covers.** Every cover tile on the Series page, and every row on Discover books and the Wishlist, sits on
+a placeholder (a neutral surface with a small book drawn on it), so a cover that is slow or missing is a
+quiet tile, never a hole in the page. The Series page starts loading its images about a screenful before
+they scroll into view, so a quick scroll finds them already on the way. A cover request is answered from
+disk only: when a book has no `cover.jpg` and no cached cover, `/cover` answers 404 at once (the
+placeholder stays) and Audiobind downloads that cover in the background, once per book, on the same worker
+that refreshes series lists. The next time the page loads, the cover is there. Only books in your library, in
+a fetched series list, or in results a Discover page showed are ever fetched.
+
 Use the **Edition** control on a series card to choose **Unabridged** (the default),
 **Abridged**, or **Any**. Abridged uses a shorter reading when the cached listing has one.
 Under Unabridged, an owned cut-down reading gets an **abridged copy** pill with both runtimes.

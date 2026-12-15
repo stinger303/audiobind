@@ -901,6 +901,18 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-series-tile img.ab-gone, .ab-series-row img.ab-gone{visibility:hidden}
 .ab-series-n{position:absolute;left:0;right:0;bottom:0;font-family:var(--ab-mono);font-size:9.5px;
   color:var(--ab-text);background:var(--ab-shade-55);text-align:center;padding:1px 0}
+/* A cover is never a hole: every container that holds a catalogue cover carries .ab-cover-ph - a neutral
+   surface with a drawn book on it. The image sits above it and covers it once loaded; a cover that 404s is
+   hidden (abCoverFail adds .ab-gone) and the placeholder is what stays. */
+.ab-cover-ph{position:relative;display:block;overflow:hidden;background:var(--ab-border-strong)}
+.ab-cover-ph::before{content:"";position:absolute;left:50%;top:50%;width:34%;height:44%;box-sizing:border-box;
+  transform:translate(-50%,-50%);border:2px solid var(--ab-text3);border-left-width:5px;
+  border-radius:2px 3px 3px 2px;opacity:.7}
+.ab-cover-ph img{position:relative;z-index:1;display:block;width:100%;height:100%;object-fit:cover;
+  background:none}
+.ab-cover-ph .ab-series-n{z-index:2}
+.ab-disc-cov{width:30px;height:45px;border-radius:3px;flex:none}
+.ab-series-cov{width:30px;height:45px;border-radius:3px;flex:none}
 .ab-series-tile.ab-series-gap{border:1px dashed var(--ab-amber-a50);background:var(--ab-amber-soft);
   display:flex;align-items:center;justify-content:center}
 .ab-series-qn{font-family:var(--ab-mono);font-size:10.5px;color:var(--ab-amber)}
@@ -914,7 +926,6 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   color:var(--ab-text3);margin:0 0 10px}
 .ab-series-row{display:flex;gap:12px;align-items:center;padding:8px 10px;border-radius:8px}
 .ab-series-row:nth-child(even){background:var(--ab-surface2)}
-.ab-series-row img{width:30px;height:45px;border-radius:3px;object-fit:cover;flex:none;background:var(--ab-surface2)}
 .ab-series-seq{font-family:var(--ab-mono);font-size:13px;color:var(--ab-text3);width:34px;flex:none;text-align:right}
 .ab-series-meta{flex:1;min-width:0}
 .ab-series-t{font-size:14.5px;font-weight:600;letter-spacing:-.1px;color:var(--ab-text)}
@@ -1059,7 +1070,6 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-shead button{height:28px;padding:0 11px;font-size:12.5px;font-weight:600;flex:none}
 .ab-disc-row{display:flex;gap:12px;align-items:center;padding:7px 10px;border-radius:8px}
 .ab-disc-row:nth-child(even){background:var(--ab-surface2)}
-.ab-disc-row img{width:30px;height:45px;border-radius:3px;object-fit:cover;flex:none;background:var(--ab-surface2)}
 .ab-disc-row img.ab-gone{visibility:hidden}
 .ab-disc-meta{flex:1;min-width:0}
 .ab-disc-t{font-size:14.5px;font-weight:600;letter-spacing:-.1px;color:var(--ab-text);
@@ -4284,6 +4294,31 @@ function abSeriesFocus() {
 }
 document.addEventListener('DOMContentLoaded', abSeriesFocus);
 window.addEventListener('hashchange', abSeriesFocus);
+// Covers a screenful ahead. loading="lazy" starts an image only at the browser's own distance from the
+// viewport, which a fast scroll outruns. One IntersectionObserver with an 800px margin turns an image eager
+// once it is within that distance, so it is already loading when the tile arrives; the observer is
+// disconnected when the page goes away. Without IntersectionObserver the native lazy loading stays.
+let abCoverObserver = null;
+function abCoversAhead() {
+  if (!('IntersectionObserver' in window)) return;
+  const lazy = document.querySelectorAll('img[loading="lazy"]');
+  if (!lazy.length) return;
+  abCoverObserver = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (!entry.isIntersecting) return;
+      const img = entry.target;
+      abCoverObserver.unobserve(img);
+      img.loading = 'eager';
+      if (img.decode) img.decode().catch(() => {});
+    });
+  }, {rootMargin: '800px 0px'});
+  lazy.forEach(img => abCoverObserver.observe(img));
+}
+function abCoversStop() {
+  if (abCoverObserver) { abCoverObserver.disconnect(); abCoverObserver = null; }
+}
+document.addEventListener('DOMContentLoaded', abCoversAhead);
+window.addEventListener('pagehide', abCoversStop);
 // reload when the server-side picture moves (a series list arrived, a book was marked,
 // a scan changed the library) - but never while you have something open or in progress
 function abSeriesBusy() {
@@ -5380,6 +5415,13 @@ def _series_cover_src(tile: dict) -> str:
     return ""
 
 
+def _cover_box(src: str, kind: str) -> str:
+    """The cover container of a series or Discover row: the placeholder (``ab-cover-ph``) with the lazy image
+    on top, or the placeholder alone when there is no ASIN to ask for. Classes only - no style attribute."""
+    img = f'<img src="{_attr(src)}" alt="" loading="lazy" data-on-error="abCoverFail(this)">' if src else ""
+    return f'<span class="ab-cover-ph {kind}">{img}</span>'
+
+
 def _series_tile(tile: dict) -> str:
     n = int(tile["n"])
     label = f"{n:02d}"
@@ -5397,9 +5439,10 @@ def _series_tile(tile: dict) -> str:
     if path:
         # an owned rip is a link to its own row in the library; the page script opens it (?book=)
         href = "/?book=" + quote(path, safe="")
-        tile_html = f'<a class="ab-series-tile" href="{_attr(href)}" title="{_attr(words)}">{inner}</a>'
+        tile_html = (f'<a class="ab-series-tile ab-cover-ph" href="{_attr(href)}" '
+                     f'title="{_attr(words)}">{inner}</a>')
     else:
-        tile_html = f'<div class="ab-series-tile" title="{_attr(words)}">{inner}</div>'
+        tile_html = f'<div class="ab-series-tile ab-cover-ph" title="{_attr(words)}">{inner}</div>'
     if tile.get("short_copy"):
         tip = (f'Your copy is {tile["copy_hours"]:.1f}h; the full reading is {tile["full_hours"]:.1f}h. '
                'Delete it and re-add to get the full one.')
@@ -5510,7 +5553,7 @@ def _series_row(entry: dict, seq_label: str, actions: bool = True, wanted: froze
     facts.append(f"ASIN {_html(asin)}")
     facts.append("Audible.com")
     src = "/cover?asin=" + quote(asin, safe="") if asin else ""
-    img = f'<img src="{_attr(src)}" alt="" loading="lazy" data-on-error="abCoverFail(this)">' if src else ""
+    img = _cover_box(src, "ab-series-cov")
     if entry.get("owned"):
         pill = '<span class="ab-series-pill ab-series-have">In your library</span>'
         buttons = ""
@@ -6407,7 +6450,7 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
         facts.append(_html(str(item["year"])))
     facts.append(f"ASIN {_html(asin)}")
     src = "/cover?asin=" + quote(asin, safe="") if asin else ""
-    img = f'<img src="{_attr(src)}" alt="" loading="lazy" data-on-error="abCoverFail(this)">' if src else ""
+    img = _cover_box(src, "ab-disc-cov")
     seq_html = f'<span class="ab-disc-seq">{seq_label}</span>' if seq_label else ""
     if item.get("in_library"):
         state_html = '<span class="ab-disc-pill ab-disc-have" title="A book in your library is this one (same ASIN, or same title and author).">In your library</span>'
@@ -6790,7 +6833,7 @@ def _wishlist_row_html(row: dict) -> str:
     return (
         f'<div class="ab-disc-row" data-asin="{_attr(asin)}" data-status="{_attr(status)}" '
         f'data-search="{_attr(custom or row["title"])}" data-custom="{_attr(custom)}">'
-        f'<img src="{_attr(src)}" alt="" loading="lazy" data-on-error="abCoverFail(this)">'
+        f'{_cover_box(src, "ab-disc-cov")}'
         f'<div class="ab-disc-meta"><div class="ab-disc-t" title="{_attr(row["title"])}">{_html(row["title"])}</div>'
         f'{searching}{by}<div class="ab-disc-m">{" &#183; ".join(facts)}</div>{note}</div>'
         f'<span class="ab-disc-pill ab-wl-{_attr(status)}" title="{_attr(hover)}">{_html(label)}</span>'
@@ -13517,7 +13560,8 @@ class Handler(BaseHTTPRequestHandler):
             logging.getLogger("audiobind").debug("cover for %s could not be resolved", asin or rel_path, exc_info=True)
             found = None
         if found is None:
-            self._send(404, b"no cover", "text/plain")
+            # the placeholder shows; a download may be queued, so the browser must ask again next time
+            self._send(404, b"no cover", "text/plain", {"Cache-Control": "no-store"})
             return
         try:
             with found.open("rb", buffering=0) as handle:

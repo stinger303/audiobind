@@ -396,7 +396,7 @@ class TestPages(StateCase):
         self.assertIn('href="/series#jack-reacher">See what you\'re missing</a>', page)
         hooks = re.findall(r'<div class="ab-series-hook">.*?</a></div>', page, re.S)
         hook = next(h for h in hooks if "Jack Reacher" in h)
-        self.assertEqual(hook.count('class="ab-series-tile"'), 8)
+        self.assertEqual(hook.count('class="ab-series-tile ab-cover-ph"'), 8)
         self.assertEqual(hook.count("ab-series-tile ab-series-gap"), 5)
         self.assertIn("Riyria Revelations &mdash; you're 3 of 3", page)
 
@@ -417,8 +417,8 @@ class TestPages(StateCase):
                          web.render_series(self.state), re.S).group(0)
         hooks = re.findall(r'<div class="ab-series-hook">.*?</a></div>', render_with_details(self.state), re.S)
         hook = next(h for h in hooks if "Jack Reacher" in h)
-        card_hrefs = re.findall(r'<a class="ab-series-tile" href="([^"]*)"', card)
-        hook_hrefs = re.findall(r'<a class="ab-series-tile" href="([^"]*)"', hook)
+        card_hrefs = re.findall(r'<a class="ab-series-tile ab-cover-ph" href="([^"]*)"', card)
+        hook_hrefs = re.findall(r'<a class="ab-series-tile ab-cover-ph" href="([^"]*)"', hook)
         self.assertEqual(len(hook_hrefs), 8)
         self.assertEqual(hook_hrefs, card_hrefs[:8])
         self.assertEqual(hook_hrefs[0], "/?book=" + urllib.parse.quote("Lee Child/Jack Reacher/1", safe=""))
@@ -432,7 +432,8 @@ class TestTileLink(StateCase):
     def test_owned_tile_is_an_anchor_whose_href_round_trips_the_path(self):
         tile = {"n": 4, "kind": "owned", "title": "Divine Justice", "path": self.PATH, "asin": "B0000000D4"}
         html = web._series_tile(tile)
-        m = re.fullmatch(r'<a class="ab-series-tile" href="([^"]*)" title="#4 Divine Justice">(.*)</a>', html)
+        m = re.fullmatch(
+            r'<a class="ab-series-tile ab-cover-ph" href="([^"]*)" title="#4 Divine Justice">(.*)</a>', html)
         self.assertIsNotNone(m, html)
         href = m.group(1)
         self.assertEqual(href, "/?book=ingest%3ADavid%20Baldacci%20-%20Divine%20Justice")
@@ -440,7 +441,8 @@ class TestTileLink(StateCase):
         self.assertEqual(urllib.parse.parse_qs(query)["book"], [self.PATH])
         # the inside is byte-identical to the inert tile's
         inert = web._series_tile({**tile, "path": ""})
-        self.assertEqual(inert, f'<div class="ab-series-tile" title="#4 Divine Justice">{m.group(2)}</div>')
+        self.assertEqual(
+            inert, f'<div class="ab-series-tile ab-cover-ph" title="#4 Divine Justice">{m.group(2)}</div>')
 
     def test_an_ampersand_in_the_path_cannot_break_the_query(self):
         html = web._series_tile({"n": 1, "kind": "owned", "title": "T", "path": "A & B/x?y=1#z"})

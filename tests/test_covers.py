@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 from unittest import mock
 
-from audiobind import catalog, covers, web
+from audiobind import catalog, covers, series, web
 
 try:
     from detailpage import render_with_details
@@ -38,8 +38,11 @@ class CoverBase(unittest.TestCase):
         CONFIG.output_root.mkdir(parents=True, exist_ok=True)
         self._download = catalog.download
         self.downloads = []
+        covers.WARMED.clear()
 
     def tearDown(self):
+        series.REFRESHER.join(10)
+        covers.WARMED.clear()
         catalog.download = self._download
         CONFIG.state_dir, CONFIG.output_root = self._state_dir, self._output_root
         self.state.close()
@@ -173,6 +176,14 @@ class TestCoverEndpointAndMarkup(CoverBase):
         sign_in_urllib(self.state)
         url = f"http://127.0.0.1:{CONFIG.web_port}/cover"
         try:
+            # a request never waits on the network: the first answer is a 404 and the download is queued
+            with self.assertRaises(urllib.error.HTTPError) as first:
+                with urllib.request.urlopen(f"{url}?asin=B005EHN61O", timeout=10) as response:
+                    response.read()
+            first.exception.close()
+            self.assertEqual(first.exception.code, 404)
+            series.REFRESHER.join(10)
+            self.assertEqual(len(self.downloads), 1)
             with urllib.request.urlopen(f"{url}?asin=B005EHN61O", timeout=10) as response:
                 self.assertEqual(response.status, 200)
                 self.assertEqual(response.headers["Content-Type"], "image/jpeg")

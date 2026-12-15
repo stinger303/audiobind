@@ -33,7 +33,7 @@ import logging
 import re
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from functools import cmp_to_key
 from pathlib import Path
 
@@ -393,29 +393,48 @@ def refresh_one(state, job: dict) -> None:
 
 
 class Refresher:
-    """At most one background refresh in flight; a second request while it runs is dropped."""
+    """The one background worker for slow, outward lookups: at most one thread, ever.
+
+    Series refreshes are the main work: while one is queued or running, a second request is dropped.
+    The same thread also takes small one-off tasks (``warm``: a cover download a page asked for). They
+    run after whatever is already queued, and neither side ever makes a web request wait."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._running = False
+        self._work: deque = deque()  # ("series", state, job) or ("task", callable, None)
+        self._series_left = 0        # series jobs queued or running: what ``busy`` reports
+        self._running = False        # a worker thread is alive and draining ``_work``
         self._thread: threading.Thread | None = None
 
     @property
     def busy(self) -> bool:
         with self._lock:
-            return self._running
+            return self._series_left > 0
 
     def schedule(self, state, jobs: list[dict]) -> bool:
         if not jobs:
             return False
         with self._lock:
-            if self._running:
+            if self._series_left > 0:
                 return False
-            self._running = True
-            thread = threading.Thread(target=self._run, args=(state, list(jobs)), name="series", daemon=True)
-            self._thread = thread
-            thread.start()
+            self._series_left = len(jobs)
+            self._work.extend(("series", state, job) for job in jobs)
+            self._start_locked()
         return True
+
+    def warm(self, task) -> None:
+        """Queue one small background task (a cover download) on the worker; it returns at once."""
+        with self._lock:
+            self._work.append(("task", task, None))
+            self._start_locked()
+
+    def _start_locked(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        thread = threading.Thread(target=self._run, name="series", daemon=True)
+        self._thread = thread
+        thread.start()
 
     def join(self, timeout: float | None = None) -> None:
         with self._lock:
@@ -423,15 +442,24 @@ class Refresher:
         if thread is not None:
             thread.join(timeout)
 
-    def _run(self, state, jobs: list[dict]) -> None:
-        try:
-            for job in jobs:
-                refresh_one(state, job)
-        except Exception as exc:  # noqa: BLE001 - a background thread has nobody to raise to
-            log.debug("series refresh stopped: %s", exc)
-        finally:
+    def _run(self) -> None:
+        while True:
             with self._lock:
-                self._running = False
+                if not self._work:
+                    self._running = False
+                    return
+                kind, first, second = self._work.popleft()
+            try:
+                if kind == "series":
+                    refresh_one(first, second)
+                else:
+                    first()
+            except Exception as exc:  # noqa: BLE001 - a background thread has nobody to raise to
+                log.debug("background %s stopped: %s", kind, exc)
+            finally:
+                if kind == "series":
+                    with self._lock:
+                        self._series_left = max(0, self._series_left - 1)
 
 
 REFRESHER = Refresher()
