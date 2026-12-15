@@ -630,13 +630,15 @@ JOBS_KEPT = 64
 
 
 class SearchJob:
-    __slots__ = ("id", "key", "title", "author", "state", "result", "started", "finished")
+    __slots__ = ("id", "key", "title", "author", "genre", "state", "result", "started", "finished")
 
-    def __init__(self, job_id: str, key: tuple[str, str], title: str, author: str, now: float):
+    def __init__(self, job_id: str, key: tuple[str, str, str], title: str, author: str, now: float,
+                 genre: str = ""):
         self.id = job_id
         self.key = key
         self.title = title
         self.author = author
+        self.genre = genre  # a category key (GENRES) when this job browses one, else ""
         self.state = "running"  # running (queued or being searched) | done | error
         self.result: dict | None = None
         self.started = now
@@ -675,11 +677,18 @@ class SearchJobs:
                 break
             del self._jobs[min(done, key=lambda j: j.finished).id]
 
-    def start(self, state, title: str, author: str, fresh: bool = False) -> SearchJob:
+    def start(self, state, title: str, author: str, fresh: bool = False, genre: str = "") -> SearchJob:
         """The job for this search: the one already running, one finished a moment ago (unless ``fresh``,
-        a Retry), or a new one handed to a worker."""
+        a Retry), or a new one handed to a worker. ``genre`` (a category slug) runs that category instead
+        of a title/author search: its key carries the category, so two categories never share a job and a
+        repeated tap on one joins the running job. A slug that names no category is a finished error job -
+        the API refuses it before it gets here, and nothing here raises on it."""
         title, author = query_text(title), query_text(author)
-        key = (title.casefold(), author.casefold())
+        entry = None
+        if genre:
+            entry = genre_entry(genre)
+            title, author = (entry["label"] if entry else ""), ""
+        key = (title.casefold(), author.casefold(), entry["key"] if entry else "")
         now = self._clock()
         with self._lock:
             self._prune(now)
@@ -691,11 +700,19 @@ class SearchJobs:
                 if job.state == "done" and not fresh and now - job.finished <= JOB_JOIN_SECONDS:
                     return job
             self._seq += 1
-            job = SearchJob(f"{self._seq:x}-{int(now * 1000):x}", key, title, author, now)
+            job = SearchJob(f"{self._seq:x}-{int(now * 1000):x}", key, title, author, now,
+                            entry["key"] if entry else "")
             self._jobs[job.id] = job
+            if genre and entry is None:
+                self._finish(job, {"ok": False, "title": "", "author": "", "results": [], "genre": "",
+                                   "keyword": "", "error": "That category is not known."})
+                return job
             if sum(1 for j in self._jobs.values() if j.state == "running") > self._pending_max:
-                self._finish(job, {"ok": False, "title": title, "author": author, "results": [],
-                                   "error": "Audiobind is busy with other searches - try again in a moment."})
+                busy = {"ok": False, "title": title, "author": author, "results": [],
+                        "error": "Audiobind is busy with other searches - try again in a moment."}
+                if entry:
+                    busy.update(genre=entry["key"], keyword=entry["keyword"])
+                self._finish(job, busy)
                 return job
             self.started += 1
         self._executor().submit(self._run, job, state)
@@ -708,11 +725,13 @@ class SearchJobs:
 
     def _run(self, job: SearchJob, state) -> None:
         try:
-            result = search(state, job.title, job.author)
+            result = genre_search(state, job.genre) if job.genre else search(state, job.title, job.author)
         except Exception:  # a worker must always end the job, or the page polls until its own timeout
             log.exception("discover search failed")
             result = {"ok": False, "title": job.title, "author": job.author, "results": [],
                       "error": "The search failed inside Audiobind - try again."}
+            if job.genre:
+                result["genre"] = job.genre
         with self._lock:
             self._finish(job, result)
 
@@ -728,7 +747,7 @@ class SearchJobs:
             if state == "running" and self._clock() - job.started > JOB_TIMEOUT_SECONDS:
                 state = "timeout"
             return {"id": job.id, "state": state, "title": job.title, "author": job.author,
-                    "result": job.result if state in ("done", "error") else None}
+                    "genre": job.genre, "result": job.result if state in ("done", "error") else None}
 
 
 JOBS = SearchJobs()

@@ -13324,9 +13324,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _discover_job(self, params: dict) -> None:
         """GET /api/discover/job: ``?title=&author=`` starts the search (or joins the identical one already
-        running) and answers its state; ``?id=`` answers a job already started. JSON: {id, state, title,
-        author, count, html}; html is the finished results panel, built here so the page needs no second
-        renderer. state is running | done | error | timeout; ``retry=1`` starts the search again."""
+        running) and answers its state; ``?genre=<slug>`` does the same for a category (an unknown slug is a
+        400); ``?id=`` answers a job already started. JSON: {id, state, title, author, genre, count, html};
+        html is the finished results panel, built here so the page needs no second renderer. state is
+        running | done | error | timeout; ``retry=1`` starts the search again."""
         jobs = discover_mod.JOBS
         job_id = params.get("id", "")
         if job_id:
@@ -13335,6 +13336,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, json.dumps({"state": "gone", "error": "That search is no longer here - "
                                             "reload the page and search again."}).encode(), "application/json")
                 return
+        elif params.get("genre", ""):
+            genre = discover_mod.genre_key(params.get("genre", ""))
+            if not genre:
+                known = ", ".join(g["key"] for g in discover_mod.GENRES)
+                self._send(400, json.dumps({"state": "error", "error": f"That category is not known. Use one "
+                                            f"of: {known}."}).encode(), "application/json")
+                return
+            job = jobs.start(self.state, "", "", fresh=params.get("retry", "") == "1", genre=genre)
         else:
             title, author = discover_mod.query_text(params.get("title", "")), discover_mod.query_text(
                 params.get("author", ""))
