@@ -1076,6 +1076,14 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-state{font-size:14px;color:var(--ab-text3);margin:10px 0 6px}
 .ab-disc-state:empty{display:none}
 .ab-disc-retry{margin-left:8px}
+.ab-disc-genres{display:flex;flex-wrap:wrap;gap:8px}
+.ab-disc-genre{height:32px;padding:0 14px;border-radius:16px;border:1px solid var(--ab-border);
+  background:var(--ab-panel);color:var(--ab-text2);font:inherit;font-size:13px;font-weight:500;cursor:pointer;
+  transition:background .12s,border-color .12s}
+.ab-disc-genre:hover{background:var(--ab-surface2);border-color:var(--ab-accent-bright)}
+.ab-disc-genre:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:2px}
+.ab-disc-genre.on{background:var(--ab-accent-soft);border-color:var(--ab-accent-bright);
+  color:var(--ab-accent-bright);font-weight:600}
 .ab-disc-stale{opacity:.5;transition:opacity .15s}
 .ab-disc-empty.ab-disc-err{color:var(--ab-amber)}
 .ab-disc-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12.5px;color:var(--ab-text4)}
@@ -1200,6 +1208,7 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .ab-disc-row[data-status] .ab-disc-pill{margin-left:40px}
   .ab-disc-row[data-status] .ab-wl-acts{flex:1 1 calc(100% - 40px);margin-left:40px;flex-wrap:wrap;gap:8px}
   .ab-disc-row[data-status] button{height:auto;min-height:44px;padding:0 14px;font-size:14px}
+  .ab-disc-genre{height:auto;min-height:44px;padding:0 16px;font-size:14px;border-radius:22px}
 }
 /* <=480 px (a 400 px phone): the filter bar is two columns, the view switcher an icon strip, the book
    window the whole screen */
@@ -6197,7 +6206,7 @@ function abDiscSay(text, retry) {
     line.appendChild(again);
   }
 }
-function abDiscRun(title, author, retry) {
+function abDiscRun(title, author, retry, genre) {
   const live = document.getElementById('ab-disc-live');
   const results = document.getElementById('ab-disc-results');
   if (!live || !results) return;
@@ -6212,7 +6221,7 @@ function abDiscRun(title, author, retry) {
   const fail = text => {
     results.removeAttribute('aria-busy');
     results.classList.remove('ab-disc-stale');
-    abDiscSay(text, () => abDiscRun(title, author, true));
+    abDiscSay(text, () => abDiscRun(title, author, true, genre));
   };
   const ask = url => fetch(url).then(r => {
     if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
@@ -6240,11 +6249,30 @@ function abDiscRun(title, author, retry) {
     if (job.state === 'timeout') { fail('The catalog is taking too long to answer.'); return; }
     fail(job.error || 'That search did not work.');
   });
-  const query = new URLSearchParams({title: title || '', author: author || ''});
+  const query = genre ? new URLSearchParams({genre: genre})
+    : new URLSearchParams({title: title || '', author: author || ''});
   if (retry) query.set('retry', '1');
   step(route + '?' + query.toString(), 400).catch(() => {
     if (current()) fail('Could not reach Audiobind.');
   });
+}
+// ---- categories: the chip row. A chip is a catalogue browse run as a job, like a search. With no results
+// area on the page yet (the For you landing) it is an ordinary page load of /discover?genre=<key>.
+function abGenreMark(key) {
+  document.querySelectorAll('.ab-disc-genre').forEach(chip => {
+    const on = !!key && chip.dataset.genre === key;
+    chip.classList.toggle('on', on);
+    if (on) chip.setAttribute('aria-current', 'true'); else chip.removeAttribute('aria-current');
+  });
+}
+function abGenre(key) {
+  const url = '/discover?genre=' + encodeURIComponent(key);
+  if (!document.getElementById('ab-disc-live')) { location.href = url; return; }
+  const form = document.querySelector('.ab-disc-form');
+  if (form) { form.elements.title.value = ''; form.elements.author.value = ''; }
+  if (location.pathname + location.search !== url) history.pushState({disc: 1}, '', url);
+  abGenreMark(key);
+  abDiscRun('', '', false, key);
 }
 document.addEventListener('submit', ev => {
   const form = ev.target;
@@ -6256,21 +6284,25 @@ document.addEventListener('submit', ev => {
   ev.preventDefault();
   const link = new URLSearchParams({title: title, author: author}).toString();
   history.pushState({disc: 1}, '', '/discover?' + link);
-  abDiscRun(title, author, false);
+  abGenreMark('');
+  abDiscRun(title, author, false, '');
 });
 window.addEventListener('popstate', () => {
   const live = document.getElementById('ab-disc-live');
   if (!live) return;
   const q = new URLSearchParams(location.search);
   const title = q.get('title') || '', author = q.get('author') || '';
-  if (!title && !author) { location.reload(); return; }
+  const genre = Array.from(document.querySelectorAll('.ab-disc-genre'))
+    .some(chip => chip.dataset.genre === q.get('genre')) && !title && !author ? q.get('genre') : '';
+  if (!title && !author && !genre) { location.reload(); return; }
   const form = document.querySelector('.ab-disc-form');
   if (form) { form.elements.title.value = title; form.elements.author.value = author; }
-  abDiscRun(title, author, false);
+  abGenreMark(genre);
+  abDiscRun(title, author, false, genre);
 });
 document.addEventListener('DOMContentLoaded', () => {
   const live = document.getElementById('ab-disc-live');
-  if (live) abDiscRun(live.dataset.title || '', live.dataset.author || '', false);
+  if (live) abDiscRun(live.dataset.title || '', live.dataset.author || '', false, live.dataset.genre || '');
 });
 """
 
@@ -6351,11 +6383,30 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
     )
 
 
-def _discover_search_body(result: dict, pending: bool = False) -> str:
-    """The Discover search page: intro, form, and the results. ``pending`` (P7) draws the results area as a
-    "Searching" placeholder the page script fills from the job endpoint, so the page never waits on the
-    catalog; otherwise ``result`` is the finished search."""
+def _discover_genres(active: str = "") -> str:
+    """The category chips (Sci-Fi, Fantasy, ...): buttons the page script runs as a catalogue browse. The
+    active one is marked for assistive technology and for the stylesheet; labels are escaped."""
+    chips = "".join(
+        '<button type="button" class="ab-disc-genre{on}" data-genre="{key}"{current} '
+        'data-on-click="abGenre(\'{key}\')">{label}</button>'.format(
+            key=_attr(g["key"]), label=_html(g["label"]),
+            on=" on" if g["key"] == active else "",
+            current=' aria-current="true"' if g["key"] == active else "",
+        )
+        for g in discover_mod.GENRES
+    )
+    return f'<nav class="ab-disc-genres" aria-label="Browse by category">{chips}</nav>'
+
+
+def _discover_search_body(result: dict, pending: bool = False, genre: str = "") -> str:
+    """The Discover search page: intro, form, the category chips, and the results. ``pending`` (P7) draws the
+    results area as a "Searching" placeholder the page script fills from the job endpoint, so the page never
+    waits on the catalog; otherwise ``result`` is the finished search. ``genre`` is the selected category's
+    key (a finished category result carries its own)."""
+    genre = discover_mod.genre_key(genre or result.get("genre") or "")
     title, author = result.get("title") or "", result.get("author") or ""
+    if genre and pending:
+        title = author = ""  # a category run is not a title search: the form stays empty
     if watcher_mod.configured():
         intro = (
             '<p class="ab-disc-intro">Search the Audible catalog by title, with an author to narrow it. '
@@ -6377,24 +6428,33 @@ def _discover_search_body(result: dict, pending: bool = False) -> str:
         'aria-label="Author">'
         '<button class="primary" type="submit">Search</button></form>'
     )
-    if not title and not author:
-        return intro + form
+    chips = _discover_genres(genre)
+    if not title and not author and not genre:
+        return intro + form + chips
     if pending:
-        return f"{intro}{form}{_discover_pending(title, author)}"
-    return f"{intro}{form}{_discover_results(result)}"
+        return f"{intro}{form}{chips}{_discover_pending(title, author, genre)}"
+    return f"{intro}{form}{chips}{_discover_results(result)}"
 
 
-def _discover_pending(title: str, author: str) -> str:
-    """The results area of a search the page has not run yet: a status line, the query the script reads, and
-    nothing that needs the catalogue (P7)."""
+def _discover_pending(title: str, author: str, genre: str = "") -> str:
+    """The results area of a search the page has not run yet: a status line, the query the script reads
+    (title and author, or a category's ``data-genre``), and nothing that needs the catalogue (P7)."""
+    entry = discover_mod.genre_entry(genre)
+    if entry:
+        title = author = ""
+        note = (f"Browsing {_html(entry['label'])} needs JavaScript in this browser. Turn on JavaScript, then "
+                "pick the category again.")
+        extra = f' data-genre="{_attr(entry["key"])}"'
+    else:
+        note = "Searching the catalog needs JavaScript in this browser."
+        extra = ""
     return (
         '<div class="ab-disc-live" id="ab-disc-live" '
-        f'data-title="{_attr(title)}" data-author="{_attr(author)}" data-job="{DISCOVER_JOB_ROUTE}">'
+        f'data-title="{_attr(title)}" data-author="{_attr(author)}"{extra} data-job="{DISCOVER_JOB_ROUTE}">'
         '<p class="ab-disc-state" id="ab-disc-state" role="status" aria-live="polite">'
         "Searching the Audible catalog&#8230;</p>"
         '<div id="ab-disc-results" aria-busy="true"></div>'
-        '<noscript><p class="ab-disc-empty">Searching the catalog needs JavaScript in this '
-        "browser.</p></noscript>"
+        f'<noscript><p class="ab-disc-empty">{note}</p></noscript>'
         "</div>"
     )
 
@@ -6402,13 +6462,19 @@ def _discover_pending(title: str, author: str) -> str:
 def _discover_results(result: dict) -> str:
     """The results of one finished search: the panel the page script puts in #ab-disc-results."""
     title, author = result.get("title") or "", result.get("author") or ""
-    asked = " by ".join(f"&#8220;{_html(q)}&#8221;" for q in (title, author) if q)
+    category = bool(discover_mod.genre_key(result.get("genre") or ""))
+    asked = _html(title) if category else " by ".join(f"&#8220;{_html(q)}&#8221;" for q in (title, author) if q)
     if not result.get("ok"):
         panel = f'<div class="ab-disc-empty ab-disc-err">{_html(result.get("error") or "")}</div>'
         return f'<section class="ab-disc-panel" aria-label="Search results">{panel}</section>'
     results = result.get("results") or []
     if not results:
-        body = f'<div class="ab-disc-empty">Nothing in the Audible catalog for {asked}.</div>'
+        if category:
+            body = (f'<h3>{asked}</h3><div class="ab-disc-empty">Nothing new in {asked} right now: what the '
+                    "catalog listed is already in your library or on your wishlist, or is not in this "
+                    "category.</div>")
+        else:
+            body = f'<div class="ab-disc-empty">Nothing in the Audible catalog for {asked}.</div>'
     else:
         owned = sum(1 for r in results if r.get("in_library"))
         why = f'<span class="ab-disc-why">{owned} already in your library</span>' if owned else ""
@@ -6424,7 +6490,9 @@ def _discover_results(result: dict) -> str:
                     '<div class="ab-disc-shead"><h4>More results</h4></div>'
                     + "".join(_disc_row(r, "search") for r in rest) + "</div>"
                 )
-        body = f"<h3>{n} {_plural(n, 'result', 'results')} for {asked}{why}</h3>" + rows
+        head = f"{asked}: {n} {_plural(n, 'book', 'books')}" if category else (
+            f"{n} {_plural(n, 'result', 'results')} for {asked}")
+        body = f"<h3>{head}{why}</h3>" + rows
     return f'<section class="ab-disc-panel" aria-label="Search results">{body}</section>'
 
 
@@ -8182,10 +8250,13 @@ function abCopyIp() {
 """
 
 
-def render_discover(state, tab: str = "search", title: str = "", author: str = "", result: dict | None = None) -> str:
+def render_discover(state, tab: str = "search", title: str = "", author: str = "", result: dict | None = None,
+                    genre: str = "") -> str:
     """Discover books: the search form with the recommendations under it (one screen). A typed
     query runs one catalog search and its results replace the recommendations. tab="wishlist"
-    renders the separate Wishlist page (the library page's rail, no watcher: falls back to search)."""
+    renders the separate Wishlist page (the library page's rail, no watcher: falls back to search).
+    ``genre`` (a category slug) selects a category chip: the page is the shell with that category pending, for
+    the script to fill from the job endpoint. An unknown slug selects nothing, and a typed search wins."""
     if tab == "wishlist" and not watcher_mod.configured():
         tab = "search"  # no wishlist surface without the watcher: land on Discover books
     if tab == "wishlist":
@@ -8193,7 +8264,10 @@ def render_discover(state, tab: str = "search", title: str = "", author: str = "
         page_title, active = "Wishlist", "wishlist"
     else:
         page_title, active = "Discover books", "discover"
-        if result is None and (title or author):
+        genre = discover_mod.genre_key(genre)
+        if result is None and genre and not (title or author):
+            body = _discover_search_body({"title": "", "author": ""}, pending=True, genre=genre)
+        elif result is None and (title or author):
             # P7: the page is the shell; the search runs in a worker the script asks for (DISCOVER_JOB_ROUTE)
             body = _discover_search_body({"title": discover_mod.query_text(title),
                                           "author": discover_mod.query_text(author)}, pending=True)
@@ -13263,7 +13337,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200 if result["ok"] else 502, json.dumps(payload).encode(), "application/json")
             return
         if path.rstrip("/") in ("/discover", "/discover/search"):
-            page = render_discover(self.state, "search", params.get("title", ""), params.get("author", ""))
+            page = render_discover(self.state, "search", params.get("title", ""), params.get("author", ""),
+                                   genre=params.get("genre", ""))
             self._send(200, page.encode(), "text/html; charset=utf-8")
             return
         if path.rstrip("/") in ("/wishlist", "/discover/wishlist"):
