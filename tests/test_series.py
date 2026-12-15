@@ -484,7 +484,7 @@ class TestTileLink(StateCase):
             self.assertTrue(dropped)  # the cap really hid some rows
             linked = render_with_details(self.state, status="all", book=dropped[0])
         self.assertIn(f'data-path="{dropped[0]}"', linked)
-        self.assertIn("showing the first 2 of", linked)
+        self.assertIn("Showing 1&ndash;2 of", linked)
 
 
 class TestAssets(unittest.TestCase):

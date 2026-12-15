@@ -189,7 +189,7 @@ class TheRenderBuildsOnlyWhatItShows(Fixture):
             html = web.render(self.state, "all")
         self.assertEqual(html.count('class="urow"'), 10)
         self.assertLessEqual(len(built), 10, built)
-        self.assertIn("showing the first 10 of 150", html)
+        self.assertIn("Showing 1&ndash;10 of 150", html)
 
     def test_the_lookups_beside_the_rows_are_asked_for_the_visible_books_only(self):
         seen = {}
@@ -226,7 +226,7 @@ class TheRenderBuildsOnlyWhatItShows(Fixture):
         with mock.patch.object(web, "in_flight_units", return_value={gone}):
             html = web.render(self.state, "all", "", "", gone)
         self.assertNotIn(f'data-path="{gone}"', html)
-        self.assertIn("showing the first 10 of 149", html)
+        self.assertIn("Showing 1&ndash;10 of 149", html)
 
 
 class TheBatchedLookups(Fixture):

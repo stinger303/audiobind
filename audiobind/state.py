@@ -796,13 +796,28 @@ class State:
     # first MAX_ROWS. This runs the same selection in SQLite - the same rows, the same order - and
     # returns one page of it plus how many rows matched.
 
+    #: the series a book is listed under, as overrides.series_of reads it: the operator's series wins over the
+    #: catalogue's recorded one; "" when neither names a series. json_valid guards the blobs that are empty.
+    SERIES_SQL = (
+        "COALESCE(NULLIF(trim(CASE WHEN json_valid(overrides) THEN json_extract(overrides, '$.series') END), ''),"
+        " NULLIF(trim(CASE WHEN json_valid(detail) THEN json_extract(detail, '$.match.series') END), ''), '')")
+
     @staticmethod
-    def _library_scope(status, statuses, exclude, terms) -> tuple[str, list]:
+    def _library_scope(status, statuses, exclude, terms, series=None, source=None) -> tuple[str, list]:
         """WHERE for a library selection: one ``status``, or any of ``statuses``; never the ``exclude``
-        paths (books waiting for a manual conversion); and every one of ``terms`` (already lower-cased,
-        no whitespace) found in "title author path" - what web.search_matches tests."""
+        paths (books waiting for a manual conversion); every one of ``terms`` (already lower-cased,
+        no whitespace) found in "title author path" - what web.search_matches tests; and, when given, the
+        one ``series`` and the one ``source`` ("library" or "ingest")."""
         clauses: list[str] = []
         params: list = []
+        if series:
+            clauses.append(State.SERIES_SQL + " = ?")
+            params.append(series)
+        if source:
+            # an ingest row is one whose source column says so or whose key carries the prefix (key_source)
+            ingest = f"(COALESCE(source, '') = '{SOURCE_INGEST}' OR substr(path, 1, {len(INGEST_KEY_PREFIX)}) = ?)"
+            clauses.append(ingest if source == SOURCE_INGEST else "NOT " + ingest)
+            params.append(INGEST_KEY_PREFIX)
         if status:
             clauses.append("status = ?")
             params.append(status)
@@ -848,22 +863,34 @@ class State:
 
     def library_page(self, *, status: str | None = None, statuses=None, exclude=(), terms=(),
                      sort: tuple[str, str] = ("scan", "desc"), status_order=(), tier_order=(),
-                     limit: int | None = None) -> tuple[int, list[UnitState]]:
-        """(how many rows match, the first ``limit`` of them in ``sort`` order) - see _library_scope and
-        _library_order. Only the page's rows are built into UnitStates."""
-        where, params = self._library_scope(status, statuses, exclude, terms)
+                     limit: int | None = None, offset: int = 0, series: str | None = None,
+                     source: str | None = None) -> tuple[int, list[UnitState]]:
+        """(how many rows match, ``limit`` of them starting at ``offset``, in ``sort`` order) - see
+        _library_scope and _library_order. Only the page's rows are built into UnitStates."""
+        where, params = self._library_scope(status, statuses, exclude, terms, series, source)
         order, order_params = self._library_order(sort, status_order, tier_order)
-        page = "" if limit is None else f" LIMIT {int(limit)}"
+        page = "" if limit is None else f" LIMIT {int(limit)} OFFSET {max(0, int(offset))}"
         with self._lock:
             total = self.connection.execute("SELECT COUNT(*) FROM units" + where, params).fetchone()[0]
             rows = self.connection.execute(
                 "SELECT * FROM units" + where + order + page, params + order_params).fetchall()
         return int(total), [_unit_from_row(r) for r in rows]
 
-    def library_row(self, path: str, *, status: str | None = None, statuses=None, exclude=(), terms=()
-                    ) -> UnitState | None:
+    def library_series(self, *, status: str | None = None, statuses=None, exclude=(), terms=(),
+                       source: str | None = None) -> list[str]:
+        """Every series the books of this selection are listed under, A-Z - the whole selection, not one
+        page of it (the Series filter must offer a series that is on page 3). The selection's own series
+        filter is left out on purpose: the control that picks one must still show the others."""
+        where, params = self._library_scope(status, statuses, exclude, terms, None, source)
+        with self._lock:
+            rows = self.connection.execute(
+                f"SELECT DISTINCT {self.SERIES_SQL} AS name FROM units" + where, params).fetchall()
+        return sorted((str(r["name"]) for r in rows if r["name"]), key=str.lower)
+
+    def library_row(self, path: str, *, status: str | None = None, statuses=None, exclude=(), terms=(),
+                    series: str | None = None, source: str | None = None) -> UnitState | None:
         """``path``'s row if it is inside this selection (a deep link to a book past the page), else None."""
-        where, params = self._library_scope(status, statuses, exclude, terms)
+        where, params = self._library_scope(status, statuses, exclude, terms, series, source)
         where = (where + " AND" if where else " WHERE") + " path = ?"
         with self._lock:
             row = self.connection.execute("SELECT * FROM units" + where, params + [path]).fetchone()

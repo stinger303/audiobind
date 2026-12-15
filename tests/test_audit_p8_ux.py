@@ -2,12 +2,17 @@
 and the stylesheet is read as text where the fix is CSS (there is no browser in the test environment)."""
 
 import json
+import pathlib
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
+from unittest import mock
 
+from audiobind import overrides as overrides_mod
 from audiobind import web
+from audiobind.state import State, UnitState, key_source
 
 try:
     from test_manual_outcome import function_source
@@ -192,6 +197,210 @@ class RemovingARowThatHoldsInformationAsks(unittest.TestCase):
                        'id="ab-modal-confirm"', 'id="ab-modal-cancel"'):
             self.assertIn(needle, web.WISHLIST_CONFIRM_DIALOG)
         self.assertIn('data-on-click="abModalCancel()"', web.WISHLIST_CONFIRM_DIALOG)
+
+
+class LibraryPagingFixture(unittest.TestCase):
+    """36 books (10 per page): ten of series Alpha, five of series Zeta that sort onto the last page."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = State(pathlib.Path(self.tmp.name))
+        self.addCleanup(self.state.close)
+        for i in range(30):
+            name = f"Book {i:02d}"
+            detail = json.dumps({"match": {"series": "Alpha"}}) if i % 3 == 0 else ""
+            self.state.save(UnitState(path=f"Shelf/{name}", status="converted", title=name, detail=detail))
+        for i in range(30, 35):
+            self.state.save(UnitState(path=f"Shelf/Book {i}", status="converted", title=f"Book {i}",
+                                      detail=json.dumps({"match": {"series": "Zeta"}})))
+        self.state.save(UnitState(path="ingest:Torrent One", status="review", title="Book 99", source="ingest"))
+        for patch in (mock.patch.object(web, "MAX_ROWS", 10),
+                      mock.patch.object(web, "in_flight_units", return_value=set()),
+                      mock.patch.object(web, "read_sort", return_value=("title", "asc"))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def render(self, **kw):
+        kw.setdefault("status", "all")
+        return web.render(self.state, **kw)
+
+    @staticmethod
+    def paths(html):
+        return re.findall(r'<tr class="urow"[^>]*data-path="([^"]+)"', html)
+
+    @staticmethod
+    def series_options(html):
+        block = re.search(r'<select id="ab-f-series".*?</select>', html, re.S).group(0)
+        return re.findall(r'<option value="([^"]*)"', block)
+
+
+class TheLibraryIsBrowsableBeyondTheFirstPage(LibraryPagingFixture):
+    """Item 3."""
+
+    def test_pages_partition_the_whole_selection_in_order(self):
+        seen = []
+        for page in (1, 2, 3, 4):
+            seen += self.paths(self.render(page=page))
+        self.assertEqual(len(seen), 36)
+        self.assertEqual(len(set(seen)), 36)
+        self.assertEqual(seen, sorted(seen, key=lambda p: self.state.get(p).title.lower()))
+
+    def test_the_range_and_previous_next_carry_every_filter(self):
+        html = self.render(page=2, query="book", view_mode="list")
+        self.assertIn("Showing 11&ndash;20 of 36 &middot; page 2 of 4", html)
+        pager = re.search(r'<nav class="ab-pager".*?</nav>', html, re.S).group(0)
+        self.assertIn('rel="prev" href="/?status=all&amp;q=book&amp;view=list"', pager)  # page 1 has no page=
+        self.assertIn('rel="next" href="/?status=all&amp;q=book&amp;view=list&amp;page=3"', pager)
+
+    def test_the_ends_have_no_dead_links(self):
+        first = re.search(r'<nav class="ab-pager".*?</nav>', self.render(), re.S).group(0)
+        self.assertIn('<span class="btn ab-pager-off" aria-disabled="true">&lsaquo; Previous</span>', first)
+        self.assertNotIn('rel="prev"', first)
+        last = re.search(r'<nav class="ab-pager".*?</nav>', self.render(page=4), re.S).group(0)
+        self.assertIn('aria-disabled="true">Next &rsaquo;</span>', last)
+        self.assertNotIn('rel="next"', last)
+        self.assertIn("Showing 31&ndash;36 of 36", last)
+
+    def test_a_page_past_the_end_is_the_last_page_and_a_bad_page_is_the_first(self):
+        self.assertEqual(self.paths(self.render(page=99)), self.paths(self.render(page=4)))
+        self.assertEqual([web._page_number(x) for x in ("abc", "-3", "0", "2", None, "")], [1, 1, 1, 2, 1, 1])
+
+    def test_one_page_has_no_pager(self):
+        with mock.patch.object(web, "MAX_ROWS", 400):
+            self.assertNotIn('class="ab-pager"', self.render())
+
+    def test_the_series_filter_lists_a_series_that_is_only_on_a_later_page(self):
+        first_page = self.render()
+        shown = self.paths(first_page)
+        self.assertFalse(any("Zeta" in (self.state.get(p).detail or "") for p in shown))  # no Zeta book here
+        self.assertEqual(self.series_options(first_page), ["", "Alpha", "Zeta"])  # ... yet it is offered
+
+    def test_the_series_list_follows_the_other_filters_but_not_its_own(self):
+        self.assertEqual(self.series_options(self.render(series="Alpha")), ["", "Alpha", "Zeta"])
+        self.assertEqual(self.series_options(self.render(query="Book 31")), ["", "Zeta"])
+        self.assertEqual(self.series_options(self.render(source="ingest")), [""])
+
+    def test_a_series_selection_filters_the_whole_library_and_survives_paging(self):
+        html = self.render(series="Zeta")
+        self.assertEqual(sorted(self.paths(html)), [f"Shelf/Book {i}" for i in range(30, 35)])
+        self.assertIn('<option value="Zeta" selected>Zeta</option>', html)
+        self.assertNotIn('class="ab-pager"', html)  # 5 books: one page
+        with mock.patch.object(web, "MAX_ROWS", 4):
+            two = self.render(series="Alpha", page=2)
+        self.assertIn("series=Alpha", re.search(r'rel="next" href="([^"]+)"', two).group(1))
+        self.assertIn("Showing 5&ndash;8 of 10", two)
+
+    def test_a_series_in_the_address_that_matches_nothing_is_still_shown(self):
+        html = self.render(series="Gone")
+        self.assertEqual(self.paths(html), [])
+        self.assertIn('<option value="Gone" selected>Gone</option>', html)
+
+    def test_source_is_a_server_filter_too(self):
+        ingest = self.render(source="ingest")
+        self.assertEqual(self.paths(ingest), ["ingest:Torrent One"])
+        self.assertIn('<option value="ingest" selected>Watch folder</option>', ingest)
+        library = self.render(source="library")
+        self.assertNotIn("ingest:Torrent One", library)
+        self.assertIn("Showing 1&ndash;10 of 35", library)
+        self.assertEqual(self.paths(self.render(source="bogus")), self.paths(self.render()))
+
+    def test_the_filter_selects_submit_with_the_form_and_the_page_knows_its_filters(self):
+        html = self.render(series="Alpha", source="library", query="book", page=1)
+        for select in ("ab-f-series", "ab-f-source"):
+            tag = re.search(rf'<select id="{select}"[^>]*>', html).group(0)
+            self.assertIn("abStatusPick(this)", tag)
+            self.assertRegex(tag, r'name="(series|source)"')
+        data = json.loads(re.search(r'<script type="application/json" id="ab-data">(.*?)</script>',
+                                    html, re.S).group(1))
+        self.assertEqual((data["AB_SERIES"], data["AB_SOURCE"], data["AB_PAGES"]), ("Alpha", "library", 1))
+
+
+class SqlSeriesAgreesWithTheCode(LibraryPagingFixture):
+    """The Series filter is SQL; a book must be found under the name the row shows (overrides.series_of)."""
+
+    CASES = [
+        ({"match": {"series": "Dune"}}, {}),
+        ({"match": {"series": "  Dune  "}}, {}),
+        ({"match": {"series": "Dune"}}, {"series": "Mine"}),
+        ({"match": {"series": ""}}, {"series": "Mine"}),
+        ({"match": {}}, {}),
+        ({"match": None}, {"series": "Only override"}),
+        ({"source": {"codecs": []}}, {}),
+        ({"match": {"series": "Dune"}}, {"series_index": "3"}),
+        ({"match": {"series": 7}}, {}),
+    ]
+
+    @staticmethod
+    def recorded_match(detail: str):
+        try:
+            data = json.loads(detail or "")
+        except ValueError:
+            return {}
+        return data.get("match") if isinstance(data, dict) else {}
+
+    def test_every_case_reads_the_same_name_as_series_of(self):
+        for i, (detail, override) in enumerate(self.CASES):
+            path = f"Odd/{i}"
+            self.state.save(UnitState(path=path, status="review", title=f"Odd {i}", detail=json.dumps(detail)))
+            if override:
+                self.state.set_overrides(path, override)
+        self.state.save(UnitState(path="Odd/blank", status="review", title="Blank", detail=""))
+        self.state.save(UnitState(path="Odd/broken", status="review", title="Broken", detail="{not json"))
+        expected = {}
+        for unit in self.state.all(blobs=True):
+            name = overrides_mod.series_of(self.recorded_match(unit.detail), self.state.get_overrides(unit.path))[0]
+            if name:
+                expected.setdefault(name, set()).add(unit.path)
+        self.assertGreaterEqual(len(expected), 4)
+        self.assertEqual(set(self.state.library_series()), set(expected))
+        for name, paths in expected.items():
+            _total, got = self.state.library_page(series=name)
+            self.assertEqual({u.path for u in got}, paths, name)
+
+    def test_ingest_is_decided_the_way_key_source_decides_it(self):
+        self.state.save(UnitState(path="ingest:Another", status="review", title="x"))  # key says ingest only
+        ingest = {u.path for u in self.state.all(blobs=False) if key_source(u.path) == "ingest" or u.source == "ingest"}
+        every = {u.path for u in self.state.all(blobs=False)}
+        self.assertGreaterEqual(len(ingest), 2)
+        self.assertEqual({u.path for u in self.state.library_page(source="ingest")[1]}, ingest)
+        self.assertEqual({u.path for u in self.state.library_page(source="library")[1]}, every - ingest)
+
+    def test_offset_pages_do_not_overlap_and_total_is_the_whole(self):
+        total, everything = self.state.library_page(sort=("title", "asc"))
+        pages = [self.state.library_page(sort=("title", "asc"), limit=7, offset=o) for o in range(0, 40, 7)]
+        self.assertTrue(all(t == total for t, _ in pages))
+        self.assertEqual([u.path for _, rows in pages for u in rows], [u.path for u in everything])
+
+
+SORT_HARNESS = """
+const posts = [];
+const nav = [];
+let current = 'http://x/?status=all&series=A&page=3';
+const location = {get href() { return current; }, set href(v) { nav.push(v); }};
+const window = {AB_PAGES: %d};
+const abSort = {column: 'title', dir: 'asc'};
+function abApplyView() {}
+function fetch(url, init) { posts.push(JSON.parse(init.body)); return Promise.resolve({ok: true}); }
+%s
+abSortSave();
+setTimeout(() => console.log(JSON.stringify({posts, nav})), 20);
+"""
+
+
+class SortingAPagedLibraryAsksForTheNewOrder(unittest.TestCase):
+    """The server chose each page's books by the sort; a client-side re-sort of one page is not a re-sort."""
+
+    def run_with(self, pages):
+        return run_node(SORT_HARNESS % (pages, function_source(web.SCRIPT, "abSortSave")))
+
+    def test_a_paged_library_reloads_the_first_page_with_the_same_filters(self):
+        out = self.run_with(3)
+        self.assertEqual(len(out["posts"]), 1)
+        self.assertEqual(out["nav"], ["http://x/?status=all&series=A"])
+
+    def test_a_single_page_keeps_the_instant_client_side_sort(self):
+        self.assertEqual(self.run_with(1)["nav"], [])
 
 
 if __name__ == "__main__":

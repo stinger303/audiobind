@@ -423,14 +423,14 @@ class RowCapSearchTests(unittest.TestCase):
     def test_a_book_past_the_cap_is_hidden_from_the_capped_page(self):
         page = self.render("all")
         self.assertNotIn(self.UNIQUE, page)
-        self.assertIn(f"showing the first {web.MAX_ROWS} of {web.MAX_ROWS + 1}", page)
+        self.assertIn(f"Showing 1&ndash;{web.MAX_ROWS} of {web.MAX_ROWS + 1}", page)
 
-    def test_the_overflow_notice_offers_the_page_not_an_api_url(self):
+    def test_the_pager_offers_the_next_page_not_an_api_url(self):
         page = self.render("all")
-        notice = re.search(r'<div class="ab-overflow">(.*?)</div>', page, re.S).group(1)
-        self.assertNotIn("/api/", notice)
-        self.assertNotIn("<code>", notice)
-        self.assertIn("press Enter", notice)
+        pager = re.search(r'<nav class="ab-pager".*?</nav>', page, re.S).group(0)
+        self.assertNotIn("/api/", pager)
+        self.assertNotIn("<code>", pager)
+        self.assertIn('rel="next" href="/?status=all&amp;page=2"', pager)
 
     def test_the_filter_box_submits_q(self):
         page = self.render("all")
@@ -450,12 +450,13 @@ class RowCapSearchTests(unittest.TestCase):
         """Confirmation, not a regression: the server-side filter already ran before the cap."""
         page = self.render("all", "zzyzx")
         self.assertIn(self.UNIQUE, page)
-        self.assertNotIn('<div class="ab-overflow">', page)
+        self.assertNotIn('<nav class="ab-pager"', page)
 
-    def test_a_search_that_still_overflows_says_how_to_narrow_it(self):
+    def test_a_search_that_still_overflows_pages_and_keeps_its_words(self):
         with mock.patch.object(web, "MAX_ROWS", 100):  # "book" matches only 400 rows: cap below that
             page = self.render("all", "book")
-        self.assertIn("showing the first 100 of 400 - matching this search, add a word to narrow it", page)
+        self.assertIn("Showing 1&ndash;100 of 400", page)
+        self.assertIn('rel="next" href="/?status=all&amp;q=book&amp;page=2"', page)
         self.assertIn('"AB_QUERY": "book"', page)
 
     def test_the_empty_row_offers_a_whole_library_search_when_capped(self):

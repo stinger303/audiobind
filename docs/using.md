@@ -49,12 +49,17 @@ way as **Preview library conversions**.
 
 ## Controls in the web UI
 
-The status page lists at most 400 books at a time (the database picks and orders those 400, so a library of
+The status page lists 400 books at a time (the database picks and orders those 400, so a library of
 thousands opens as fast as one of hundreds; books that tie on the chosen sort come in title order, then newest
-first, then by path, so a refresh never reshuffles them). One filter bar above the list holds every filter:
-search, **Status** (each status with its count), **Source** (library or watch folder), **Series**,
-**Sort**, and one **Clear**. Typing in the search box narrows the books shown; pressing Enter searches
-the whole library within the chosen status. Picking a status loads that view.
+first, then by path, so a refresh never reshuffles them). Below the list, **Previous** and **Next** move
+between pages and the line between them says which books you are looking at ("Showing 401-800 of 1,234").
+One filter bar above the list holds every filter: search, **Status** (each status with its count),
+**Source** (library or watch folder), **Series**, **Sort**, and one **Clear**. Status, search, source, series
+and the page number are all in the address (`/?status=all&series=Dune&page=2`), so a page can be bookmarked,
+reloaded, and come back to with the Back button; Previous and Next keep every filter you set. **Series**
+lists every series in the books the other filters leave, not only the ones on this page. Typing in the search
+box narrows the books on the page; pressing Enter searches the whole library within the chosen status.
+Picking a status, source or series loads that view from its first page, and so does changing the sort.
 
 The list has three views, switched with the Grid / List / Table control beside the filter bar: **Grid**
 (covers, title, author, status), **List** (one dense line per book, with series and match) and

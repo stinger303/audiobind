@@ -19,7 +19,7 @@ from collections import Counter
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from . import __version__, absscan, matching
 from . import abs_layout, catalog, catalog_index
@@ -850,7 +850,11 @@ input[type=number].ab-in{max-width:100px}
 .ab-abs-line code{font-size:12.5px}
 .ab-abs-why{display:block;color:var(--ab-text4);font-size:12.5px}
 .ab-abs-bad .ab-abs-why{color:var(--ab-red)}
-.ab-overflow{font-family:var(--ab-mono);font-size:12.5px;color:var(--ab-text4);padding:8px 24px;flex:none;}
+.ab-pager{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 14px;
+  padding:12px 24px 20px;flex:none;font-size:13px;color:var(--ab-text3);}
+.ab-pager a.btn{text-decoration:none}
+.ab-pager .ab-pager-off{opacity:.45;cursor:default}
+.ab-pager-range{font-variant-numeric:tabular-nums;text-align:center}
 #ab-toast{position:fixed;right:18px;bottom:18px;z-index:110;max-width:420px;
   background:var(--ab-surface2);border:1px solid var(--ab-amber-a40);border-radius:8px;
   padding:10px 14px;font-size:14px;color:var(--ab-amber);
@@ -1158,7 +1162,7 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .ab-search{flex:1;min-width:0;width:auto}
   .ab-clear{flex:none}
   .ab-allclear,.ab-feedline{padding:0 12px 8px}
-  .ab-overflow{padding:8px 12px}
+  .ab-pager{padding:8px 12px 16px}
   .ab-bookwin{padding:12px}
   .ab-bookwin-dialog{max-height:calc(100vh - 24px)}
   .ab-bw-head{flex-wrap:wrap;gap:14px}
@@ -2529,25 +2533,17 @@ const SEARCH_KEY = 'audiobind_query';
 const AB_NUMERIC = {why: true, tier: true, status: true, runtime: true, scan: true, title: false};
 let abSort = {column: window.AB_SORT_COLUMN || 'scan', dir: window.AB_SORT_DIR || 'desc'};
 function abSearchBox() { return document.getElementById('ab-search'); }
-// the filter bar as the rows read it: search words, source and series (status is the server's)
+// the filter bar as the rows read it: the words typed in the search box. Status, source and series are the
+// server's (they are in the address and cover the whole library, not only the rows on this page).
 function abFilters() {
   const box = abSearchBox();
-  const source = document.getElementById('ab-f-source');
-  const series = document.getElementById('ab-f-series');
-  return {terms: ((box && box.value) || '').trim().toLowerCase().split(/\\s+/).filter(Boolean),
-          source: source ? source.value : '', series: series ? series.value : ''};
+  return {terms: ((box && box.value) || '').trim().toLowerCase().split(/\\s+/).filter(Boolean)};
 }
 function abResetFilters() {
   const box = abSearchBox();
   if (box) box.value = '';
-  ['ab-f-source', 'ab-f-series'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.value = '';
-  });
 }
 function abRowMatches(row, f) {
-  if (f.source && row.dataset.source !== f.source) return false;
-  if (f.series && row.dataset.series !== f.series) return false;
   if (!f.terms.length) return true;
   const hay = (row.dataset.search || '').toLowerCase();
   return f.terms.every(t => hay.indexOf(t) !== -1);
@@ -2571,7 +2567,7 @@ function abApplyView() {
   const body = document.getElementById('ab-body');
   if (!body) return;
   const f = abFilters();
-  const filtering = f.terms.length || f.source || f.series;
+  const filtering = f.terms.length;
   const rows = [...body.querySelectorAll('tr.urow')];
   let shown = 0;
   rows.forEach(row => {
@@ -2645,9 +2641,17 @@ const AB_SORT_WORDS = {title: 'Title', why: 'Why', status: 'Status', tier: 'Matc
                        scan: 'Recently changed'};
 function abSortSave() {
   abApplyView();
-  fetch('/api/control', {method:'POST', headers:{'Content-Type':'application/json'},
+  const saved = fetch('/api/control', {method:'POST', headers:{'Content-Type':'application/json'},
                         body: JSON.stringify({action:'sort', column: abSort.column,
                                               direction: abSort.dir})}).catch(() => {});
+  if (!(window.AB_PAGES > 1)) return;
+  // the server chose this page's books by the old order: ask for the new order from its first page, with
+  // the same filters (they are all in the address)
+  saved.then(() => {
+    const url = new URL(location.href);
+    url.searchParams.delete('page');
+    location.href = url.toString();
+  });
 }
 function abSortBy(column) {
   if (abSort.column === column) {
@@ -2678,7 +2682,7 @@ function abSearchChanged() {
 // the one Clear: every filter back to its default (a server-side search or status view is left)
 function abClearSearch() {
   try { sessionStorage.removeItem(SEARCH_KEY); } catch (e) {}
-  if (window.AB_QUERY || window.AB_STATUS) {
+  if (window.AB_QUERY || window.AB_STATUS || window.AB_SERIES || window.AB_SOURCE || window.AB_PAGES > 1) {
     window.location.href = '/';
     return;
   }
@@ -3226,11 +3230,10 @@ PAGE = """<!doctype html>
              aria-label="Search books" placeholder="Search title, author or folder&hellip;" value="{query}">
       <select id="ab-f-status" class="ab-fsel" name="status" aria-label="Status"
               data-on-change="abStatusPick(this)">{status_options}</select>
-      <select id="ab-f-source" class="ab-fsel" aria-label="Source" data-on-change="abSearchChanged()">
-        <option value="">All sources</option><option value="library">Library</option>
-        <option value="ingest">Watch folder</option></select>
-      <select id="ab-f-series" class="ab-fsel" aria-label="Series" data-on-change="abSearchChanged()">
-        <option value="">All series</option>{series_options}</select>
+      <select id="ab-f-source" class="ab-fsel" name="source" aria-label="Source"
+              data-on-change="abStatusPick(this)">{source_options}</select>
+      <select id="ab-f-series" class="ab-fsel" name="series" aria-label="Series"
+              data-on-change="abStatusPick(this)"><option value="">All series</option>{series_options}</select>
       <select id="ab-f-sort" class="ab-fsel" aria-label="Sort"
               data-on-change="abSortPick(this)">{sort_options}</select>
       <button class="ab-clear btn" type="button" data-on-click="abClearSearch()">Clear</button>
@@ -3249,7 +3252,7 @@ PAGE = """<!doctype html>
       <td colspan="{columns}">no books match these filters{empty_more}</td></tr>
     </tbody></table>
   </div>
-{overflow}
+{pager}
 </main>
 <div id="ab-toast" role="status" aria-live="polite"></div>
 
@@ -10548,11 +10551,52 @@ def render_detail(state, unit) -> str:
     )
 
 
-def render(state, status: str = "", query: str = "", view_mode: str = "", book: str = "") -> str:
+def _page_number(raw) -> int:
+    """?page= as a number: 1 for anything that is not a whole number of 1 or more."""
+    try:
+        return max(1, int(str(raw or "1").strip()))
+    except ValueError:
+        return 1
+
+
+def _library_href(**fields) -> str:
+    """The library page's address for these filters. Only what is set is named, so the plain library stays
+    ``/``; the page is left out for page 1."""
+    pairs = [(key, str(value)) for key, value in fields.items() if value not in ("", None, 1)]
+    return "/" + ("?" + urlencode(pairs) if pairs else "")
+
+
+def _library_pager(shown: int, page: int, pages: int, href) -> str:
+    """"Showing 401-800 of 1,234" with Previous and Next, or nothing when everything fits on one page.
+    ``href(n)`` is the address of page n with every filter the request carried."""
+    if pages <= 1:
+        return ""
+    first = (page - 1) * MAX_ROWS + 1
+    last = min(shown, page * MAX_ROWS)
+
+    def step(label: str, target: int, rel: str) -> str:
+        if not 1 <= target <= pages:
+            return f'<span class="btn ab-pager-off" aria-disabled="true">{label}</span>'
+        return f'<a class="btn" rel="{rel}" href="{_attr(href(target))}">{label}</a>'
+
+    return (
+        '<nav class="ab-pager" aria-label="Library pages">'
+        f'{step("&lsaquo; Previous", page - 1, "prev")}'
+        f'<span class="ab-pager-range" aria-live="polite">Showing {first:,}&ndash;{last:,} of {shown:,}'
+        f' &middot; page {page} of {pages}</span>'
+        f'{step("Next &rsaquo;", page + 1, "next")}</nav>'
+    )
+
+
+def render(state, status: str = "", query: str = "", view_mode: str = "", book: str = "",
+           page: int = 1, series: str = "", source: str = "") -> str:
     """The library page. ``view_mode`` is ?view= (grid / list / table); anything else is grid, and the
     page script then applies the mode remembered in localStorage unless the address names one.
     ``book`` is ?book=<path> (an owned tile on the Series page): with no status it opens on All, not
-    Needs you, and that book's row is on the page even past MAX_ROWS, so the page script can open it."""
+    Needs you, and that book's row is on the page even past its page, so the page script can open it.
+    ``page`` (?page=, 1-based, MAX_ROWS books each), ``series`` (?series=) and ``source`` (?source=library or
+    ingest) are filters of the same kind as ``status`` and ``query``: the server applies them to the whole
+    library and every Previous / Next link carries them."""
     mode = (view_mode or "").strip().lower()
     mode = mode if mode in VIEW_MODES else VIEW_MODES[0]
     counts = state.counts()
@@ -10601,9 +10645,20 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         "statuses": ATTENTION_STATUSES if attention else None,
         "exclude": queued,
         "terms": search_terms(query),
+        "source": source if source in (SOURCE_LIBRARY, SOURCE_INGEST) else None,
     }
-    shown, units = state.library_page(**scope, sort=(sort_column, sort_dir), status_order=STATUS_ORDER,
-                                      tier_order=TIER_ORDER, limit=MAX_ROWS)
+    series = (series or "").strip()
+    source = scope["source"] or ""
+    page = max(1, int(page))
+    shown, units = state.library_page(**scope, series=series or None, sort=(sort_column, sort_dir),
+                                      status_order=STATUS_ORDER, tier_order=TIER_ORDER, limit=MAX_ROWS,
+                                      offset=(page - 1) * MAX_ROWS)
+    pages = max(1, -(-shown // MAX_ROWS))
+    if page > pages:  # the library shrank, or the address is old: the last page, not an empty one
+        page = pages
+        shown, units = state.library_page(**scope, series=series or None, sort=(sort_column, sort_dir),
+                                          status_order=STATUS_ORDER, tier_order=TIER_ORDER, limit=MAX_ROWS,
+                                          offset=(page - 1) * MAX_ROWS)
 
     # LIBRARY-REDESIGN: the status filter is the one place the counts live - Needs your review
     # first, the problem statuses, the rest, All last (the order the chips had)
@@ -10647,23 +10702,19 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     total_columns = len(columns) + 3
     # a deep link to a book past the cap: its row rides along (it is in this selection, else no row)
     target = None
-    if book and shown > MAX_ROWS and not any(u.path == book for u in units):
-        target = state.library_row(book, **scope)
+    if book and pages > 1 and not any(u.path == book for u in units):
+        target = state.library_row(book, **scope, series=series or None)
     units = units + ([target] if target else [])
-    capped = shown > MAX_ROWS
-    if not capped:
-        overflow = ""
-    else:
-        tail = (
-            "matching this search, add a word to narrow it"
-            if query
-            else f"type in the search box and press Enter to search all {shown}, or pick a status"
-        )
-        overflow = f'<div class="ab-overflow">showing the first {MAX_ROWS} of {shown} - {tail}</div>'
+    # Previous / Next carry the request's own filters, spelled as it spelled them (the status the address
+    # named, not the one it resolved to), so a page 2 of "Needs your review" stays page 2 of it
+    shown_view = mode if (view_mode or "").strip().lower() in VIEW_MODES else ""
+    pager = _library_pager(
+        shown, page, pages,
+        lambda n: _library_href(status=status, q=query, series=series, source=source, view=shown_view, page=n))
     empty_more = (
-        f'<br>No match in the first {MAX_ROWS} shown - press Enter to search all {shown} '
+        f'<br>No match on this page - press Enter to search all {shown:,} '
         '<button class="btn" type="submit" form="ab-searchform">Search all</button>'
-        if capped
+        if pages > 1
         else ""
     )
 
@@ -10756,14 +10807,18 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         rows = grouped_rows(units, row, lambda _u: "", total_columns=total_columns, detail_of=detail_of)
     else:
         rows = "".join(row(u) for u in units)
-    # the Series filter offers the series the listed books are in
-    series_names = set()
-    for u in units:
-        name = overrides_mod.series_of(detail_of(u).get("match"), overrides_by_path.get(u.path, {}))[0]
-        if name:
-            series_names.add(name)
+    # the Series filter offers every series in the selection (status, search and source applied), not just
+    # the ones on this page; a series the address names stays on the list even when nothing is in it
+    series_names = state.library_series(**scope)
+    if series and series not in series_names:
+        series_names = sorted([*series_names, series], key=str.lower)
     series_options = "".join(
-        f'<option value="{_attr(s)}">{_html(s)}</option>' for s in sorted(series_names, key=str.lower)
+        f'<option value="{_attr(name)}"{" selected" if name == series else ""}>{_html(name)}</option>'
+        for name in series_names
+    )
+    source_options = "".join(
+        f'<option value="{value}"{" selected" if value == source else ""}>{label}</option>'
+        for value, label in (("", "All sources"), (SOURCE_LIBRARY, "Library"), (SOURCE_INGEST, "Watch folder"))
     )
     sort_key = f"{sort_column}:{sort_dir}"
     sort_options = "".join(
@@ -10986,17 +11041,19 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         stat_total=stats["total"],
         status_options=status_options,
         series_options=series_options,
+        source_options=source_options,
         sort_options=sort_options,
         view_switch=view_switch,
         view_mode=mode,
-        overflow=overflow,
+        pager=pager,
         rows=rows,
         headers=headers,
         colgroup=colgroup,
         columns=total_columns,
         view_heading=view_heading,
         query=_attr(query),
-        page_data=_data_json({"AB_QUERY": query, "AB_STATUS": status,
+        page_data=_data_json({"AB_QUERY": query, "AB_STATUS": status, "AB_SERIES": series,
+                              "AB_SOURCE": source, "AB_PAGES": pages,
                               "AB_SORT_COLUMN": sort_column, "AB_SORT_DIR": sort_dir}),
         empty_more=empty_more,
     )
@@ -13037,7 +13094,8 @@ class Handler(BaseHTTPRequestHandler):
             # an API client asked for something that does not exist: JSON, never the page shell
             self._send(404, b'{"error":"That is not here any more. Reload the page."}', "application/json")
             return
-        body = render(self.state, status, params.get("q", ""), params.get("view", ""), params.get("book", ""))
+        body = render(self.state, status, params.get("q", ""), params.get("view", ""), params.get("book", ""),
+                      _page_number(params.get("page")), params.get("series", ""), params.get("source", ""))
         self._send(200, body.encode(), "text/html; charset=utf-8")
 
     def _refuse_get_on_post_only(self, path: str) -> bool:

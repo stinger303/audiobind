@@ -138,7 +138,7 @@ class TestRenderReadsInBulk(unittest.TestCase):
         self.assertIn("Target shown", page)
         self.assertNotIn("Audio format: test codec", page)  # P7: the window is fetched when the book opens
         self.assertIn("Audio format: test codec", web.render_detail(self.state, self.state.get("A/Shown")))
-        self.assertIn("showing the first 1 of 2", page)
+        self.assertIn("Showing 1&ndash;1 of 2", page)
         self.assertIn('<option value="attention">Needs your review (3)</option>', page)
         self.assertNotIn("Target queued", page)
         self.assertNotIn("Target overflow", page)
@@ -150,6 +150,8 @@ class TestRenderReadsInBulk(unittest.TestCase):
         blob_reads = [
             sql for sql in queries
             if "FROM units" in sql and not sql.startswith("SELECT path, status, asin, asin_override,")
+            # P8: the Series filter's names come from one SQL query that reads series names, not rows
+            and not sql.startswith("SELECT DISTINCT")
             and (sql.startswith("SELECT *") or "detail" in sql or "alternates" in sql)
         ]
         # P7 item 2: one query selects, orders and bounds the page (LIMIT = MAX_ROWS), blobs included; no
@@ -157,7 +159,7 @@ class TestRenderReadsInBulk(unittest.TestCase):
         self.assertEqual(len(blob_reads), 1, blob_reads)
         select = "SELECT * FROM units WHERE status = 'review' AND path NOT IN"
         self.assertTrue(blob_reads[0].startswith(select), blob_reads[0])
-        self.assertTrue(blob_reads[0].endswith(" LIMIT 1"), blob_reads[0])
+        self.assertTrue(blob_reads[0].endswith(" LIMIT 1 OFFSET 0"), blob_reads[0])
 
     def test_an_override_still_shows_in_the_detail_panel(self):
         self.state.save(UnitState(path="A/One", status="review", title="One"))
