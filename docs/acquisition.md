@@ -222,7 +222,9 @@ cycle with no restart):
    or a personal freeleech, and **with** one (`TRACKER_FREELEECH_PARAM`) otherwise - the decision
    is written in the book's note. The book becomes **downloading**, then **downloaded** once the
    torrent finishes in qBittorrent, and its row is removed once Audiobind has converted it and the
-   book is in your library.
+   book is in your library. The flip to **downloaded** also asks the scan loop for the next pass (the
+   same request as **Scan for new books**; it coalesces, and it is not made in a watcher dry run), so the
+   book does not wait out `SCAN_INTERVAL_MIN`.
 5. The only match is one your account **already snatched**: its `.torrent` is read for the info hash
    and qBittorrent is asked about it. Still in qBittorrent (complete, downloading or paused): the row
    follows that torrent and nothing is added. **No longer in qBittorrent** (reset, pruned, replaced):

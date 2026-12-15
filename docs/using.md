@@ -111,7 +111,8 @@ The status page is also the control panel:
 
 | Button | What it does |
 |---|---|
-| **Scan for changes** | skips the interval and starts a pass immediately |
+| **Scan for new books** | skips the interval and starts a pass now. It re-reads the folders and checks the books that have no decision yet - new arrivals and ones still waiting. Books already converted, held, failed or in review are not re-checked, so a pass over a settled library is short. While it runs the button reads `Scanning 3 / 13…` (books looked at / books found), and when it ends a message says how long it took and what it found, for example *Scan finished in 12 s - 2 new books, nothing converted* (*nothing new* when it found none) |
+| **Re-match all…** | the deliberate, slow re-audit: checks every book against Audible again, including ones already decided, and refreshes the match, the Other editions list and the chapters. It asks you to confirm first. Converted books are left alone, and a book that now passes your auto-convert rules starts converting |
 | **Pause after this book** | finishes the book in flight, then stops before starting another |
 | **Resume** | continues, and scans immediately |
 | **Preview library conversions** | switches between deciding-only and writing. Persisted, so a restart keeps your choice; `DRY_RUN=true` always starts dry, whatever was saved (the switch can turn it off afterwards), while `DRY_RUN=false` leaves the saved choice in charge |
@@ -159,7 +160,7 @@ read files and the manifest. They never delete, move, rename, convert, publish, 
 
 - **Missing sources** lists saved units whose source path is gone. The manifest keeps review history
   even when a file is renamed, moved, or deleted outside Audiobind. Check the old path and its mount
-  before acting on the row. If a book moved, **Scan for changes** can discover it at its new path.
+  before acting on the row. If a book moved, **Scan for new books** can discover it at its new path.
   A converted book whose source folder you removed afterwards is not listed while its published
   file is still there. That is the normal end state. It is listed again if the published file goes
   too.
@@ -299,7 +300,10 @@ on the Wishlist tab is the wishlist size.
 ![The Wishlist tab: each wanted book with its state, the last check and Retry / Remove](screenshot-wishlist.png)
 
 A wishlist row moves through these states: **wanted** → **downloading** (sent to qBittorrent) →
-**downloaded** (the torrent finished; the book is waiting to be converted). The row is **removed**
+**downloaded** (the torrent finished; the book is waiting to be converted). The moment a row turns
+**downloaded** the watcher asks for the next scan pass, so the book is picked up within moments rather
+than at the next interval (a pass already running is followed by exactly one more; a watcher dry run or
+a paused watcher asks for nothing). The row is **removed**
 when the converted book appears in your library (a want-list holds nothing you already have). A book
 that is in your library already is taken off the list the same way, whatever its state. **not
 found** and **error** rows stay until you press **Retry** or **Remove**.
