@@ -7,6 +7,28 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.14-dev3] - 2026-12-14
+
+### A finished download no longer waits for the timer
+
+When a torrent reaches 100% the watcher asks for the next scan immediately, instead of the book
+sitting in the ingest folder until the 30-minute interval came round. Only the transition asks:
+a torrent that is already complete on a later cycle requests nothing, so there is no scan storm,
+and a request during a pass leaves exactly one more pending. A watcher dry run changes no scan
+behaviour.
+
+A plain request no longer clears a pending Re-match all: the force flag is now OR-ed, so a
+download finishing between the click and the daemon reading it cannot quietly downgrade the
+re-audit to an ordinary pass.
+
+### The two scan buttons say what they do
+
+The plain button is now **Scan for new books** - it re-reads the folders and audits books that
+have no verdict yet, and does not re-audit converted ones. **Re-match all...** keeps its confirm
+dialog and stays the deliberate, slow re-audit of every book. While a pass runs the button shows
+its counter (`Scanning 3 / 13...`) instead of an open-ended "Scanning...", and when a pass ends a
+toast reports how long it took and what it found, e.g. "Scan finished in 12 s - 2 new books".
+
 ## [0.26.14-dev2] - 2026-12-14
 
 ### Discover books by category
