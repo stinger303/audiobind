@@ -7,6 +7,30 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.14-dev4] - 2026-12-15
+
+### Read a book before you ask for it
+
+Clicking a title or a cover in Discover books opens a window with the book's summary, its authors,
+narrator, series and sequence, runtime, year, publisher and genres, plus **Add to wishlist** (or a
+note that you already own it). It is fetched when you open it, so a page load asks for nothing, and
+Escape, Close or a click outside returns you to the result you came from.
+
+Books the catalogue was seen for before this build have no description stored; their window says so
+instead of showing an empty panel, and the next search fills it in.
+
+### Series covers stop leaving holes
+
+Every cover tile is drawn on a placeholder - a neutral surface with the title's initials - so an
+image that is still loading, or one that does not exist, is no longer the page background. The
+Series page also starts loading covers about a screenful before they scroll into view, so fast
+scrolling meets images already on their way.
+
+A cover that is not on disk no longer holds the page: the request answers immediately, the
+placeholder shows, and the missing cover is downloaded on the app's one background worker, so the
+next visit has it. Before, those requests went to the catalogue while you waited - 32 of the 216
+covers on a real library were doing exactly that.
+
 ## [0.26.14-dev3] - 2026-12-14
 
 ### A finished download no longer waits for the timer
