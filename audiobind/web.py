@@ -238,7 +238,7 @@ body{
 .ab-settings .ab-ingest-warning{margin-inline:0}
 .ab-ingest-warning p{margin:0 0 4px}
 .ab-ingest-warning summary{cursor:pointer}
-.ab-controls{flex:none;display:flex;align-items:center;gap:8px;padding:12px 24px 4px;}
+.ab-controls{flex:none;display:flex;align-items:flex-start;gap:8px;padding:12px 24px 4px;}
 .ab-controls .ab-spacer{flex:1}
 .ab-preview-control{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .ab-controls .ab-note{font-size:12.5px;color:var(--ab-text4)}

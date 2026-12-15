@@ -285,6 +285,11 @@ class RowActionTests(LibraryRedesignBase):
         self.assertIn(".ab-books .urow:hover .ab-kebabwrap,.ab-books .urow:focus-within .ab-kebabwrap",
                       web.STYLES)
 
+    def test_control_row_tops_align_when_the_preview_note_wraps(self):
+        """The Preview switch shares its flex box with a two-line note; with the row centred that box
+        lifted the button ~11 px above Scan and Re-match. The row aligns to the top instead."""
+        self.assertIn(".ab-controls{flex:none;display:flex;align-items:flex-start;", web.STYLES)
+
     def test_status_and_match_are_one_pill_each(self):
         body = render_with_details(self.state, "all").split('<tbody id="ab-body">')[1].split("</tbody>")[0]
         for row in re.findall(r'<tr class="urow".*?</tr>', body, re.S):
