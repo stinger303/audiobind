@@ -6442,8 +6442,8 @@ def _discover_pending(title: str, author: str, genre: str = "") -> str:
     entry = discover_mod.genre_entry(genre)
     if entry:
         title = author = ""
-        note = (f"Browsing {_html(entry['label'])} needs JavaScript in this browser. Turn on JavaScript, then "
-                "pick the category again.")
+        note = (f"Browsing {_html(entry['label'])} needs JavaScript in this browser. "
+                "Turn on JavaScript, then pick the category again.")
         extra = f' data-genre="{_attr(entry["key"])}"'
     else:
         note = "Searching the catalog needs JavaScript in this browser."
@@ -6463,7 +6463,8 @@ def _discover_results(result: dict) -> str:
     """The results of one finished search: the panel the page script puts in #ab-disc-results."""
     title, author = result.get("title") or "", result.get("author") or ""
     category = bool(discover_mod.genre_key(result.get("genre") or ""))
-    asked = _html(title) if category else " by ".join(f"&#8220;{_html(q)}&#8221;" for q in (title, author) if q)
+    asked = _html(title) if category else " by ".join(
+        f"&#8220;{_html(q)}&#8221;" for q in (title, author) if q)
     if not result.get("ok"):
         panel = f'<div class="ab-disc-empty ab-disc-err">{_html(result.get("error") or "")}</div>'
         return f'<section class="ab-disc-panel" aria-label="Search results">{panel}</section>'

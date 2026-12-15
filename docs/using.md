@@ -280,6 +280,18 @@ curl -X POST -H "$AUTH" -H 'Content-Type: application/json' \
 # {"ok": true, "added": [...], "already": [...], "owned": [...], "unknown": [...], "count": 12}
 ```
 
+Under the search box, a row of **category chips** (Sci-Fi, Fantasy, Mystery, Thriller, Romance, Horror,
+Non-fiction, Kids & Teens) browses the catalog by category. Tapping one (the page address becomes
+`/discover?genre=sci-fi`, so Back and a bookmark work) runs one catalog request for that category and lists
+the books whose own genres, as the catalog gives them, name it. Books you own or already want are left out,
+summaries and other knockoffs are marked as in a search, and the **Add to wishlist** button is the same.
+A category shows what one catalog page of keyword hits for it contains, not the whole shelf, and
+the broad "Science Fiction & Fantasy" parent does not count on its own (Fantasy books carry it too). A
+page load never queries the catalog, and tapping the same chip again joins the request already running.
+If the catalog cannot be reached, or sends no genre data, the page says so with **Retry**; it does not
+show an empty category. The chips need JavaScript, and a `?genre=` address without it shows the chips and
+a note to turn it on. An unknown category in the address is ignored.
+
 The **Wishlist** tab (`/wishlist`, right below Discover books in the rail, watcher only) lists it with
 each book's state and when it was last checked; **Retry** and **Remove** act on one book. The number
 on the Wishlist tab is the wishlist size.
@@ -358,6 +370,9 @@ curl -H "$AUTH" 'localhost:8080/api/discover/search?title=project+hail+mary&auth
 # "html" arrives with state "done". Add &retry=1 to start a failed or timed-out search again.
 curl -H "$AUTH" 'localhost:8080/api/discover/job?title=project+hail+mary&author=weir'
 curl -H "$AUTH" 'localhost:8080/api/discover/job?id=<id from the first call>'
+# a category instead of a search: ?genre=sci-fi|fantasy|mystery|thriller|romance|horror|non-fiction|kids-teens
+# (an unknown name is a 400); it starts, joins and polls exactly like a search
+curl -H "$AUTH" 'localhost:8080/api/discover/job?genre=sci-fi'
 curl -H "$AUTH" localhost:8080/api/wishlist
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"asin":"B08G9PRS1K"}' localhost:8080/api/wishlist
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"asin":"B08G9PRS1K"}' localhost:8080/api/wishlist/remove
