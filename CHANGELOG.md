@@ -7,6 +7,34 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.14-dev2] - 2026-12-14
+
+### Discover books by category
+
+Discover books has a row of category chips above the search box: Sci-Fi, Fantasy, Mystery,
+Thriller, Romance, Horror, Non-fiction and Kids & Teens. Tapping one lists catalogue books in
+that category. The filter reads the catalogue's own genre names, not a keyword guess, so a book
+counts as Sci-Fi because Audible files it under Science Fiction - never because the phrase
+appears in its description. A category runs through the same bounded search job as a typed
+query (one catalogue request, the same politeness cap, a repeat tap joins the run already going),
+books you own or already want are left out, and Previous/Next and Retry keep the category.
+
+Genres are carried from the catalogue onto the page row for this; before, they were parsed and
+dropped.
+
+### "Run a cycle now" is now "Download wishlist"
+
+The Watcher's button says what it does, and the same button now sits in the top bar of Discover
+books and the Wishlist, so a cycle can be started from the page you are already on. It posts the
+same action as Settings, is disabled while a cycle runs or the watcher is paused, and its tooltip
+says one cycle still obeys your download caps and pacing.
+
+### Library controls line up
+
+The Preview library conversions switch no longer sits about eleven pixels above Scan for changes
+and Re-match all: its help note made that flex box taller, and the row was centring it. The row
+now aligns to the top, so all three controls share a baseline, and the note still hangs below.
+
 ## [0.26.14-dev1] - 2026-12-14
 
 A read-only audit of the app produced 30 findings; 29 of them are fixed in this build (the

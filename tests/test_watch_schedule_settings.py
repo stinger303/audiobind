@@ -60,7 +60,7 @@ class TestScheduleFields(ScheduleCase):
         block = page[page.index('id="watcher"'):]
         for key in ("watch_interval", "watch_per_cycle"):
             self.assertIn(f'data-setting="{key}"', block)
-            self.assertLess(block.index("Run a cycle now"), block.index(f'data-setting="{key}"'))
+            self.assertLess(block.index("Download wishlist"), block.index(f'data-setting="{key}"'))
         self.assertIn("Check the wishlist every", block)
         self.assertIn("Books per cycle", block)
 

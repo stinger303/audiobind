@@ -5749,7 +5749,7 @@ DISCOVER_PAGE = """<!doctype html>
             aria-expanded="false" data-on-click="abNav(true)">
       <span class="ab-navbars" aria-hidden="true"></span></button>
     <h1>{page_title}</h1>
-    <div class="ab-right"></div>
+    <div class="ab-right">{top_right}</div>
   </header>
   <div class="ab-disc-wrap">
 {disc_body}
@@ -5775,6 +5775,28 @@ function abPost(url, body) {
     .then(r => {
       if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
       return r.json().then(res => ({ok: r.ok, res: res}));
+    });
+}
+// ---- the top bar's Download wishlist button: one watcher cycle now, the same POST Settings makes
+function abCycle(btn) {
+  if (!btn) return;
+  const was = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Starting\\u2026';
+  abPost('/api/watcher', {action: 'run'})
+    .then(out => {
+      if (!out.ok) {
+        abToast(out.res.error || 'that did not work');
+        btn.textContent = was; btn.disabled = false;
+        return;
+      }
+      abToast('Downloading your wishlist \\u2014 it runs in the background.');
+      setTimeout(() => { btn.textContent = was; btn.disabled = false; }, 8000);
+    })
+    .catch(err => {
+      if (String(err && err.message) === 'signed out') return;
+      abToast('could not start a cycle - Audiobind did not answer');
+      btn.textContent = was; btn.disabled = false;
     });
 }
 function abRailWanted(count) {
@@ -7358,8 +7380,8 @@ def render_watcher_section(state) -> str:
     can_run = s["enabled"] and not s["paused"] and not s["busy"]
     run_btn = (f'<button class="btn" type="button" id="ab-watch-run" '
                f'data-on-click="abWatcher(\'run\')"{"" if can_run else " disabled"} '
-               'title="Run one cycle now in the background (same caps and pacing as a timed cycle).">'
-               "Run a cycle now</button>")
+               'title="Download wishlist: one watcher cycle now (same caps and pacing as a timed cycle).">'
+               "Download wishlist</button>")
     toggle = ""
     if s["configured"]:
         action, label = ("resume", "Resume watcher") if s["paused"] else ("pause", "Pause watcher")
@@ -8276,10 +8298,34 @@ def render_discover(state, tab: str = "search", title: str = "", author: str = "
             body = _discover_search_body(result)
         else:
             body = _discover_search_body({"title": "", "author": ""}) + _discover_recs_body(state)
-    return _discover_shell(state, page_title, body, DISCOVER_PAGE_SRC, active)
+    return _discover_shell(state, page_title, body, DISCOVER_PAGE_SRC, active,
+                           top_right=_download_wishlist_button(state))
 
 
-def _discover_shell(state, page_title: str, body: str, script_src: str, active: str = "") -> str:
+def _download_wishlist_button(state) -> str:
+    """The top-bar button on Wishlist and Discover books: download the wishlist now. It is the same action
+    as Settings > Watcher's button (a POST to /api/watcher with action=run), so the two can never disagree;
+    the label names the outcome and the title says a cycle still obeys the caps. Nothing is drawn when no
+    watcher is configured, and the button is disabled while one is paused or already running."""
+    if not watcher_mod.configured():
+        return ""
+    try:
+        status = watcher_mod.WATCHER.status(state)
+    except Exception:  # noqa: BLE001 - a status that cannot be read hides the shortcut, never the page
+        return ""
+    can_run = status.get("enabled") and not status.get("paused") and not status.get("busy")
+    label = "Checking&hellip;" if status.get("busy") else "Download wishlist"
+    return (
+        '<button class="btn" type="button" id="ab-toprun" data-on-click="abCycle(this)"'
+        f'{" disabled" if not can_run else ""} '
+        'title="Download wishlist: start one watcher cycle now. It searches for the books on your '
+        'wishlist and adds what it finds, within your download caps and pacing.">'
+        f"{label}</button>"
+    )
+
+
+def _discover_shell(state, page_title: str, body: str, script_src: str, active: str = "",
+                    top_right: str = "") -> str:
     """The rail, the top bar and one content column (the Discover books page's frame; the Set up downloading
     wizard uses it too). ``body`` goes in as it is; ``script_src`` is the hashed path of the page's own script asset."""
     counts = state.counts()
@@ -8302,6 +8348,7 @@ def _discover_shell(state, page_title: str, body: str, script_src: str, active: 
         output=_breakable_path(CONFIG.host_output or str(CONFIG.output_root)),
         output_attr=_attr(CONFIG.host_output or str(CONFIG.output_root)),
         disc_body=body,
+        top_right=top_right,
     )
 
 
