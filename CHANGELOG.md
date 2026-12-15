@@ -7,6 +7,63 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.14-dev1] - 2026-12-14
+
+A read-only audit of the app produced 30 findings; 29 of them are fixed in this build (the
+thirtieth, requiring owner proof before the first account exists, was declined by the owner).
+The suite went from 4,015 to 4,333 tests.
+
+### Nothing gets deleted before its replacement exists
+
+`Re-download` used to delete the converted file first and rely on a second browser request to
+queue a new one: closing the tab left no book and no job. It is now one server-side request that
+writes the durable replacement job and deletes nothing. The current copy keeps playing until the
+swap is confirmed, and then the old file is kept as a `.bak-` copy. The row says what state the
+replacement is in.
+
+### The switches mean what they say
+
+`dry_run` and `watcher_dry_run` require an explicit JSON boolean; a missing value no longer
+toggles (a replayed POST could turn real downloads back on) and `"false"` no longer reads as
+true. Pause, resume and both switches are saved before they are applied, under one lock, so a
+failed write can no longer leave the running mode different from the stored one.
+
+### Account and request handling
+
+Credential changes carry the version they were verified against and return 409 when it moved, so
+a delayed request cannot overwrite a newer password reset. CSRF compares one complete browser
+origin (scheme, host, effective port). `Transfer-Encoding`, repeated `Content-Length` and
+malformed lengths are rejected before any handler runs. Owner-specific responses are
+`private, no-store`; covers are no longer publicly cacheable.
+
+### Scoped API credentials
+
+Named credentials with `read` or `write` scope, PBKDF2-hashed, shown once, revocable
+immediately, 20 max, with a Settings panel. The documented password-as-bearer flow still works
+and logs a deprecation warning (one per client per ten minutes).
+
+### Page loading
+
+Styles and scripts are served as fingerprinted `/assets/` URLs with immutable caching and are
+compressed once per build, so ~138 KB of CSS and JS no longer rides inside every page. The
+Content-Security-Policy now enforces `script-src 'self'` with no inline handlers, styles or
+scripts. The library page selects, searches, sorts and limits in SQLite instead of reading every
+row in Python, and reads locks, pins, overrides and replacement jobs only for the visible books.
+Book details are fetched when a book is opened rather than shipped for up to 400 hidden panels;
+Settings sends the panel that was asked for; Discover returns its shell and runs the search on a
+coalesced worker; the status poll waits for the previous answer, pauses while hidden and backs
+off; the delete warning is built when Delete is opened, not on every render.
+
+### Small screens and honest states
+
+The delete dialog is capped to the viewport with a scrolling warning and wrapping actions.
+Removing a wishlist row that carries a custom search title or a failure record asks first. The
+library pages through every book with Previous/Next, URL-backed filters and a series filter built
+from the whole set. A page that has stopped hearing from Audiobind says so after three failed
+polls and offers Retry. Wishlist rows reflow at phone widths with 44 px targets, the heading
+carries a total and per-status counts with a real empty state, and the search-title editor shows
+its 300-character limit, checks length before sending and returns focus.
+
 ## [0.26.13] - 2026-12-13
 
 ### The health light means something again
