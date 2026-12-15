@@ -72,7 +72,7 @@ class DeletionChoicesFitTheViewport(unittest.TestCase):
 
     def test_stop_keeps_the_initial_focus_and_the_dom_order(self):
         start = web.SCRIPT.index("function abAskLegacy(")
-        body = web.SCRIPT[start:web.SCRIPT.index("return new Promise", start)]
+        body = web.SCRIPT[start : web.SCRIPT.index("return new Promise", start)]
         self.assertIn("cancel.textContent = 'Stop - delete nothing'", body)
         self.assertIn("cancel.focus()", body)
         self.assertNotIn("btn.focus()", body)
@@ -128,7 +128,8 @@ async function scenario(status, opts, answer) {
   out.custom_cancel = await scenario('wanted', {custom: 'Dune Frank Herbert'}, 'cancel');
   out.custom_escape = await scenario('wanted', {custom: 'Dune Frank Herbert'}, 'escape');
   out.custom_confirm = await scenario('wanted', {custom: 'Dune Frank Herbert'}, 'confirm');
-  out.failed = await scenario('not_found', {pill: 'NOT FOUND', note: 'no good match in 5 searches'}, 'cancel');
+  out.failed = await scenario('not_found', {pill: 'NOT FOUND', note: 'no good match in 5 searches'},
+    'cancel');
   out.flight = await scenario('downloading', {custom: 'X'}, 'cancel');
   console.log(JSON.stringify(out));
 })();
@@ -140,11 +141,20 @@ class RemovingARowThatHoldsInformationAsks(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        names = ["abWishlistInFlight", "abWishlistTitle", "abAsk", "abModalCancel", "abModalConfirm",
-                 "abWishlistLoses", "abUnwant"]
+        names = [
+            "abWishlistInFlight",
+            "abWishlistTitle",
+            "abAsk",
+            "abModalCancel",
+            "abModalConfirm",
+            "abWishlistLoses",
+            "abUnwant",
+        ]
         script = web.DISCOVER_SCRIPT
-        start = script.index("document.addEventListener('keydown', e => {\n  if (e.key === 'Escape' && abAskDone)")
-        escape = script[start:script.index("});", start) + 3]  # the page's own Escape listener
+        start = script.index(
+            "document.addEventListener('keydown', e => {\n  if (e.key === 'Escape' && abAskDone)"
+        )
+        escape = script[start : script.index("});", start) + 3]  # the page's own Escape listener
         source = script_functions(script, names, "let abAskDone = null;\n") + "\n" + escape
         cls.out = run_node(REMOVE_HARNESS % source)
 
@@ -186,15 +196,26 @@ class RemovingARowThatHoldsInformationAsks(unittest.TestCase):
         self.assertIn("custom search title", seen["body"])
 
     def test_the_row_carries_its_custom_title_for_the_page(self):
-        row = {"asin": "B000000001", "title": "Dune", "status": "wanted", "added_at": 1.0, "authors": [],
-               "search_title": 'Dune "Frank" Herbert'}
+        row = {
+            "asin": "B000000001",
+            "title": "Dune",
+            "status": "wanted",
+            "added_at": 1.0,
+            "authors": [],
+            "search_title": 'Dune "Frank" Herbert',
+        }
         self.assertIn('data-custom="Dune &quot;Frank&quot; Herbert"', web._wishlist_row_html(row))
         row["search_title"] = ""
         self.assertIn('data-custom=""', web._wishlist_row_html(row))
 
     def test_the_wishlist_page_ships_the_dialog_the_script_needs(self):
-        for needle in ('id="ab-modal"', 'id="ab-modal-title"', 'id="ab-modal-warning"',
-                       'id="ab-modal-confirm"', 'id="ab-modal-cancel"'):
+        for needle in (
+            'id="ab-modal"',
+            'id="ab-modal-title"',
+            'id="ab-modal-warning"',
+            'id="ab-modal-confirm"',
+            'id="ab-modal-cancel"',
+        ):
             self.assertIn(needle, web.WISHLIST_CONFIRM_DIALOG)
         self.assertIn('data-on-click="abModalCancel()"', web.WISHLIST_CONFIRM_DIALOG)
 
@@ -212,12 +233,22 @@ class LibraryPagingFixture(unittest.TestCase):
             detail = json.dumps({"match": {"series": "Alpha"}}) if i % 3 == 0 else ""
             self.state.save(UnitState(path=f"Shelf/{name}", status="converted", title=name, detail=detail))
         for i in range(30, 35):
-            self.state.save(UnitState(path=f"Shelf/Book {i}", status="converted", title=f"Book {i}",
-                                      detail=json.dumps({"match": {"series": "Zeta"}})))
-        self.state.save(UnitState(path="ingest:Torrent One", status="review", title="Book 99", source="ingest"))
-        for patch in (mock.patch.object(web, "MAX_ROWS", 10),
-                      mock.patch.object(web, "in_flight_units", return_value=set()),
-                      mock.patch.object(web, "read_sort", return_value=("title", "asc"))):
+            self.state.save(
+                UnitState(
+                    path=f"Shelf/Book {i}",
+                    status="converted",
+                    title=f"Book {i}",
+                    detail=json.dumps({"match": {"series": "Zeta"}}),
+                )
+            )
+        self.state.save(
+            UnitState(path="ingest:Torrent One", status="review", title="Book 99", source="ingest")
+        )
+        for patch in (
+            mock.patch.object(web, "MAX_ROWS", 10),
+            mock.patch.object(web, "in_flight_units", return_value=set()),
+            mock.patch.object(web, "read_sort", return_value=("title", "asc")),
+        ):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -311,8 +342,9 @@ class TheLibraryIsBrowsableBeyondTheFirstPage(LibraryPagingFixture):
             tag = re.search(rf'<select id="{select}"[^>]*>', html).group(0)
             self.assertIn("abStatusPick(this)", tag)
             self.assertRegex(tag, r'name="(series|source)"')
-        data = json.loads(re.search(r'<script type="application/json" id="ab-data">(.*?)</script>',
-                                    html, re.S).group(1))
+        data = json.loads(
+            re.search(r'<script type="application/json" id="ab-data">(.*?)</script>', html, re.S).group(1)
+        )
         self.assertEqual((data["AB_SERIES"], data["AB_SOURCE"], data["AB_PAGES"]), ("Alpha", "library", 1))
 
 
@@ -342,14 +374,18 @@ class SqlSeriesAgreesWithTheCode(LibraryPagingFixture):
     def test_every_case_reads_the_same_name_as_series_of(self):
         for i, (detail, override) in enumerate(self.CASES):
             path = f"Odd/{i}"
-            self.state.save(UnitState(path=path, status="review", title=f"Odd {i}", detail=json.dumps(detail)))
+            self.state.save(
+                UnitState(path=path, status="review", title=f"Odd {i}", detail=json.dumps(detail))
+            )
             if override:
                 self.state.set_overrides(path, override)
         self.state.save(UnitState(path="Odd/blank", status="review", title="Blank", detail=""))
         self.state.save(UnitState(path="Odd/broken", status="review", title="Broken", detail="{not json"))
         expected = {}
         for unit in self.state.all(blobs=True):
-            name = overrides_mod.series_of(self.recorded_match(unit.detail), self.state.get_overrides(unit.path))[0]
+            name = overrides_mod.series_of(
+                self.recorded_match(unit.detail), self.state.get_overrides(unit.path)
+            )[0]
             if name:
                 expected.setdefault(name, set()).add(unit.path)
         self.assertGreaterEqual(len(expected), 4)
@@ -360,7 +396,11 @@ class SqlSeriesAgreesWithTheCode(LibraryPagingFixture):
 
     def test_ingest_is_decided_the_way_key_source_decides_it(self):
         self.state.save(UnitState(path="ingest:Another", status="review", title="x"))  # key says ingest only
-        ingest = {u.path for u in self.state.all(blobs=False) if key_source(u.path) == "ingest" or u.source == "ingest"}
+        ingest = {
+            u.path
+            for u in self.state.all(blobs=False)
+            if key_source(u.path) == "ingest" or u.source == "ingest"
+        }
         every = {u.path for u in self.state.all(blobs=False)}
         self.assertGreaterEqual(len(ingest), 2)
         self.assertEqual({u.path for u in self.state.library_page(source="ingest")[1]}, ingest)
@@ -409,7 +449,10 @@ Date.now = () => now;
 const timers = [];
 let seq = 0;
 globalThis.setTimeout = (fn, ms) => { const t = {id: ++seq, at: now + ms, fn}; timers.push(t); return t.id; };
-globalThis.clearTimeout = id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); };
+globalThis.clearTimeout = id => {
+  const i = timers.findIndex(t => t.id === id);
+  if (i >= 0) timers.splice(i, 1);
+};
 const intervals = new Map();
 globalThis.setInterval = (fn, ms) => { intervals.set(++seq, fn); return seq; };
 globalThis.clearInterval = id => intervals.delete(id);
@@ -426,9 +469,11 @@ async function advance(ms) {
   now = end;
   for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
 }
-const node = (tag) => ({tag, children: [], hidden: false, disabled: false, textContent: '', title: '', attrs: {},
+const node = (tag) => ({tag, children: [], hidden: false, disabled: false, textContent: '', title: '',
+  attrs: {},
   setAttribute(k, v) { this.attrs[k] = v; }, append(...kids) { this.children.push(...kids); },
-  querySelector(sel) { return this.children.find(c => sel === 'button' ? c.tag === 'button' : c.className === sel.slice(1)) || null; }});
+  querySelector(sel) { return this.children.find(c => sel === 'button' ? c.tag === 'button'
+    : c.className === sel.slice(1)) || null; }});
 const main = node('main');
 const header = node('header');
 header.parentNode = main;
@@ -450,7 +495,8 @@ async function main_() {
   const out = {};
   let answers = [];
   let calls = 0;
-  const run = () => { calls += 1; const next = answers.length ? answers.shift() : 'fail'; return next === 'fail' ? Promise.reject(new Error('x')) : Promise.resolve(next || 'idle'); };
+  const run = () => { calls += 1; const next = answers.length ? answers.shift()
+    : 'fail'; return next === 'fail' ? Promise.reject(new Error('x')) : Promise.resolve(next || 'idle'); };
   const poller = abPollStart(run, 2000);
   answers = ['fail', 'fail'];
   await advance(2000 + 4000);
@@ -463,7 +509,8 @@ async function main_() {
   answers = ['fail'];
   stale().querySelector('button').onclick();
   await advance(1);
-  out.retryFailed = {asked: calls - before, shown: shown(), text: say(), button: stale().querySelector('button').textContent};
+  out.retryFailed = {asked: calls - before, shown: shown(), text: say(),
+    button: stale().querySelector('button').textContent};
   answers = ['active'];
   stale().querySelector('button').onclick();
   await advance(1);
@@ -511,8 +558,11 @@ class StaleProgressIsShown(unittest.TestCase):
     def setUpClass(cls):
         names = ["abStaleEl", "abAgo", "abStaleShow", "abStaleClear", "abPollStart"]
         nav = script_functions(web.NAV_SCRIPT, names, "const AB_STALE_AFTER = 3;\nlet abStaleTimer = 0;\n")
-        recs = script_functions(web.DISCOVER_SCRIPT, ["abRecsPoll"],
-                                "let abRecsFails = 0, abRecsOk = Date.now(), abRecsTimer = 0;\n")
+        recs = script_functions(
+            web.DISCOVER_SCRIPT,
+            ["abRecsPoll"],
+            "let abRecsFails = 0, abRecsOk = Date.now(), abRecsTimer = 0;\n",
+        )
         cls.poll = run_node(STALE_HARNESS % nav + POLL_BODY)
         cls.recs = run_node(STALE_HARNESS % (nav + "\n" + recs) + RECS_BODY)
 
@@ -560,7 +610,7 @@ class StaleProgressIsShown(unittest.TestCase):
         self.assertIn("clearTimeout(abRecsTimer)", body)  # Retry never starts a second chain
 
     def test_the_notice_is_one_persistent_live_region_in_the_page_styles(self):
-        self.assertIn("role", web.NAV_SCRIPT[web.NAV_SCRIPT.index("function abStaleEl"):][:400])
+        self.assertIn("role", web.NAV_SCRIPT[web.NAV_SCRIPT.index("function abStaleEl") :][:400])
         rule = css_block(".ab-stale")
         self.assertIn("display:flex", rule)
         self.assertIn("flex-wrap:wrap", rule)
@@ -569,25 +619,35 @@ class StaleProgressIsShown(unittest.TestCase):
 class WishlistRowsSurvivePhoneWidths(unittest.TestCase):
     """Item 5. No browser here: the stylesheet and the row's structure are what can be checked."""
 
-    ROW = {"asin": "B000000001", "title": "A Very Long Title " * 6 + "Volume One", "status": "error",
-           "added_at": 1.0, "authors": ["Somebody With A Rather Long Name"], "note": "tracker said no",
-           "search_title": "a custom title"}
+    ROW = {
+        "asin": "B000000001",
+        "title": "A Very Long Title " * 6 + "Volume One",
+        "status": "error",
+        "added_at": 1.0,
+        "authors": ["Somebody With A Rather Long Name"],
+        "note": "tracker said no",
+        "search_title": "a custom title",
+    }
 
     @staticmethod
     def phone() -> str:
         block = web.STYLES.split("@media(max-width:640px){", 1)[1]
-        return block[:block.index("\n}\n")]
+        return block[: block.index("\n}\n")]
 
     def test_the_rules_apply_at_the_phone_breakpoint_and_only_to_wishlist_rows(self):
         phone = self.phone()
-        for rule in (".ab-disc-row[data-status]{flex-wrap:wrap", ".ab-disc-row[data-status] .ab-wl-acts{flex:1 1 ",
-                     ".ab-disc-row[data-status] .ab-disc-pill{margin-left:40px}"):
+        for rule in (
+            ".ab-disc-row[data-status]{flex-wrap:wrap",
+            ".ab-disc-row[data-status] .ab-wl-acts{flex:1 1 ",
+            ".ab-disc-row[data-status] .ab-disc-pill{margin-left:40px}",
+        ):
             self.assertIn(rule, phone)
         # none of it leaks to the desktop layout or to the search results' rows
         desktop = web.STYLES.split("@media(max-width:640px){", 1)[0]
         self.assertNotIn("[data-status]", desktop.split(".ab-disc-row{", 1)[1].split(".ab-wl-edit", 1)[0])
-        self.assertNotIn("data-status=", re.sub(r"\s+", " ", web._disc_row({"asin": "B000000002", "title": "T"},
-                                                                          "search")))
+        self.assertNotIn(
+            "data-status=", re.sub(r"\s+", " ", web._disc_row({"asin": "B000000002", "title": "T"}, "search"))
+        )
 
     def test_the_title_wraps_to_two_lines_instead_of_one_clipped_line(self):
         phone = self.phone()
@@ -601,16 +661,20 @@ class WishlistRowsSurvivePhoneWidths(unittest.TestCase):
 
     def test_the_title_keeps_the_line_beside_the_cover_and_the_rest_wraps_under_it(self):
         phone = self.phone()
-        self.assertIn("flex:1 1 calc(100% - 40px)", css_block(".ab-disc-row[data-status] .ab-disc-meta", phone))
+        self.assertIn(
+            "flex:1 1 calc(100% - 40px)", css_block(".ab-disc-row[data-status] .ab-disc-meta", phone)
+        )
         acts = css_block(".ab-disc-row[data-status] .ab-wl-acts", phone)
         self.assertIn("flex:1 1 calc(100% - 40px)", acts)  # 40 px margin + this = one whole line
         self.assertIn("margin-left:40px", acts)
         self.assertIn("flex-wrap:wrap", acts)
         html = web._wishlist_row_html(self.ROW)
-        order = [html.index(part) for part in ("<img", 'class="ab-disc-meta"', 'class="ab-disc-pill',
-                                               'class="ab-wl-acts"')]
+        order = [
+            html.index(part)
+            for part in ("<img", 'class="ab-disc-meta"', 'class="ab-disc-pill', 'class="ab-wl-acts"')
+        ]
         self.assertEqual(order, sorted(order))
-        acts_html = html[html.index('class="ab-wl-acts"'):]
+        acts_html = html[html.index('class="ab-wl-acts"') :]
         for label in (">Retry<", "Edit title</button>", ">Remove<"):
             self.assertIn(label, acts_html)  # the three actions of a failed row, all in the one group
 
@@ -629,7 +693,8 @@ class WishlistRowsSurvivePhoneWidths(unittest.TestCase):
 REFRESH_HARNESS = r"""
 const focused = [];
 const mkEl = (cls) => ({className: cls, textContent: '', tabIndex: 0, removed: false, children: [],
-  focus() { focused.push(this.className); }, remove() { this.removed = true; panel.children = panel.children.filter(c => c !== this); },
+  focus() { focused.push(this.className); },
+    remove() { this.removed = true; panel.children = panel.children.filter(c => c !== this); },
   querySelector() { return null; }});
 const total = mkEl('ab-wl-total'), why = mkEl('ab-disc-why'), head = mkEl('head');
 head.querySelector = sel => sel === '.ab-wl-total' ? total : null;
@@ -657,7 +722,8 @@ setRows([]);
 focused.length = 0;
 abWishlistRefresh(true);
 const empty = panel.children.find(c => c.className === 'ab-disc-empty');
-out.none = {headGone: !panel.children.includes(head), empty: empty && empty.textContent, focused: focused.slice(),
+out.none = {headGone: !panel.children.includes(head), empty: empty && empty.textContent,
+  focused: focused.slice(),
             tabIndex: empty && empty.tabIndex};
 console.log(JSON.stringify(out));
 """
@@ -668,9 +734,12 @@ class WishlistCountsAndEmptyState(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        source = script_functions(web.DISCOVER_SCRIPT, ["abWishlistRefresh"],
-                                  "const AB_WL_ORDER = ['wanted', 'downloading', 'downloaded', 'in_library', "
-                                  "'not_found', 'error'];\n")
+        source = script_functions(
+            web.DISCOVER_SCRIPT,
+            ["abWishlistRefresh"],
+            "const AB_WL_ORDER = ['wanted', 'downloading', 'downloaded', 'in_library', "
+            "'not_found', 'error'];\n",
+        )
         cls.out = run_node(REFRESH_HARNESS % source)
 
     def test_the_breakdown_counts_every_status_wanted_included_in_chip_order(self):
@@ -702,7 +771,9 @@ class WishlistCountsAndEmptyState(unittest.TestCase):
         self.assertIn("abWishlistRefresh(false)", body("abRequeue"))
         self.assertIn("abWishlistRefresh(false)", body("abEditTitle"))
         for name in ("abRetry", "abRequeue"):
-            self.assertIn("abWishlistKeepFocus(row)", body(name))  # the Retry button is gone: focus stays in the row
+            self.assertIn(
+                "abWishlistKeepFocus(row)", body(name)
+            )  # the Retry button is gone: focus stays in the row
 
     def test_the_server_heading_is_wishlist_with_a_total_and_no_wanted_claim(self):
         state_dir = tempfile.TemporaryDirectory()
@@ -713,8 +784,11 @@ class WishlistCountsAndEmptyState(unittest.TestCase):
         state.wishlist_add({"asin": "B000000002", "title": "Two", "authors": ["A"], "origin": "search"})
         state.connection.execute("UPDATE wishlist SET status='in_library' WHERE asin='B000000002'")
         html = web._discover_wishlist_body(state)
-        self.assertIn('<h3 id="ab-wl-head" tabindex="-1">Wishlist<span class="ab-wl-total">2 books</span>'
-                      '<span class="ab-disc-why">1 wanted &#183; 1 in library</span></h3>', html)
+        self.assertIn(
+            '<h3 id="ab-wl-head" tabindex="-1">Wishlist<span class="ab-wl-total">2 books</span>'
+            '<span class="ab-disc-why">1 wanted &#183; 1 in library</span></h3>',
+            html,
+        )
         self.assertNotIn("books wanted", html)
         state.wishlist_remove("B000000001")
         state.wishlist_remove("B000000002")
@@ -725,7 +799,8 @@ EDIT_HARNESS = r"""
 let active = null;
 const log = [];
 class El {
-  constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.className = ''; this.hidden = false;
+  constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.className = '';
+                     this.hidden = false;
                      this.disabled = false; this.textContent = ''; this.value = ''; this.parent = null;
                      this.dataset = {}; this.isConnected = true; this.id = ''; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
@@ -733,15 +808,20 @@ class El {
   getAttribute(k) { return this.attrs[k]; }
   append(...kids) { kids.forEach(k => this.appendChild(k)); }
   appendChild(k) { k.parent = this; this.children.push(k); return k; }
-  after(k) { k.parent = this.parent; this.parent.children.splice(this.parent.children.indexOf(this) + 1, 0, k); }
+  after(k) {
+    k.parent = this.parent;
+    this.parent.children.splice(this.parent.children.indexOf(this) + 1, 0, k);
+  }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this);
              this.parent = null; this.isConnected = false; }
   focus() { active = this; log.push(this.label()); }
   select() {}
-  label() { return this.tag === 'button' ? 'button:' + this.textContent : this.tag + (this.className ? '.' + this.className.split(' ')[0] : ''); }
+  label() { return this.tag === 'button' ? 'button:' + this.textContent : this.tag + (this.className
+    ? '.' + this.className.split(' ')[0] : ''); }
   all() { return this.children.flatMap(c => [c, ...c.all()]); }
   querySelector(sel) {
-    const want = sel.startsWith('.') ? c => c.className.split(' ').includes(sel.slice(1)) : c => c.tag === sel;
+    const want = sel.startsWith('.') ? c => c.className.split(' ').includes(sel.slice(1))
+      : c => c.tag === sel;
     return this.all().find(want) || null;
   }
   closest() { return rowEl; }
@@ -772,10 +852,13 @@ const key = (el, k) => el.onkeydown({key: k});
   const input = form.querySelector('input');
   const hint = form.querySelector('.ab-wl-hint');
   const err = form.querySelector('.ab-wl-err');
-  out.opened = {focus: active === input, hint: hint.textContent, describedby: input.getAttribute('aria-describedby'),
-                hintId: hint.id, errHidden: err.hidden, errRole: err.getAttribute('role'), prefilled: input.value};
+  out.opened = {focus: active === input, hint: hint.textContent,
+    describedby: input.getAttribute('aria-describedby'),
+                hintId: hint.id, errHidden: err.hidden, errRole: err.getAttribute('role'),
+                  prefilled: input.value};
   abEditTitle(editBtn);  // a second press goes to the open editor, not a second editor
-  out.second = {editors: meta.all().filter(c => c.className === 'ab-wl-edit').length, focus: active === input};
+  out.second = {editors: meta.all().filter(c => c.className === 'ab-wl-edit').length,
+    focus: active === input};
   // 300 two-code-unit characters: 300 characters for the server, 600 for String.length
   input.value = '\u{1F4D6}'.repeat(300);
   key(input, 'Enter');
@@ -787,7 +870,8 @@ const key = (el, k) => el.onkeydown({key: k});
   input2.value = 'x'.repeat(312);
   key(input2, 'Enter');
   await later();
-  out.tooLong = {posts: posts.length, errHidden: err2.hidden, text: err2.textContent, invalid: input2.getAttribute('aria-invalid'),
+  out.tooLong = {posts: posts.length, errHidden: err2.hidden, text: err2.textContent,
+    invalid: input2.getAttribute('aria-invalid'),
                  describedby: input2.getAttribute('aria-describedby'), focus: active === input2};
   input2.value = 'x'.repeat(300);
   input2.oninput();
@@ -797,7 +881,8 @@ const key = (el, k) => el.onkeydown({key: k});
   const t0 = toasts.length;
   key(input2, 'Enter');
   await later();
-  out.serverRefusal = {errHidden: err2.hidden, text: err2.textContent, saveEnabled: !meta.querySelector('.ab-wl-edit').querySelector('button').disabled,
+  out.serverRefusal = {errHidden: err2.hidden, text: err2.textContent,
+    saveEnabled: !meta.querySelector('.ab-wl-edit').querySelector('button').disabled,
                        focus: active === input2, toasts: toasts.length - t0};
   answer = {ok: true, res: {item: {status: 'wanted', search_title: 'x'}}};
   key(input2, 'Enter');
@@ -815,7 +900,8 @@ const key = (el, k) => el.onkeydown({key: k});
   abPost = () => Promise.reject(new Error('down'));
   key(input3, 'Enter');
   await later();
-  out.down = {text: meta.querySelector('.ab-wl-edit').querySelector('.ab-wl-err').textContent, focus: active === input3};
+  out.down = {text: meta.querySelector('.ab-wl-edit').querySelector('.ab-wl-err').textContent,
+    focus: active === input3};
   console.log(JSON.stringify(out));
 })();
 """
@@ -827,17 +913,24 @@ class SearchTitleEditing(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = script_functions(web.DISCOVER_SCRIPT, ["abEditTitle"], "const AB_TITLE_MAX = 300;\n")
-        cls.out = run_node(EDIT_HARNESS.replace("function abPost(url, body)", "let abPost = function (url, body)", 1)
-                           .replace("return Promise.resolve(answer); }", "return Promise.resolve(answer); };", 1)
-                           % source)
+        cls.out = run_node(
+            EDIT_HARNESS.replace(
+                "function abPost(url, body)", "let abPost = function (url, body)", 1
+            ).replace("return Promise.resolve(answer); }", "return Promise.resolve(answer); };", 1)
+            % source
+        )
 
     def test_the_hint_is_always_there_and_describes_the_box(self):
         opened = self.out["opened"]
-        self.assertEqual(opened["hint"], "Up to 300 characters. Leave it blank to search for the catalog title again.")
+        self.assertEqual(
+            opened["hint"], "Up to 300 characters. Leave it blank to search for the catalog title again."
+        )
         self.assertEqual(opened["describedby"], opened["hintId"])
         self.assertTrue(opened["errHidden"])
         self.assertEqual(opened["errRole"], "alert")
-        self.assertEqual(opened["prefilled"], "Dune")  # the box starts filled, which is why a placeholder is not enough
+        self.assertEqual(
+            opened["prefilled"], "Dune"
+        )  # the box starts filled, which is why a placeholder is not enough
 
     def test_opening_focuses_the_box_and_a_second_press_does_not_open_a_second_editor(self):
         self.assertTrue(self.out["opened"] and self.out["second"]["focus"])
@@ -890,6 +983,7 @@ class SearchTitleEditing(unittest.TestCase):
 
     def test_the_server_limit_the_page_mirrors_is_still_300_characters(self):
         import inspect
+
         source = inspect.getsource(web.Handler._handle_wishlist_title)
         self.assertIn("len(title) > 300", source)  # len() of a str counts characters, as Array.from does
 

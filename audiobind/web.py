@@ -1046,8 +1046,10 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-panel{background:var(--ab-panel);border:1px solid var(--ab-border);border-radius:10px;padding:14px 16px}
 .ab-disc-panel h3{font-size:13px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;
   color:var(--ab-text3);margin:0 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.ab-disc-panel h3:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:3px;border-radius:4px}
-.ab-disc-panel h3 .ab-wl-total{font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ab-text3)}
+.ab-disc-panel h3:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:3px;
+  border-radius:4px}
+.ab-disc-panel h3 .ab-wl-total{font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none;
+  color:var(--ab-text3)}
 .ab-disc-empty:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:3px;border-radius:4px}
 .ab-disc-panel h3 .ab-disc-why{font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ab-text4)}
 .ab-disc-panel h4{font-size:14px;font-weight:600;color:var(--ab-text2);margin:12px 0 4px}
@@ -1501,7 +1503,7 @@ function abAgo(ms) {
   const hours = Math.round(minutes / 60);
   return hours + (hours === 1 ? ' hour ago' : ' hours ago');
 }
-// what: "Progress" / "Suggestions"; since: ms timestamp of the last answer that arrived; retry: asks again now
+// what: "Progress" / "Suggestions"; since: ms timestamp of the last answer that arrived; retry: asks again
 function abStaleShow(what, since, retry) {
   const el = abStaleEl();
   const text = el.querySelector('.ab-stale-text');
@@ -3328,7 +3330,8 @@ PAGE = """<!doctype html>
       <select id="ab-f-source" class="ab-fsel" name="source" aria-label="Source"
               data-on-change="abStatusPick(this)">{source_options}</select>
       <select id="ab-f-series" class="ab-fsel" name="series" aria-label="Series"
-              data-on-change="abStatusPick(this)"><option value="">All series</option>{series_options}</select>
+              data-on-change="abStatusPick(this)">
+        <option value="">All series</option>{series_options}</select>
       <select id="ab-f-sort" class="ab-fsel" aria-label="Sort"
               data-on-change="abSortPick(this)">{sort_options}</select>
       <button class="ab-clear btn" type="button" data-on-click="abClearSearch()">Clear</button>
@@ -5886,13 +5889,14 @@ function abWishlistLoses(row) {
     const note = row.querySelector('.ab-wl-note');
     const what = ((pill && pill.textContent) || row.dataset.status).trim();
     const why = note && note.textContent.trim();
-    lines.push('It is marked ' + what + '. That status' + (why ? ' and its note (\\u201c' + why + '\\u201d)' : '') +
-               ' are discarded.');
+    const lost = why ? ' and its note (\\u201c' + why + '\\u201d)' : '';
+    lines.push('It is marked ' + what + '. That status' + lost + ' are discarded.');
   }
   return lines;
 }
 // The heading, its counts and the empty state follow the rows, after every change that moves one: the page
-// never says "5 wanted" about a list that is now 4 books of which 1 is an error, and never leaves a blank panel.
+// never says "5 wanted" about a list that is now 4 books of which 1 is an error, and never leaves a blank
+// panel.
 // ``focus`` sends focus somewhere real when the control that had it is gone: the heading, or the empty note.
 const AB_WL_ORDER = ['wanted', 'downloading', 'downloaded', 'in_library', 'not_found', 'error'];
 function abWishlistRefresh(focus) {
@@ -5933,7 +5937,8 @@ function abUnwant(btn) {
   if (!row) return;
   const lines = abWishlistLoses(row);
   if (abWishlistInFlight(row)) {
-    lines.push('The watcher already sent it to qBittorrent. Removing it here does not stop or delete the torrent, ' +
+    lines.push('The watcher already sent it to qBittorrent. ' +
+      'Removing it here does not stop or delete the torrent, ' +
       'and Audiobind stops tracking it - it will not be marked In library when it lands.');
   }
   const asked = lines.length
@@ -6026,7 +6031,8 @@ function abEditTitle(btn) {
   const hint = document.createElement('div');
   hint.className = 'ab-hint ab-wl-hint';
   hint.id = base + '-hint';
-  hint.textContent = 'Up to ' + AB_TITLE_MAX + ' characters. Leave it blank to search for the catalog title again.';
+  hint.textContent = 'Up to ' + AB_TITLE_MAX +
+    ' characters. Leave it blank to search for the catalog title again.';
   const err = document.createElement('div');
   err.className = 'ab-wl-err';
   err.id = base + '-err';
@@ -6068,8 +6074,8 @@ function abEditTitle(btn) {
   save.onclick = () => {
     const length = Array.from(input.value).length;  // what the server counts: characters, not UTF-16 units
     if (length > AB_TITLE_MAX) {
-      problem('That title is ' + length + ' characters and the limit is ' + AB_TITLE_MAX + '. Shorten it by ' +
-              (length - AB_TITLE_MAX) + ' and save again.');
+      problem('That title is ' + length + ' characters and the limit is ' + AB_TITLE_MAX +
+              '. Shorten it by ' + (length - AB_TITLE_MAX) + ' and save again.');
       input.focus();
       return;
     }
@@ -6678,7 +6684,7 @@ def _wishlist_row_html(row: dict) -> str:
     )
 
 
-#: the wishlist page's confirmation dialog (DISCOVER_SCRIPT's abAsk). It lives in the wishlist body, not in the
+#: the wishlist page's confirmation dialog (DISCOVER_SCRIPT's abAsk). It lives in the wishlist body, not the
 #: shared Discover shell: the Series and wizard pages use that shell with scripts that have no abAsk.
 WISHLIST_CONFIRM_DIALOG = (
     '<div id="ab-modal" class="ab-modal" hidden>'
@@ -6687,7 +6693,8 @@ WISHLIST_CONFIRM_DIALOG = (
     'aria-describedby="ab-modal-warning"><h3 id="ab-modal-title"></h3><p id="ab-modal-warning"></p>'
     '<div class="ab-modal-actions"><button class="btn danger" id="ab-modal-confirm" '
     'data-on-click="abModalConfirm()"></button>'
-    '<button class="btn" id="ab-modal-cancel" data-on-click="abModalCancel()">Cancel</button></div></div></div>'
+    '<button class="btn" id="ab-modal-cancel" data-on-click="abModalCancel()">Cancel</button>'
+    '</div></div></div>'
 )
 
 
@@ -10917,7 +10924,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     shown_view = mode if (view_mode or "").strip().lower() in VIEW_MODES else ""
     pager = _library_pager(
         shown, page, pages,
-        lambda n: _library_href(status=status, q=query, series=series, source=source, view=shown_view, page=n))
+        lambda n: _library_href(status=status, q=query, series=series, source=source, view=shown_view,
+                                page=n))
     empty_more = (
         f'<br>No match on this page - press Enter to search all {shown:,} '
         '<button class="btn" type="submit" form="ab-searchform">Search all</button>'
@@ -11025,7 +11033,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     )
     source_options = "".join(
         f'<option value="{value}"{" selected" if value == source else ""}>{label}</option>'
-        for value, label in (("", "All sources"), (SOURCE_LIBRARY, "Library"), (SOURCE_INGEST, "Watch folder"))
+        for value, label in (("", "All sources"), (SOURCE_LIBRARY, "Library"),
+                             (SOURCE_INGEST, "Watch folder"))
     )
     sort_key = f"{sort_column}:{sort_dir}"
     sort_options = "".join(

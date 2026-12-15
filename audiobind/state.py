@@ -799,8 +799,10 @@ class State:
     #: the series a book is listed under, as overrides.series_of reads it: the operator's series wins over the
     #: catalogue's recorded one; "" when neither names a series. json_valid guards the blobs that are empty.
     SERIES_SQL = (
-        "COALESCE(NULLIF(trim(CASE WHEN json_valid(overrides) THEN json_extract(overrides, '$.series') END), ''),"
-        " NULLIF(trim(CASE WHEN json_valid(detail) THEN json_extract(detail, '$.match.series') END), ''), '')")
+        "COALESCE("
+        "NULLIF(trim(CASE WHEN json_valid(overrides) THEN json_extract(overrides, '$.series') END), ''), "
+        "NULLIF(trim(CASE WHEN json_valid(detail) THEN json_extract(detail, '$.match.series') END), ''), "
+        "'')")
 
     @staticmethod
     def _library_scope(status, statuses, exclude, terms, series=None, source=None) -> tuple[str, list]:
@@ -815,7 +817,8 @@ class State:
             params.append(series)
         if source:
             # an ingest row is one whose source column says so or whose key carries the prefix (key_source)
-            ingest = f"(COALESCE(source, '') = '{SOURCE_INGEST}' OR substr(path, 1, {len(INGEST_KEY_PREFIX)}) = ?)"
+            ingest = (f"(COALESCE(source, '') = '{SOURCE_INGEST}' "
+                      f"OR substr(path, 1, {len(INGEST_KEY_PREFIX)}) = ?)")
             clauses.append(ingest if source == SOURCE_INGEST else "NOT " + ingest)
             params.append(INGEST_KEY_PREFIX)
         if status:
