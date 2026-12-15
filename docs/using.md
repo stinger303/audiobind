@@ -346,6 +346,11 @@ changes it, or **Clear** does, and the block then reads *not checked yet* until 
 
 ```bash
 curl -H "$AUTH" 'localhost:8080/api/discover/search?title=project+hail+mary&author=weir'
+# the page itself runs a search as a job: the first call starts it (an identical search already running is
+# joined, not repeated) and answers {"id", "state": running|done|error|timeout, ...}; poll with ?id=, and
+# "html" arrives with state "done". Add &retry=1 to start a failed or timed-out search again.
+curl -H "$AUTH" 'localhost:8080/api/discover/job?title=project+hail+mary&author=weir'
+curl -H "$AUTH" 'localhost:8080/api/discover/job?id=<id from the first call>'
 curl -H "$AUTH" localhost:8080/api/wishlist
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"asin":"B08G9PRS1K"}' localhost:8080/api/wishlist
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"asin":"B08G9PRS1K"}' localhost:8080/api/wishlist/remove

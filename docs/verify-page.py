@@ -521,7 +521,21 @@ check("discover: title and author fields, no results before a search",
       'name="title"' in disc and 'name="author"' in disc and 'class="ab-disc-row"' not in disc)
 check("discover: no CDN references", "http://" not in disc and "https://" not in disc)
 node_check("discover", disc, "discover.js")
-found = get("/discover?title=connelly")
+shell = get("/discover?title=connelly")
+check("discover: a search URL is the shell - the catalog is asked by the job the page polls",
+      'id="ab-disc-live"' in shell and "Searching the Audible catalog" in shell
+      and 'class="ab-disc-row"' not in shell)
+job = json.loads(get("/api/discover/job?title=connelly"))
+for _ in range(400):
+    if job["state"] != "running":
+        break
+    time.sleep(0.025)
+    job = json.loads(get("/api/discover/job?id=" + job["id"]))
+check("discover: the job finishes and carries the results panel",
+      job["state"] == "done" and job["count"] == 2,
+      str({k: v for k, v in job.items() if k != "html"}))
+found = shell.replace('<div id="ab-disc-results" aria-busy="true"></div>',
+                      '<div id="ab-disc-results">' + job.get("html", "") + "</div>")
 check("discover: results rendered", "2 results for &#8220;connelly&#8221;" in found)
 owned_row = re.search(r'data-asin="B00LIBRARY">.*?(?=<div class="ab-disc-row"|</section>)', found, re.S)
 check("discover: a book already in the library is marked, with no Add to wishlist",

@@ -10,11 +10,17 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import urllib.parse
 from unittest import mock
 
 from audiobind import catalog, covers, discover, series, web
+
+try:
+    from discoverpage import searched_page
+except ImportError:
+    from tests.discoverpage import searched_page
 from audiobind.catalog import Product
 from audiobind.config import CONFIG
 from audiobind.state import State, UnitState
@@ -155,7 +161,7 @@ class TestSearchPage(StateCase):
 
     def render(self, **kw):
         with mock.patch.object(catalog, "query", return_value=list(RESULTS)) as query:
-            html = web.render_discover(self.state, "search", **kw)
+            html = searched_page(self.state, **kw)
         return html, query
 
     def test_page_renders_results_with_the_owned_marker(self):
@@ -194,10 +200,10 @@ class TestSearchPage(StateCase):
 
     def test_failure_and_empty_states(self):
         with mock.patch.object(catalog, "query", return_value=None):
-            html = web.render_discover(self.state, "search", title="x")
+            html = searched_page(self.state, title="x")
         self.assertIn("could not be reached", html)
         with mock.patch.object(catalog, "query", return_value=[]):
-            html = web.render_discover(self.state, "search", title="zzz")
+            html = searched_page(self.state, title="zzz")
         self.assertIn("Nothing in the Audible catalog for &#8220;zzz&#8221;", html)
 
     def test_no_external_urls_and_discover_tab_active(self):
@@ -284,7 +290,18 @@ class TestSearchEndpoints(LiveServerCase):
     def test_search_page_is_served(self):
         status, html = self.request("/discover?title=hail+mary&author=weir", raw=True, headers={})
         self.assertEqual(status, 200)
-        self.assertIn(b"In your library", html)
+        # P7: the page is the shell and asks the catalog nothing; the search is the job the page polls
+        self.assertIn(b'id="ab-disc-live"', html)
+        self.assertNotIn(b"In your library", html)
+        self.fake.assert_not_called()
+        status, job = self.request("/api/discover/job?title=hail+mary&author=weir", headers={})
+        self.assertEqual(status, 200)
+        end = time.monotonic() + 10
+        while job["state"] == "running" and time.monotonic() < end:
+            time.sleep(0.01)
+            status, job = self.request("/api/discover/job?id=" + job["id"], headers={})
+        self.assertEqual(job["state"], "done")
+        self.assertIn("In your library", job["html"])
         self.fake.assert_called_once_with(title="hail mary", author="weir", limit=discover.SEARCH_LIMIT)
 
     def test_search_api(self):

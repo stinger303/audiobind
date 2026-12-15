@@ -509,6 +509,135 @@ def search(state, title: str = "", author: str = "", limit: int = SEARCH_LIMIT) 
     return out
 
 
+def query_text(value) -> str:
+    """A search box's text as ``search`` reads it: whitespace collapsed, at most MAX_QUERY long."""
+    return _text(value, MAX_QUERY)
+
+
+# ------------------------------------------------------------------ searches as jobs (P7)
+# A Discover page used to run its catalog request before it sent a byte. Now the page is a shell and the
+# browser asks for the search: it runs here, on a small fixed set of worker threads, and the browser polls.
+# An identical search that is already running (or finished a moment ago) is the same job, so a double
+# click, a second tab or a refresh never sends a second catalog request.
+
+#: searches that run at the same time (the catalog is throttled anyway); more wait their turn
+SEARCH_WORKERS = 2
+#: running + waiting searches; a search past this is refused at once ("busy") instead of queueing forever
+SEARCH_PENDING_MAX = 8
+#: a finished job still answers an identical request this long (so every poller of one search sees it done)
+JOB_JOIN_SECONDS = 5.0
+#: a finished job is kept this long for its id to be polled, then dropped
+JOB_KEEP_SECONDS = 120.0
+#: a search not finished after this long is reported as timed out (the worker is left to finish or fail)
+JOB_TIMEOUT_SECONDS = 45.0
+JOBS_KEPT = 64
+
+
+class SearchJob:
+    __slots__ = ("id", "key", "title", "author", "state", "result", "started", "finished")
+
+    def __init__(self, job_id: str, key: tuple[str, str], title: str, author: str, now: float):
+        self.id = job_id
+        self.key = key
+        self.title = title
+        self.author = author
+        self.state = "running"  # running (queued or being searched) | done | error
+        self.result: dict | None = None
+        self.started = now
+        self.finished = 0.0
+
+
+class SearchJobs:
+    """A bounded pool of search workers that coalesces identical searches."""
+
+    def __init__(self, workers: int = SEARCH_WORKERS, pending_max: int = SEARCH_PENDING_MAX,
+                 clock=time.monotonic):
+        self._workers = workers
+        self._pending_max = pending_max
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._jobs: dict[str, SearchJob] = {}
+        self._pool = None
+        self._seq = 0
+        #: how many searches actually went to the catalog (tests and the report read this)
+        self.started = 0
+
+    def _executor(self):
+        if self._pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+            self._pool = ThreadPoolExecutor(max_workers=self._workers, thread_name_prefix="ab-search")
+        return self._pool
+
+    def _prune(self, now: float) -> None:
+        old = [j.id for j in self._jobs.values()
+               if j.state != "running" and now - j.finished > JOB_KEEP_SECONDS]
+        for job_id in old:
+            del self._jobs[job_id]
+        while len(self._jobs) > JOBS_KEPT:
+            done = [j for j in self._jobs.values() if j.state != "running"]
+            if not done:
+                break
+            del self._jobs[min(done, key=lambda j: j.finished).id]
+
+    def start(self, state, title: str, author: str, fresh: bool = False) -> SearchJob:
+        """The job for this search: the one already running, one finished a moment ago (unless ``fresh``,
+        a Retry), or a new one handed to a worker."""
+        title, author = query_text(title), query_text(author)
+        key = (title.casefold(), author.casefold())
+        now = self._clock()
+        with self._lock:
+            self._prune(now)
+            for job in self._jobs.values():
+                if job.key != key:
+                    continue
+                if job.state == "running" and now - job.started <= JOB_TIMEOUT_SECONDS:
+                    return job
+                if job.state == "done" and not fresh and now - job.finished <= JOB_JOIN_SECONDS:
+                    return job
+            self._seq += 1
+            job = SearchJob(f"{self._seq:x}-{int(now * 1000):x}", key, title, author, now)
+            self._jobs[job.id] = job
+            if sum(1 for j in self._jobs.values() if j.state == "running") > self._pending_max:
+                self._finish(job, {"ok": False, "title": title, "author": author, "results": [],
+                                   "error": "Audiobind is busy with other searches - try again in a moment."})
+                return job
+            self.started += 1
+        self._executor().submit(self._run, job, state)
+        return job
+
+    def _finish(self, job: SearchJob, result: dict) -> None:
+        job.result = result
+        job.finished = self._clock()
+        job.state = "done" if result.get("ok") else "error"
+
+    def _run(self, job: SearchJob, state) -> None:
+        try:
+            result = search(state, job.title, job.author)
+        except Exception:  # a worker must always end the job, or the page polls until its own timeout
+            log.exception("discover search failed")
+            result = {"ok": False, "title": job.title, "author": job.author, "results": [],
+                      "error": "The search failed inside Audiobind - try again."}
+        with self._lock:
+            self._finish(job, result)
+
+    def get(self, job_id: str) -> SearchJob | None:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def snapshot(self, job: SearchJob) -> dict:
+        """What the job endpoint says about ``job``: its id, state (running | done | error | timeout), query
+        and, once finished, the search result."""
+        with self._lock:
+            state = job.state
+            if state == "running" and self._clock() - job.started > JOB_TIMEOUT_SECONDS:
+                state = "timeout"
+            return {"id": job.id, "state": state, "title": job.title, "author": job.author,
+                    "result": job.result if state in ("done", "error") else None}
+
+
+JOBS = SearchJobs()
+
+
 # ------------------------------------------------------------------ For you (recommendations)
 # Computed from what the library already knows - nothing is sent anywhere but the catalog
 # queries below. A refresh asks the catalog at most MAX_CALLS times; the page only ever

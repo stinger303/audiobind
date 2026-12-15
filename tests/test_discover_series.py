@@ -13,6 +13,11 @@ import unittest
 from unittest import mock
 
 from audiobind import catalog, discover, series, web
+
+try:
+    from discoverpage import searched_page
+except ImportError:
+    from tests.discoverpage import searched_page
 from audiobind.catalog import Product
 from audiobind.config import CONFIG
 from audiobind.state import HOURS_CATALOG, State, UnitState
@@ -312,9 +317,12 @@ class TestSearchAppliesTheOrder(StateCase):
         query.assert_called_once_with(title="frontiers saga", author="ryk brown", limit=50)
 
     def test_the_page_makes_exactly_one_catalog_call(self):
+        # P7: rendering the page makes none; the one search the page then asks for makes one
         with mock.patch.object(catalog, "query", return_value=frontiers_products()) as query, \
                 tracker_cfg("x"):
             web.render_discover(self.state, "search", title="frontiers saga", author="ryk brown")
+            self.assertEqual(query.call_count, 0)
+            searched_page(self.state, title="frontiers saga", author="ryk brown")
         self.assertEqual(query.call_count, 1)
         self.assertEqual(query.call_args.kwargs["limit"], 50)
 
@@ -415,7 +423,7 @@ class TestSearchPage(StateCase):
 
     def render(self, products=None):
         with mock.patch.object(catalog, "query", return_value=products or frontiers_products()):
-            return web.render_discover(self.state, "search", title="frontiers saga", author="ryk brown")
+            return searched_page(self.state, title="frontiers saga", author="ryk brown")
 
     def test_one_section_per_bucket_in_order_then_more_results(self):
         owned(self.state, "Brown/Aurora", "Aurora: CV-01", "Ryk Brown", asin="B00CBXCSZY")

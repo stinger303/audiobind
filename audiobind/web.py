@@ -1048,6 +1048,10 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-pill.ab-disc-want{color:var(--ab-accent-bright);background:var(--ab-accent-soft)}
 .ab-disc-row button{height:28px;padding:0 11px;font-size:12.5px;font-weight:600;flex:none}
 .ab-disc-empty{font-size:14px;color:var(--ab-text3);padding:6px 0}
+.ab-disc-state{font-size:14px;color:var(--ab-text3);margin:10px 0 6px}
+.ab-disc-state:empty{display:none}
+.ab-disc-retry{margin-left:8px}
+.ab-disc-stale{opacity:.5;transition:opacity .15s}
 .ab-disc-empty.ab-disc-err{color:var(--ab-amber)}
 .ab-disc-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12.5px;color:var(--ab-text4)}
 .ab-disc-bar b{color:var(--ab-text2);font-weight:500}
@@ -5881,6 +5885,102 @@ function abRecsRefresh(force) {
 document.addEventListener('DOMContentLoaded', () => {
   if (document.getElementById('ab-recs')) abRecsRefresh(false);
 });
+// ---- a search is a job (P7). The page is sent without results; the script asks /api/discover/job, which
+// runs the search on a bounded worker (one already running for the same words is joined, not repeated) and
+// polls it.
+// The results already on the page stay (dimmed) while a new search runs; a failure or a timeout is said above
+// them with a Retry, and never replaces them.
+const AB_DISC_DEADLINE_MS = 60000;
+let abDiscSeq = 0;
+function abDiscSay(text, retry) {
+  const line = document.getElementById('ab-disc-state');
+  if (!line) return;
+  line.textContent = text;
+  if (retry) {
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'btn ab-disc-retry';
+    again.textContent = 'Retry';
+    again.onclick = retry;
+    line.appendChild(document.createTextNode(' '));
+    line.appendChild(again);
+  }
+}
+function abDiscRun(title, author, retry) {
+  const live = document.getElementById('ab-disc-live');
+  const results = document.getElementById('ab-disc-results');
+  if (!live || !results) return;
+  const seq = ++abDiscSeq;
+  const current = () => seq === abDiscSeq;
+  const route = live.dataset.job || '/api/discover/job';
+  const started = Date.now();
+  const stale = results.childNodes.length > 0;
+  results.setAttribute('aria-busy', 'true');
+  if (stale) results.classList.add('ab-disc-stale');
+  abDiscSay('Searching the Audible catalog\u2026');
+  const fail = text => {
+    results.removeAttribute('aria-busy');
+    results.classList.remove('ab-disc-stale');
+    abDiscSay(text, () => abDiscRun(title, author, true));
+  };
+  const ask = url => fetch(url).then(r => {
+    if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+    return r.json().then(body => ({status: r.status, body: body}));
+  });
+  const step = (url, wait) => ask(url).then(out => {
+    if (!current()) return;
+    const job = out.body || {};
+    if (job.state === 'running') {
+      if (Date.now() - started > AB_DISC_DEADLINE_MS) {
+        fail('The catalog is taking too long to answer.');
+        return;
+      }
+      const next = route + '?id=' + encodeURIComponent(job.id);
+      setTimeout(() => { if (current()) step(next, Math.min(wait * 1.5, 2000)); }, wait);
+      return;
+    }
+    if (job.state === 'done') {
+      results.innerHTML = job.html || '';
+      results.removeAttribute('aria-busy');
+      results.classList.remove('ab-disc-stale');
+      abDiscSay('');
+      return;
+    }
+    if (job.state === 'timeout') { fail('The catalog is taking too long to answer.'); return; }
+    fail(job.error || 'That search did not work.');
+  });
+  const query = new URLSearchParams({title: title || '', author: author || ''});
+  if (retry) query.set('retry', '1');
+  step(route + '?' + query.toString(), 400).catch(() => {
+    if (current()) fail('Could not reach Audiobind.');
+  });
+}
+document.addEventListener('submit', ev => {
+  const form = ev.target;
+  if (!form || !form.classList || !form.classList.contains('ab-disc-form')) return;
+  if (!document.getElementById('ab-disc-live')) return;  // no search on the page yet: an ordinary page load
+  const title = form.elements.title.value.trim();
+  const author = form.elements.author.value.trim();
+  if (!title && !author) return;
+  ev.preventDefault();
+  const link = new URLSearchParams({title: title, author: author}).toString();
+  history.pushState({disc: 1}, '', '/discover?' + link);
+  abDiscRun(title, author, false);
+});
+window.addEventListener('popstate', () => {
+  const live = document.getElementById('ab-disc-live');
+  if (!live) return;
+  const q = new URLSearchParams(location.search);
+  const title = q.get('title') || '', author = q.get('author') || '';
+  if (!title && !author) { location.reload(); return; }
+  const form = document.querySelector('.ab-disc-form');
+  if (form) { form.elements.title.value = title; form.elements.author.value = author; }
+  abDiscRun(title, author, false);
+});
+document.addEventListener('DOMContentLoaded', () => {
+  const live = document.getElementById('ab-disc-live');
+  if (live) abDiscRun(live.dataset.title || '', live.dataset.author || '', false);
+});
 """
 
 def _discover_rail_item(state, active: str | bool = "") -> str:
@@ -5960,7 +6060,10 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
     )
 
 
-def _discover_search_body(result: dict) -> str:
+def _discover_search_body(result: dict, pending: bool = False) -> str:
+    """The Discover search page: intro, form, and the results. ``pending`` (P7) draws the results area as a
+    "Searching" placeholder the page script fills from the job endpoint, so the page never waits on the
+    catalog; otherwise ``result`` is the finished search."""
     title, author = result.get("title") or "", result.get("author") or ""
     if watcher_mod.configured():
         intro = (
@@ -5985,10 +6088,33 @@ def _discover_search_body(result: dict) -> str:
     )
     if not title and not author:
         return intro + form
+    if pending:
+        return f"{intro}{form}{_discover_pending(title, author)}"
+    return f"{intro}{form}{_discover_results(result)}"
+
+
+def _discover_pending(title: str, author: str) -> str:
+    """The results area of a search the page has not run yet: a status line, the query the script reads, and
+    nothing that needs the catalogue (P7)."""
+    return (
+        '<div class="ab-disc-live" id="ab-disc-live" '
+        f'data-title="{_attr(title)}" data-author="{_attr(author)}" data-job="{DISCOVER_JOB_ROUTE}">'
+        '<p class="ab-disc-state" id="ab-disc-state" role="status" aria-live="polite">'
+        "Searching the Audible catalog&#8230;</p>"
+        '<div id="ab-disc-results" aria-busy="true"></div>'
+        '<noscript><p class="ab-disc-empty">Searching the catalog needs JavaScript in this '
+        "browser.</p></noscript>"
+        "</div>"
+    )
+
+
+def _discover_results(result: dict) -> str:
+    """The results of one finished search: the panel the page script puts in #ab-disc-results."""
+    title, author = result.get("title") or "", result.get("author") or ""
     asked = " by ".join(f"&#8220;{_html(q)}&#8221;" for q in (title, author) if q)
     if not result.get("ok"):
         panel = f'<div class="ab-disc-empty ab-disc-err">{_html(result.get("error") or "")}</div>'
-        return f'{intro}{form}<section class="ab-disc-panel" aria-label="Search results">{panel}</section>'
+        return f'<section class="ab-disc-panel" aria-label="Search results">{panel}</section>'
     results = result.get("results") or []
     if not results:
         body = f'<div class="ab-disc-empty">Nothing in the Audible catalog for {asked}.</div>'
@@ -6008,7 +6134,7 @@ def _discover_search_body(result: dict) -> str:
                     + "".join(_disc_row(r, "search") for r in rest) + "</div>"
                 )
         body = f"<h3>{n} {_plural(n, 'result', 'results')} for {asked}{why}</h3>" + rows
-    return f'{intro}{form}<section class="ab-disc-panel" aria-label="Search results">{body}</section>'
+    return f'<section class="ab-disc-panel" aria-label="Search results">{body}</section>'
 
 
 def _disc_series_section(name: str, members: list[dict]) -> str:
@@ -7760,8 +7886,10 @@ def render_discover(state, tab: str = "search", title: str = "", author: str = "
     else:
         page_title, active = "Discover books", "discover"
         if result is None and (title or author):
-            result = discover_mod.search(state, title, author)
-        if result is not None and (result.get("title") or result.get("author") or title or author):
+            # P7: the page is the shell; the search runs in a worker the script asks for (DISCOVER_JOB_ROUTE)
+            body = _discover_search_body({"title": discover_mod.query_text(title),
+                                          "author": discover_mod.query_text(author)}, pending=True)
+        elif result is not None and (result.get("title") or result.get("author") or title or author):
             body = _discover_search_body(result)
         else:
             body = _discover_search_body({"title": "", "author": ""}) + _discover_recs_body(state)
@@ -9386,6 +9514,9 @@ def render_settings(state, tab: str = "") -> str:
 #: the window is a deep server-rendered tree (escaping, 40 delegated handlers, tab ids) and JSON would mean
 #: rebuilding it in the browser with a second escaping path and a second place for the two to drift apart.
 DETAIL_ROUTE = "/api/detail"
+
+#: P7: a Discover search runs in a bounded worker; the page asks this route for its state and results
+DISCOVER_JOB_ROUTE = "/api/discover/job"
 
 #: P7: one Settings panel's body as an HTML fragment, fetched the first time its tab is opened
 SETTINGS_PANEL_ROUTE = "/api/settings-panel"
@@ -12754,6 +12885,9 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps({**status, "line": _index_status_text(status)}).encode()
             self._send(200, body, "application/json")
             return
+        if path.rstrip("/") == DISCOVER_JOB_ROUTE:
+            self._discover_job(params)
+            return
         if path.rstrip("/") == "/api/discover/search":
             result = discover_mod.search(self.state, params.get("title", ""), params.get("author", ""))
             payload = {**result, "count": len(result["results"])}
@@ -12817,6 +12951,35 @@ class Handler(BaseHTTPRequestHandler):
             return False
         self._send(405, json.dumps({"error": message}).encode(), "application/json", {"Allow": "POST"})
         return True
+
+    def _discover_job(self, params: dict) -> None:
+        """GET /api/discover/job: ``?title=&author=`` starts the search (or joins the identical one already
+        running) and answers its state; ``?id=`` answers a job already started. JSON: {id, state, title,
+        author, count, html}; html is the finished results panel, built here so the page needs no second
+        renderer. state is running | done | error | timeout; ``retry=1`` starts the search again."""
+        jobs = discover_mod.JOBS
+        job_id = params.get("id", "")
+        if job_id:
+            job = jobs.get(job_id)
+            if job is None:
+                self._send(404, json.dumps({"state": "gone", "error": "That search is no longer here - "
+                                            "reload the page and search again."}).encode(), "application/json")
+                return
+        else:
+            title, author = discover_mod.query_text(params.get("title", "")), discover_mod.query_text(
+                params.get("author", ""))
+            if not title and not author:
+                self._send(400, json.dumps({"state": "error", "error": "Type a title or an author, then "
+                                            "press Search."}).encode(), "application/json")
+                return
+            job = jobs.start(self.state, title, author, fresh=params.get("retry", "") == "1")
+        snap = jobs.snapshot(job)
+        result = snap.pop("result")
+        if result is not None:
+            snap["count"] = len(result["results"])
+            snap["html"] = _discover_results(result)
+            snap["error"] = result.get("error", "")
+        self._send(200, json.dumps(snap).encode(), "application/json", {"Cache-Control": "no-store"})
 
     def _send_cover(self, asin: str, rel_path: str) -> None:
         try:
