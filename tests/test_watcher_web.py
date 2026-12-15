@@ -71,8 +71,10 @@ class TestWishlistTab(StateCase):
         self.assertEqual(html.count('data-on-click="abRetry(this)">Retry</button>'), 2)
         self.assertEqual(html.count('data-on-click="abUnwant(this)">Remove</button>'), 5)
         self.assertIn("download of tracker torrent #9 failed &lt;boom&gt;", html, "notes are escaped")
-        self.assertIn("5 books wanted", html)
-        self.assertIn("1 downloading &#183; 1 in library &#183; 1 not found &#183; 1 error", html)
+        # P8: "Wishlist" with its total; wanted is one status count among the others
+        self.assertIn('Wishlist<span class="ab-wl-total">5 books</span>', html)
+        self.assertIn("1 wanted &#183; 1 downloading &#183; 1 in library &#183; 1 not found &#183; 1 error", html)
+        self.assertNotIn("books wanted", html)
 
     def test_last_checked(self):
         add(self.state, "B000000001")

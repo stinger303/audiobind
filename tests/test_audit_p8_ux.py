@@ -626,5 +626,100 @@ class WishlistRowsSurvivePhoneWidths(unittest.TestCase):
         self.assertIn(".ab-disc-panel{padding:10px}", phone)
 
 
+REFRESH_HARNESS = r"""
+const focused = [];
+const mkEl = (cls) => ({className: cls, textContent: '', tabIndex: 0, removed: false, children: [],
+  focus() { focused.push(this.className); }, remove() { this.removed = true; panel.children = panel.children.filter(c => c !== this); },
+  querySelector() { return null; }});
+const total = mkEl('ab-wl-total'), why = mkEl('ab-disc-why'), head = mkEl('head');
+head.querySelector = sel => sel === '.ab-wl-total' ? total : null;
+const panel = {rows: [], children: [head],
+  querySelectorAll(sel) { return sel === '.ab-disc-row[data-status]' ? this.rows : []; },
+  querySelector(sel) {
+    if (sel === 'h3') return this.children.includes(head) ? head : null;
+    if (sel === '.ab-wl-total') return total;
+    if (sel === '.ab-disc-why') return why;
+    if (sel === '.ab-disc-empty') return this.children.find(c => c.className === 'ab-disc-empty') || null;
+    return null;
+  },
+  appendChild(el) { this.children.push(el); }};
+const document = {querySelector: () => panel, createElement: () => mkEl('')};
+%s
+const setRows = statuses => { panel.rows = statuses.map(s => ({dataset: {status: s}})); };
+const out = {};
+setRows(['wanted', 'wanted', 'error', 'not_found', 'in_library']);
+abWishlistRefresh(false);
+out.five = {total: total.textContent, why: why.textContent, focused: focused.length};
+setRows(['error']);
+abWishlistRefresh(true);
+out.one = {total: total.textContent, why: why.textContent, focused: focused.slice()};
+setRows([]);
+focused.length = 0;
+abWishlistRefresh(true);
+const empty = panel.children.find(c => c.className === 'ab-disc-empty');
+out.none = {headGone: !panel.children.includes(head), empty: empty && empty.textContent, focused: focused.slice(),
+            tabIndex: empty && empty.tabIndex};
+console.log(JSON.stringify(out));
+"""
+
+
+class WishlistCountsAndEmptyState(unittest.TestCase):
+    """Item 6."""
+
+    @classmethod
+    def setUpClass(cls):
+        source = script_functions(web.DISCOVER_SCRIPT, ["abWishlistRefresh"],
+                                  "const AB_WL_ORDER = ['wanted', 'downloading', 'downloaded', 'in_library', "
+                                  "'not_found', 'error'];\n")
+        cls.out = run_node(REFRESH_HARNESS % source)
+
+    def test_the_breakdown_counts_every_status_wanted_included_in_chip_order(self):
+        five = self.out["five"]
+        self.assertEqual(five["total"], "5 books")
+        self.assertEqual(five["why"], "2 wanted · 1 in library · 1 not found · 1 error")
+        self.assertEqual(five["focused"], 0)  # a refresh alone never moves focus
+
+    def test_one_row_left_is_singular_and_focus_goes_to_the_heading(self):
+        one = self.out["one"]
+        self.assertEqual((one["total"], one["why"]), ("1 book", "1 error"))
+        self.assertEqual(one["focused"], ["head"])
+
+    def test_the_last_row_leaves_an_empty_note_that_takes_focus(self):
+        none = self.out["none"]
+        self.assertTrue(none["headGone"])
+        self.assertEqual(none["empty"], "Your wishlist is empty.")  # the sentence the server already uses
+        self.assertEqual(none["focused"], ["ab-disc-empty"])
+        self.assertEqual(none["tabIndex"], -1)
+
+    def test_every_change_that_moves_a_row_refreshes_the_heading(self):
+        script = web.DISCOVER_SCRIPT
+
+        def body(name):
+            return function_source(script, name)
+
+        self.assertIn("abWishlistRefresh(true)", body("abUnwant"))
+        self.assertIn("abWishlistRefresh(false)", body("abRetry"))
+        self.assertIn("abWishlistRefresh(false)", body("abRequeue"))
+        self.assertIn("abWishlistRefresh(false)", body("abEditTitle"))
+        for name in ("abRetry", "abRequeue"):
+            self.assertIn("abWishlistKeepFocus(row)", body(name))  # the Retry button is gone: focus stays in the row
+
+    def test_the_server_heading_is_wishlist_with_a_total_and_no_wanted_claim(self):
+        state_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(state_dir.cleanup)
+        state = State(pathlib.Path(state_dir.name))
+        self.addCleanup(state.close)
+        state.wishlist_add({"asin": "B000000001", "title": "One", "authors": ["A"], "origin": "search"})
+        state.wishlist_add({"asin": "B000000002", "title": "Two", "authors": ["A"], "origin": "search"})
+        state.connection.execute("UPDATE wishlist SET status='in_library' WHERE asin='B000000002'")
+        html = web._discover_wishlist_body(state)
+        self.assertIn('<h3 id="ab-wl-head" tabindex="-1">Wishlist<span class="ab-wl-total">2 books</span>'
+                      '<span class="ab-disc-why">1 wanted &#183; 1 in library</span></h3>', html)
+        self.assertNotIn("books wanted", html)
+        state.wishlist_remove("B000000001")
+        state.wishlist_remove("B000000002")
+        self.assertIn("Your wishlist is empty.", web._discover_wishlist_body(state))
+
+
 if __name__ == "__main__":
     unittest.main()

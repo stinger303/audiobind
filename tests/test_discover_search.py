@@ -238,7 +238,7 @@ class TestWishlistTab(StateCase):
         self.state.wishlist_add({"asin": "B000000001", "title": "Wanted <One>", "authors": ["A. Writer"],
                                  "origin": "search", "hours": 7.5, "series": "Saga", "sequence": "2"})
         html = web.render_discover(self.state, "wishlist")
-        self.assertIn("1 book wanted", html)
+        self.assertIn('Wishlist<span class="ab-wl-total">1 book</span>', html)
         self.assertIn("Wanted &lt;One&gt;", html)
         self.assertIn("By A. Writer", html)
         # dev29: the runtime says where it came from; a row added with no source is "unknown"

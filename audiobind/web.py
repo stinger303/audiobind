@@ -1046,6 +1046,9 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-panel{background:var(--ab-panel);border:1px solid var(--ab-border);border-radius:10px;padding:14px 16px}
 .ab-disc-panel h3{font-size:13px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;
   color:var(--ab-text3);margin:0 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ab-disc-panel h3:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:3px;border-radius:4px}
+.ab-disc-panel h3 .ab-wl-total{font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ab-text3)}
+.ab-disc-empty:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:3px;border-radius:4px}
 .ab-disc-panel h3 .ab-disc-why{font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ab-text4)}
 .ab-disc-panel h4{font-size:14px;font-weight:600;color:var(--ab-text2);margin:12px 0 4px}
 .ab-disc-panel h4 span{font-weight:400;color:var(--ab-text4);font-size:12.5px;margin-left:6px}
@@ -5884,6 +5887,43 @@ function abWishlistLoses(row) {
   }
   return lines;
 }
+// The heading, its counts and the empty state follow the rows, after every change that moves one: the page
+// never says "5 wanted" about a list that is now 4 books of which 1 is an error, and never leaves a blank panel.
+// ``focus`` sends focus somewhere real when the control that had it is gone: the heading, or the empty note.
+const AB_WL_ORDER = ['wanted', 'downloading', 'downloaded', 'in_library', 'not_found', 'error'];
+function abWishlistRefresh(focus) {
+  const panel = document.querySelector('.ab-disc-panel[aria-label="Wishlist"]');
+  if (!panel) return;
+  const rows = [...panel.querySelectorAll('.ab-disc-row[data-status]')];
+  if (!rows.length) {
+    const head = panel.querySelector('h3');
+    if (head) head.remove();
+    let empty = panel.querySelector('.ab-disc-empty');
+    if (!empty) {
+      empty = document.createElement('div');
+      empty.className = 'ab-disc-empty';
+      empty.textContent = 'Your wishlist is empty.';
+      panel.appendChild(empty);
+    }
+    empty.tabIndex = -1;
+    if (focus) empty.focus();
+    return;
+  }
+  const counts = {};
+  rows.forEach(row => { counts[row.dataset.status] = (counts[row.dataset.status] || 0) + 1; });
+  const parts = AB_WL_ORDER.filter(key => counts[key]).map(key => counts[key] + ' ' + key.replace('_', ' '));
+  const total = panel.querySelector('.ab-wl-total');
+  const why = panel.querySelector('.ab-disc-why');
+  if (total) total.textContent = rows.length + (rows.length === 1 ? ' book' : ' books');
+  if (why) why.textContent = parts.join(' \u00b7 ');
+  const head = panel.querySelector('h3');
+  if (focus && head) head.focus();
+}
+// a Retry / Re-queue / title save can remove the very button that had focus: keep it in the row
+function abWishlistKeepFocus(row) {
+  const next = row.querySelector('.ab-wl-acts button');
+  if (next) next.focus();
+}
 function abUnwant(btn) {
   const row = btn.closest('[data-asin]');
   if (!row) return;
@@ -5904,6 +5944,7 @@ function abUnwant(btn) {
         if (!out.ok) { abToast(out.res.error || 'that did not work'); btn.disabled = false; return; }
         row.remove();
         abRailWanted(out.res.count);
+        abWishlistRefresh(true);
         abToast('Taken off your wishlist');
       });
   }).catch(() => { abToast(AB_DOWN); btn.disabled = false; });
@@ -5922,6 +5963,8 @@ function abRetry(btn) {
       if (note) { note.textContent = (out.res.item && out.res.item.note) || ''; note.classList.remove('ab-wl-bad'); }
       row.dataset.status = 'wanted';
       btn.remove();
+      abWishlistRefresh(false);
+      abWishlistKeepFocus(row);
       abToast('Back to wanted - the watcher searches for it in its next cycle');
     })
     .catch(() => { abToast(AB_DOWN); btn.disabled = false; });
@@ -5945,6 +5988,8 @@ function abRequeue(btn) {
       if (note) { note.textContent = (out.res.item && out.res.item.note) || ''; note.classList.remove('ab-wl-bad'); }
       row.dataset.status = 'wanted';
       btn.remove();
+      abWishlistRefresh(false);
+      abWishlistKeepFocus(row);
       abToast('Back to wanted - the watcher searches for it in its next cycle');
     })
     .catch(() => { abToast(AB_DOWN); btn.disabled = false; });
@@ -6011,6 +6056,7 @@ function abEditTitle(btn) {
         const retry = row.querySelector('.ab-wl-retry');
         if (retry) retry.remove();
         row.dataset.status = 'wanted';
+        abWishlistRefresh(false);
         abToast(custom ? 'Saved - the watcher searches for that title in its next cycle'
                        : 'Back to the catalog title - the watcher searches for it in its next cycle');
       })
@@ -6609,11 +6655,14 @@ def _discover_wishlist_body(state) -> str:
     n = len(rows)
     counts = state.wishlist_status_counts()
     breakdown = " &#183; ".join(
-        f"{counts[key]} {WISHLIST_CHIPS[key][0].lower()}" for key in WISHLIST_CHIPS if key != "wanted" and counts.get(key)
+        f"{counts[key]} {WISHLIST_CHIPS[key][0].lower()}" for key in WISHLIST_CHIPS if counts.get(key)
     )
-    why = f'<span class="ab-disc-why">{breakdown}</span>' if breakdown else ""
+    # the heading names the list and its size; "wanted" is one status among the others, not the whole list.
+    # abWishlistRefresh (DISCOVER_SCRIPT) rewrites .ab-wl-total and .ab-disc-why after every change.
     return intro + bar + (
-        f'<section class="ab-disc-panel" aria-label="Wishlist"><h3>{n} {_plural(n, "book", "books")} wanted{why}</h3>'
+        '<section class="ab-disc-panel" aria-label="Wishlist"><h3 id="ab-wl-head" tabindex="-1">Wishlist'
+        f'<span class="ab-wl-total">{n} {_plural(n, "book", "books")}</span>'
+        f'<span class="ab-disc-why">{breakdown}</span></h3>'
         + "".join(_wishlist_row_html(r) for r in rows) + "</section>" + WISHLIST_CONFIRM_DIALOG
     )
 

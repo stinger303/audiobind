@@ -94,7 +94,7 @@ class TestRailAndDiscover(Base):
         want(self.state)
         html = web.render_discover(self.state, "wishlist")
         self.assertIn("<h1>Wishlist</h1>", html)
-        self.assertIn("1 book wanted", html)
+        self.assertIn('Wishlist<span class="ab-wl-total">1 book</span>', html)
         self.assertIn("abUnwant(this)", html)
         self.assertNotIn('role="search"', html)
 
@@ -125,7 +125,7 @@ class TestDownloadedRow(Base):
         html = web.render_discover(self.state, "wishlist")
         self.assertIn(">DOWNLOADED</span>", html)
         self.assertIn("downloaded - waiting for the converted book", html)
-        self.assertIn("1 book wanted", html)
+        self.assertIn('Wishlist<span class="ab-wl-total">1 book</span>', html)
         self.assertIn("abUnwant(this)", html)
         self.assertNotIn("abRetry(this)", html)
 
