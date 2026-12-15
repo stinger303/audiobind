@@ -270,6 +270,17 @@ wishlist. That's all it does: nothing is downloaded, and no tracker is contacted
 [wishlist watcher](acquisition.md#the-wishlist-watcher-private-tracker) picks books up from there when it is
 on.
 
+**Click a book to read about it.** A result's title or cover opens a window with the book's cover, title and
+subtitle, authors, narrators, series and number, length in hours, year, publisher, genres and its description.
+The window has the same **Add to wishlist** as the row (or **In your library** / **On your wishlist** when that
+is true), so you can decide without leaving the page; adding from the window marks the row behind it too.
+**Escape** or **Close** (or a click outside the window) shuts it and puts focus back on what you clicked. The
+page asks for a book only when you open it, and the window says *Loading…* until the answer arrives. The
+text comes from what the search or the suggestions already fetched (`catalog_seen`), so opening a book never
+asks Audible again; a book this server has not shown you answers "Search for it again, then open it". Books
+that were stored before descriptions were kept show *The catalog gave no description for this book* until a
+new search shows them again.
+
 A search shows up to 50 results (the catalog's largest page) and, when it finds a series, reads in series
 order. Each series string the catalog gives (*Frontiers Saga*, *Frontiers Saga, Part 2: Rogue Castes*, ...)
 gets its own section when it has at least two results, one of them numbered, or when it is one part of a
@@ -386,6 +397,10 @@ curl -H "$AUTH" 'localhost:8080/api/discover/job?id=<id from the first call>'
 # a category instead of a search: ?genre=sci-fi|fantasy|mystery|thriller|romance|horror|non-fiction|kids-teens
 # (an unknown name is a 400); it starts, joins and polls exactly like a search
 curl -H "$AUTH" 'localhost:8080/api/discover/job?genre=sci-fi'
+# one book's window, as a finished HTML fragment: {"asin", "html"}. It reads what a search or the suggestions
+# already stored and never asks Audible; an ASIN this server has not shown is a 404 {"error": ...}.
+# &origin=for_you files an Add to wishlist from the window under For you (anything else is Search)
+curl -H "$AUTH" 'localhost:8080/api/discover/book?asin=B08G9PRS1K'
 curl -H "$AUTH" localhost:8080/api/wishlist
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"asin":"B08G9PRS1K"}' localhost:8080/api/wishlist
 curl -X POST -H "$AUTH" -H 'Content-Type: application/json' -d '{"asin":"B08G9PRS1K"}' localhost:8080/api/wishlist/remove

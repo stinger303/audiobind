@@ -29,6 +29,8 @@ log = logging.getLogger("audiobind")
 #: where a wishlist row came from (shown in the list; free text from API callers is refused)
 ORIGINS = ("search", "for_you", "series", "api", "redownload")
 MAX_TITLE = 300
+#: the most of a book's description kept with a result (the book window shows it)
+MAX_SUMMARY = 4000
 MAX_NAME = 200
 MAX_AUTHORS = 10
 
@@ -325,6 +327,10 @@ def product_dict(product) -> dict:
         "language": product.language,
         "image": product.image,
         "genres": list(product.genres),
+        # the book's description and publisher: what the Discover book window shows (a JSON-safe string
+        # each; the summary is capped so a stored result stays small)
+        "summary": str(product.summary or "")[:MAX_SUMMARY],
+        "publisher": str(product.publisher or ""),
     }
 
 

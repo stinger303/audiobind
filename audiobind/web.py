@@ -1077,6 +1077,34 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-a{font-size:12.5px;color:var(--ab-text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ab-disc-m{color:var(--ab-text4);font-size:12px;font-family:var(--ab-mono);margin-top:1px}
 .ab-disc-seq{font-family:var(--ab-mono);font-size:13px;color:var(--ab-text3);width:34px;flex:none;text-align:right}
+/* a result's title and cover open the book's window (the Discover book dialog, #ab-disc-book) */
+.ab-disc-link{color:inherit;text-decoration:none}
+.ab-disc-link:hover{text-decoration:underline}
+.ab-disc-link:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:2px;border-radius:3px}
+.ab-disc-cov[data-on-click]{cursor:pointer}
+.ab-bkm:not([hidden]){display:flex;position:fixed;inset:0;z-index:100;align-items:center;
+  justify-content:center;padding:20px;box-sizing:border-box;background:var(--ab-shade-60)}
+.ab-bkm-box{position:relative;background:var(--ab-surface);border:1px solid var(--ab-border);
+  border-radius:12px;box-shadow:0 12px 40px var(--ab-shade-50);box-sizing:border-box;width:min(680px,100%);
+  max-height:calc(100vh - 40px);max-height:calc(100dvh - 40px);overflow-y:auto;overscroll-behavior:contain;
+  padding:22px 24px}
+.ab-bkm-x{position:absolute;top:14px;right:14px}
+.ab-bkm-wait{margin:8px 0;font-size:14px;color:var(--ab-text3)}
+.ab-bkm-err{margin:8px 40px 8px 0;font-size:14px;color:var(--ab-red)}
+.ab-bk-head{display:flex;gap:16px;align-items:flex-start;margin-right:64px}
+.ab-bk-cov{width:96px;height:96px;border-radius:6px;flex:none}
+.ab-bk-cov img.ab-gone{visibility:hidden}
+.ab-bk-top{min-width:0}
+.ab-bk-title{font-size:19px;font-weight:600;letter-spacing:-.2px;color:var(--ab-text);margin:0 0 4px;
+  overflow-wrap:anywhere}
+.ab-bk-sub{font-size:14px;color:var(--ab-text3);margin-bottom:8px;overflow-wrap:anywhere}
+.ab-bk-act{margin-top:8px;min-height:28px}
+.ab-bk-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:16px 0 0;font-size:13.5px}
+.ab-bk-facts dt{color:var(--ab-text4)}
+.ab-bk-facts dd{margin:0;color:var(--ab-text2);overflow-wrap:anywhere}
+.ab-bk-sum{margin-top:16px;font-size:14.5px;line-height:1.55;color:var(--ab-text2)}
+.ab-bk-sum p{margin:0 0 10px}
+.ab-bk-none{color:var(--ab-text3)}
 .ab-disc-pill{font-size:11px;font-weight:600;letter-spacing:.5px;padding:2px 8px;border-radius:4px;flex:none;
   color:var(--ab-text3);background:var(--ab-veil-05)}
 .ab-disc-pill.ab-disc-have{color:var(--ab-green);background:var(--ab-green-soft)}
@@ -5415,11 +5443,14 @@ def _series_cover_src(tile: dict) -> str:
     return ""
 
 
-def _cover_box(src: str, kind: str) -> str:
+def _cover_box(src: str, kind: str, opens: str = "") -> str:
     """The cover container of a series or Discover row: the placeholder (``ab-cover-ph``) with the lazy image
-    on top, or the placeholder alone when there is no ASIN to ask for. Classes only - no style attribute."""
+    on top, or the placeholder alone when there is no ASIN to ask for. Classes only - no style attribute.
+    ``opens`` (a Discover result: the origin its wishlist add is filed under) makes a click on the cover open
+    the book's window, like its title."""
     img = f'<img src="{_attr(src)}" alt="" loading="lazy" data-on-error="abCoverFail(this)">' if src else ""
-    return f'<span class="ab-cover-ph {kind}">{img}</span>'
+    hook = f' data-on-click="abDiscBook(this)" data-origin="{_attr(opens)}"' if opens else ""
+    return f'<span class="ab-cover-ph {kind}"{hook}>{img}</span>'
 
 
 def _series_tile(tile: dict) -> str:
@@ -5871,6 +5902,21 @@ function abRailWanted(count) {
   const el = document.getElementById('ab-rail-wanted');
   if (el && typeof count === 'number') { el.textContent = count; el.hidden = count < 1; }
 }
+// The same book listed on the page behind the book window: its Add to wishlist becomes the marker too, so the
+// list never says "add" about a book the window just added. Cosmetic: a page without rows does nothing.
+function abWantRows(asin, except) {
+  try {
+    document.querySelectorAll('.ab-disc-row[data-asin]').forEach(other => {
+      if (other === except || other.dataset.asin !== asin) return;
+      const old = other.querySelector('button');
+      if (!old) return;
+      const pill = document.createElement('span');
+      pill.className = 'ab-disc-pill ab-disc-want';
+      pill.textContent = 'On your wishlist';
+      old.replaceWith(pill);
+    });
+  } catch (e) { /* the list is only a mirror */ }
+}
 // Add to wishlist: one click, one wishlist row - nothing is downloaded
 function abWant(btn, origin) {
   const row = btn.closest('[data-asin]');
@@ -5882,7 +5928,7 @@ function abWant(btn, origin) {
   btn.removeAttribute('aria-label');
   btn.disabled = true;
   btn.textContent = 'adding\\u2026';
-  abPost('/api/wishlist', {asin: row.dataset.asin, origin: origin})
+  return abPost('/api/wishlist', {asin: row.dataset.asin, origin: origin})
     .then(out => {
       if (!out.ok) {
         abToast(out.res.error || 'that did not work');
@@ -5894,6 +5940,7 @@ function abWant(btn, origin) {
       btn.textContent = 'On your wishlist';
       btn.classList.remove('primary');
       abRailWanted(out.res.count);
+      abWantRows(row.dataset.asin, row);
       abToast(out.res.added ? 'Added to your wishlist' : 'Already on your wishlist');
     })
     .catch(() => {
@@ -6275,6 +6322,76 @@ function abRecsRefresh(force) {
 document.addEventListener('DOMContentLoaded', () => {
   if (document.getElementById('ab-recs')) abRecsRefresh(false);
 });
+// ---- a book's window: a result's title or cover opens #ab-disc-book, filled from /api/discover/book.
+// The page asks for nothing at load; a book is fetched only when it is opened, and a slow answer shows
+// "Loading" in the window. Escape and Close shut it, focus goes in on open and back to the clicked
+// element on close, and Tab stays inside while it is open.
+let abBookSeq = 0;
+let abBookBack = null;
+function abBookSay(body, text, kind) {
+  body.textContent = '';
+  const line = document.createElement('p');
+  line.className = kind;
+  line.setAttribute('role', kind === 'ab-bkm-err' ? 'alert' : 'status');
+  line.textContent = text;
+  body.appendChild(line);
+}
+function abDiscBook(el) {
+  const modal = document.getElementById('ab-disc-book');
+  const body = document.getElementById('ab-disc-book-body');
+  const row = el && el.closest ? el.closest('[data-asin]') : null;
+  const asin = row ? row.dataset.asin : '';
+  if (!modal || !body || !asin) return;
+  const origin = el.dataset && el.dataset.origin === 'for_you' ? 'for_you' : 'search';
+  abBookBack = (row.querySelector('.ab-disc-link') || el);
+  const seq = ++abBookSeq;
+  abBookSay(body, 'Loading\\u2026', 'ab-bkm-wait');
+  modal.hidden = false;
+  const close = document.getElementById('ab-disc-book-close');
+  if (close) close.focus();
+  fetch('/api/discover/book?asin=' + encodeURIComponent(asin) + '&origin=' + origin)
+    .then(r => {
+      if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+      return r.json().then(res => ({ok: r.ok, res: res || {}}));
+    })
+    .then(out => {
+      if (seq !== abBookSeq || modal.hidden) return;
+      if (!out.ok || !out.res.html) {
+        abBookSay(body, out.res.error || 'That book could not be shown.', 'ab-bkm-err');
+        return;
+      }
+      body.innerHTML = out.res.html;
+    })
+    .catch(err => {
+      if (seq !== abBookSeq || modal.hidden || String(err && err.message) === 'signed out') return;
+      abBookSay(body, AB_DOWN, 'ab-bkm-err');
+    });
+}
+function abDiscBookClose() {
+  const modal = document.getElementById('ab-disc-book');
+  if (!modal || modal.hidden) return;
+  abBookSeq++;
+  modal.hidden = true;
+  const back = abBookBack;
+  abBookBack = null;
+  if (back && back.isConnected && back.focus) back.focus();
+}
+// a click on the dimmed area around the box (the dialog element itself), not on anything inside it
+function abDiscBookBackdrop(ev) {
+  if (ev && ev.target && ev.target.id === 'ab-disc-book') abDiscBookClose();
+}
+document.addEventListener('keydown', e => {
+  const modal = document.getElementById('ab-disc-book');
+  if (!modal || modal.hidden) return;
+  if (e.key === 'Escape') { e.preventDefault(); abDiscBookClose(); return; }
+  if (e.key !== 'Tab') return;
+  const stops = [...modal.querySelectorAll('a[href], button:not([disabled])')];
+  if (!stops.length) { e.preventDefault(); return; }
+  const first = stops[0], last = stops[stops.length - 1];
+  if (!modal.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
 // ---- a search is a job (P7). The page is sent without results; the script asks /api/discover/job, which
 // runs the search on a bounded worker (one already running for the same words is joined, not repeated) and
 // polls it.
@@ -6450,7 +6567,7 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
         facts.append(_html(str(item["year"])))
     facts.append(f"ASIN {_html(asin)}")
     src = "/cover?asin=" + quote(asin, safe="") if asin else ""
-    img = _cover_box(src, "ab-disc-cov")
+    img = _cover_box(src, "ab-disc-cov", origin if asin else "")
     seq_html = f'<span class="ab-disc-seq">{seq_label}</span>' if seq_label else ""
     if item.get("in_library"):
         state_html = '<span class="ab-disc-pill ab-disc-have" title="A book in your library is this one (same ASIN, or same title and author).">In your library</span>'
@@ -6465,11 +6582,107 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
     else:
         state_html = ""
     sub = f'<div class="ab-disc-a">{" &#183; ".join(byline)}</div>' if byline else ""
+    # the title opens the book's window (a link with no address of its own: the script answers the click)
+    name = (
+        f'<a class="ab-disc-link" href="#ab-disc-book" aria-haspopup="dialog" data-prevent-click '
+        f'data-on-click="abDiscBook(this)" data-origin="{_attr(origin)}">{_html(title)}</a>'
+        if asin else _html(title)
+    )
     return (
         f'<div class="ab-disc-row" data-asin="{_attr(asin)}">{seq_html}{img}'
-        f'<div class="ab-disc-meta"><div class="ab-disc-t" title="{_attr(title)}">{badge}{_html(title)}</div>'
+        f'<div class="ab-disc-meta"><div class="ab-disc-t" title="{_attr(title)}">{badge}{name}</div>'
         f'{sub}<div class="ab-disc-m">{" &#183; ".join(facts)}</div></div>'
         f"{state_html}</div>"
+    )
+
+
+#: where a book window's Add to wishlist is filed from: only the origins a Discover row itself uses
+BOOK_ORIGINS = ("search", "for_you")
+
+
+def _disc_book_panel(item: dict, origin: str = "search") -> str:
+    """One catalog book as the Discover book window shows it: cover, title, who wrote and reads it, the
+    facts, the description, and (not owned, not wanted, watcher configured) the same Add to wishlist a
+    result row has. ``item`` is a catalog_seen record with the ``in_library`` / ``wishlisted`` /
+    ``knockoff`` flags of ``discover.mark``.
+    Every catalogue string goes through ``_html`` / ``_attr``; none is ever interpolated raw."""
+    asin = str(item.get("asin") or "")
+    title = str(item.get("title") or "")
+    origin = origin if origin in BOOK_ORIGINS else "search"
+    facts: list[tuple[str, str]] = []
+
+    def fact(label: str, value_html: str) -> None:
+        if value_html:
+            facts.append((label, value_html))
+
+    authors, narrators = item.get("authors") or [], item.get("narrators") or []
+    fact("Author" if len(authors) == 1 else "Authors", _disc_names(authors))
+    fact("Narrator" if len(narrators) == 1 else "Narrators", _disc_names(narrators))
+    if item.get("series"):
+        seq = f" #{_html(str(item['sequence']))}" if item.get("sequence") else ""
+        fact("Series", _html(str(item["series"])) + seq)
+    if _num(item.get("hours")) > 0:
+        fact("Length", f"{_num(item.get('hours')):.1f} hours")
+    fact("Released", _html(str(item.get("year") or "")))
+    fact("Publisher", _html(str(item.get("publisher") or "")))
+    fact("Genres", _disc_names(item.get("genres")))
+    fact("ASIN", _html(asin))
+    rows = "".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in facts)
+    paragraphs = [line.strip() for line in str(item.get("summary") or "").splitlines() if line.strip()]
+    summary = (
+        "".join(f"<p>{_html(line)}</p>" for line in paragraphs)
+        if paragraphs else '<p class="ab-bk-none">The catalog gave no description for this book.</p>'
+    )
+    badge = (
+        '<span class="ab-ko" title="A summary, review or study guide - not the book itself.">Knockoff</span>'
+        if item.get("knockoff") else ""
+    )
+    sub = f'<div class="ab-bk-sub">{_html(str(item["subtitle"]))}</div>' if item.get("subtitle") else ""
+    if item.get("in_library"):
+        action = '<span class="ab-disc-pill ab-disc-have">In your library</span>'
+    elif item.get("wishlisted") and watcher_mod.configured():
+        action = '<span class="ab-disc-pill ab-disc-want">On your wishlist</span>'
+    elif watcher_mod.configured():
+        action = (
+            f'<button class="btn primary" type="button" aria-label="Add to wishlist: {_attr(title)}" '
+            f"data-on-click=\"abWant(this,'{origin}')\">Add to wishlist</button>"
+        )
+    else:
+        action = ""
+    src = "/cover?asin=" + quote(asin, safe="") if asin else ""
+    return (
+        f'<div class="ab-bk" data-asin="{_attr(asin)}">'
+        f'<div class="ab-bk-head">{_cover_box(src, "ab-bk-cov")}'
+        f'<div class="ab-bk-top"><h3 class="ab-bk-title" id="ab-disc-book-title">'
+        f'{badge}{_html(title)}</h3>{sub}'
+        f'<div class="ab-bk-act">{action}</div></div></div>'
+        f'<dl class="ab-bk-facts">{rows}</dl>'
+        f'<div class="ab-bk-sum" aria-label="Description">{summary}</div></div>'
+    )
+
+
+def render_discover_book(state, asin: str, origin: str = "search") -> str | None:
+    """The book window's panel for an ASIN a Discover page already showed (the ``catalog_seen`` record), or
+    None when this server has not seen it. Nothing here asks the catalog."""
+    asin = (asin or "").strip().upper()
+    record = state.catalog_seen(asin) if discover_mod.valid_asin(asin) else None
+    if not record or not str(record.get("title") or "").strip():
+        return None
+    row = discover_mod.mark(state, [{**record, "asin": asin}])[0]
+    return _disc_book_panel(row, origin)
+
+
+def _discover_book_modal() -> str:
+    """The Discover book window: one empty dialog the page script fills from /api/discover/book when a
+    result is opened. Hidden on load; the page makes no request for it until a book is clicked (P7)."""
+    return (
+        '<div class="ab-bkm" id="ab-disc-book" role="dialog" aria-modal="true" aria-label="Book details" '
+        'aria-labelledby="ab-disc-book-title" tabindex="-1" data-on-click="abDiscBookBackdrop(event)" hidden>'
+        '<div class="ab-bkm-box">'
+        '<button class="btn ab-bkm-x" type="button" id="ab-disc-book-close" '
+        'data-on-click="abDiscBookClose()">Close</button>'
+        '<div id="ab-disc-book-body" aria-live="polite"></div>'
+        "</div></div>"
     )
 
 
@@ -8366,6 +8579,7 @@ def render_discover(state, tab: str = "search", title: str = "", author: str = "
             body = _discover_search_body(result)
         else:
             body = _discover_search_body({"title": "", "author": ""}) + _discover_recs_body(state)
+        body += _discover_book_modal()
     return _discover_shell(state, page_title, body, DISCOVER_PAGE_SRC, active,
                            top_right=_download_wishlist_button(state))
 
@@ -10015,6 +10229,8 @@ DETAIL_ROUTE = "/api/detail"
 
 #: P7: a Discover search runs in a bounded worker; the page asks this route for its state and results
 DISCOVER_JOB_ROUTE = "/api/discover/job"
+#: GET ?asin=<ASIN>[&origin=search|for_you]: one book's window as a finished fragment (never asks the catalog)
+DISCOVER_BOOK_ROUTE = "/api/discover/book"
 
 #: P7: one Settings panel's body as an HTML fragment, fetched the first time its tab is opened
 SETTINGS_PANEL_ROUTE = "/api/settings-panel"
@@ -13449,6 +13665,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.rstrip("/") == DISCOVER_JOB_ROUTE:
             self._discover_job(params)
             return
+        if path.rstrip("/") == DISCOVER_BOOK_ROUTE:
+            self._discover_book(params)
+            return
         if path.rstrip("/") == "/api/discover/search":
             result = discover_mod.search(self.state, params.get("title", ""), params.get("author", ""))
             payload = {**result, "count": len(result["results"])}
@@ -13552,6 +13771,20 @@ class Handler(BaseHTTPRequestHandler):
             snap["html"] = _discover_results(result)
             snap["error"] = result.get("error", "")
         self._send(200, json.dumps(snap).encode(), "application/json", {"Cache-Control": "no-store"})
+
+    def _discover_book(self, params: dict) -> None:
+        """GET /api/discover/book?asin=: {asin, html}, html being the finished book window for a book a
+        Discover page already showed (read from ``catalog_seen``; the catalog is not asked). An ASIN this
+        server has not seen is a 404 with a message the page shows in the window."""
+        asin = (params.get("asin", "") or "").strip().upper()
+        panel = render_discover_book(self.state, asin, params.get("origin", "search"))
+        if panel is None:
+            gone = {"error": "That book is not in what Discover has shown here, so there is nothing to read "
+                             "about it. Search for it again, then open it."}
+            self._send(404, json.dumps(gone).encode(), "application/json", {"Cache-Control": "no-store"})
+            return
+        self._send(200, json.dumps({"asin": asin, "html": panel}).encode(), "application/json",
+                   {"Cache-Control": "no-store"})
 
     def _send_cover(self, asin: str, rel_path: str) -> None:
         try:
