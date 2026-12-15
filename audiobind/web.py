@@ -787,10 +787,19 @@ button.ab-lock.ab-lock-off:hover{color:var(--ab-text3);background:var(--ab-veil-
   align-items:center;justify-content:center;}
 .ab-modal-backdrop{position:absolute;inset:0;background:var(--ab-shade-60);}
 .ab-modal-dialog{position:relative;background:var(--ab-surface);border:1px solid var(--ab-border);
-  border-radius:10px;padding:24px;max-width:420px;width:90%;box-shadow:0 12px 40px var(--ab-shade-50);}
-.ab-modal-dialog h3{font-size:17.5px;font-weight:600;color:var(--ab-text);margin:0 0 12px;}
-.ab-modal-dialog p{font-size:14.5px;color:var(--ab-text2);margin:0 0 20px;line-height:1.5;}
-.ab-modal-actions{display:flex;gap:8px;justify-content:flex-end;}
+  border-radius:10px;padding:24px;max-width:420px;width:90%;box-shadow:0 12px 40px var(--ab-shade-50);
+  /* P8: never taller than the visible viewport (dvh follows the phone's collapsing toolbar; vh is the
+     fallback). The title and the actions stay put and the warning between them scrolls, so a long path
+     list or browser zoom cannot push the choices off screen. */
+  box-sizing:border-box;display:flex;flex-direction:column;
+  max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);}
+.ab-modal-dialog h3{font-size:17.5px;font-weight:600;color:var(--ab-text);margin:0 0 12px;flex:none;
+  overflow-wrap:anywhere;}
+.ab-modal-dialog p{font-size:14.5px;color:var(--ab-text2);margin:0 0 20px;line-height:1.5;
+  flex:0 1 auto;min-height:0;overflow-y:auto;overflow-wrap:anywhere;overscroll-behavior:contain;}
+.ab-modal-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;flex:none;}
+.ab-modal-actions .btn{max-width:100%;height:auto;min-height:30px;padding-top:5px;padding-bottom:5px;
+  white-space:normal;overflow-wrap:anywhere;text-align:center;justify-content:center;}
 .ab-progsub{font-size:13px;color:var(--ab-text3);text-transform:none;letter-spacing:0;}
 .ab-statbar{height:8px;border-radius:99px;background:var(--ab-surface);overflow:hidden;}
 .ab-statfill{display:block;height:100%;border-radius:99px;background:var(--ab-accent);}
@@ -1159,6 +1168,10 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 /* <=480 px (a 400 px phone): the filter bar is two columns, the view switcher an icon strip, the book
    window the whole screen */
 @media(max-width:480px){
+  /* the confirm dialog: tighter padding, and the actions one under another at full width */
+  .ab-modal-dialog{padding:16px;width:calc(100% - 24px)}
+  .ab-modal-actions{flex-direction:column;align-items:stretch}
+  .ab-modal-actions .btn{width:100%;min-height:40px}
   .ab-toolbar{flex-wrap:nowrap}
   .ab-viewswitch{flex:none;align-self:stretch;justify-content:center}
   .ab-filterbar{grid-template-columns:1fr 1fr}
