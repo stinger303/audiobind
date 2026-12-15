@@ -1150,7 +1150,7 @@ class Watcher:
         # (which protects tracker requests) has no say. A VPN that is down is exactly when someone
         # is looking at the page and wants finished torrents to read "downloaded".
         try:
-            summary["downloaded"] = self._mark_downloaded(state)
+            summary["downloaded"] = self._mark_downloaded(state, summary["watcher_dry_run"])
         except Exception:  # noqa: BLE001 - a progress check must never end the cycle
             log.exception("wishlist watcher: download progress check failed")
         verdict, reason, observed = self._egress_guard(state, route)
@@ -1346,10 +1346,26 @@ class Watcher:
                  budget.unsatisfied, watch_max_unsatisfied())
         return True
 
-    def _mark_downloaded(self, state) -> int:
+    @staticmethod
+    def _ask_for_scan(asin: str, title: str) -> None:
+        """A download just finished: ask for the next pass instead of waiting out the scan interval.
+        CONTROL.request_scan is the existing coalescing request (it only sets a flag - the daemon thread
+        starts the pass, and a request during a pass leaves exactly one more pending). Fire-and-forget: a
+        failure here is logged and never ends the cycle."""
+        try:
+            CONTROL.request_scan()
+            log.info("wishlist watcher: %s (%s) finished - scan requested", asin, title)
+        except Exception:  # noqa: BLE001 - a scan request must never end the watcher cycle
+            log.exception("wishlist watcher: could not request a scan for %s", asin)
+
+    def _mark_downloaded(self, state, dry_run: bool = False) -> int:
         """After the search phase: ``downloading`` rows whose torrent is finished become
         ``downloaded``. Read-only against qBittorrent; one request for the whole batch. A
-        qBittorrent failure is logged once and every row is left as it is."""
+        qBittorrent failure is logged once and every row is left as it is.
+
+        Each row that moves asks for a scan once. Only the transition does: a torrent that is already
+        complete on a later cycle is no longer ``downloading``, so it is not read again. A watcher dry
+        run moves rows exactly as before and asks for nothing."""
         rows = [r for r in state.wishlist_all()
                 if r["status"] == WISHLIST_DOWNLOADING and (r.get("torrent_hash") or "").strip()]
         if not rows:
@@ -1375,6 +1391,8 @@ class Watcher:
             ):
                 moved += 1
                 log.info("wishlist watcher: %s (%s) finished downloading", row["asin"], row["title"])
+                if not dry_run:
+                    self._ask_for_scan(row["asin"], row["title"])
         return moved
 
     def _egress_guard(self, state, route: TrackerRoute | None = None) -> tuple[str, str, str]:
@@ -1581,9 +1599,10 @@ class Watcher:
                 moved = state.wishlist_set_status(asin, WISHLIST_DOWNLOADING, expect=WISHLIST_WANTED,
                                                   note=note, tracker_tid=pick.tid, torrent_hash=digest,
                                                   checked=True)
-                if moved:
-                    state.wishlist_set_status(asin, WISHLIST_DOWNLOADED, expect=WISHLIST_DOWNLOADING,
-                                              note=note, download_name=name or None)
+                if moved and state.wishlist_set_status(
+                        asin, WISHLIST_DOWNLOADED, expect=WISHLIST_DOWNLOADING,
+                        note=note, download_name=name or None):
+                    self._ask_for_scan(asin, row["title"])
                 log.info("wishlist watcher: %s (%s) is complete in %s and its files are in %s - "
                          "waiting for the next scan", asin, row["title"], label, root)
                 return "adopted" if moved else "skipped"
@@ -1605,9 +1624,10 @@ class Watcher:
             # them leaves a ``downloading`` row with its hash, which _mark_downloaded finishes next cycle.
             moved = state.wishlist_set_status(asin, WISHLIST_DOWNLOADING, expect=WISHLIST_WANTED, note=note,
                                               tracker_tid=pick.tid, torrent_hash=digest, checked=True)
-            if moved:
-                state.wishlist_set_status(asin, WISHLIST_DOWNLOADED, expect=WISHLIST_DOWNLOADING, note=note,
-                                          download_name=name or None)
+            if moved and state.wishlist_set_status(
+                    asin, WISHLIST_DOWNLOADED, expect=WISHLIST_DOWNLOADING, note=note,
+                    download_name=name or None):
+                self._ask_for_scan(asin, row["title"])
         if not moved:
             return "skipped"
         state_word = "downloaded" if done >= DONE_PROGRESS else f"in {label} at {int(done * 100)}%"

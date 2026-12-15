@@ -351,10 +351,14 @@ class Control:
 
     # ---------------------------------------------------------------- scan
     def request_scan(self, force: bool = False) -> None:
-        """Ask for a pass. ``force`` re-audits books that already have a verdict."""
+        """Ask for a pass. ``force`` re-audits books that already have a verdict.
+
+        Requests coalesce: the flag is one Event, so any number of requests before the daemon reads it
+        (or during a pass) are exactly one more pass. A plain request never cancels a pending ``force``,
+        so a finished download cannot downgrade the owner's deliberate Re-match all."""
         self._scan.set()
         with self._lock:
-            self._scan_force = bool(force)
+            self._scan_force = self._scan_force or bool(force)
 
     def scan_requested(self) -> bool:
         return self._scan.is_set()
