@@ -721,5 +721,178 @@ class WishlistCountsAndEmptyState(unittest.TestCase):
         self.assertIn("Your wishlist is empty.", web._discover_wishlist_body(state))
 
 
+EDIT_HARNESS = r"""
+let active = null;
+const log = [];
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.className = ''; this.hidden = false;
+                     this.disabled = false; this.textContent = ''; this.value = ''; this.parent = null;
+                     this.dataset = {}; this.isConnected = true; this.id = ''; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  getAttribute(k) { return this.attrs[k]; }
+  append(...kids) { kids.forEach(k => this.appendChild(k)); }
+  appendChild(k) { k.parent = this; this.children.push(k); return k; }
+  after(k) { k.parent = this.parent; this.parent.children.splice(this.parent.children.indexOf(this) + 1, 0, k); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this);
+             this.parent = null; this.isConnected = false; }
+  focus() { active = this; log.push(this.label()); }
+  select() {}
+  label() { return this.tag === 'button' ? 'button:' + this.textContent : this.tag + (this.className ? '.' + this.className.split(' ')[0] : ''); }
+  all() { return this.children.flatMap(c => [c, ...c.all()]); }
+  querySelector(sel) {
+    const want = sel.startsWith('.') ? c => c.className.split(' ').includes(sel.slice(1)) : c => c.tag === sel;
+    return this.all().find(want) || null;
+  }
+  closest() { return rowEl; }
+  click() { if (this.onclick) this.onclick(); }
+}
+const document = {createElement: tag => new El(tag)};
+const rowEl = new El('div');
+rowEl.dataset = {asin: 'B000000001', search: 'Dune', status: 'not_found', custom: ''};
+const meta = new El('div'); meta.className = 'ab-disc-meta';
+const title = new El('div'); title.className = 'ab-disc-t';
+meta.append(title);
+rowEl.append(meta);
+const editBtn = new El('button'); editBtn.textContent = 'Edit title';
+const toasts = [];
+function abToast(t) { toasts.push(t); }
+const AB_DOWN = 'down';
+function abWishlistRefresh() {}
+const posts = [];
+let answer = {ok: true, res: {item: {status: 'wanted', search_title: 'Dune Frank Herbert'}}};
+function abPost(url, body) { posts.push(body.title); return Promise.resolve(answer); }
+%s
+const later = () => new Promise(r => setTimeout(r, 5));
+const key = (el, k) => el.onkeydown({key: k});
+(async () => {
+  const out = {};
+  abEditTitle(editBtn);
+  const form = meta.querySelector('.ab-wl-edit');
+  const input = form.querySelector('input');
+  const hint = form.querySelector('.ab-wl-hint');
+  const err = form.querySelector('.ab-wl-err');
+  out.opened = {focus: active === input, hint: hint.textContent, describedby: input.getAttribute('aria-describedby'),
+                hintId: hint.id, errHidden: err.hidden, errRole: err.getAttribute('role'), prefilled: input.value};
+  abEditTitle(editBtn);  // a second press goes to the open editor, not a second editor
+  out.second = {editors: meta.all().filter(c => c.className === 'ab-wl-edit').length, focus: active === input};
+  // 300 two-code-unit characters: 300 characters for the server, 600 for String.length
+  input.value = '\u{1F4D6}'.repeat(300);
+  key(input, 'Enter');
+  await later();
+  out.exactly300 = {posts: posts.length, closed: !form.isConnected, focus: log[log.length - 1]};
+  abEditTitle(editBtn);
+  const input2 = meta.querySelector('.ab-wl-edit').querySelector('input');
+  const err2 = meta.querySelector('.ab-wl-edit').querySelector('.ab-wl-err');
+  input2.value = 'x'.repeat(312);
+  key(input2, 'Enter');
+  await later();
+  out.tooLong = {posts: posts.length, errHidden: err2.hidden, text: err2.textContent, invalid: input2.getAttribute('aria-invalid'),
+                 describedby: input2.getAttribute('aria-describedby'), focus: active === input2};
+  input2.value = 'x'.repeat(300);
+  input2.oninput();
+  out.corrected = {errHidden: err2.hidden, invalid: input2.getAttribute('aria-invalid') || null,
+                   describedby: input2.getAttribute('aria-describedby')};
+  answer = {ok: false, res: {error: 'The title must be at most 300 characters. Shorten it and save again.'}};
+  const t0 = toasts.length;
+  key(input2, 'Enter');
+  await later();
+  out.serverRefusal = {errHidden: err2.hidden, text: err2.textContent, saveEnabled: !meta.querySelector('.ab-wl-edit').querySelector('button').disabled,
+                       focus: active === input2, toasts: toasts.length - t0};
+  answer = {ok: true, res: {item: {status: 'wanted', search_title: 'x'}}};
+  key(input2, 'Enter');
+  await later();
+  out.saved = {closed: !meta.querySelector('.ab-wl-edit'), focus: active === editBtn, posts: posts.length};
+  abEditTitle(editBtn);
+  key(meta.querySelector('.ab-wl-edit').querySelector('input'), 'Escape');
+  out.escaped = {closed: !meta.querySelector('.ab-wl-edit'), focus: active === editBtn, posts: posts.length};
+  abEditTitle(editBtn);
+  meta.querySelector('.ab-wl-edit').all().filter(c => c.tag === 'button')[1].click();
+  out.cancelled = {closed: !meta.querySelector('.ab-wl-edit'), focus: active === editBtn};
+  answer = null;
+  abEditTitle(editBtn);
+  const input3 = meta.querySelector('.ab-wl-edit').querySelector('input');
+  abPost = () => Promise.reject(new Error('down'));
+  key(input3, 'Enter');
+  await later();
+  out.down = {text: meta.querySelector('.ab-wl-edit').querySelector('.ab-wl-err').textContent, focus: active === input3};
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+class SearchTitleEditing(unittest.TestCase):
+    """Item 7: limits, hint, error and focus - driven the way a keyboard-only user drives it."""
+
+    @classmethod
+    def setUpClass(cls):
+        source = script_functions(web.DISCOVER_SCRIPT, ["abEditTitle"], "const AB_TITLE_MAX = 300;\n")
+        cls.out = run_node(EDIT_HARNESS.replace("function abPost(url, body)", "let abPost = function (url, body)", 1)
+                           .replace("return Promise.resolve(answer); }", "return Promise.resolve(answer); };", 1)
+                           % source)
+
+    def test_the_hint_is_always_there_and_describes_the_box(self):
+        opened = self.out["opened"]
+        self.assertEqual(opened["hint"], "Up to 300 characters. Leave it blank to search for the catalog title again.")
+        self.assertEqual(opened["describedby"], opened["hintId"])
+        self.assertTrue(opened["errHidden"])
+        self.assertEqual(opened["errRole"], "alert")
+        self.assertEqual(opened["prefilled"], "Dune")  # the box starts filled, which is why a placeholder is not enough
+
+    def test_opening_focuses_the_box_and_a_second_press_does_not_open_a_second_editor(self):
+        self.assertTrue(self.out["opened"] and self.out["second"]["focus"])
+        self.assertEqual(self.out["second"]["editors"], 1)
+
+    def test_length_is_counted_in_characters_the_way_the_server_counts_them(self):
+        # 300 emoji are 600 UTF-16 units but 300 characters: the server accepts them, so does the page
+        self.assertEqual(self.out["exactly300"]["posts"], 1)
+        self.assertTrue(self.out["exactly300"]["closed"])
+
+    def test_a_title_over_the_limit_is_refused_before_it_is_sent_with_an_error_tied_to_the_box(self):
+        long = self.out["tooLong"]
+        self.assertEqual(long["posts"], 1)  # still only the earlier valid save
+        self.assertFalse(long["errHidden"])
+        self.assertIn("312 characters", long["text"])
+        self.assertIn("Shorten it by 12", long["text"])
+        self.assertEqual(long["invalid"], "true")
+        self.assertEqual(len(long["describedby"].split()), 2)  # the hint and the error
+        self.assertTrue(long["focus"])
+
+    def test_correcting_the_title_clears_the_error_as_you_type(self):
+        fixed = self.out["corrected"]
+        self.assertTrue(fixed["errHidden"])
+        self.assertIsNone(fixed["invalid"])
+        self.assertEqual(len(fixed["describedby"].split()), 1)
+
+    def test_a_refusal_from_the_server_lands_on_the_box_not_only_in_a_toast(self):
+        refused = self.out["serverRefusal"]
+        self.assertFalse(refused["errHidden"])
+        self.assertIn("at most 300 characters", refused["text"])
+        self.assertTrue(refused["saveEnabled"])
+        self.assertTrue(refused["focus"])
+        self.assertEqual(refused["toasts"], 0)
+
+    def test_save_cancel_and_escape_all_return_focus_to_edit_title(self):
+        for name in ("saved", "escaped", "cancelled"):
+            with self.subTest(name):
+                self.assertTrue(self.out[name]["closed"])
+                self.assertTrue(self.out[name]["focus"])
+        self.assertEqual(self.out["escaped"]["posts"], self.out["saved"]["posts"])  # Escape sent nothing
+
+    def test_a_dead_connection_is_said_on_the_box(self):
+        self.assertEqual(self.out["down"]["text"], "down")  # AB_DOWN in the harness
+        self.assertTrue(self.out["down"]["focus"])
+
+    def test_the_editor_styles_exist(self):
+        self.assertIn("flex:1 1 100%", css_block(".ab-wl-hint,.ab-wl-err"))
+        self.assertIn("var(--ab-red)", css_block(".ab-wl-err"))
+        self.assertIn(".ab-wl-err[hidden]{display:none}", web.STYLES)
+
+    def test_the_server_limit_the_page_mirrors_is_still_300_characters(self):
+        import inspect
+        source = inspect.getsource(web.Handler._handle_wishlist_title)
+        self.assertIn("len(title) > 300", source)  # len() of a str counts characters, as Array.from does
+
+
 if __name__ == "__main__":
     unittest.main()

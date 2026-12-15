@@ -1091,6 +1091,10 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-wl-search{font-size:12.5px;color:var(--ab-text2);margin-top:2px;overflow-wrap:anywhere}
 .ab-wl-edit{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
 .ab-wl-edit input{flex:1 1 260px;min-width:160px}
+.ab-wl-hint,.ab-wl-err{flex:1 1 100%;margin:0;font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
+.ab-wl-err{color:var(--ab-red)}
+.ab-wl-err[hidden]{display:none}
+.ab-wl-edit input[aria-invalid="true"]{border-color:var(--ab-red)}
 .ab-watch-grid{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:12px 0;font-size:14px}
 .ab-watch-grid dt{color:var(--ab-text3)}
 .ab-watch-grid dd{margin:0;color:var(--ab-text2);overflow-wrap:anywhere}
@@ -5994,38 +5998,91 @@ function abRequeue(btn) {
     })
     .catch(() => { abToast(AB_DOWN); btn.disabled = false; });
 }
-// Edit title: the watcher searches this title for the row (blank = the catalog title again)
+// Edit title: the watcher searches this title for the row (blank = the catalog title again).
+// P8: the limit and the blank-resets rule sit under the box all the time (a placeholder is gone once the box
+// is filled, and the box starts filled); the box is described by them (aria-describedby) and by its error;
+// a title over the limit is refused here, counted the way the server counts (characters, not UTF-16 units);
+// and focus goes back to Edit title whether the editor closes by Save or by Cancel.
+const AB_TITLE_MAX = 300;
 function abEditTitle(btn) {
   const row = btn.closest('[data-asin]');
-  if (!row || row.querySelector('.ab-wl-edit')) return;
+  if (!row) return;
+  const open = row.querySelector('.ab-wl-edit');
+  if (open) {
+    const field = open.querySelector('input');
+    if (field) field.focus();
+    return;
+  }
   const form = document.createElement('div');
   form.className = 'ab-wl-edit';
+  const base = 'ab-wl-' + row.dataset.asin;
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'ab-in';
+  input.id = base + '-title';
   input.value = row.dataset.search || '';
-  input.placeholder = 'Title to search the tracker for (blank = catalog title)';
+  input.placeholder = 'Title to search the tracker for';
   input.setAttribute('aria-label', 'Title to search the tracker for');
+  const hint = document.createElement('div');
+  hint.className = 'ab-hint ab-wl-hint';
+  hint.id = base + '-hint';
+  hint.textContent = 'Up to ' + AB_TITLE_MAX + ' characters. Leave it blank to search for the catalog title again.';
+  const err = document.createElement('div');
+  err.className = 'ab-wl-err';
+  err.id = base + '-err';
+  err.setAttribute('role', 'alert');
+  err.hidden = true;
+  input.setAttribute('aria-describedby', hint.id);
   const save = document.createElement('button');
   save.className = 'btn primary';
   save.textContent = 'Save';
   const cancel = document.createElement('button');
   cancel.className = 'btn';
   cancel.textContent = 'Cancel';
-  form.append(input, save, cancel);
+  form.append(input, save, cancel, hint, err);
   row.querySelector('.ab-disc-meta').appendChild(form);
   input.focus();
   input.select();
-  cancel.onclick = () => form.remove();
+  const problem = text => {
+    err.textContent = text;
+    err.hidden = false;
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', hint.id + ' ' + err.id);
+  };
+  const clear = () => {
+    err.hidden = true;
+    err.textContent = '';
+    input.removeAttribute('aria-invalid');
+    input.setAttribute('aria-describedby', hint.id);
+  };
+  const close = () => {
+    form.remove();
+    if (btn.isConnected) btn.focus();
+  };
+  cancel.onclick = close;
+  input.oninput = () => { if (!err.hidden && Array.from(input.value).length <= AB_TITLE_MAX) clear(); };
   input.onkeydown = e => {
     if (e.key === 'Enter') save.click();
     else if (e.key === 'Escape') cancel.click();
   };
   save.onclick = () => {
+    const length = Array.from(input.value).length;  // what the server counts: characters, not UTF-16 units
+    if (length > AB_TITLE_MAX) {
+      problem('That title is ' + length + ' characters and the limit is ' + AB_TITLE_MAX + '. Shorten it by ' +
+              (length - AB_TITLE_MAX) + ' and save again.');
+      input.focus();
+      return;
+    }
+    clear();
     save.disabled = true;
     abPost('/api/wishlist/title', {asin: row.dataset.asin, title: input.value})
       .then(out => {
-        if (!out.ok) { abToast(out.res.error || 'that did not work'); save.disabled = false; return; }
+        if (!out.ok) {
+          problem(out.res.error || 'That did not work. Try again.');
+          save.disabled = false;
+          input.focus();
+          return;
+        }
         const item = out.res.item || {};
         const meta = row.querySelector('.ab-disc-meta');
         let mark = row.querySelector('.ab-wl-search');
@@ -6036,13 +6093,13 @@ function abEditTitle(btn) {
             mark.className = 'ab-wl-search';
             meta.querySelector('.ab-disc-t').after(mark);
           }
-          mark.textContent = 'searching for \u201c' + custom + '\u201d';
+          mark.textContent = 'searching for “' + custom + '”';
         } else if (mark) {
           mark.remove();
         }
         row.dataset.search = custom;
         row.dataset.custom = custom;
-        form.remove();
+        close();
         // only a row the server put back to wanted changes; one past searching keeps its status
         if (item.status !== 'wanted') {
           abToast('Saved - it is already ' + String(item.status || row.dataset.status).replace('_', ' ') +
@@ -6060,7 +6117,7 @@ function abEditTitle(btn) {
         abToast(custom ? 'Saved - the watcher searches for that title in its next cycle'
                        : 'Back to the catalog title - the watcher searches for it in its next cycle');
       })
-      .catch(() => { abToast(AB_DOWN); save.disabled = false; });
+      .catch(() => { problem(AB_DOWN); save.disabled = false; input.focus(); });
   };
 }
 // For you: the page shows the stored suggestions only. Opening it asks for a refresh, which
