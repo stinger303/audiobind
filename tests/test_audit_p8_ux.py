@@ -403,5 +403,168 @@ class SortingAPagedLibraryAsksForTheNewOrder(unittest.TestCase):
         self.assertEqual(self.run_with(1)["nav"], [])
 
 
+STALE_HARNESS = r"""
+let now = 1000000;
+Date.now = () => now;
+const timers = [];
+let seq = 0;
+globalThis.setTimeout = (fn, ms) => { const t = {id: ++seq, at: now + ms, fn}; timers.push(t); return t.id; };
+globalThis.clearTimeout = id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); };
+const intervals = new Map();
+globalThis.setInterval = (fn, ms) => { intervals.set(++seq, fn); return seq; };
+globalThis.clearInterval = id => intervals.delete(id);
+async function advance(ms) {
+  const end = now + ms;
+  for (;;) {
+    timers.sort((a, b) => a.at - b.at);
+    if (!timers.length || timers[0].at > end) break;
+    const t = timers.shift();
+    now = t.at;
+    t.fn();
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  }
+  now = end;
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+}
+const node = (tag) => ({tag, children: [], hidden: false, disabled: false, textContent: '', title: '', attrs: {},
+  setAttribute(k, v) { this.attrs[k] = v; }, append(...kids) { this.children.push(...kids); },
+  querySelector(sel) { return this.children.find(c => sel === 'button' ? c.tag === 'button' : c.className === sel.slice(1)) || null; }});
+const main = node('main');
+const header = node('header');
+header.parentNode = main;
+header.after = el => { document.inserted = el; };
+main.querySelector = sel => sel === 'header' ? header : null;
+main.prepend = el => { document.inserted = el; };
+const document = {hidden: false, inserted: null, listeners: {},
+  getElementById: id => id === 'ab-stale' ? document.inserted : null,
+  createElement: tag => node(tag), querySelector: sel => sel === 'main' ? main : null, body: node('body'),
+  addEventListener(type, fn) { this.listeners[type] = fn; }};
+const stale = () => document.inserted;
+const shown = () => !!stale() && !stale().hidden;
+const say = () => (stale() ? stale().querySelector('.ab-stale-text').textContent : '');
+%s
+"""
+
+POLL_BODY = r"""
+async function main_() {
+  const out = {};
+  let answers = [];
+  let calls = 0;
+  const run = () => { calls += 1; const next = answers.length ? answers.shift() : 'fail'; return next === 'fail' ? Promise.reject(new Error('x')) : Promise.resolve(next || 'idle'); };
+  const poller = abPollStart(run, 2000);
+  answers = ['fail', 'fail'];
+  await advance(2000 + 4000);
+  out.afterTwo = {calls, shown: shown()};
+  answers = ['fail'];
+  await advance(8000);
+  out.afterThree = {calls, shown: shown(), text: say(), button: stale().querySelector('button').textContent};
+  await advance(5 * 60000);  // every poll in between fails too
+  const before = calls;
+  answers = ['fail'];
+  stale().querySelector('button').onclick();
+  await advance(1);
+  out.retryFailed = {asked: calls - before, shown: shown(), text: say(), button: stale().querySelector('button').textContent};
+  answers = ['active'];
+  stale().querySelector('button').onclick();
+  await advance(1);
+  out.recovered = {shown: shown()};
+  return out;
+}
+main_().then(o => console.log(JSON.stringify(o)));
+"""
+
+RECS_BODY = r"""
+const live = [];
+function abRecsLive(on) { live.push(on); }
+const reloads = [];
+const location = {reload() { reloads.push(1); }, set href(v) {}};
+let replies = [];
+function fetch() {
+  const next = replies.length ? replies.shift() : 'down';
+  return next === 'down' ? Promise.reject(new Error('down'))
+    : Promise.resolve({status: next.status, ok: next.status < 400, json: () => Promise.resolve(next.body)});
+}
+(async () => {
+  const out = {};
+  replies = [{status: 503, body: {}}, {status: 503, body: {}}, {status: 200, body: {refreshing: true}}];
+  abRecsPoll('1');
+  await advance(1);
+  out.oneRefusal = {shown: shown(), live, reloads: reloads.length};  // a 503 is not "finished"
+  await advance(6000);
+  out.twoRefusals = {shown: shown()};
+  replies = ['down', 'down'];
+  await advance(30000);
+  out.afterMany = {shown: shown(), text: say()};
+  replies = [{status: 200, body: {refreshing: false, fetched_at: 0}}];
+  stale().querySelector('button').onclick();
+  await advance(1);
+  out.recovered = {shown: shown(), live: live.slice(), reloads: reloads.length};
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+class StaleProgressIsShown(unittest.TestCase):
+    """Item 4: a dead connection must not look like a stuck job."""
+
+    @classmethod
+    def setUpClass(cls):
+        names = ["abStaleEl", "abAgo", "abStaleShow", "abStaleClear", "abPollStart"]
+        nav = script_functions(web.NAV_SCRIPT, names, "const AB_STALE_AFTER = 3;\nlet abStaleTimer = 0;\n")
+        recs = script_functions(web.DISCOVER_SCRIPT, ["abRecsPoll"],
+                                "let abRecsFails = 0, abRecsOk = Date.now(), abRecsTimer = 0;\n")
+        cls.poll = run_node(STALE_HARNESS % nav + POLL_BODY)
+        cls.recs = run_node(STALE_HARNESS % (nav + "\n" + recs) + RECS_BODY)
+
+    def test_two_failed_polls_say_nothing_three_do(self):
+        self.assertFalse(self.poll["afterTwo"]["shown"])
+        three = self.poll["afterThree"]
+        self.assertTrue(three["shown"])
+        self.assertEqual(three["button"], "Retry")
+
+    def test_the_notice_names_the_last_update_and_does_not_claim_the_job_failed(self):
+        text = self.poll["afterThree"]["text"]
+        self.assertIn("Last updated less than a minute ago", text)
+        self.assertIn("not necessarily stuck", text)
+        for claim in ("failed", "Failed", "error", "stopped"):
+            self.assertNotIn(claim, text)
+        # five minutes later the same notice reads the age from the last answer that arrived
+        self.assertIn("Last updated 5 minutes ago", self.poll["retryFailed"]["text"])
+
+    def test_retry_asks_again_at_once_and_a_failed_retry_keeps_the_notice(self):
+        retry = self.poll["retryFailed"]
+        self.assertEqual(retry["asked"], 1)
+        self.assertTrue(retry["shown"])
+        self.assertEqual(retry["button"], "Retry")  # ready for another try, not stuck on "Retrying"
+
+    def test_the_first_answer_clears_it(self):
+        self.assertFalse(self.poll["recovered"]["shown"])
+
+    def test_recommendation_polling_checks_the_status_and_stops_looking_finished_on_an_error(self):
+        one = self.recs["oneRefusal"]
+        self.assertEqual(one["live"], [])  # a 503 did not end "refreshing"
+        self.assertEqual(one["reloads"], 0)
+        self.assertFalse(one["shown"])
+        self.assertFalse(self.recs["twoRefusals"]["shown"])
+
+    def test_recommendation_polling_says_when_it_stopped_hearing_and_recovers(self):
+        many = self.recs["afterMany"]
+        self.assertTrue(many["shown"])
+        self.assertIn("Suggestions is not updating", many["text"])
+        self.assertFalse(self.recs["recovered"]["shown"])
+
+    def test_recommendation_polling_waits_longer_after_each_failure(self):
+        body = web.DISCOVER_SCRIPT
+        self.assertIn("Math.min(30000, 6000 * abRecsFails)", body)
+        self.assertEqual(body.count("setTimeout(() => abRecsPoll(before)"), 2)
+        self.assertIn("clearTimeout(abRecsTimer)", body)  # Retry never starts a second chain
+
+    def test_the_notice_is_one_persistent_live_region_in_the_page_styles(self):
+        self.assertIn("role", web.NAV_SCRIPT[web.NAV_SCRIPT.index("function abStaleEl"):][:400])
+        rule = css_block(".ab-stale")
+        self.assertIn("display:flex", rule)
+        self.assertIn("flex-wrap:wrap", rule)
+
+
 if __name__ == "__main__":
     unittest.main()

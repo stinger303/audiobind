@@ -50,7 +50,9 @@ function visibility(hidden) {
 def node_run(body: str) -> dict:
     node = shutil.which("node")
     assert node, "node is required to run the page-script tests"
-    source = function_source(web.NAV_SCRIPT, "abPollStart")
+    # P8: a third failed poll raises the stale notice (tested in test_audit_p8_ux); here it is a stub
+    stale = "const AB_STALE_AFTER = 3;\nfunction abStaleShow() {}\nfunction abStaleClear() {}\n"
+    source = stale + function_source(web.NAV_SCRIPT, "abPollStart")
     with tempfile.TemporaryDirectory() as tmp:
         js = Path(tmp) / "poll.js"
         js.write_text(CLOCK + source + "\n(async () => {\n" + body + "\n})();\n", encoding="utf-8")

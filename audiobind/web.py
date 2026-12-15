@@ -334,6 +334,12 @@ button.dry.on .ab-switch::after{left:12px}
 .ab-viewswitch button.ab-von{background:var(--ab-accent-soft);color:var(--ab-text)}
 .ab-vicon{font-size:14.5px;line-height:1}
 .ab-feedline{flex:none;padding:10px 24px 0;font-size:13px;color:var(--ab-text3)}
+/* P8: the page has stopped hearing from Audiobind (see abStaleShow). Amber, persistent, never a toast. */
+.ab-stale{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:10px 24px 0;
+  padding:8px 12px;border:1px solid var(--ab-amber-a25);border-left:3px solid var(--ab-amber);
+  border-radius:8px;background:var(--ab-amber-soft);font-size:13.5px;line-height:1.45;color:var(--ab-text2)}
+.ab-stale[hidden]{display:none}
+.ab-stale-text{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}
 .ab-feedline a{color:var(--ab-accent-bright)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{display:inline-flex;align-items:center;gap:6px;position:relative;
@@ -1163,6 +1169,7 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .ab-clear{flex:none}
   .ab-allclear,.ab-feedline{padding:0 12px 8px}
   .ab-pager{padding:8px 12px 16px}
+  .ab-stale{margin:8px 12px 0}
   .ab-bookwin{padding:12px}
   .ab-bookwin-dialog{max-height:calc(100vh - 24px)}
   .ab-bw-head{flex-wrap:wrap;gap:14px}
@@ -1439,9 +1446,67 @@ function abReloadKeepPlace() {
 // is happening: run() resolves 'active' (something is running or changed) or 'idle', and rejects when the
 // poll failed. Each idle answer doubles the wait and so does each failure, from `base` up to `ceiling`
 // (30 s); an active answer goes back to `base`; coming back to the tab polls at once.
+//
+// P8: a frozen bar looks like a stuck job when the connection is what died. Three failed polls in a row put
+// a persistent notice on the page - when it last heard from Audiobind, and Retry - and the first answer that
+// arrives clears it. The notice never says the job failed: from here nobody knows.
+const AB_STALE_AFTER = 3;
+let abStaleTimer = 0;
+function abStaleEl() {
+  let el = document.getElementById('ab-stale');
+  if (el) return el;
+  el = document.createElement('div');
+  el.id = 'ab-stale';
+  el.className = 'ab-stale';
+  el.setAttribute('role', 'status');
+  el.hidden = true;
+  const text = document.createElement('span');
+  text.className = 'ab-stale-text';
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'btn';
+  el.append(text, retry);
+  const main = document.querySelector('main') || document.body;
+  const head = main.querySelector('header');
+  if (head && head.parentNode === main) head.after(el); else main.prepend(el);
+  return el;
+}
+function abAgo(ms) {
+  const minutes = Math.round(Math.max(0, ms) / 60000);
+  if (minutes < 1) return 'less than a minute ago';
+  if (minutes < 60) return minutes + (minutes === 1 ? ' minute ago' : ' minutes ago');
+  const hours = Math.round(minutes / 60);
+  return hours + (hours === 1 ? ' hour ago' : ' hours ago');
+}
+// what: "Progress" / "Suggestions"; since: ms timestamp of the last answer that arrived; retry: asks again now
+function abStaleShow(what, since, retry) {
+  const el = abStaleEl();
+  const text = el.querySelector('.ab-stale-text');
+  const button = el.querySelector('button');
+  const paint = () => {
+    text.textContent = what + ' is not updating. Last updated ' + abAgo(Date.now() - since) +
+      '. The connection to Audiobind may have dropped \\u2013 a job in progress is not necessarily stuck.';
+    text.title = 'Last answer at ' + new Date(since).toLocaleTimeString();
+  };
+  button.textContent = 'Retry';
+  button.disabled = false;
+  button.onclick = () => { button.disabled = true; button.textContent = 'Retrying\\u2026'; retry(); };
+  el.hidden = false;
+  // the age keeps counting while the notice is up: one timer, re-armed by itself, gone when it is cleared
+  clearTimeout(abStaleTimer);
+  const again = () => { paint(); abStaleTimer = setTimeout(again, 15000); };
+  again();
+}
+function abStaleClear() {
+  clearTimeout(abStaleTimer);
+  abStaleTimer = 0;
+  const el = document.getElementById('ab-stale');
+  if (el) el.hidden = true;
+}
 function abPollStart(run, base, ceiling) {
   const top = ceiling || 30000;
-  let timer = null, running = false, quiet = 0, fails = 0;
+  let timer = null, running = false, quiet = 0, fails = 0, lost = 0;
+  let lastOk = Date.now();  // the page was built from the server's answer a moment ago
   const arm = ms => {
     if (timer) clearTimeout(timer);
     timer = document.hidden ? null : setTimeout(go, ms);
@@ -1451,8 +1516,15 @@ function abPollStart(run, base, ceiling) {
     if (running || document.hidden) return;
     running = true;
     Promise.resolve().then(run).then(
-      outcome => { fails = 0; quiet = outcome === 'idle' ? quiet + 1 : 0; },
-      () => { fails += 1; }
+      outcome => {
+        fails = 0; lost = 0; lastOk = Date.now();
+        quiet = outcome === 'idle' ? quiet + 1 : 0;
+        abStaleClear();
+      },
+      () => {
+        fails += 1; lost += 1;
+        if (lost >= AB_STALE_AFTER) abStaleShow('Progress', lastOk, () => go());
+      }
     ).then(() => {
       running = false;
       arm(Math.min(top, base * Math.pow(2, fails || quiet)));
@@ -5937,19 +6009,32 @@ function abRecsLive(on) {
   if (live) live.hidden = !on;
   if (btn) btn.disabled = on;
 }
+// P8: a refusal or a dropped connection is a failed poll (an error body is not "finished refreshing"). It is
+// asked again with a longer wait each time, and after three in a row the page says when it last heard back,
+// with Retry; the first good answer clears that. One timer, so Retry never starts a second chain.
+let abRecsFails = 0, abRecsOk = Date.now(), abRecsTimer = 0;
 function abRecsPoll(before) {
+  clearTimeout(abRecsTimer);
   fetch('/api/discover/recommendations').then(r => {
     if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+    if (r.ok === false) throw new Error('HTTP ' + r.status);
     return r.json();
   }).then(d => {
+    abRecsFails = 0;
+    abRecsOk = Date.now();
+    abStaleClear();
     const now = d.fetched_at ? String(Math.round(d.fetched_at * 1000)) : '';
     if (!d.refreshing) {
       if (now !== before) { location.reload(); return; }
       abRecsLive(false);
       return;
     }
-    setTimeout(() => abRecsPoll(before), 3000);
-  }).catch(() => setTimeout(() => abRecsPoll(before), 6000));
+    abRecsTimer = setTimeout(() => abRecsPoll(before), 3000);
+  }).catch(() => {
+    abRecsFails += 1;
+    if (abRecsFails >= AB_STALE_AFTER) abStaleShow('Suggestions', abRecsOk, () => abRecsPoll(before));
+    abRecsTimer = setTimeout(() => abRecsPoll(before), Math.min(30000, 6000 * abRecsFails));
+  });
 }
 function abRecsRefresh(force) {
   const box = document.getElementById('ab-recs');
