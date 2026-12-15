@@ -1175,6 +1175,22 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .ab-bw-head{flex-wrap:wrap;gap:14px}
   .ab-bw-head .ab-cov.ab-cov-big{width:88px;font-size:26px}
   .ab-bw-actions .ab-bw-delete{margin-left:0}
+  /* P8, wishlist rows (the only .ab-disc-row with data-status). The cover, the pill and the actions do not
+     shrink, so a long title was squeezed to nothing and clipped to one line, and a failed row lost its
+     identity. Here the title takes the line beside the cover and may use two; the pill and the action
+     group each get a line of their own under it (the 40 px indent is the cover and its gap); and the
+     28 px buttons become 44 px tall, which is what a thumb needs. */
+  .ab-disc-wrap{padding:12px 12px 20px}
+  .ab-disc-panel{padding:10px}
+  .ab-disc-row[data-status]{flex-wrap:wrap;align-items:flex-start;gap:6px 10px;padding:10px 6px}
+  .ab-disc-row[data-status] .ab-disc-meta{flex:1 1 calc(100% - 40px)}
+  .ab-disc-row[data-status] .ab-disc-t{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;
+    -webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
+  .ab-disc-row[data-status] .ab-disc-a{white-space:normal;overflow-wrap:anywhere}
+  .ab-disc-row[data-status] .ab-disc-m{overflow-wrap:anywhere}
+  .ab-disc-row[data-status] .ab-disc-pill{margin-left:40px}
+  .ab-disc-row[data-status] .ab-wl-acts{flex:1 1 calc(100% - 40px);margin-left:40px;flex-wrap:wrap;gap:8px}
+  .ab-disc-row[data-status] button{height:auto;min-height:44px;padding:0 14px;font-size:14px}
 }
 /* <=480 px (a 400 px phone): the filter bar is two columns, the view switcher an icon strip, the book
    window the whole screen */

@@ -566,5 +566,65 @@ class StaleProgressIsShown(unittest.TestCase):
         self.assertIn("flex-wrap:wrap", rule)
 
 
+class WishlistRowsSurvivePhoneWidths(unittest.TestCase):
+    """Item 5. No browser here: the stylesheet and the row's structure are what can be checked."""
+
+    ROW = {"asin": "B000000001", "title": "A Very Long Title " * 6 + "Volume One", "status": "error",
+           "added_at": 1.0, "authors": ["Somebody With A Rather Long Name"], "note": "tracker said no",
+           "search_title": "a custom title"}
+
+    @staticmethod
+    def phone() -> str:
+        block = web.STYLES.split("@media(max-width:640px){", 1)[1]
+        return block[:block.index("\n}\n")]
+
+    def test_the_rules_apply_at_the_phone_breakpoint_and_only_to_wishlist_rows(self):
+        phone = self.phone()
+        for rule in (".ab-disc-row[data-status]{flex-wrap:wrap", ".ab-disc-row[data-status] .ab-wl-acts{flex:1 1 ",
+                     ".ab-disc-row[data-status] .ab-disc-pill{margin-left:40px}"):
+            self.assertIn(rule, phone)
+        # none of it leaks to the desktop layout or to the search results' rows
+        desktop = web.STYLES.split("@media(max-width:640px){", 1)[0]
+        self.assertNotIn("[data-status]", desktop.split(".ab-disc-row{", 1)[1].split(".ab-wl-edit", 1)[0])
+        self.assertNotIn("data-status=", re.sub(r"\s+", " ", web._disc_row({"asin": "B000000002", "title": "T"},
+                                                                          "search")))
+
+    def test_the_title_wraps_to_two_lines_instead_of_one_clipped_line(self):
+        phone = self.phone()
+        title = css_block(".ab-disc-row[data-status] .ab-disc-t", phone)
+        self.assertIn("white-space:normal", title)
+        self.assertIn("-webkit-line-clamp:2", title)
+        self.assertIn("overflow-wrap:anywhere", title)
+        self.assertIn("white-space:normal", css_block(".ab-disc-row[data-status] .ab-disc-a", phone))
+        # the full title is still on hover
+        self.assertIn('title="A Very Long Title', web._wishlist_row_html(self.ROW))
+
+    def test_the_title_keeps_the_line_beside_the_cover_and_the_rest_wraps_under_it(self):
+        phone = self.phone()
+        self.assertIn("flex:1 1 calc(100% - 40px)", css_block(".ab-disc-row[data-status] .ab-disc-meta", phone))
+        acts = css_block(".ab-disc-row[data-status] .ab-wl-acts", phone)
+        self.assertIn("flex:1 1 calc(100% - 40px)", acts)  # 40 px margin + this = one whole line
+        self.assertIn("margin-left:40px", acts)
+        self.assertIn("flex-wrap:wrap", acts)
+        html = web._wishlist_row_html(self.ROW)
+        order = [html.index(part) for part in ("<img", 'class="ab-disc-meta"', 'class="ab-disc-pill',
+                                               'class="ab-wl-acts"')]
+        self.assertEqual(order, sorted(order))
+        acts_html = html[html.index('class="ab-wl-acts"'):]
+        for label in (">Retry<", "Edit title</button>", ">Remove<"):
+            self.assertIn(label, acts_html)  # the three actions of a failed row, all in the one group
+
+    def test_buttons_are_a_44px_target_on_a_phone(self):
+        button = css_block(".ab-disc-row[data-status] button", self.phone())
+        self.assertIn("min-height:44px", button)
+        self.assertIn("height:auto", button)
+        self.assertIn("height:28px", css_block(".ab-disc-row button"))  # the desktop size is untouched
+
+    def test_the_page_gives_the_row_the_width_it_needs_at_320(self):
+        phone = self.phone()
+        self.assertIn(".ab-disc-wrap{padding:12px 12px 20px}", phone)
+        self.assertIn(".ab-disc-panel{padding:10px}", phone)
+
+
 if __name__ == "__main__":
     unittest.main()
