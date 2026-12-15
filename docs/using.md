@@ -49,7 +49,9 @@ way as **Preview library conversions**.
 
 ## Controls in the web UI
 
-The status page lists at most 400 books at a time. One filter bar above the list holds every filter:
+The status page lists at most 400 books at a time (the database picks and orders those 400, so a library of
+thousands opens as fast as one of hundreds; books that tie on the chosen sort come in title order, then newest
+first, then by path, so a refresh never reshuffles them). One filter bar above the list holds every filter:
 search, **Status** (each status with its count), **Source** (library or watch folder), **Series**,
 **Sort**, and one **Clear**. Typing in the search box narrows the books shown; pressing Enter searches
 the whole library within the chosen status. Picking a status loads that view.

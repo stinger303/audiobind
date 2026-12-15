@@ -18,7 +18,7 @@ import zlib
 from collections import Counter
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from . import __version__, absscan, matching
@@ -90,6 +90,7 @@ from .state import (
     WriterBusy,
     file_claim,
     key_source,
+    output_folder_key,
 )
 from .util import loads_dict, redact_url
 
@@ -4589,8 +4590,13 @@ SORT_WORDS = {"title": "Title", "why": "Why", "status": "Status", "tier": "Match
 TIER_ORDER = ("HIGH", "MEDIUM", "LOW", "COLLECTION", "NONE")
 
 
+def search_terms(query: str) -> list[str]:
+    """The words a library search needs every one of, lower-cased."""
+    return (query or "").strip().lower().split()
+
+
 def search_matches(unit, query: str) -> bool:
-    terms = (query or "").strip().lower().split()
+    terms = search_terms(query)
     if not terms:
         return True
     haystack = " ".join([unit.title or "", unit.author or "", unit.path or ""]).lower()
@@ -10491,12 +10497,6 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         view = status
     else:
         view = "all"
-    units = state.all(None if view in ("attention", "all") else view, blobs=False)
-    if view == "attention":
-        units = [u for u in units if u.status in ATTENTION_STATUSES]
-    if queued:
-        units = [u for u in units if u.path not in queued]
-
     attention = view == "attention"
     # the heading names the view, so clicking Needs you visibly lands somewhere; the count lives in
     # the status filter only (LIBRARY-REDESIGN)
@@ -10507,10 +10507,18 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     else:
         view_heading = _html(STATUS_CHIP_LABELS.get(view, view.capitalize()))
 
+    # P7: the selection, its order and its first MAX_ROWS are SQLite's work (state.library_page); the page
+    # builds a UnitState for the rows it shows, not for the library. Same rows, same order as filtering
+    # state.all() and sort_units() here; a tie always breaks the same way (title, newest, path)
     sort_column, sort_dir = read_sort(state)
-    units = sort_units(units, sort_column, sort_dir)
-    if query:
-        units = [u for u in units if search_matches(u, query)]
+    scope = {
+        "status": None if view in ("attention", "all") else view,
+        "statuses": ATTENTION_STATUSES if attention else None,
+        "exclude": queued,
+        "terms": search_terms(query),
+    }
+    shown, units = state.library_page(**scope, sort=(sort_column, sort_dir), status_order=STATUS_ORDER,
+                                      tier_order=TIER_ORDER, limit=MAX_ROWS)
 
     # LIBRARY-REDESIGN: the status filter is the one place the counts live - Needs your review
     # first, the problem statuses, the rest, All last (the order the chips had)
@@ -10552,10 +10560,11 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     # the table renderer's columns: cover, Book, Status, the rest, actions (LIBRARY-REDESIGN:
     # status is a column; the series cell exists for the list renderer and has no table column)
     total_columns = len(columns) + 3
-    shown = len(units)
-    target = next((u for u in units[MAX_ROWS:] if u.path == book), None) if book else None
-    units = units[:MAX_ROWS] + ([target] if target else [])
-    state.hydrate_unit_blobs(units)
+    # a deep link to a book past the cap: its row rides along (it is in this selection, else no row)
+    target = None
+    if book and shown > MAX_ROWS and not any(u.path == book for u in units):
+        target = state.library_row(book, **scope)
+    units = units + ([target] if target else [])
     capped = shown > MAX_ROWS
     if not capped:
         overflow = ""
@@ -10575,10 +10584,12 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
 
     now = time.time()
     # one query each for the whole table, not one per row
-    locks = state.all_locks()
-    asin_pins = state.all_asin_overrides()
-    pin_sources = state.all_pin_sources()
-    overrides_by_path = state.all_overrides()
+    # (P7: for the books on this page, not for the library)
+    visible = [u.path for u in units]
+    locks = state.all_locks(visible)
+    asin_pins = state.all_asin_overrides(visible)
+    pin_sources = state.all_pin_sources(visible)
+    overrides_by_path = state.all_overrides(visible)
     parsed_details: dict[str, dict] = {}
 
     def detail_of(unit) -> dict:
@@ -10591,7 +10602,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         return data
 
     #: P3-replace: library key -> the replacement job (wishlist row) queued for it, read once per render
-    replacements = {job["replaces"]: job for job in state.wishlist_all() if job.get("replaces")}
+    replacements = state.wishlist_replacing(visible)
 
     def replacement_tag(path: str) -> str:
         label, line = replacement_notice(replacements.get(path))
@@ -11367,9 +11378,7 @@ def _delete_source_confirmation(unit, memo: dict | None = None) -> str:
     return f"Audiobind will delete the source {kind} if it still matches the last scan."
 
 
-def _output_folder_key(output: str) -> PurePosixPath:
-    """The folder of a stored output path, normalised as text: no disk access (F13)."""
-    return PurePosixPath(os.path.normpath(str(output))).parent
+_output_folder_key = output_folder_key
 
 
 def _delete_output_confirmation(unit, output_counts: Counter) -> str:
@@ -11433,10 +11442,12 @@ def delete_preflight(state, rel: str) -> dict | None:
     unit = state.get(rel)
     if unit is None:
         return None
+    # P7: how many books keep their output in this folder or under it, counted in SQLite - not every
+    # row's output path tallied here for every folder above it
     output_counts = Counter()
-    for _, output in state.outputs():
-        folder = _output_folder_key(output)
-        output_counts.update((folder, *folder.parents))
+    if unit.output:
+        folder = _output_folder_key(unit.output)
+        output_counts[folder] = state.output_folder_count(folder)
     ingest_row = is_ingest_row(unit)
     return {
         "ok": True,

@@ -12,7 +12,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .config import CONFIG
 from .util import loads_dict
@@ -271,6 +271,30 @@ def _unit_from_row(row: sqlite3.Row) -> UnitState:
     return UnitState(**{k: row[k] for k in row.keys() if k in _UNIT_FIELDS})
 
 
+def output_folder_key(output: str) -> PurePosixPath:
+    """The folder of a stored output path, normalised as text: no disk access (F13)."""
+    return PurePosixPath(os.path.normpath(str(output))).parent
+
+
+def _sql_lower(value):
+    """Python's str.lower() for SQL: the library search and the title order must match it for
+    every script (SQLite's own lower() leaves "\u00c9" alone)."""
+    return value.lower() if isinstance(value, str) else value
+
+
+def _sql_output_under(output, folder) -> int:
+    """1 when ``output``'s folder is ``folder`` or inside it (the books that count against one folder)."""
+    if not output:
+        return 0
+    key = output_folder_key(output)
+    wanted = PurePosixPath(folder)
+    return int(key == wanted or wanted in key.parents)
+
+
+#: the sort columns the library page orders by (anything else is "scan", newest first)
+LIBRARY_SORTS = ("title", "why", "tier", "status", "runtime", "scan")
+
+
 @dataclass(frozen=True)
 class Credentials:
     """The one account (single-user app: the table holds at most one row, id = 1).
@@ -356,6 +380,10 @@ class State:
             self.path, check_same_thread=False, timeout=30, isolation_level=None
         )
         self.connection.row_factory = sqlite3.Row
+        # P7: the library page is bounded in SQL, and its search and title order must match Python's
+        # str.lower() exactly (SQLite's lower() is ASCII only), so the page query calls these
+        self.connection.create_function("ab_lower", 1, _sql_lower, deterministic=True)
+        self.connection.create_function("ab_under", 2, _sql_output_under, deterministic=True)
         # WAL: a reader and a writer no longer block each other inside SQLite, so each hold of
         # the RLock is shorter. The mode is stored in the file, so an existing rollback-journal
         # database converts once, here, and stays WAL. The RLock stays: it is what keeps the
@@ -763,6 +791,98 @@ class State:
             rows = self.connection.execute(query, (status,) if status else ()).fetchall()
         return [_unit_from_row(r) for r in rows]
 
+    # ---- the library page, bounded in SQL (P7) ------------------------------------------------------
+    # The page used to read every row, sort them all in Python, search them all, and only then keep the
+    # first MAX_ROWS. This runs the same selection in SQLite - the same rows, the same order - and
+    # returns one page of it plus how many rows matched.
+
+    @staticmethod
+    def _library_scope(status, statuses, exclude, terms) -> tuple[str, list]:
+        """WHERE for a library selection: one ``status``, or any of ``statuses``; never the ``exclude``
+        paths (books waiting for a manual conversion); and every one of ``terms`` (already lower-cased,
+        no whitespace) found in "title author path" - what web.search_matches tests."""
+        clauses: list[str] = []
+        params: list = []
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        if statuses is not None:
+            clauses.append("status IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(list(statuses)))
+        if exclude:
+            clauses.append("path NOT IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(sorted(exclude)))
+        for term in terms:
+            clauses.append(
+                "instr(ab_lower(COALESCE(title, '') || ' ' || COALESCE(author, '') || ' ' || path), ?) > 0")
+            params.append(term)
+        return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+    @staticmethod
+    def _library_order(sort: tuple[str, str], status_order, tier_order) -> tuple[str, list]:
+        """ORDER BY for web.sort_units(column, direction) over rows that arrive newest first: the column,
+        then the title (A-Z, whatever the direction), then newest first, then the path - so two books
+        that tie on everything else always come in the same order."""
+        column, direction = sort
+        if column not in LIBRARY_SORTS:
+            column = "scan"
+        way = "DESC" if str(direction).lower() == "desc" else "ASC"
+        title = "ab_lower(COALESCE(NULLIF(title, ''), path))"
+
+        def rank(expr: str, names) -> tuple[str, list]:
+            when = "".join(f" WHEN ? THEN {i}" for i in range(len(names)))
+            return f"CASE {expr}{when} ELSE {len(names)} END", list(names)
+
+        params: list = []
+        if column in ("why", "status"):
+            key, params = rank("lower(COALESCE(status, ''))", status_order)
+        elif column == "tier":
+            key, params = rank("upper(COALESCE(confidence, ''))", tier_order)
+        elif column == "runtime":
+            key = "COALESCE(hours, 0)"
+        elif column == "scan":
+            key = "COALESCE(updated_at, 0)"
+        else:
+            key = title
+        return f" ORDER BY {key} {way}, {title} ASC, updated_at DESC, path ASC", params
+
+    def library_page(self, *, status: str | None = None, statuses=None, exclude=(), terms=(),
+                     sort: tuple[str, str] = ("scan", "desc"), status_order=(), tier_order=(),
+                     limit: int | None = None) -> tuple[int, list[UnitState]]:
+        """(how many rows match, the first ``limit`` of them in ``sort`` order) - see _library_scope and
+        _library_order. Only the page's rows are built into UnitStates."""
+        where, params = self._library_scope(status, statuses, exclude, terms)
+        order, order_params = self._library_order(sort, status_order, tier_order)
+        page = "" if limit is None else f" LIMIT {int(limit)}"
+        with self._lock:
+            total = self.connection.execute("SELECT COUNT(*) FROM units" + where, params).fetchone()[0]
+            rows = self.connection.execute(
+                "SELECT * FROM units" + where + order + page, params + order_params).fetchall()
+        return int(total), [_unit_from_row(r) for r in rows]
+
+    def library_row(self, path: str, *, status: str | None = None, statuses=None, exclude=(), terms=()
+                    ) -> UnitState | None:
+        """``path``'s row if it is inside this selection (a deep link to a book past the page), else None."""
+        where, params = self._library_scope(status, statuses, exclude, terms)
+        where = (where + " AND" if where else " WHERE") + " path = ?"
+        with self._lock:
+            row = self.connection.execute("SELECT * FROM units" + where, params + [path]).fetchone()
+        return _unit_from_row(row) if row else None
+
+    def output_folder_count(self, folder: PurePosixPath) -> int:
+        """How many rows keep their output in ``folder`` or inside it (the row asking counts itself) -
+        what delete counts to say "another book uses it". Folders are compared as text, as
+        output_folder_key makes them."""
+        name = folder.name
+        extra, params = ("", [str(folder)])
+        if name:  # the folder's own name must appear in any path under it: skips most Python calls
+            extra, params = (" AND instr(output, ?) > 0", [name, str(folder)])
+        with self._lock:
+            row = self.connection.execute(
+                "SELECT COUNT(*) FROM units WHERE output IS NOT NULL AND output != ''" + extra
+                + " AND ab_under(output, ?)", params).fetchone()
+        return int(row[0])
+
     def queue_reconcile_keys(self) -> list[str]:
         with self._lock:
             rows = self.connection.execute("SELECT path FROM units WHERE status != 'converted'").fetchall()
@@ -1018,12 +1138,23 @@ class State:
                 (path, "review", asin, time.time(), key_source(path), source),
             )
 
-    def all_pin_sources(self) -> dict[str, str]:
-        """{path: pin_source} for every pinned book whose pin was set by the app (one query)."""
+    @staticmethod
+    def _only_paths(paths) -> tuple[str, list]:
+        """" AND path IN (...)" for a caller that wants these books and no others (one JSON parameter,
+        so a page of any size is one query); nothing for ``paths=None`` (every book)."""
+        if paths is None:
+            return "", []
+        return " AND path IN (SELECT value FROM json_each(?))", [json.dumps(list(paths))]
+
+    def all_pin_sources(self, paths=None) -> dict[str, str]:
+        """{path: pin_source} for every pinned book whose pin was set by the app (one query); only
+        ``paths`` when given."""
+        extra, params = self._only_paths(paths)
         with self._lock:
             rows = self.connection.execute(
                 "SELECT path, pin_source FROM units "
-                "WHERE asin_override IS NOT NULL AND asin_override != '' AND pin_source != ''"
+                "WHERE asin_override IS NOT NULL AND asin_override != '' AND pin_source != ''" + extra,
+                params,
             ).fetchall()
         return {r["path"]: r["pin_source"] for r in rows}
 
@@ -1224,32 +1355,40 @@ class State:
         rows = self.connection.execute("SELECT field FROM field_locks WHERE path = ?", (path,)).fetchall()
         return {r["field"] for r in rows}
 
-    def all_locks(self) -> dict[str, set[str]]:
-        """{path: {field, ...}} for every book with at least one locked field (one query)."""
+    def all_locks(self, paths=None) -> dict[str, set[str]]:
+        """{path: {field, ...}} for every book with at least one locked field (one query); only
+        ``paths`` when given."""
+        extra, params = self._only_paths(paths)
         with self._lock:
-            rows = self.connection.execute("SELECT path, field FROM field_locks").fetchall()
+            rows = self.connection.execute(
+                "SELECT path, field FROM field_locks WHERE 1 = 1" + extra, params).fetchall()
         out: dict[str, set[str]] = {}
         for r in rows:
             out.setdefault(r["path"], set()).add(r["field"])
         return out
 
-    def all_overrides(self) -> dict[str, dict]:
-        """{path: overrides dict} for every book with a hand-made metadata correction (one query).
+    def all_overrides(self, paths=None) -> dict[str, dict]:
+        """{path: overrides dict} for every book with a hand-made metadata correction (one query); only
+        ``paths`` when given.
 
         Each value is what get_overrides() would return for that path; books without any are absent."""
+        extra, params = self._only_paths(paths)
         with self._lock:
             rows = self.connection.execute(
-                "SELECT path, overrides FROM units WHERE overrides IS NOT NULL AND overrides != ''"
+                "SELECT path, overrides FROM units WHERE overrides IS NOT NULL AND overrides != ''" + extra,
+                params,
             ).fetchall()
         found = {r["path"]: loads_dict(r["overrides"]) for r in rows}
         return {path: data for path, data in found.items() if data}
 
-    def all_asin_overrides(self) -> dict[str, str]:
-        """{path: asin} for every book whose ASIN was set by hand (one query)."""
+    def all_asin_overrides(self, paths=None) -> dict[str, str]:
+        """{path: asin} for every book whose ASIN was set by hand (one query); only ``paths`` when given."""
+        extra, params = self._only_paths(paths)
         with self._lock:
             rows = self.connection.execute(
                 "SELECT path, asin_override FROM units "
-                "WHERE asin_override IS NOT NULL AND asin_override != ''"
+                "WHERE asin_override IS NOT NULL AND asin_override != ''" + extra,
+                params,
             ).fetchall()
         return {r["path"]: r["asin_override"] for r in rows}
 
@@ -1537,6 +1676,16 @@ class State:
         with self._lock:
             rows = self.connection.execute("SELECT * FROM wishlist ORDER BY added_at DESC, asin").fetchall()
         return [self._wishlist_row(r) for r in rows]
+
+    def wishlist_replacing(self, paths) -> dict[str, dict]:
+        """{library path: the wishlist job that replaces it} for these books only. Where two jobs name
+        one path the older one wins, as a pass over wishlist_all() (newest first) always left it."""
+        with self._lock:
+            rows = self.connection.execute(
+                "SELECT * FROM wishlist WHERE replaces != '' "
+                "AND replaces IN (SELECT value FROM json_each(?)) ORDER BY added_at DESC, asin",
+                (json.dumps(list(paths)),)).fetchall()
+        return {job["replaces"]: job for job in (self._wishlist_row(r) for r in rows)}
 
     def wishlist_asins(self) -> set[str]:
         with self._lock:

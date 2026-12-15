@@ -152,7 +152,12 @@ class TestRenderReadsInBulk(unittest.TestCase):
             if "FROM units" in sql and not sql.startswith("SELECT path, status, asin, asin_override,")
             and (sql.startswith("SELECT *") or "detail" in sql or "alternates" in sql)
         ]
-        self.assertEqual(blob_reads, ["SELECT path, detail, alternates FROM units WHERE path IN ('A/Shown')"])
+        # P7 item 2: one query selects, orders and bounds the page (LIMIT = MAX_ROWS), blobs included; no
+        # second pass hydrates, and no query reads rows past the limit
+        self.assertEqual(len(blob_reads), 1, blob_reads)
+        select = "SELECT * FROM units WHERE status = 'review' AND path NOT IN"
+        self.assertTrue(blob_reads[0].startswith(select), blob_reads[0])
+        self.assertTrue(blob_reads[0].endswith(" LIMIT 1"), blob_reads[0])
 
     def test_an_override_still_shows_in_the_detail_panel(self):
         self.state.save(UnitState(path="A/One", status="review", title="One"))
