@@ -324,6 +324,7 @@ def product_dict(product) -> dict:
         "year": product.year,
         "language": product.language,
         "image": product.image,
+        "genres": list(product.genres),
     }
 
 

@@ -212,6 +212,9 @@ class Product:
     #: the answer carries none. A plain str so asdict and the stored detail stay JSON-safe. Labels lie
     #: (the complete World War Z is labelled abridged), so nothing ranks or rejects on it alone
     format_type: str = ""
+    #: the catalogue's own genre names ("Science Fiction", "Space Opera", ...): names only, deduped, in
+    #: the order given. Read from a ``genres`` list and from the ``category_ladders`` the search returns
+    genres: list[str] = field(default_factory=list)
 
     @staticmethod
     def from_audible(raw: dict) -> Product:
@@ -232,7 +235,36 @@ class Product:
             summary=summary,
             image=product_image(raw),
             format_type=str(raw.get("format_type") or ""),
+            genres=genre_names(raw),
         )
+
+
+def genre_names(raw: dict) -> list[str]:
+    """The genre names a catalogue product carries, deduped (case-insensitively) in the order given.
+
+    Audnex-style records give ``genres: [{"name": ...}]``; the Audible search gives no ``genres`` but,
+    when ``category_ladders`` is requested, ``[{"ladder": [{"name": ...}, ...]}, ...]`` (root to leaf).
+    Both are read; anything malformed is skipped - never an exception, at worst an empty list."""
+    entries: list = []
+    genres = raw.get("genres") if isinstance(raw, dict) else None
+    if isinstance(genres, list):
+        entries.extend(genres)
+    ladders = raw.get("category_ladders") if isinstance(raw, dict) else None
+    for ladder in ladders if isinstance(ladders, list) else []:
+        steps = ladder.get("ladder") if isinstance(ladder, dict) else None
+        if isinstance(steps, list):
+            entries.extend(steps)
+    names: list[str] = []
+    seen: set[str] = set()
+    for entry in entries:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(name, str):
+            continue
+        name = " ".join(name.split())
+        if name and name.casefold() not in seen:
+            seen.add(name.casefold())
+            names.append(name)
+    return names
 
 
 def product_image(raw: dict) -> str:
@@ -375,7 +407,9 @@ def query(
     params: dict = {
         "num_results": max(1, min(int(limit), QUERY_MAX_RESULTS)),
         "products_sort_by": "Relevance",
-        "response_groups": "product_desc,media,series,contributors,product_attrs,product_extended_attrs",
+        # category_ladders is where the catalogue keeps genres (it sends no ``genres`` key at all)
+        "response_groups": "product_desc,media,series,contributors,product_attrs,product_extended_attrs,"
+                           "category_ladders",
         "image_sizes": "500,1000",
     }
     for name, value in (("title", title), ("author", author), ("narrator", narrator), ("keywords", keywords)):
