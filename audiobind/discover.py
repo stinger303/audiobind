@@ -515,6 +515,101 @@ def query_text(value) -> str:
     return _text(value, MAX_QUERY)
 
 
+# ------------------------------------------------------------------ browse by category
+#: The Discover category chips, in the order they are drawn. ``keyword`` is what goes to the catalogue as
+#: a keywords query (one request, like a search); ``matches`` are the lowercased genre names - spelled the
+#: way Audible's category ladders spell them (checked against the live catalogue, 2026-12-14) - of which a
+#: book needs one to be listed. The ladders' broad parents are left out where two categories share one:
+#: "Science Fiction & Fantasy" is the root of Fantasy books too (28 of 30 fantasy hits carry it), and
+#: "Mystery, Thriller & Suspense" roots both Mystery and Thriller, so they match nothing on their own.
+#: Labels are plain text; the page escapes them.
+GENRES = (
+    {"key": "sci-fi", "label": "Sci-Fi", "keyword": "science fiction",
+     "matches": ("science fiction", "sci-fi", "space opera", "hard science fiction", "first contact",
+                 "space exploration", "cyberpunk", "time travel", "alien invasion")},
+    {"key": "fantasy", "label": "Fantasy", "keyword": "fantasy",
+     "matches": ("fantasy", "dragons & mythical creatures", "sword & sorcery", "high fantasy")},
+    {"key": "mystery", "label": "Mystery", "keyword": "mystery",
+     "matches": ("mystery", "cozy", "amateur sleuths", "women sleuths", "private investigators",
+                 "police procedurals", "hard-boiled")},
+    {"key": "thriller", "label": "Thriller", "keyword": "thriller",
+     "matches": ("thriller & suspense", "thriller", "suspense", "domestic thrillers", "crime thrillers",
+                 "legal thrillers", "technothrillers", "espionage", "psychological thrillers")},
+    {"key": "romance", "label": "Romance", "keyword": "romance",
+     "matches": ("romance", "romantic suspense", "romantic comedy", "contemporary romance")},
+    {"key": "horror", "label": "Horror", "keyword": "horror",
+     "matches": ("horror", "occult", "ghosts")},
+    {"key": "non-fiction", "label": "Non-fiction", "keyword": "non-fiction",
+     "matches": ("politics & social sciences", "history", "biographies & memoirs", "true crime",
+                 "relationships, parenting & personal development", "religion & spirituality",
+                 "science & engineering", "business & careers", "health & wellness", "self development",
+                 "education & learning", "money & finance", "computers & technology",
+                 "psychology & mental health", "travel & tourism", "sports & outdoors",
+                 "arts & entertainment")},
+    {"key": "kids-teens", "label": "Kids & Teens", "keyword": "children",
+     "matches": ("children's audiobooks", "teen & young adult", "teen")},
+)
+
+
+def genre_key(raw) -> str:
+    """The key of the category a user-supplied slug names (case-insensitive, whitespace trimmed); ""
+    for anything unknown - a hostile or mistyped slug is never an error, only no selection."""
+    if not isinstance(raw, str):
+        return ""
+    slug = raw.strip().casefold()
+    return next((g["key"] for g in GENRES if g["key"] == slug), "")
+
+
+def genre_entry(key) -> dict | None:
+    """The GENRES entry for ``key`` (as ``genre_key`` reads it), or None."""
+    key = genre_key(key)
+    return next((g for g in GENRES if g["key"] == key), None)
+
+
+def _genre_name(name) -> str:
+    return " ".join(str(name or "").split()).casefold()
+
+
+def genre_search(state, key: str) -> dict:
+    """One catalogue query for a category, as the same result dict ``search`` returns (``title`` is the
+    category's label, ``author`` empty) plus ``genre`` (its key) and ``keyword`` (what was asked).
+
+    Keeps the products whose own genres name one of the category's ``matches``, drops what the library or
+    the wishlist already has and a repeated ASIN, and marks knockoffs as a search does. A failed call is
+    ``ok: False`` with its error - and so is an answer that carries no genre data at all, which would
+    otherwise read as "nothing in this category"."""
+    entry = genre_entry(key)
+    if entry is None:
+        return {"ok": False, "error": "That category is not known.", "title": "", "author": "",
+                "results": [], "genre": "", "keyword": ""}
+    out = {"ok": True, "error": "", "title": entry["label"], "author": "", "results": [],
+           "genre": entry["key"], "keyword": entry["keyword"]}
+    products = catalog.query(keywords=entry["keyword"], limit=QUERY_SIZE)
+    if products is None:
+        out["ok"] = False
+        out["error"] = "The Audible catalog could not be reached - try again in a minute."
+        return out
+    products = [p for p in products if p.asin]
+    if products and not any(p.genres for p in products):
+        out["ok"] = False
+        out["error"] = "The Audible catalog sent no category data - try again in a minute."
+        return out
+    accepted = {_genre_name(m) for m in entry["matches"]}
+    seen: set[str] = set()
+    rows = []
+    for product in products:
+        if product.asin in seen or not accepted.intersection(_genre_name(g) for g in product.genres):
+            continue
+        seen.add(product.asin)
+        rows.append(product_dict(product))
+    marked = [r for r in mark(state, rows) if not r["in_library"] and not r["wishlisted"]]
+    shown = {r["asin"] for r in marked}
+    if shown:
+        state.catalog_seen_put([r for r in rows if r["asin"] in shown])
+    out["results"] = marked
+    return out
+
+
 # ------------------------------------------------------------------ searches as jobs (P7)
 # A Discover page used to run its catalog request before it sent a byte. Now the page is a shell and the
 # browser asks for the search: it runs here, on a small fixed set of worker threads, and the browser polls.
