@@ -54,7 +54,7 @@ class QuickWins(unittest.TestCase):
         # with a book: on an empty library the first-run checklist stands where these buttons are
         self.state.save(UnitState(path="A/1", status="converted", title="T"))
         page = web.render(self.state)
-        self.assertIn(">Scan for changes</button>", page)
+        self.assertIn(">Scan for new books</button>", page)
         self.assertIn("Re-match all&hellip;</button>", page)
         self.assertNotIn(">Scan now<", page)
         self.assertIn("<h1>Library</h1>", page)

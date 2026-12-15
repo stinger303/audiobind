@@ -2821,18 +2821,39 @@ function abBusy() {
   if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return true;
   return false;
 }
-let abScanToastDone = false;
+let abScanToastDone = false, abPassRun = 0;
+function abScanSummary(lr) {
+  // "Scan finished in 12 s - 2 new books, nothing converted": the run row's own counts
+  const start = lr.started_at == null ? lr.finished_at : lr.started_at;
+  const secs = Math.max(0, Math.round((lr.finished_at || 0) - (start || 0)));
+  const took = secs < 60 ? secs + ' s' : Math.floor(secs / 60) + ' min ' + (secs % 60) + ' s';
+  const found = lr.seen || 0, converted = lr.converted || 0;
+  const parts = [found ? found + (found === 1 ? ' new book' : ' new books') : 'nothing new',
+                 converted ? converted + ' converted' : 'nothing converted'];
+  if (lr.held) parts.push(lr.held + ' held');
+  if (lr.failed) parts.push(lr.failed + ' failed');
+  return 'Scan finished in ' + took + ' - ' + parts.join(', ');
+}
 function abScanFinishedToast(d) {
-  // a pass can end faster than the first status poll, so the page also
-  // announces a scan that finished moments before this page loaded
+  // called on every poll. A pass can end faster than the first poll, so a page also announces a
+  // scan that finished moments before it loaded; a pass seen running is announced when its run row
+  // is finished (the row closes just after the scanning flag drops, so that may take one more poll)
+  const lr = d.last_run || {};
+  if (d.scan && d.scan.scanning) {
+    abScanToastDone = true;
+    if (lr.id && !lr.finished_at) abPassRun = lr.id;
+    return;
+  }
+  if (abPassRun) {
+    if (lr.id === abPassRun && lr.finished_at) { abPassRun = 0; abToast(abScanSummary(lr)); }
+    else if (lr.id !== abPassRun) abPassRun = 0;
+    return;
+  }
   if (abScanToastDone) return;
   abScanToastDone = true;
-  const lr = d.last_run;
-  if (!lr || !lr.finished_at) return;
+  if (!lr.finished_at) return;
   if (Date.now() / 1000 - lr.finished_at > 20) return;
-  abToast('Scan finished - ' + (lr.seen || 0) + ' checked, '
-          + (lr.converted || 0) + ' converted, ' + (lr.held || 0) + ' held, '
-          + (lr.failed || 0) + ' failed');
+  abToast(abScanSummary(lr));
 }
 function abScanUI(scan, label, running) {
   const live = document.getElementById('ab-scanlive');
@@ -2846,7 +2867,11 @@ function abScanUI(scan, label, running) {
   // pass counter instead of naming the same book a second time at a disagreeing percent.
   const counter = 'Scanning ' + (scan.done || 0) + '/' + (scan.total || 0) + '\u2026';
   if (text) text.textContent = running ? counter : (label || counter);
-  if (btn) { btn.disabled = true; btn.textContent = 'Scanning\u2026'; }
+  // the pass counter lives on the button; the line beside the row keeps the book's name while it encodes
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Scanning ' + (scan.done || 0) + ' / ' + (scan.total || 0) + '\u2026';
+  }
   if (re) re.disabled = true;
 }
 function abScanIdle() {
@@ -2854,7 +2879,7 @@ function abScanIdle() {
   const btn = document.getElementById('ab-scanbtn');
   const re = document.getElementById('ab-recheckbtn');
   if (live) live.hidden = true;
-  if (btn && btn.disabled) { btn.disabled = false; btn.textContent = 'Scan for changes'; }
+  if (btn && btn.disabled) { btn.disabled = false; btn.textContent = 'Scan for new books'; }
   if (re) re.disabled = false;
 }
 function abAuthed(r) {
@@ -11229,12 +11254,14 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     scanning = CONTROL.scanning
     prog = CONTROL.scan_progress()
     scan_button = (
-        '<button class="btn" title="Re-check every book in the library now and '
-        'convert the ones that pass the automatic rules." '
+        '<button class="btn" title="Re-read the folders now and check the books that have no decision yet - '
+        'new arrivals, and ones still waiting. Books already converted are not re-checked (Re-match all '
+        'does that). Ones that pass the automatic rules convert." '
         'data-on-click="act(\'scan\')" id="ab-scanbtn"{di}>{lbl}</button>'
     ).format(
         di=" disabled" if (paused or scanning) else "",
-        lbl=("Scanning {} / {}&hellip;".format(prog["done"], prog["total"]) if scanning else "Scan for changes"),
+        lbl=("Scanning {} / {}&hellip;".format(prog["done"], prog["total"])
+             if scanning else "Scan for new books"),
     )
     recheck_button = (
         '<button class="btn" id="ab-recheckbtn" title="Re-check every book against '

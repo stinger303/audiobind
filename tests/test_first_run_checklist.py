@@ -69,7 +69,7 @@ class TestChecklistShown(FreshInstall):
         self.assertNotIn('id="ab-scanbtn"', page)
         self.assertNotIn('id="ab-recheckbtn"', page)
         self.assertNotIn("Re-match all", page)
-        self.assertNotIn("Scan for changes", page.split("<script")[0])
+        self.assertNotIn("Scan for new books", page.split("<script")[0])
 
     def test_every_row_is_a_glyph_and_a_word_not_colour_alone(self):
         self.mount()

@@ -244,7 +244,8 @@ class TestRenderedSearchAndSort(unittest.TestCase):
 
     def test_control_buttons_carry_hover_tooltips(self):
         page = render_with_details(self.state)
-        self.assertIn('title="Re-check every book in the library', page)
+        self.assertIn('title="Re-read the folders now and check the books that have no decision yet', page)
+        self.assertIn('title="Re-check every book against Audible', page)  # Re-match all
         # Pause after this book / Stop now exist only while a book is encoding
         self.assertNotIn('title="Finish the book that is encoding', page)
         self.assertNotIn('title="Abort the current conversion immediately', page)
