@@ -189,7 +189,8 @@ class TestWishlistConfirmsWhenTheTorrentIsAlreadyRunning(unittest.TestCase):
         fn = body_of(script, "abUnwant")
         self.assertIn("abWishlistInFlight(row)", fn)
         self.assertIn("does not stop or delete the torrent", fn)
-        self.assertLess(fn.index("confirm("), fn.index("abPost("))
+        # P8: asked in the page's own dialog (focus starts on the safe answer), still before anything is sent
+        self.assertLess(fn.index("abAsk("), fn.index("abPost("))
 
     def test_saving_a_title_no_longer_requeues_so_it_does_not_confirm(self):
         fn = body_of(js("DISCOVER_SCRIPT"), "abEditTitle")

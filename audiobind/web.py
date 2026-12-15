@@ -5743,21 +5743,79 @@ function abWishlistTitle(row) {
   const t = row.querySelector('.ab-disc-t');
   return ((t && t.textContent) || 'this book').trim();
 }
+// An in-app confirmation (the page's #ab-modal), because a native confirm() cannot start on the safe answer.
+// Resolves true only for the confirm button; Cancel, Escape and the backdrop all resolve false. Focus starts
+// on Cancel, Tab stays inside (NAV_SCRIPT), and focus goes back to the control that asked.
+let abAskDone = null;
+function abAsk(trigger, title, lines, confirmLabel, cancelLabel) {
+  const modal = document.getElementById('ab-modal');
+  if (!modal) return Promise.resolve(confirm(title + '\\n\\n' + lines.join('\\n\\n')));
+  if (abAskDone) abAskDone(false);
+  document.getElementById('ab-modal-title').textContent = title;
+  const warning = document.getElementById('ab-modal-warning');
+  warning.textContent = lines.join('\\n\\n');
+  if (warning.style) warning.style.whiteSpace = 'pre-line';
+  document.getElementById('ab-modal-confirm').textContent = confirmLabel;
+  const cancel = document.getElementById('ab-modal-cancel');
+  cancel.textContent = cancelLabel || 'Cancel';
+  modal.hidden = false;
+  cancel.focus();
+  return new Promise(resolve => {
+    abAskDone = answer => {
+      abAskDone = null;
+      modal.hidden = true;
+      resolve(answer);
+      if (trigger && trigger.isConnected && trigger.focus) trigger.focus();
+    };
+  });
+}
+function abModalCancel() { if (abAskDone) abAskDone(false); }
+function abModalConfirm() { if (abAskDone) abAskDone(true); }
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && abAskDone) { e.preventDefault(); abAskDone(false); }
+});
+// What removing this row would discard that adding the book again does not bring back: a search title
+// the person typed, and the record of a failed search.
+function abWishlistLoses(row) {
+  const lines = [];
+  const custom = row.dataset.custom || '';
+  if (custom) {
+    lines.push('Its custom search title, \\u201c' + custom + '\\u201d, is discarded. ' +
+               'Adding the book again searches for the catalog title.');
+  }
+  if (row.dataset.status === 'error' || row.dataset.status === 'not_found') {
+    const pill = row.querySelector('.ab-disc-pill');
+    const note = row.querySelector('.ab-wl-note');
+    const what = ((pill && pill.textContent) || row.dataset.status).trim();
+    const why = note && note.textContent.trim();
+    lines.push('It is marked ' + what + '. That status' + (why ? ' and its note (\\u201c' + why + '\\u201d)' : '') +
+               ' are discarded.');
+  }
+  return lines;
+}
 function abUnwant(btn) {
   const row = btn.closest('[data-asin]');
   if (!row) return;
-  if (abWishlistInFlight(row) && !confirm('Remove \\u201c' + abWishlistTitle(row) + '\\u201d from your wishlist?\\n\\n' +
-      'The watcher already sent it to qBittorrent. Removing it here does not stop or delete the torrent, ' +
-      'and Audiobind stops tracking it - it will not be marked In library when it lands.')) return;
-  btn.disabled = true;
-  abPost('/api/wishlist/remove', {asin: row.dataset.asin})
-    .then(out => {
-      if (!out.ok) { abToast(out.res.error || 'that did not work'); btn.disabled = false; return; }
-      row.remove();
-      abRailWanted(out.res.count);
-      abToast('Taken off your wishlist');
-    })
-    .catch(() => { abToast(AB_DOWN); btn.disabled = false; });
+  const lines = abWishlistLoses(row);
+  if (abWishlistInFlight(row)) {
+    lines.push('The watcher already sent it to qBittorrent. Removing it here does not stop or delete the torrent, ' +
+      'and Audiobind stops tracking it - it will not be marked In library when it lands.');
+  }
+  const asked = lines.length
+    ? abAsk(btn, 'Remove \\u201c' + abWishlistTitle(row) + '\\u201d from your wishlist?', lines,
+            'Remove from wishlist', 'Keep it')
+    : Promise.resolve(true);
+  asked.then(go => {
+    if (!go) return;
+    btn.disabled = true;
+    return abPost('/api/wishlist/remove', {asin: row.dataset.asin})
+      .then(out => {
+        if (!out.ok) { abToast(out.res.error || 'that did not work'); btn.disabled = false; return; }
+        row.remove();
+        abRailWanted(out.res.count);
+        abToast('Taken off your wishlist');
+      });
+  }).catch(() => { abToast(AB_DOWN); btn.disabled = false; });
 }
 // Retry: a not-found / failed wishlist book goes back to wanted for the next watcher cycle
 function abRetry(btn) {
@@ -5847,6 +5905,7 @@ function abEditTitle(btn) {
           mark.remove();
         }
         row.dataset.search = custom;
+        row.dataset.custom = custom;
         form.remove();
         // only a row the server put back to wanted changes; one past searching keeps its status
         if (item.status !== 'wanted') {
@@ -6401,7 +6460,7 @@ def _wishlist_row_html(row: dict) -> str:
     )
     return (
         f'<div class="ab-disc-row" data-asin="{_attr(asin)}" data-status="{_attr(status)}" '
-        f'data-search="{_attr(custom or row["title"])}">'
+        f'data-search="{_attr(custom or row["title"])}" data-custom="{_attr(custom)}">'
         f'<img src="{_attr(src)}" alt="" loading="lazy" data-on-error="abCoverFail(this)">'
         f'<div class="ab-disc-meta"><div class="ab-disc-t" title="{_attr(row["title"])}">{_html(row["title"])}</div>'
         f'{searching}{by}<div class="ab-disc-m">{" &#183; ".join(facts)}</div>{note}</div>'
@@ -6410,6 +6469,19 @@ def _wishlist_row_html(row: dict) -> str:
         f'<button title="Take this book off your wishlist." aria-label="Remove from wishlist: {_attr(row["title"])}" '
         'data-on-click="abUnwant(this)">Remove</button></span></div>'
     )
+
+
+#: the wishlist page's confirmation dialog (DISCOVER_SCRIPT's abAsk). It lives in the wishlist body, not in the
+#: shared Discover shell: the Series and wizard pages use that shell with scripts that have no abAsk.
+WISHLIST_CONFIRM_DIALOG = (
+    '<div id="ab-modal" class="ab-modal" hidden>'
+    '<div class="ab-modal-backdrop" data-on-click="abModalCancel()"></div>'
+    '<div class="ab-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="ab-modal-title" '
+    'aria-describedby="ab-modal-warning"><h3 id="ab-modal-title"></h3><p id="ab-modal-warning"></p>'
+    '<div class="ab-modal-actions"><button class="btn danger" id="ab-modal-confirm" '
+    'data-on-click="abModalConfirm()"></button>'
+    '<button class="btn" id="ab-modal-cancel" data-on-click="abModalCancel()">Cancel</button></div></div></div>'
+)
 
 
 def _discover_wishlist_body(state) -> str:
@@ -6438,7 +6510,7 @@ def _discover_wishlist_body(state) -> str:
     why = f'<span class="ab-disc-why">{breakdown}</span>' if breakdown else ""
     return intro + bar + (
         f'<section class="ab-disc-panel" aria-label="Wishlist"><h3>{n} {_plural(n, "book", "books")} wanted{why}</h3>'
-        + "".join(_wishlist_row_html(r) for r in rows) + "</section>"
+        + "".join(_wishlist_row_html(r) for r in rows) + "</section>" + WISHLIST_CONFIRM_DIALOG
     )
 
 
