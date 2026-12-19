@@ -1,3 +1,125 @@
+# FIXES — pass/ab-drain-20261218-1
+
+## 2026-12-17-support-1 — HIGH — cross-device layout move could delete files that arrived during the copy
+
+- **Status:** fixed
+- **Commit:** the single commit `2026-12-17-support-1: keep a layout source folder that changed during a
+  cross-device copy` on `pass/ab-drain-20261218-1` (this file is part of it; the gate below ran on the
+  code commit `69b526d`, which the final commit only extends by adding this file).
+- **What changed:** `_settle` no longer removes the original folder after a cross-device move on the
+  folder inode alone: it inventories source and promoted copy (files by `pipeline.file_identity`,
+  symlinks by link target, folders) and, when any source entry has no identical counterpart in the copy,
+  keeps the source untouched, takes the copy back and records the move `rolled_back`.
+
+### Code vs brief
+
+The cited code matched the brief (`_move_dir` cross-device branch, `_settle` commit path, `_intent`
+journaling only renamed pairs, recovery via `_recover_locked`). No drift.
+
+### Recovery option chosen: roll back
+
+Picked **roll back**, not "keep both folders": the promoted copy is at that point a strict, stale subset
+of the source and the state row was never updated (it still points at the source), so taking the copy
+back loses nothing and leaves no dead end. The next Preview offers the same move again and the
+late-arrived file travels with the book (the new test proves this). Keeping both would leave a
+duplicate book in `/output` and the next Preview would skip the book forever with "… already exists".
+It is also the smaller diff: the existing rollback branch and stage cleanup are reused.
+
+How the copy is taken back: `_withdraw_copy` first checks that every entry in the copy is accounted for
+by the source inventory or by a journal identity (renamed files and the main file); if not, it raises
+`OSError("Layout copy and source both changed: …")` and removes nothing (both folders survive, journal
+stays open). Otherwise it logs one warning naming the folder and the entry that broke the match, then
+renames the copy back to its `.audiobind-layout-<id>` stage name; `_settle`'s existing stage cleanup
+removes it. That rename is atomic, so a crash right after it recovers as an ordinary
+"stage present, target absent" rollback.
+
+### One deliberate deviation from expected-behaviour item 3
+
+Item 3 also asks that the copy hold no file the source does not account for. That half is **not** a gate
+for removing the source, because it would break an existing recovery: when the process dies part-way
+through `shutil.rmtree(src.parent)`, the half-removed source (same inode) is a strict subset of the copy,
+and today recovery simply finishes the removal. Requiring two-way equality would make that startup
+recovery raise on every start. Removing a source whose every entry the copy holds identically loses no
+data, so the gate is "every source entry has an identical counterpart in the copy (journaled renames
+applied)". Copy-only entries are still checked before the copy is ever deleted (see `_withdraw_copy`).
+Checked with a throwaway test (not committed): crash mid-rmtree, then `recover()` gives a committed
+entry, row at the new path, every file present. A clean move with a subfolder and a relative symlink
+also still commits.
+
+### Test
+
+`tests/test_abs_layout.py::TestApply::test_cross_device_move_keeps_a_file_that_arrived_during_the_copy`,
+beside `test_cross_device_move_promotes_a_complete_staged_copy` (unchanged, still passes). It drives the
+cross-device path (EXDEV for the folder rename, `os.replace` captured) and writes `cover.jpg` into the
+source folder at promotion time, i.e. after copytree and before settle. It asserts: cover and main file
+intact, nothing moved, the copy gone, row output and detail unchanged, journal entry `rolled_back` with
+no open journal, a warning naming the folder and `cover.jpg`; then a fresh preview+apply moves the book
+with the cover.
+
+Against HEAD before the fix (scratch `git archive` copy with only the new test file swapped in):
+
+```
+test_cross_device_move_keeps_a_file_that_arrived_during_the_copy ... FAIL
+test_cross_device_move_promotes_a_complete_staged_copy ... ok
+AssertionError: False is not true : the cover that arrived during the copy was deleted
+Ran 2 tests in 0.121s
+FAILED (failures=1)
+```
+
+Docs: `docs/configuration.md` "Match Audiobookshelf layout" says when the old folder is kept.
+No operator-facing UI copy added; no version bump, tag, push or deploy.
+
+## Gate (run on commit 69b526d)
+
+### `python3 -m unittest discover -s tests -q` (tail; FAIL/ERROR lines in the whole log: 0)
+
+```
+----------------------------------------------------------------------
+Ran 4474 tests in 858.545s
+
+OK
+
+[exited with code 0]
+```
+
+### `python3 docs/verify-page.py` (VERIFY_PORT=8213 in-process; 8099 was held by another run)
+
+```
+249 checks printed `ok`
+...
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+### `ruff check . --statistics` (invalid-syntax findings: 0)
+
+Identical to base `b3ac05d` (same command on a `git archive` copy): 1049 E501 before and after, every
+other rule's count unchanged, 1144 total both sides. No new E501 from this change.
+
+```
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+   1	W292 	[*] missing-newline-at-end-of-file
+   1	F841 	[ ] unused-variable
+Found 1144 errors.
+[*] 58 fixable with `--fix` (23 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+---
+
+_Earlier record kept as committed in 29d4aeb:_
+
 # FIXES - audit 2026-12-09
 
 Branch `fix/audit-20261209`, base `b0b2ef8`. One commit per finding; nothing pushed, tagged,

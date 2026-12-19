@@ -393,6 +393,45 @@ def _rollback_files(entry: dict) -> None:
             raise OSError(f"Cannot restore layout file {source}; check {target}")
 
 
+def _tree(folder: Path) -> dict[str, list]:
+    """Every entry below ``folder`` by relative path: a file by its identity, a symlink by its
+    target (never followed), a folder as such."""
+    found: dict[str, list] = {}
+    pending = [(folder, "")]
+    while pending:
+        directory, prefix = pending.pop()
+        with os.scandir(directory) as entries:
+            for item in entries:
+                rel = prefix + item.name
+                if item.is_symlink():
+                    found[rel] = ["link", os.readlink(item.path)]
+                elif item.is_dir(follow_symlinks=False):
+                    found[rel] = ["dir"]
+                    pending.append((Path(item.path), rel + "/"))
+                elif item.is_file(follow_symlinks=False):
+                    found[rel] = ["file", pipeline.file_identity(Path(item.path))]
+                else:
+                    found[rel] = ["other"]
+    return found
+
+
+def _withdraw_copy(entry: dict, src: Path, copy: Path, source: dict, held: dict, broken: str) -> None:
+    """The source folder no longer matches its promoted copy: keep the source exactly as it is and
+    take the copy back to the stage name (``_settle`` removes the stage), so the book stays where
+    its row says and a fresh preview offers the move again. Refuses when the copy holds anything
+    that neither the source nor the journal accounts for."""
+    journaled = {Path(pair["to"]).name: ["file", pair["identity"]] for pair in entry["files"]}
+    journaled[Path(entry["target_output"]).name] = ["file", entry["identity"]]
+    extra = next((rel for rel, kind in sorted(held.items())
+                  if kind != source.get(rel) and kind != journaled.get(rel)), None)
+    if extra is not None:
+        raise OSError(f"Layout copy and source both changed: {copy / extra}; check {src}")
+    log.warning("Audiobookshelf layout: %s changed after it was copied (%s is not the same in the "
+                "copy); kept the folder and removed the copy at %s", src, broken, copy)
+    _rename(copy, Path(entry["stage"]))
+    pipeline._sync_directory(copy.parent)
+
+
 def _settle(state, entry: dict, root: Path) -> bool:
     """Finish a complete move or restore the original names. Safe to repeat after interruption."""
     _check_entry_paths(entry, root)
@@ -406,6 +445,20 @@ def _settle(state, entry: dict, root: Path) -> bool:
         and all(pipeline.file_identity(Path(pair["to"])) == pair["identity"]
                 and not os.path.lexists(pair["from"]) for pair in entry["files"])
     )
+    withdrawn = False
+    if complete and copied and _directory_id(src.parent) == entry["folder_id"]:
+        # 2026-12-17-support-1: the source folder is removed below only if the copy holds every
+        # entry it holds now (renamed files under their new names); anything that arrived or
+        # changed after copytree keeps the source in place. An entry only the copy has loses
+        # nothing and is what a removal interrupted part-way leaves, so it does not block one.
+        renames = {Path(pair["from"]).name: Path(pair["to"]).name for pair in entry["files"]}
+        source = {renames.get(rel, rel): kind for rel, kind in _tree(src.parent).items()}
+        held = _tree(dst.parent)
+        broken = next((rel for rel in sorted(source) if source[rel] != held.get(rel)), None)
+        if broken is not None:
+            _withdraw_copy(entry, src.parent, dst.parent, source, held, broken)
+            complete = copied = False
+            withdrawn = True
     if complete:
         pipeline._sync_directory(dst.parent)
         if folder_move:
@@ -427,7 +480,7 @@ def _settle(state, entry: dict, root: Path) -> bool:
             _rename(dst.parent, src.parent)
             pipeline._sync_directory(dst.parent.parent)
             pipeline._sync_directory(src.parent.parent)
-        if pipeline.file_identity(src) != entry["identity"]:
+        if not withdrawn and pipeline.file_identity(src) != entry["identity"]:
             raise OSError(f"Cannot restore layout source: {src}")
 
     if folder_move:

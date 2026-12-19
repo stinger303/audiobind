@@ -309,6 +309,53 @@ class TestApply(LayoutCase):
         self.assertTrue((dst / "Book.m4b").exists())
         self.assertFalse((dst.parent / "03 - Book").exists())
 
+    def test_cross_device_move_keeps_a_file_that_arrived_during_the_copy(self):
+        # 2026-12-17-support-1: a file written into the source folder after copytree finished is
+        # not in the copy; removing the source would delete it for good
+        src = self.book("a", "Author/Saga/03 - Book/Book.m4b", ["Author"], "Book", "Saga", "3")
+        real = os.rename
+
+        def exdev(source, target):
+            if pathlib.Path(source) == src.parent.resolve():
+                raise OSError(18, "Invalid cross-device link")
+            return real(source, target)
+
+        replace = os.replace
+        dst = self.out.resolve() / "Author/Saga/3 - Book"
+        cover = src.parent / "cover.jpg"
+
+        def promote(source, target):
+            if target == dst:
+                cover.write_bytes(b"\xff\xd8 late cover")  # lands after the copy, before the settle
+            return replace(source, target)
+
+        with (
+            mock.patch.object(abs_layout.os, "rename", side_effect=exdev),
+            mock.patch.object(abs_layout.os, "replace", side_effect=promote),
+            mock.patch.object(abs_layout.log, "warning", wraps=abs_layout.log.warning) as warned,
+        ):
+            result = self.apply_preview()
+        self.assertTrue(cover.exists(), "the cover that arrived during the copy was deleted")
+        self.assertEqual(cover.read_bytes(), b"\xff\xd8 late cover")
+        self.assertEqual(src.read_bytes(), b"audio")
+        self.assertEqual(result["moved"], [])
+        self.assertEqual([f["state_key"] for f in result["failed"]], ["a"])
+        self.assertFalse(dst.exists())
+        self.assertEqual(sorted(p.name for p in dst.parent.iterdir()), ["03 - Book"])
+        self.assertTrue(any(str(src.parent.resolve()) in map(str, call.args) and "cover.jpg" in call.args
+                            for call in warned.call_args_list))
+        self.assertEqual(self.state.get("a").output, str(src))
+        self.assertEqual(json.loads(self.state.get("a").detail)["output"]["path"], str(src))
+        [journal] = self.journals()
+        [entry] = json.loads(journal.read_text())["moves"]
+        self.assertEqual(entry["status"], "rolled_back")
+        self.assertEqual(list(self.cfg.glob("*.json.open")), [])
+        # no dead end: a fresh preview offers the move again, and the cover goes with the book
+        result = self.apply_preview()
+        self.assertEqual(len(result["moved"]), 1)
+        self.assertEqual((dst / "cover.jpg").read_bytes(), b"\xff\xd8 late cover")
+        self.assertEqual(self.state.get("a").output, str(dst / "Book.m4b"))
+
 
 class TestDev15Hardening(LayoutCase):
     """0.19.0-dev15 audit M3."""

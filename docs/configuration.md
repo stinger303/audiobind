@@ -200,7 +200,10 @@ folder (for a file rename too), or the folder also holds audio that belongs to o
 reported and the run carries on after restoring that book's original paths. The journal records
 the intended folder and file moves before touching media. On restart, Audiobind records completed
 moves and restores incomplete moves. Cross-filesystem moves finish their copy in a temporary
-destination folder before making it visible at the final path. The finished journal is saved as
+destination folder before making it visible at the final path. The old folder is removed only when
+the copy holds everything in it: if a file arrived in (or changed in) the old folder while it was
+being copied, the old folder stays as it is, the copy is removed, the book is reported as not moved
+and the log names the folder and the file. A fresh preview offers the move again. The finished journal is saved as
 `STATE_DIR/abs-layout-<UTC time>.json` with each move's status and paths for manual undo.
 The action needs exclusive access to media writes. A scan only reconciles interrupted moves.
 
