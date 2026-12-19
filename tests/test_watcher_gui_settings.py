@@ -470,6 +470,51 @@ class TestLiveEffect(WatcherSettingsCase):
             self.save({"clear": ["qbit_pass"]})
             start.assert_not_called()  # not configured: nothing to start
 
+    def test_a_multi_setting_save_is_one_write_and_never_calls_set_meta(self):
+        """2026-12-19-web-1: a save, a Reset and a reset_keys each commit in ONE transaction, so a
+        concurrent reader never pairs the new tracker address with the old session cookie."""
+        state_cls = type(self.state)
+        real_one, real_many = state_cls.set_meta, state_cls.set_meta_many
+        batches = []
+
+        def one(state, key, value):
+            # status keys (the tracker backoff a tracker save resets) are not settings and stay separate
+            if key.startswith("setting_"):
+                raise AssertionError(f"separate write of {key}")
+            return real_one(state, key, value)
+
+        def record(state, items):
+            batches.append(dict(items))
+            return real_many(state, items)
+
+        submitted = {"tracker_url": "https://gui.example",
+                     "tracker_session": "GUI-SESSION-VALUE-A-0123456789",
+                     "tracker_cookie_name": "gui_sid", "qbit_category": "guicat", "scan_interval": 120}
+        with mock.patch.object(state_cls, "set_meta", autospec=True, side_effect=one), \
+                mock.patch.object(state_cls, "set_meta_many", autospec=True, side_effect=record):
+            status, answer, body = self.save({"settings": submitted})
+            self.assertEqual(status, 200, body)
+            self.assertTrue(answer["ok"])
+            for key, value in submitted.items():
+                self.assertEqual(self.state.get_meta(f"setting_{key}"), value, key)
+            self.assertEqual(len(batches), 1, batches)
+            self.assertEqual(batches[0], {f"setting_{key}": value for key, value in submitted.items()})
+
+            batches.clear()
+            status, answer, body = self.save({"reset_keys": ["tracker_url", "tracker_session"]})
+            self.assertEqual(status, 200, body)
+            self.assertEqual(batches, [{"setting_tracker_url": None, "setting_tracker_session": None}])
+            self.assertIsNone(self.state.get_meta("setting_tracker_url"))
+            self.assertIsNone(self.state.get_meta("setting_tracker_session"))
+            self.assertEqual(self.state.get_meta("setting_tracker_cookie_name"), "gui_sid")
+
+            batches.clear()
+            status, answer, body = self.save({"reset": True})
+            self.assertEqual(status, 200, body)
+            self.assertEqual(batches, [{f"setting_{key}": None for key in config.GENERAL_SETTING_KEYS}])
+            self.assertIsNone(self.state.get_meta("setting_scan_interval"))
+            self.assertEqual(self.state.get_meta("setting_qbit_category"), "guicat")  # watcher keys kept
+
 
 class TestPageShape(WatcherSettingsCase):
     def test_groups_hint_and_one_primary(self):

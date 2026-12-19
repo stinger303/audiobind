@@ -14666,8 +14666,7 @@ class Handler(BaseHTTPRequestHandler):
         # watcher's connection settings are left alone (a typed-in session or password is never wiped
         # by resetting the conversion settings) and none of their values is sent back.
         if payload.get("reset"):
-            for key in GENERAL_SETTING_KEYS:
-                self.state.set_meta(f"setting_{key}", None)
+            self.state.set_meta_many({f"setting_{key}": None for key in GENERAL_SETTING_KEYS})
             set_effective(self.state)
             apply_manual_limits()
             env = setting_env_defaults()
@@ -14687,8 +14686,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             set_effective(self.state)
             tracker_before = watcher_mod.tracker_effective_values()
-            for key in reset_keys:
-                self.state.set_meta(f"setting_{key}", None)
+            self.state.set_meta_many({f"setting_{key}": None for key in reset_keys})
             set_effective(self.state)
             if any(key in INDEX_SETTING_KEYS for key in reset_keys):
                 catalog_index.reset()
@@ -14796,8 +14794,8 @@ class Handler(BaseHTTPRequestHandler):
 
         set_effective(self.state)
         tracker_before = watcher_mod.tracker_effective_values()
-        for key, value in validated.items():
-            self.state.set_meta(f"setting_{key}", value)
+        # one transaction: a reader never sees the new tracker address paired with the old session
+        self.state.set_meta_many({f"setting_{key}": value for key, value in validated.items()})
 
         set_effective(self.state)
         if any(key in INDEX_SETTING_KEYS for key in validated):
