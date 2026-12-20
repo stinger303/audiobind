@@ -7,7 +7,7 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
-## [0.26.14-dev4] - 2026-12-15
+## [0.26.14] - 2026-12-19
 
 ### Read a book before you ask for it
 
@@ -31,8 +31,6 @@ placeholder shows, and the missing cover is downloaded on the app's one backgrou
 next visit has it. Before, those requests went to the catalogue while you waited - 32 of the 216
 covers on a real library were doing exactly that.
 
-## [0.26.14-dev3] - 2026-12-14
-
 ### A finished download no longer waits for the timer
 
 When a torrent reaches 100% the watcher asks for the next scan immediately, instead of the book
@@ -52,8 +50,6 @@ have no verdict yet, and does not re-audit converted ones. **Re-match all...** k
 dialog and stays the deliberate, slow re-audit of every book. While a pass runs the button shows
 its counter (`Scanning 3 / 13...`) instead of an open-ended "Scanning...", and when a pass ends a
 toast reports how long it took and what it found, e.g. "Scan finished in 12 s - 2 new books".
-
-## [0.26.14-dev2] - 2026-12-14
 
 ### Discover books by category
 
@@ -81,7 +77,13 @@ The Preview library conversions switch no longer sits about eleven pixels above 
 and Re-match all: its help note made that flex box taller, and the row was centring it. The row
 now aligns to the top, so all three controls share a baseline, and the note still hangs below.
 
-## [0.26.14-dev1] - 2026-12-14
+### Smaller fixes
+
+A layout move across devices now inventories the source folder and the promoted copy before it removes the source: if a file landed in it after the copy finished, the move is rolled back with a log line instead of deleting the file. A source folder whose entries all have their counterpart in the copy is still removed as before.
+
+Saving settings commits the whole batch in one transaction, so a page load or status poll cannot read half a save - a new tracker address paired with the old session. A rejected batch no longer leaves part of itself stored.
+
+### Audit fixes
 
 A read-only audit of the app produced 30 findings; 29 of them are fixed in this build (the
 thirtieth, requiring owner proof before the first account exists, was declined by the owner).

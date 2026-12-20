@@ -26,6 +26,13 @@
   <MinVer>6.12</MinVer>
   <License>MIT</License>
   <Changes>
+### 0.26.14
+* Click a title in Discover books to read its summary, cast, runtime and genres before adding it to the wishlist.
+* Discover books by category chips (Sci-Fi, Fantasy, Mystery, Thriller, Romance, Horror, Non-fiction, Kids &amp; Teens).
+* A finished download starts a scan right away instead of waiting for the interval, and the scan buttons say what they do: **Scan for new books** and **Re-match all**.
+* Named, revocable, scoped API credentials in Settings -> Account; the password Bearer is deprecated.
+* Big libraries page instead of loading every row, pages and assets load faster, settings save in one transaction, and 29 audit fixes tighten account, request and delete handling.
+* Series covers show a placeholder instead of a blank tile and prefetch ahead; a missing cover downloads in the background.
 ### 0.26.13
 * The setup guide can fill the tracker fields for you: MyAnonamouse is built in, and your own site definitions sit beside it in the config folder.
 * The health check now runs as the app user, so a container installed with dropped capabilities no longer shows red while the app is running fine.
