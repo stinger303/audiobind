@@ -15,6 +15,8 @@ Protocol as the Deluge 2.x Web UI serves it:
   stores labels lower-case. login() checks that the plugin is enabled - without it a torrent
   cannot be followed by category, and the watcher's budget would be blind - so a missing plugin is
   reported before anything is downloaded at the tracker;
+* the version is ``daemon.get_version`` (Deluge 2.2 has no ``daemon.info``); a server that refuses it
+  as an unknown method is asked ``daemon.info`` instead;
 * ``core.get_torrents_status [filter, keys]`` answers ``{hash: {key: value}}``; ``progress`` is a
   PERCENTAGE (0-100) and is turned into 0..1 here.
 
@@ -37,6 +39,10 @@ from .transport import http_post, http_url
 log = logging.getLogger("audiobind")
 
 NOT_AUTHENTICATED = 1
+
+
+class _UnknownMethod(ClientError):
+    """The server does not have the method that was called (Deluge answers "Unknown method")."""
 
 
 class DelugeClient(DownloadClient):
@@ -80,6 +86,8 @@ class DelugeClient(DownloadClient):
             code = error.get("code") if isinstance(error, dict) else None
             if code == NOT_AUTHENTICATED:
                 raise ClientError(f"Deluge says the session is not logged in ({method})", kind=AUTH)
+            if message.strip().lower() == "unknown method":
+                raise _UnknownMethod(f"Deluge refused {method}: {message}", kind=ERROR)
             raise ClientError(f"Deluge refused {method}: {message}", kind=ERROR)
         return data.get("result")
 
@@ -184,7 +192,11 @@ class DelugeClient(DownloadClient):
     def version(self) -> str:
         self.login()
         try:
-            answer = self._call("daemon.info")
+            try:
+                answer = self._call("daemon.get_version")
+            except _UnknownMethod:
+                # a Deluge whose JSON API only has the older name
+                answer = self._call("daemon.info")
         finally:
             self.logout()
         text = str(answer or "").strip()

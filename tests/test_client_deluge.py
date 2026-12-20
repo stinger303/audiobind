@@ -30,6 +30,10 @@ class FakeDeluge:
         self.status = 200
         self.add_error = None
         self.raw = None  # a raw answer body that replaces the next reply
+        # Deluge 2.2 has daemon.get_version and refuses daemon.info; "daemon.info" models a legacy server
+        self.version_method = "daemon.get_version"
+        self.version_answer = "2.2.0"
+        self.version_error = None  # a genuine refusal of whichever version method is asked
 
     def send(self, body):
         request = json.loads(body)
@@ -93,9 +97,13 @@ class FakeDeluge:
                     continue
                 out[h] = {k: ({"hash": h} | t).get(k) for k in keys}
             return ok(out)
-        if method == "daemon.info":
-            return ok("2.1.1")
-        return err("Unknown method")
+        if method == "daemon.get_version" and self.version_method == "daemon.get_version":
+            return ok(self.version_answer)
+        if method == "daemon.info" and self.version_method == "daemon.info":
+            return ok(self.version_answer)
+        if method in ("daemon.get_version", "daemon.info") and self.version_error:
+            return err(self.version_error, 4)
+        return err("Unknown method", 2)
 
 
 class DelugeCase(unittest.TestCase):
@@ -231,9 +239,39 @@ class TestReads(DelugeCase):
 
     def test_version_logs_out(self):
         c = self.client()
-        self.assertEqual(c.version(), "2.1.1")
+        self.assertEqual(c.version(), "2.2.0")
         self.assertEqual(self.methods()[-1], "auth.delete_session")
         self.assertFalse(c.logged_in)
+
+    def test_a_22_server_answers_get_version_and_is_never_asked_info(self):
+        self.assertEqual(self.client().version(), "2.2.0")
+        self.assertIn("daemon.get_version", self.methods())
+        self.assertNotIn("daemon.info", self.methods())
+
+    def test_a_legacy_server_with_only_daemon_info_falls_back(self):
+        self.fake.version_method = "daemon.info"
+        self.fake.version_answer = "v2.1.1"
+        c = self.client()
+        self.assertEqual(c.version(), "2.1.1")
+        self.assertEqual([m for m in self.methods() if m.startswith("daemon.")],
+                         ["daemon.get_version", "daemon.info"])
+        self.assertEqual(self.methods()[-1], "auth.delete_session")
+
+    def test_a_genuine_refusal_of_get_version_is_raised_not_papered_over(self):
+        self.fake.version_method = None
+        self.fake.version_error = "Permission denied"
+        c = self.client()
+        with self.assertRaises(base.ClientError) as ctx:
+            c.version()
+        self.assertIn("Permission denied", str(ctx.exception))
+        self.assertNotIn("daemon.info", self.methods())
+        self.assertFalse(c.logged_in)
+
+    def test_a_server_with_neither_method_reports_the_last_refusal(self):
+        self.fake.version_method = None
+        with self.assertRaises(base.ClientError) as ctx:
+            self.client().version()
+        self.assertIn("daemon.info", str(ctx.exception))
 
     def test_logout_never_raises(self):
         c = self.client()
