@@ -7,6 +7,15 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [0.26.15-dev1] - 2026-12-19
+
+### Deluge 2.2 says which version it is
+
+The download client connection test and the watcher now ask Deluge 2.2 for its version
+with the method it actually has (`daemon.get_version`); before, Save and test stopped at
+"Deluge refused daemon.info: Unknown method". Deluge versions that only offer
+`daemon.info` still work.
+
 ## [0.26.14] - 2026-12-19
 
 ### Read a book before you ask for it
