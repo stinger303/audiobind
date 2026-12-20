@@ -54,6 +54,10 @@
 | `INDEX_MAX_AGE_DAYS` | `1` | How often to look for a newer index, 1-30 days (a number outside it is pulled back in and the save says so). Never while a book is converting or the manual queue is not empty |
 | `PUID` / `PGID` | `99` / `100` | Ownership of written files |
 
+At startup Audiobind checks that the library root exists and resolves to a different directory from
+the output root before creating its directories. It checks output writability by exclusively creating
+a randomly named temporary file in the output directory, writing to it and removing it.
+
 ## Hardcover evidence (Settings > Library)
 
 Hardcover is a community book database. With `HARDCOVER_EVIDENCE=on` and a token, each book, once it

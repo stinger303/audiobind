@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -641,17 +642,17 @@ class Config:
 
     def preflight(self) -> None:
         """Fail early and loudly instead of halfway through a conversion."""
-        self.ensure_dirs()
-        probe = self.output_root / ".audiobind-write-test"
-        try:
-            probe.write_text("ok", encoding="utf-8")
-            probe.unlink()
-        except OSError as exc:
-            raise RuntimeError(f"output root {self.output_root} is not writable: {exc}") from exc
         if not self.library_root.exists():
             raise RuntimeError(f"library root {self.library_root} does not exist")
         if self.library_root.resolve() == self.output_root.resolve():
             raise RuntimeError("LIBRARY_ROOT and OUTPUT_ROOT must be different directories")
+        self.ensure_dirs()
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.output_root,
+                                             prefix=".audiobind-write-test-") as probe:
+                probe.write("ok")
+        except OSError as exc:
+            raise RuntimeError(f"output root {self.output_root} is not writable: {exc}") from exc
 
     @property
     def auto_tiers(self) -> set[str]:

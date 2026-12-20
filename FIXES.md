@@ -1,4 +1,134 @@
-# FIXES — pass/ab-drain-20261219-1
+# FIXES — pass/wq-2026-12-17-support-2
+
+## 2026-12-17-support-2 — HIGH — startup writability check can overwrite existing files
+
+- **Status** Fixed. The required gate passed.
+- **Target** `/opt/data/wt-wq-2026-12-17-support-2`, branch `pass/wq-2026-12-17-support-2`.
+- **Commit** `2026-12-17-support-2: make startup writability probe safe`. The gate ran on code
+  commit `f4322498e23ec8210bc31a0f8d3af6034dcb2deb`. The final commit includes this report.
+- **What changed** `Config.preflight()` validates the library root's existence and the inequality
+  of the resolved roots before `ensure_dirs()`. It uses `tempfile.NamedTemporaryFile` to create a
+  random, exclusive output probe, writes `ok` and removes the probe on context exit. The previous
+  writability error is preserved. The configuration documentation describes the startup check.
+
+### Regression tests
+
+`python3 -m unittest tests.test_config_preflight -v` exercises five cases in disposable directories.
+
+- Existing `.audiobind-write-test` file survives.
+- Existing symlink at that path and its target both survive.
+- A missing library cannot be created accidentally by directory setup.
+- A symlink resolving to the library root is rejected before directory creation or probe writes.
+- A valid configuration creates the needed directories and removes the temporary probe.
+
+Before the fix, four cases reproduced the defect. Actual output excerpts:
+
+```
+test_existing_file_is_preserved (tests.test_config_preflight.PreflightTests.test_existing_file_is_preserved) ... ERROR
+test_existing_symlink_and_target_are_preserved (tests.test_config_preflight.PreflightTests.test_existing_symlink_and_target_are_preserved) ... FAIL
+test_missing_library_is_rejected_before_creating_directories (tests.test_config_preflight.PreflightTests.test_missing_library_is_rejected_before_creating_directories) ... FAIL
+test_same_resolved_root_is_rejected_before_writing (tests.test_config_preflight.PreflightTests.test_same_resolved_root_is_rejected_before_writing) ... ERROR
+test_success_creates_directories_and_removes_probe (tests.test_config_preflight.PreflightTests.test_success_creates_directories_and_removes_probe) ... ok
+AssertionError: b'ok' != b'original audio'
+AssertionError: RuntimeError not raised
+----------------------------------------------------------------------
+Ran 5 tests in 0.024s
+
+FAILED (failures=2, errors=2)
+```
+
+After the fix:
+
+```
+----------------------------------------------------------------------
+Ran 5 tests in 0.018s
+
+OK
+```
+
+### Gate
+
+The environment used Python 3.14.9, FFmpeg/FFprobe 7.0.2-static, Node.js 24.19.0 and Ruff 0.17.8.
+The pre-installed gate tools were unavailable on PATH, so disposable copies of FFmpeg, Node and Ruff
+were prepared under `/tmp/audiobind-support-2.7swPh2`. Complete command logs are in that directory.
+
+#### `python3 -m unittest discover -s tests -q`
+
+Exit 0. `full-suite.log` ends with:
+
+```
+----------------------------------------------------------------------
+Ran 4487 tests in 835.447s
+
+OK
+```
+
+#### `python3 docs/verify-page.py`
+
+The first attempt failed to bind port 8099 (`OSError: [Errno 98] Address already in use`).
+After confirming the failure, the script ran with its supported `VERIFY_PORT=40255` setting against
+its throwaway state. The successful run exited 0 and recorded 249 `ok` checks in `verify-page.log`.
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `ruff check .`
+
+Exit 1 due to existing lint findings. The final output in `ruff-after.log` is:
+
+```
+Found 1145 errors.
+[*] 59 fixable with `--fix` (23 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Actual `ruff check . --statistics` output:
+
+```
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+   1	F841 	[ ] unused-variable
+Found 1145 errors.
+[*] 59 fixable with `--fix` (23 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+The before/after JSON diagnostics match by file, rule and message. The E501 comparison also checks
+the source text of each reported line against the parent commit. Actual comparison output:
+
+```
+Added lint findings: 0
+Removed lint findings: 0
+invalid-syntax: 0
+E501 baseline: 1049
+E501 current: 1049
+Added E501 source lines: 0
+Removed E501 source lines: 0
+```
+
+This meets the repository lint gate. Matching, tiering and unit selection were unaffected, so the
+match bench was outside the required gate for this finding.
+
+### Needs decision
+
+None.
+
+---
+
+# Previous pass — pass/ab-drain-20261219-1
 
 ## 2026-12-19-web-1 — HIGH — saving settings wrote one row at a time, so a reader could pair a new tracker address with the old session cookie
 
