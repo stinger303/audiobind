@@ -7,7 +7,7 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
-## [0.26.15-dev1] - 2026-12-19
+## [0.26.15] - 2026-12-20
 
 ### Deluge 2.2 says which version it is
 
