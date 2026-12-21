@@ -1,3 +1,126 @@
+# FIXES — pass/wq-2026-12-17-support-10
+
+## 2026-12-17-support-10 — Multipart title guessing removes distinguishing volume numbers
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-10`, branch `pass/wq-2026-12-17-support-10`, base `12dc3f5`.
+- **Fix commit** `13dcd7c 2026-12-17-support-10: preserve volume numbers in multipart title guesses`.
+- **Status** Fixed. All required gates passed under the repository’s baseline rules.
+- **Change** Shared multipart names now remove the span returned by `_part_marker`, using the same marker as the grouping logic. Library and ingest title guesses preserve `Saga Vol 1` and `Saga Vol 2` independently. The regression also covers an earlier numbered part phrase, a word containing `part`, and a CamelCase marker. Updated the multipart documentation in `docs/using.md`.
+
+### Regression evidence
+
+Two targeted tests against the original implementation failed as expected (exit 1):
+
+```text
+FAIL: test_volumes_each_in_parts_stay_apart (tests.test_unit_grouping.CompatibilityNotSizeTests.test_volumes_each_in_parts_stay_apart) (discover='discover_units')
+AssertionError: Lists differ: ['Saga', 'Saga'] != ['Saga Vol 1', 'Saga Vol 2']
+- ['Saga', 'Saga']
++ ['Saga Vol 1', 'Saga Vol 2']
+FAIL: test_volumes_each_in_parts_stay_apart (tests.test_unit_grouping.CompatibilityNotSizeTests.test_volumes_each_in_parts_stay_apart) (discover='discover_ingest_units')
+AssertionError: Lists differ: ['Saga', 'Saga'] != ['Saga Vol 1', 'Saga Vol 2']
+- ['Saga', 'Saga']
++ ['Saga Vol 1', 'Saga Vol 2']
+FAIL: test_shared_bucket_name_removes_only_the_matched_marker (tests.test_unit_grouping.CompatibilityNotSizeTests.test_shared_bucket_name_removes_only_the_matched_marker)
+AssertionError: Items in the first set but not the second:
+'The De ment'
+'The Department Part 3'
+Ran 2 tests in 0.019s
+FAILED (failures=3)
+```
+
+After the fix, `python3 -m unittest tests.test_unit_grouping tests.test_shared_parent -q` exited 0:
+
+```text
+----------------------------------------------------------------------
+Ran 39 tests in 2.360s
+
+OK
+```
+
+### Post-commit gate on `13dcd7c`
+
+#### `python3 -m unittest discover -s tests -q`
+
+Exit 0. Actual final output:
+
+```text
+----------------------------------------------------------------------
+Ran 4592 tests in 1000.629s
+
+OK
+```
+
+#### `python3 docs/verify-page.py`
+
+Exit 0. Used an available loopback port (`VERIFY_PORT=40615`) with the script's throwaway database.
+
+```text
+       /assets/wizard.419e347e7625e315.js  12898 bytes, 3503 gzip
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `python3 -m tests.matchbench`
+
+Exit 0. Frozen catalog, 123 corpus rows and 55 adversarial cases.
+
+```text
+MATCH BENCH  audiobind 0.26.15  ·  corpus 123 real rows + 55 adversarial cases  ·  frozen catalog 349 responses (323 used, 0 missing)
+A corpus admitted   123 graded (110 labelled, 13 out of scope), 0 skipped, 0 bench error(s), 0 unlabelled   admission problems: 0
+L label evidence    corroborated 91  consistent 15  contradicted 0  unverifiable 2  n/a 15   failures: 0
+D grade safety      wrong@HIGH 0 (known defects 2)   wrong@MEDIUM 0   wrong@LOW/COLL 5   right@HIGH 58   right@MEDIUM 3   right but LOW 38
+E explanation       0 violation(s) on the corpus, 0 on adversarial
+F decision          would_convert_wrong 0   would_hold_wrong 0   held a wrong pick 0   unverified writes 0   runtime unknown 0   (if AUTO_CONVERT=medium: wrong writes 0)
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+```
+
+#### `ruff check .`
+
+Ruff 0.17.8, exit 1 due to existing findings. Actual `ruff check . --statistics` output:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1144 errors.
+[*] 59 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Compared the pre-fix and post-commit JSON diagnostics by file, code, message and source line:
+
+```text
+Added diagnostic/source-line fingerprints: 0
+Removed diagnostic/source-line fingerprints: 0
+invalid-syntax: 0
+E501: 1049
+```
+
+The repository's syntax and cosmetic-baseline gate passes. All 1,144 findings were present at the base commit.
+
+Full command output is saved under `/tmp/audiobind-support-10/` (`regression-before.log`, `regression-after.log`, `unit.log`, `verify.log`, `matchbench.log`, `ruff.log`, and the before/after Ruff JSON reports).
+
+### Needs decision
+
+None.
+
+The fix is one commit. This gate report is the only working-tree modification and is kept local as generated evidence.
+
+---
+
 # FIXES — pass/wq-2026-12-20-core-5
 
 ## 2026-12-20-core-5 — HIGH — Uncertain tracker handoffs are automatically retried without accounting for possible credit loss
