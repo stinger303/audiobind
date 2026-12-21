@@ -67,8 +67,9 @@ class ReplayCase(unittest.TestCase):
         plain = [o for o in run.corpus if _plain(rows[o.key]) and not o.error and not o.skipped]
         converts = [o for o in plain if o.decision in ("convert", "remux") and o.pick]
         holds = [o for o in plain if o.decision in ("hold", "review") and o.pick]
-        if not converts or not holds:
-            raise unittest.SkipTest("the corpus has no plain convert row and no plain hold/review row")
+        assert converts and holds, (
+            "the corpus has no plain convert row and no plain hold/review row"
+        )
         cls.convert, cls.hold = converts[0], holds[0]
         cls.rows = rows
 
