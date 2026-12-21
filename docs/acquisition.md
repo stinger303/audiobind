@@ -450,8 +450,12 @@ The watcher records a handoff before requesting the torrent and saves its info h
 destination before adding it to the download client. After an interruption, the watcher
 checks the saved hash in that client on startup or before its next cycle. A confirmed torrent resumes as
 downloading. An uncertain handoff shows an error for owner review before using Retry,
-since another tracker request could consume a second credit. Auto-retry (below) does not exempt
-such a row: after 24 hours it is searched again like any other parked row, within the wedge budget.
+since another tracker request could consume a second credit. Uncertain means the credit download
+was interrupted, or failed after the request left Audiobind (a timeout, an error answer, a body that
+is not a torrent), or the download client refused the add and could not say whether it has the torrent.
+The credit it asked for is counted as spent in the wedge ledger, and auto-retry (below) never takes
+such a row: only Retry or re-queue puts it back. A credit download refused before any request was
+sent, and a failed download that asked for no credit, spend nothing and stay eligible for auto-retry.
 
 ### Auto-retry
 
@@ -462,4 +466,5 @@ it reads the rows to search, the watcher puts a parked row whose last check is o
 `auto-retry (checked again after 24h)`. At most `AUTO_RETRY_MAX` (5) rows move per cycle, the longest-parked
 first, and the rest wait for the next cycle; the cycle line counts them (`auto-retried`) and each row gets one
 INFO log line. A dry run changes nothing and reports `would auto-retry N`. A row that changed since the
-watcher read it, or that is downloading, downloaded or in the library, is never touched.
+watcher read it, or that is downloading, downloaded or in the library, is never touched, and neither is
+an error row an uncertain tracker handoff parked for owner review (above).

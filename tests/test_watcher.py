@@ -236,7 +236,8 @@ class TestCycle(WatcherCase):
         self.assertEqual(calls, ["/search.json", "/download.php?tid=1001&fl"])
         self.assertEqual(self.row()["status"], "error")
         self.assertIn("review", self.row()["note"])
-        self.assertEqual(self.state.wedges_spent_since(0), 0)
+        # 2026-12-20-core-5: the download went out with a credit, so the possible spend is counted
+        self.assertEqual(self.state.wedges_spent_since(0), 1)
 
     def test_found_not_free_downloads_with_a_credit_and_goes_downloading(self):
         self.want()

@@ -497,6 +497,9 @@ class State:
             # until the owner confirms, and the book the link names never counts as "already in the
             # library" for this row (that test would drop the job the moment it was queued).
             ("replaces", "TEXT NOT NULL DEFAULT ''"),
+            # 2026-12-20-core-5: 1 = a tracker handoff ended without knowing whether its freeleech
+            # credit was spent. Auto-retry never takes such a row; only an explicit Retry clears it.
+            ("handoff_review", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if name not in existing:
                 self.connection.execute(f"ALTER TABLE wishlist ADD COLUMN {name} {ddl}")
@@ -505,6 +508,14 @@ class State:
                     # holds; the old column is left in place (harmless, and a downgrade still works).
                     for old in sorted(c for c in existing if c.endswith("_tid") and c != name):
                         self.connection.execute(f"UPDATE wishlist SET tracker_tid = {old} WHERE tracker_tid = ''")
+                if name == "handoff_review":
+                    # rows an uncertain handoff parked before this column existed carry its note
+                    self.connection.execute(
+                        "UPDATE wishlist SET handoff_review = 1 WHERE status = ? AND "
+                        "(note LIKE '%a freeleech credit may have been spent%' "
+                        "OR note LIKE '%needs owner review before retrying%')",
+                        (WISHLIST_ERROR,),
+                    )
         # STATECFG-01: the freeleech credit ledger in its own table. A wishlist row is deleted when
         # its book lands, and a spend counted from that row went with it - reopening the daily cap.
         # Created once, then seeded with the spends the wishlist rows still carry (additive: the
@@ -1753,12 +1764,13 @@ class State:
     def wishlist_parked_before(self, cutoff: float, limit: int) -> list[dict]:
         """The parked ("not_found" or "error") rows last checked before ``cutoff`` (epoch seconds),
         oldest check first: the rows the watcher's auto-retry puts back to "wanted". A row with a
-        tracker handoff still open is never listed - its outcome is not settled."""
+        tracker handoff still open is never listed - its outcome is not settled - and neither is one an
+        uncertain handoff parked for owner review (``handoff_review``): only an explicit Retry moves it."""
         marks = ",".join("?" for _ in WISHLIST_RETRYABLE)
         with self._lock:
             rows = self.connection.execute(
                 f"SELECT * FROM wishlist WHERE status IN ({marks}) AND checked_at < ? "
-                "AND asin NOT IN (SELECT asin FROM tracker_handoffs) "
+                "AND handoff_review = 0 AND asin NOT IN (SELECT asin FROM tracker_handoffs) "
                 "ORDER BY checked_at ASC, added_at ASC, asin LIMIT ?",
                 (*sorted(WISHLIST_RETRYABLE), float(cutoff), max(0, int(limit))),
             ).fetchall()
@@ -1784,13 +1796,20 @@ class State:
                 "UPDATE tracker_handoffs SET payload = ? WHERE asin = ?", (json.dumps(intent), asin)
             )
 
-    def settle_tracker_handoff(self, asin: str, status: str | None, note: str = "", digest: str = "") -> None:
+    def settle_tracker_handoff(self, asin: str, status: str | None, note: str = "", digest: str = "",
+                               *, uncertain: bool = False) -> None:
+        """Close one handoff. ``uncertain`` (2026-12-20-core-5): nobody knows whether the tracker took
+        the credit the handoff asked for. That credit is counted as spent now - the ledger is the wedge
+        budget, and an uncounted spend lets the watcher exceed it - and the row is held for owner
+        review: auto-retry never takes it, only an explicit Retry or re-queue does."""
         with self._lock, self._txn():
             row = self.connection.execute("SELECT * FROM tracker_handoffs WHERE asin = ?", (asin,)).fetchone()
             if not row:
                 return
             intent = json.loads(row["payload"])
             spent_at = intent.get("spent_at", 0)
+            if uncertain and not spent_at and intent.get("use_credit"):
+                spent_at = time.time()
             if spent_at:
                 self.connection.execute(
                     "INSERT INTO credit_spends (tracker_tid, spent_at) VALUES (?, ?)",
@@ -1800,10 +1819,10 @@ class State:
                 now = time.time()
                 self.connection.execute(
                     "UPDATE wishlist SET status = ?, note = ?, tracker_tid = ?, torrent_hash = ?, "
-                    "updated_at = ?, checked_at = ?, wedge_spent = ?, wedge_at = ? "
+                    "updated_at = ?, checked_at = ?, wedge_spent = ?, wedge_at = ?, handoff_review = ? "
                     "WHERE asin = ? AND added_at = ? AND status = ?",
                     (status, note, intent["tid"], digest, now, now, bool(spent_at), spent_at,
-                     asin, row["added_at"], WISHLIST_WANTED),
+                     int(bool(uncertain)), asin, row["added_at"], WISHLIST_WANTED),
                 )
             self.connection.execute("DELETE FROM tracker_handoffs WHERE asin = ?", (asin,))
 
@@ -1839,6 +1858,7 @@ class State:
             params: list = [new, now]
             if new == WISHLIST_WANTED:
                 sets.append("misses = 0")
+                sets.append("handoff_review = 0")
             for column, value in (("note", note), ("tracker_tid", tracker_tid),
                                   ("torrent_hash", torrent_hash), ("download_name", download_name)):
                 if value is not None:
@@ -1948,8 +1968,8 @@ class State:
             if row is None or row["status"] not in WISHLIST_REQUEUEABLE:
                 return False
             self.connection.execute(
-                "UPDATE wishlist SET status = ?, misses = 0, checked_at = 0, updated_at = ?, "
-                "note = ? WHERE asin = ?",
+                "UPDATE wishlist SET status = ?, misses = 0, checked_at = 0, handoff_review = 0, "
+                "updated_at = ?, note = ? WHERE asin = ?",
                 (WISHLIST_WANTED, now, f"re-queued ({time.strftime('%Y-%m-%d %H:%M', time.localtime(now))})", asin),
             )
         return True
@@ -1963,8 +1983,8 @@ class State:
             if row is None or row["status"] not in WISHLIST_RETRYABLE:
                 return False
             self.connection.execute(
-                "UPDATE wishlist SET status = ?, misses = 0, checked_at = 0, updated_at = ?, "
-                "note = ? WHERE asin = ?",
+                "UPDATE wishlist SET status = ?, misses = 0, checked_at = 0, handoff_review = 0, "
+                "updated_at = ?, note = ? WHERE asin = ?",
                 (WISHLIST_WANTED, now, f"retry requested ({time.strftime('%Y-%m-%d %H:%M', time.localtime(now))})",
                  asin),
             )
@@ -2003,8 +2023,8 @@ class State:
                 stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
                 note = f"re-queued ({stamp})" if requeue else f"retry requested ({stamp})"
                 moved = self.connection.execute(
-                    "UPDATE wishlist SET status = ?, misses = 0, checked_at = 0, updated_at = ?, note = ? "
-                    "WHERE asin = ? AND status = ?",
+                    "UPDATE wishlist SET status = ?, misses = 0, checked_at = 0, handoff_review = 0, "
+                    "updated_at = ?, note = ? WHERE asin = ? AND status = ?",
                     (WISHLIST_WANTED, now, note, asin, current),
                 )
                 if moved.rowcount != 1:

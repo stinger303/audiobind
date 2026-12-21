@@ -1127,7 +1127,12 @@ class Watcher:
             elif digest:
                 reason = "the download client settings changed since the handoff"
             note = f"Tracker torrent #{intent['tid']} needs owner review before retrying: {reason}."
-            state.settle_tracker_handoff(asin, WISHLIST_ERROR, note)
+            if intent.get("use_credit"):
+                note += " Its freeleech credit is counted as spent."
+            note += " The book is not retried on its own."
+            # 2026-12-20-core-5: the interrupted handoff may have spent its credit - count it and hold
+            # the row for an explicit Retry instead of letting auto-retry spend another one
+            state.settle_tracker_handoff(asin, WISHLIST_ERROR, note, uncertain=True)
 
     def _cycle(self, state, trigger: str) -> dict:
         reason = disabled_reason()
@@ -1706,17 +1711,32 @@ class Watcher:
         if not state.begin_tracker_handoff(asin, intent):
             return "skipped"
         log.info("wishlist watcher: %s (%s) - downloading %s", asin, title, decision)
+        sent_before = getattr(client, "requests", None)
         try:
             torrent = client.download(pick.tid, use_credit)
         except tracker.TrackerRouteChanged:
             state.settle_tracker_handoff(asin, None)
             raise
         except tracker.TrackerError as exc:
+            # 2026-12-20-core-5: once the request has left the process (a timeout, an error answer, a
+            # body that is not a torrent) nobody knows whether the tracker took the credit. Count it
+            # and hold the row for the owner; auto-retry would otherwise spend a second one.
+            sent = sent_before is None or getattr(client, "requests", sent_before + 1) != sent_before
+            uncertain = use_credit and sent
+            if uncertain:
+                why = ("Review before retrying: a freeleech credit may have been spent, so it is counted "
+                       "against the wedge budget and this book is not retried on its own.")
+            elif use_credit:
+                why = "The request was never sent, so no freeleech credit was spent."
+            else:
+                why = "No freeleech credit was requested."
             state.settle_tracker_handoff(
                 asin, WISHLIST_ERROR,
-                f"Download of tracker torrent #{pick.tid} failed ({when}): {exc}. "
-                "Review before retrying: a freeleech credit may have been spent.",
+                f"Download of tracker torrent #{pick.tid} failed ({when}): {exc}. {why}",
+                uncertain=uncertain,
             )
+            if uncertain and budget is not None:
+                budget.spent_cycle += 1
             holder["row_error"] = True
             raise
         intent.update(hash=qbit.info_hash(torrent), filename=filename, category=category,
@@ -1731,13 +1751,15 @@ class Watcher:
             try:
                 present = digest and digest in qb.progress([digest])
             except ClientError:
-                present = False
+                present = None  # 2026-12-20-core-5: unknown - it may be in the client after all
             if not present:
                 state.settle_tracker_handoff(
                     asin, WISHLIST_ERROR,
                     f"Fetched tracker torrent #{pick.tid} ({credit_why}) but "
                     f"{client_label()} did not take it ({when}): {exc}. "
-                    "Review the download client before retrying.",
+                    "Review the download client before retrying."
+                    + (" The book is not retried on its own." if present is None else ""),
+                    uncertain=present is None,
                 )
                 holder["row_error"] = True
                 raise _QbitDown(f"{client_label()} did not take a torrent ({exc})") from None
