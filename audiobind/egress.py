@@ -30,8 +30,23 @@ def _fetch(url: str, proxy: str, timeout: float) -> str:
         return response.read(MAX_ANSWER).decode("ascii", "replace")
 
 
+def canonical_ip(text: str) -> str:
+    """The canonical spelling of an address, or "" when ``text`` is not one. An IPv4-mapped IPv6
+    address (``::ffff:192.0.2.1``) is the IPv4 address it carries, so both spellings of one host
+    compare equal here and in ``ipupdate``."""
+    try:
+        addr = ipaddress.ip_address(str(text or "").strip())
+    except ValueError:
+        return ""
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return str(mapped or addr)
+
+
 def _valid(text: str) -> str:
-    return str(ipaddress.ip_address(text.strip()))
+    addr = canonical_ip(text)
+    if not addr:
+        raise ValueError(f"{text[:64]!r} is not an IP address")
+    return addr
 
 
 def probe(proxy: str, timeout: float = 10.0) -> str:
@@ -47,10 +62,10 @@ def probe(proxy: str, timeout: float = 10.0) -> str:
 
 
 def _same(a: str, b: str) -> bool:
-    try:
-        return ipaddress.ip_address(a) == ipaddress.ip_address(b)
-    except ValueError:
+    ca, cb = canonical_ip(a), canonical_ip(b)
+    if not ca or not cb:
         return a == b
+    return ca == cb
 
 
 def judge(configured_home_ip: str, observed: str, expected_ip: str = "") -> tuple[str, str]:

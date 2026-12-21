@@ -336,6 +336,21 @@ class TestEgressModule(unittest.TestCase):
         self.assertEqual(egress.judge(HOME, "")[0], "unknown")
         self.assertEqual(egress.judge("2001:db8::1", "2001:0db8:0:0:0:0:0:1")[0], "blocked")
 
+    def test_judge_ipv4_mapped_home_ip_is_the_same_host(self):
+        # 2026-12-17-support-11: ::ffff:a.b.c.d must not slip past a.b.c.d, either way round
+        self.assertEqual(egress.judge(f"::ffff:{HOME}", HOME)[0], "blocked")
+        self.assertEqual(egress.judge(HOME, f"::ffff:{HOME}")[0], "blocked")
+        self.assertEqual(egress.judge(f"::ffff:{HOME}", HOME, VPN)[0], "blocked")
+        self.assertIn("home connection", egress.judge(f"::ffff:{HOME}", HOME, VPN)[1])
+        # the allowlist compares the same way
+        self.assertEqual(egress.judge("", VPN, f"::ffff:{VPN}")[0], "ok")
+        self.assertEqual(egress.judge(f"::ffff:{HOME}", VPN)[0], "ok")
+
+    def test_probe_reports_an_ipv4_mapped_answer_as_ipv4(self):
+        fetch, _ = self.fetcher([f"::ffff:{VPN}\n"])
+        with mock.patch.object(egress, "_fetch", fetch):
+            self.assertEqual(egress.probe(""), VPN)
+
 
 class GuardCase(WatcherCase):
     def setUp(self):

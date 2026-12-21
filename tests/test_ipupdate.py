@@ -58,6 +58,16 @@ class TestDecide(unittest.TestCase):
     def test_home_ip_compared_as_addresses_not_text(self):
         self.assertEqual(decide("2001:db8::1", PINNED, "2001:0db8:0:0::1", None, NOW)[0], REFUSE)
 
+    def test_ipv4_mapped_home_ip_still_refuses(self):
+        # 2026-12-17-support-11: ::ffff:a.b.c.d is the same host as a.b.c.d, in either direction
+        for observed, home in ((HOME, f"::ffff:{HOME}"), (f"::ffff:{HOME}", HOME),
+                               (f"::FFFF:{HOME}", f"0:0:0:0:0:ffff:{HOME}")):
+            outcome, why = decide(observed, PINNED, home, None, NOW)
+            self.assertEqual(outcome, REFUSE, (observed, home))
+            self.assertIn("home connection", why)
+        # a mapped pin matches its IPv4 egress: no drift, nothing to update
+        self.assertEqual(decide(PINNED, f"::ffff:{PINNED}", HOME, None, NOW)[0], NOOP)
+
     def test_already_the_allowed_ip_is_noop(self):
         outcome, why = decide(PINNED, PINNED, HOME, None, NOW)
         self.assertEqual(outcome, NOOP)

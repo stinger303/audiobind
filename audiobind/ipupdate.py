@@ -16,13 +16,12 @@ to any other host. See docs/ip-updater.md.
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import tracker_route
+from . import egress, tracker_route
 
 NOOP = "noop"
 UPDATE = "update"
@@ -36,11 +35,9 @@ MODES = ("off", "notify", "auto")
 
 
 def _ip(text: str) -> str:
-    """The canonical spelling of an address, or "" when ``text`` is not one."""
-    try:
-        return str(ipaddress.ip_address(str(text or "").strip()))
-    except ValueError:
-        return ""
+    """The canonical spelling of an address, or "" when ``text`` is not one. Shared with the egress
+    guard, so an IPv4-mapped IPv6 home IP still matches the IPv4 address it carries."""
+    return egress.canonical_ip(text)
 
 
 def decide(observed: str, expected: str, home_ip: str, last_updated_at: float | None, now: float,
