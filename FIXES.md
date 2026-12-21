@@ -1,3 +1,125 @@
+# FIXES — pass/wq-2026-12-17-support-13
+
+## 2026-12-17-support-13 — MED — ID3 chapter tables omit chapters beyond 255
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-13`, branch `pass/wq-2026-12-17-support-13`, base `cefcee1`.
+- **Status** Fixed. The regression and repository gates passed.
+- **Source** review-2026-12-17-support-b3ac05d.md. The cited truncation was present in `audiobind/id3.py`.
+- **Change** `chapter_frames()` now groups consecutive child IDs into ordered nested CTOC frames with flags
+  `0x01`, each with at most 255 children. Each level repeats this grouping until the single ordered
+  top-level `toc` (`0x03`) can reference the remaining IDs. All CHAP IDs remain in chapter order.
+  A flat CTOC is emitted for up to 255 chapters, with the same encoding as before. The development
+  correctness notes now document this requirement.
+- **Regression** `tests/test_output_format.py::CtocCapTests` now follows the full CTOC tree and checks
+  frame sizes, unique element IDs, flags, child counts, exact ordered chapter IDs and reachability of
+  every table. It covers 256 and 300 actual chapters and 10 chapters with a patched limit of 3 to
+  exercise more than two table levels. The existing single-chapter and 255-chapter cases remain.
+
+### Regression evidence
+
+Before the code change, `python3 -m unittest tests.test_output_format.CtocCapTests -v`:
+
+```text
+FAIL: test_300_chapters_write_a_well_formed_ctoc (tests.test_output_format.CtocCapTests.test_300_chapters_write_a_well_formed_ctoc) (chapters=256)
+FAIL: test_300_chapters_write_a_well_formed_ctoc (tests.test_output_format.CtocCapTests.test_300_chapters_write_a_well_formed_ctoc) (chapters=300)
+FAIL: test_nested_tables_can_span_multiple_levels (tests.test_output_format.CtocCapTests.test_nested_tables_can_span_multiple_levels)
+Ran 3 tests in 0.004s
+FAILED (failures=3)
+```
+
+After the fix, `python3 -m unittest tests.test_output_format -v` (exit 0):
+
+```text
+----------------------------------------------------------------------
+Ran 38 tests in 2.932s
+
+OK
+```
+
+A separate real-file round trip used FFmpeg to create a disposable 3-second MP3, wrote 300 chapters
+through `id3.write_chapters()`, verified chapter titles with ffprobe, and expanded the generated CTOC:
+
+```text
+write_chapters mode: appended
+ffprobe chapter count: 300
+ffprobe last chapter: Chapter 300
+Ordered CTOC chapter count: 300
+Ordered CTOC last chapter: ch300
+```
+
+### Post-commit gate
+
+The code commit tested was `418282c25ef61d227753ab237b815480d63f4788`. This report is included in
+that finding's final amended commit. The gate used Python 3.14.9, FFmpeg/FFprobe 7.0.2-static,
+Node.js 26.15.1 and Ruff 0.17.8. The required tools were already available outside PATH, so
+those directories were added to PATH for the gate. Complete logs are in `/tmp/audiobind-support-13/`.
+
+#### `python3 -m unittest discover -s tests -q` (exit 0)
+
+```text
+----------------------------------------------------------------------
+Ran 4599 tests in 1059.063s
+
+OK
+```
+
+The full log has zero lines beginning with `FAIL:` or `ERROR:`.
+
+#### `python3 docs/verify-page.py` (exit 0)
+
+Ran on the script's supported `VERIFY_PORT=55957` using a disposable database. It reported 249 `ok` checks:
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `ruff check .` (exit 1, existing lint baseline)
+
+Actual `ruff check . --statistics` output:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1144 errors.
+[*] 59 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Before/after JSON diagnostics were compared by filename, rule and message. E501 findings were also
+compared by their source line text against the parent commit. The comparison reported:
+
+```text
+Added lint findings: 0
+Removed lint findings: 0
+invalid-syntax: 0
+E501 baseline: 1049
+E501 current: 1049
+Added E501 source lines: 0
+Removed E501 source lines: 0
+```
+
+This satisfies the repository lint gate. Matching, tiering and unit selection are unaffected, so
+`tests.matchbench` was outside the required gate for this finding.
+
+### Needs decision
+
+None.
+
+---
+
 # FIXES — pass/wq-2026-12-17-support-12
 
 ## 2026-12-17-support-12 — MED — Probe accepts media without an audio stream as readable

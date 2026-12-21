@@ -2,7 +2,7 @@
 
 ffmpeg silently drops chapters when it writes an mp3, so after the encode we add them to the
 tag ffmpeg already wrote: the existing frames (TIT2, TPE1, APIC ...) are kept byte for byte,
-one CHAP frame per chapter and one CTOC frame are appended, and the tag's size is rewritten.
+one CHAP frame per chapter and an ordered CTOC tree are appended, and the tag's size is rewritten.
 ffprobe ``-show_chapters`` reads the result.
 """
 
@@ -47,8 +47,15 @@ def _ms(seconds) -> int:
     return max(0, min(int(round(float(seconds) * 1000)), 0xFFFFFFFE))
 
 
+def _ctoc_frame(element: str, flags: int, children: list[str]) -> bytes:
+    body = element.encode("latin-1") + b"\x00" + bytes([flags, len(children)])
+    for child in children:
+        body += child.encode("latin-1") + b"\x00"
+    return frame("CTOC", body)
+
+
 def chapter_frames(chapters: list[dict]) -> bytes:
-    """One CHAP per chapter (element ids ch1..chN) and a CTOC listing them in order."""
+    """One CHAP per chapter (element ids ch1..chN) and a CTOC tree listing them in order."""
     out = b""
     ids = []
     for index, chapter in enumerate(chapters, start=1):
@@ -58,17 +65,18 @@ def chapter_frames(chapters: list[dict]) -> bytes:
         body += struct.pack(">IIII", _ms(chapter["start"]), _ms(chapter["end"]), NO_OFFSET, NO_OFFSET)
         body += text_frame("TIT2", str(chapter.get("title") or element))
         out += frame("CHAP", body)
-    # CTOC body: element id "toc" NUL, flags byte, child count, then each child id NUL-terminated.
-    # Flags 0x03 = top-level (bit 1) + ordered (bit 0). Players treat a CTOC without the
-    # top-level bit as a nested table and ignore it as the chapter list; 0x00 (the
-    # prototype's value) therefore hides the chapters.
-    # The count is one byte: list the first MAX_CTOC_CHILDREN and stop (a wrapped count would
-    # claim 0 children while every id was still written). Every CHAP frame is still written.
-    listed = ids[:MAX_CTOC_CHILDREN]
-    toc = b"toc\x00" + b"\x03" + struct.pack(">B", len(listed))
-    for element in listed:
-        toc += element.encode("latin-1") + b"\x00"
-    return out + frame("CTOC", toc)
+    # The child count is one byte. Group consecutive children into ordered nested tables
+    # (flags 0x01), repeating for each level until the ordered root (0x03) can list them all.
+    next_table = 1
+    while len(ids) > MAX_CTOC_CHILDREN:
+        parents = []
+        for start in range(0, len(ids), MAX_CTOC_CHILDREN):
+            element = f"toc{next_table}"
+            next_table += 1
+            out += _ctoc_frame(element, 0x01, ids[start:start + MAX_CTOC_CHILDREN])
+            parents.append(element)
+        ids = parents
+    return out + _ctoc_frame("toc", 0x03, ids)
 
 
 def read_header(head: bytes):

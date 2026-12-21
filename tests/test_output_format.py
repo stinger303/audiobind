@@ -470,27 +470,44 @@ if __name__ == "__main__":
 
 
 class CtocCapTests(unittest.TestCase):
+    def assert_ordered_toc(self, n):
+        chapters = [{"start": i, "end": i + 1, "title": f"C{i}"} for i in range(n)]
+        header, frames, padding, _ = parse_tag(make_tag(id3.chapter_frames(chapters)))
+        self.assertEqual(sum(10 + len(body) for _, body in frames), header["size"])
+        self.assertEqual(padding, b"")
+        expected = [f"ch{i}".encode() for i in range(1, n + 1)]
+        chaps = [body.split(b"\x00", 1)[0] for fid, body in frames if fid == "CHAP"]
+        self.assertEqual(chaps, expected)
+        tables = {}
+        for fid, body in frames:
+            if fid != "CTOC":
+                continue
+            element, rest = body.split(b"\x00", 1)
+            self.assertNotIn(element, chaps)
+            self.assertNotIn(element, tables)
+            self.assertEqual(rest[0], 0x03 if element == b"toc" else 0x01)
+            children = rest[2:].split(b"\x00")
+            self.assertEqual(children.pop(), b"")
+            self.assertEqual(len(children), rest[1])
+            self.assertLessEqual(len(children), id3.MAX_CTOC_CHILDREN)
+            tables[element] = children
+
+        def expand(element):
+            if element in chaps:
+                return [element]
+            return [chapter for child in tables.pop(element) for chapter in expand(child)]
+
+        self.assertEqual(expand(b"toc"), expected)
+        self.assertEqual(tables, {})  # every table is reached exactly once
+
     def test_300_chapters_write_a_well_formed_ctoc(self):
-        chapters = [{"start": i, "end": i + 1, "title": f"C{i}"} for i in range(300)]
-        out = id3.chapter_frames(chapters)
-        pos, ctoc = 0, None
-        chaps = 0
-        while pos < len(out):
-            fid, size = out[pos:pos + 4], int.from_bytes(out[pos + 4:pos + 8], "big")
-            body = out[pos + 10:pos + 10 + size]
-            chaps += fid == b"CHAP"
-            if fid == b"CTOC":
-                ctoc = body
-            pos += 10 + size
-        self.assertEqual(pos, len(out))
-        self.assertEqual(chaps, 300)  # no chapter frame is dropped
-        self.assertEqual(ctoc[:4], b"toc\x00")
-        self.assertEqual(ctoc[4], 0x03)
-        self.assertEqual(ctoc[5], 255)  # not 300 & 0xFF == 44
-        children = ctoc[6:].split(b"\x00")[:-1]
-        self.assertEqual(len(children), 255)
-        self.assertEqual(children[0], b"ch1")
-        self.assertEqual(children[-1], b"ch255")
+        for n in (256, 300):
+            with self.subTest(chapters=n):
+                self.assert_ordered_toc(n)
+
+    def test_nested_tables_can_span_multiple_levels(self):
+        with mock.patch.object(id3, "MAX_CTOC_CHILDREN", 3):
+            self.assert_ordered_toc(10)
 
     def test_exactly_255_and_few_are_unchanged(self):
         for n in (1, 255):
