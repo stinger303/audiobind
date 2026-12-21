@@ -1,3 +1,115 @@
+# FIXES — pass/wq-2026-12-17-support-9
+
+## 2026-12-17-support-9 — MED — Preflight accepts overlapping library and output directories
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-9`, branch `pass/wq-2026-12-17-support-9`, base `b6e3c36`,
+  fix commit `dcd9346`.
+- **Status** Fixed. The regression tests and the full gate passed. Items left for the owner are under
+  Needs decision.
+- **Source** review-2026-12-17-support-b3ac05d.md. Confirmed at HEAD in `Config.preflight()`
+  (`audiobind/config.py`, line 667 at base, not 651-654 as the brief says; the code matches):
+  `if self.library_root.resolve() == self.output_root.resolve():` was the only overlap check. So
+  `OUTPUT_ROOT=/library/converted` passed, and every scan of `LIBRARY_ROOT` could pick up published books
+  as new sources.
+- **Change**
+  - `audiobind/config.py`: preflight resolves both roots once and keeps the equality check and its
+    message. It then refuses `output.is_relative_to(library)` or `library.is_relative_to(output)` with
+    `LIBRARY_ROOT (<lib>) and OUTPUT_ROOT (<out>) must not be nested inside one another`. This runs
+    before `ensure_dirs()` and the write probe, so a refused layout creates no directories and writes
+    nothing. `is_relative_to` compares whole path components, so a sibling such as `/data/library-out`
+    next to `/data/library` is still accepted. The check applies in both directions because the brief
+    asks to reject "ancestor relationships". With the library inside the output folder, publishing
+    writes `Author/Title` folders into the tree that holds the sources.
+  - `docs/configuration.md`: the `OUTPUT_ROOT` row now says the two roots must be separate and not
+    nested, and that symlinks are followed.
+- **Regression** `tests/test_config_preflight.py`, 4 new tests:
+  `test_output_inside_library_is_rejected_before_writing`, `test_output_symlinked_into_library_is_rejected`,
+  `test_library_inside_output_is_rejected_before_writing` (each also asserts that no state/work
+  directory was created and nothing was written), and `test_sibling_with_shared_name_prefix_is_accepted`.
+
+### Regression evidence
+
+With the fix applied, `python3 -m unittest tests.test_config_preflight -v`:
+
+```text
+test_library_inside_output_is_rejected_before_writing ... ok
+test_output_inside_library_is_rejected_before_writing ... ok
+test_output_symlinked_into_library_is_rejected ... ok
+test_same_resolved_root_is_rejected_before_writing ... ok
+test_sibling_with_shared_name_prefix_is_accepted ... ok
+...
+Ran 9 tests in 0.025s
+
+OK
+```
+
+With `audiobind/config.py` reverted and the tests kept (named stash, applied back by SHA and dropped):
+
+```text
+Ran 9 tests in 0.029s
+
+FAILED (failures=3)
+```
+
+The three nesting tests fail. The sibling test passes both before and after, as it should.
+
+### Gate (commit `dcd9346`)
+
+`python3 -m unittest discover -s tests -q`:
+
+```text
+----------------------------------------------------------------------
+Ran 4611 tests in 1017.131s
+
+OK
+
+[exited with code 0]
+```
+
+(4607 at the previous pass, plus the 4 new preflight tests.)
+
+`python3 docs/verify-page.py`. Port 8099 was held by another worktree (`OSError: [Errno 98] Address
+already in use`), so it ran in-process via runpy with `VERIFY_PORT=8139`:
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics` (ruff 0.17.4 through `/opt/data/briefs/tools/ruff_stats_s5.py --base=b6e3c36`,
+because `ruff` is not on PATH here). The worktree and the base are identical:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+  ...
+Found 1144 errors.          (base b6e3c36: Found 1144 errors.; invalid-syntax: 0 in both)
+```
+
+`python3 -m tests.matchbench` was not run. The change touches only startup root validation, not
+matching, tiering or unit selection.
+
+### Needs decision
+
+- **Existing nested installs will now refuse to start.** An install already running with
+  `OUTPUT_ROOT` inside `LIBRARY_ROOT` (or the reverse) fails at startup with the new message instead
+  of carrying on. That is what the finding asks for, but it is a behaviour change for upgraders, so
+  the owner may want a CHANGELOG line at release.
+- **Nesting that only exists on the host is not detectable here.** In Docker, `/library` and `/output`
+  are separate bind mounts. If the host folders are nested (for example `/mnt/user/books` →
+  `/library` and `/mnt/user/books/m4b` → `/output`), both paths look unrelated inside the container
+  and preflight accepts them. Catching that would take a device/inode walk of the library, or a scan-time
+  skip for any folder whose `(st_dev, st_ino)` equals the output root's. The owner should decide
+  whether that is wanted. It was not added here.
+- **`OUTPUT_FALLBACK_ROOTS` is not checked** for overlap with `LIBRARY_ROOT`. It was outside this
+  finding, and it is only read, never written.
+
 # FIXES — pass/wq-2026-12-17-support-8
 
 ## 2026-12-17-support-8 — MED — Distinct non-Latin book titles collapse into the same multipart group
