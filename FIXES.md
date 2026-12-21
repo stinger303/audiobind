@@ -1,3 +1,112 @@
+# FIXES — pass/wq-2026-12-17-ux-5
+
+## 2026-12-17-ux-5 — Removing a watch-folder book understates permanent deletion
+
+Severity HIGH · Kind COPY · Source review-2026-12-17-ux-b3ac05d.md
+
+### What changed
+
+Root cause: `abOpenDeleteModal` chose the confirm label from the row's *kind* (`data-source="ingest"`
+→ "Remove from library"). It ignored what the delete would actually do. For a watch-folder book with a
+published converted copy, confirming permanently deletes that copy. That contradicts the
+DECISIONS.md 2026-11-22 copy ruling, which requires that the button say `DELETE PERMANENTLY`.
+
+- `audiobind/web.py`: the new `_delete_warning()` returns the warning plus a `deletes_files` flag.
+  That flag is the same `removes_files` test that already picks "This permanently deletes … cannot
+  be undone". `_delete_confirmation()` keeps its signature as a wrapper. `delete_preflight()` (and so
+  `GET /api/delete-preflight`) now returns `deletes_files`.
+- The ingest source sentence now names the files that remain: "Your source files in
+  `<watch folder>/<torrent>` stay untouched and keep seeding in qBittorrent." (It used to say "The torrent
+  and its files stay in qBittorrent …".)
+- Modal JS: every book now opens on **DELETE PERMANENTLY**. A watch-folder book's title is "Delete
+  the converted copy?". It changes to "Remove from Audiobind?" / **Remove from library** only when the
+  server answers `deletes_files === false`. A missing flag keeps the permanent wording. During the
+  request, the "removing…" / "removing from Audiobind…" texts are used only for that soft case.
+  Every other case shows "deleting…" / "deleting permanently…".
+- `docs/using.md` "Deleting a book": documents the watch-folder wording.
+
+### Tests (fail before, pass after)
+
+- `tests/test_audit_p7_preflight.py::test_ux5_the_button_says_delete_permanently_whenever_files_go`
+  runs the real `abOpenDeleteModal` in Node across five cases: library, ingest+deletes, ingest+keeps,
+  ingest with no flag, and library+keeps. It checks the title, the button and `dataset.deletes` both
+  before and after the answer. The harness's stub confirm button gained `dataset: {}`, since a real
+  `<button>` always has one.
+- `tests/test_ingest_web.py`: two preflight tests. One covers an ingest row with a published copy:
+  `deletes_files` is True, the warning reads "permanently deletes … cannot be undone", and the source
+  folder is named. The other covers an ingest row with no copy: `deletes_files` is False. A script test
+  checks that the modal no longer picks "Remove from library" by row kind.
+
+Against the pre-fix `web.py` (the same tests, with only `audiobind/web.py` reverted to `f86f327`):
+
+```
+tests.test_ingest_web:
+ERROR: test_ux5_ingest_delete_of_a_published_copy_is_permanent_and_names_the_source
+ERROR: test_ux5_ingest_delete_with_no_published_copy_deletes_nothing
+FAIL: test_ux5_the_button_is_permanent_unless_the_server_says_nothing_is_deleted
+Ran 19 tests in 8.289s
+FAILED (failures=1, errors=2)
+
+tests.test_audit_p7_preflight:
+ERROR: test_ux5_the_button_says_delete_permanently_whenever_files_go
+Ran 9 tests in 3.031s
+FAILED (errors=1)
+```
+
+After the fix: `tests.test_audit_p7_preflight tests.test_ingest_web` → `Ran 28 tests … OK`.
+
+### Gate (run on code commit `0eea20a`; the commit was then amended to add only this FIXES.md)
+
+`python3 -m unittest discover -s tests -q` (Bash run_in_background, exit 0):
+
+```
+----------------------------------------------------------------------
+Ran 4550 tests in 827.624s
+
+OK
+```
+
+`python3 docs/verify-page.py`: port 8099 was held by another worktree (`OSError: [Errno 98] Address
+already in use`), so it was rerun in-process via `runpy` with `VERIFY_PORT=8137`:
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check .`: ruff is not on PATH in this sandbox. It ran as ruff 0.17.4 through
+`python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=f86f327`, which compares the worktree
+against a `git archive` of the base:
+
+```
+=== HEAD working tree      1049 E501   Found 1144 errors.   (0 invalid-syntax)
+=== base f86f327           1049 E501   Found 1144 errors.   (0 invalid-syntax)
+```
+
+The per-rule statistics match base line for line, so this change adds no findings. The first run found
+two new E501 lines in the new test. I wrapped them before running the suite.
+
+### Needs decision (owner)
+
+1. **Trigger labels.** The book window's button still reads **Remove from library** for a
+   watch-folder book. The kebab item reads **Delete…**. Both are rendered without disk reads (P7), so
+   they cannot know whether a copy will be deleted. The modal now states permanence before anything
+   happens, and the brief cited only the confirmation button, so I left the triggers alone. Relabel
+   the book-window trigger (for example **Delete…** everywhere) if you want the permanence named
+   one click earlier.
+2. **Soft-case tail (pre-existing, not changed).** When a watch-folder delete removes no file, the
+   warning ends "Your files stay on disk, so the next scan finds the book again." Ingest rows are
+   dismissed on delete, so scans skip them and that sentence is wrong for them. It is outside this
+   finding's scope.
+3. **Unverifiable legacy output.** A watch-folder row whose output record cannot be verified gets
+   `deletes_files: false`. The first click deletes nothing: the server first returns the exact paths
+   and asks the F15 question, whose button is **Delete book and these files**. Whether that F15
+   button should also say "permanently" is a copy call for the owner.
+
+---
+
 # FIXES — pass/wq-2026-12-17-ux-4
 
 ## 2026-12-17-ux-4 — Settings edits made during a save can be lost

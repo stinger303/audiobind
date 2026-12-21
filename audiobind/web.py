@@ -1937,12 +1937,16 @@ function abOpenDeleteModal(trigger) {
   const ingest = trigger.dataset.source === 'ingest';
   const modal = document.getElementById('ab-modal');
   const warning = document.getElementById('ab-modal-warning');
-  document.getElementById('ab-modal-title').textContent =
-    ingest ? 'Remove from Audiobind?' : 'Delete this book?';
+  const titleEl = document.getElementById('ab-modal-title');
+  // 2026-12-17-ux-5: a watch-folder book's converted copy is published audio, and deleting it is as
+  // permanent as any other delete. The modal opens on the permanent wording for every book and softens
+  // to "Remove from library" only when the server answers that no file will be deleted.
+  titleEl.textContent = ingest ? 'Delete the converted copy?' : 'Delete this book?';
   warning.textContent = 'Checking what this delete will remove\u2026';
   const confirmBtn = document.getElementById('ab-modal-confirm');
   confirmBtn.disabled = true;
-  confirmBtn.textContent = ingest ? 'Remove from library' : 'DELETE PERMANENTLY';
+  confirmBtn.textContent = 'DELETE PERMANENTLY';
+  confirmBtn.dataset.deletes = '1';
   modal.hidden = false;
   document.getElementById('ab-modal-cancel').focus();
   // an answer for a window that was closed, or reopened for another book, is not for this one
@@ -1955,6 +1959,11 @@ function abOpenDeleteModal(trigger) {
       if (!current()) return;
       if (result && result.ok && result.summary) {
         warning.textContent = result.summary;
+        if (ingest && result.deletes_files === false) {
+          titleEl.textContent = 'Remove from Audiobind?';
+          confirmBtn.textContent = 'Remove from library';
+          confirmBtn.dataset.deletes = '0';
+        }
         confirmBtn.disabled = false;
       } else {
         warning.textContent = (result && result.error) || unchecked;
@@ -2017,9 +2026,10 @@ function abModalConfirm() {
   if (abLegacyChoice) { abLegacyChoice('remove'); return; }  // F15: "Delete book and these files"
   const path = abDeleteTrigger ? abDeleteTrigger.dataset.path : '';
   if (!path) return;
-  const ingest = abDeleteTrigger.dataset.source === 'ingest';
   const trigger = abDeleteTrigger;
   const btn = document.getElementById('ab-modal-confirm');
+  // 2026-12-17-ux-5: "removing" only for a book whose delete removes no file; otherwise it is deleting
+  const removeOnly = trigger.dataset.source === 'ingest' && btn.dataset.deletes === '0';
   const cancelBtn = document.getElementById('ab-modal-cancel');
   const label = btn.textContent;
   const busy = on => {
@@ -2029,8 +2039,8 @@ function abModalConfirm() {
   };
   btn.disabled = true;
   busy(true);
-  btn.textContent = ingest ? 'removing\u2026' : 'deleting\u2026';
-  abToast(ingest ? 'removing from Audiobind\u2026' : 'deleting permanently\u2026');
+  btn.textContent = removeOnly ? 'removing\u2026' : 'deleting\u2026';
+  abToast(removeOnly ? 'removing from Audiobind\u2026' : 'deleting permanently\u2026');
   const sendDelete = extra => fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({action:'delete', path: path, confirm: true, ...extra})}).then(abJson);
   // F05: an outcome a reload follows is saved too, so the next page shows it again (abShowFlash)
@@ -12256,8 +12266,17 @@ def _delete_output_confirmation(unit, output_counts: Counter) -> str:
 
 
 def _delete_confirmation(unit, ingest_row: bool, output_counts: Counter, memo: dict | None = None) -> str:
+    return _delete_warning(unit, ingest_row, output_counts, memo)[0]
+
+
+def _delete_warning(unit, ingest_row: bool, output_counts: Counter,
+                    memo: dict | None = None) -> tuple[str, bool]:
+    """The delete warning, and whether confirming it deletes files from disk (2026-12-17-ux-5: the
+    modal's button says DELETE PERMANENTLY whenever it does, a watch-folder book included)."""
     try:
-        source = ("The torrent and its files stay in qBittorrent and keep seeding."
+        # 2026-12-17-ux-5: name the source files that stay, so "delete" is not read as reaching them
+        source = (f"Your source files in {ingest_mod.source_dir(unit.path)} stay untouched and keep "
+                  "seeding in qBittorrent."
                   if ingest_row else _delete_source_confirmation(unit, memo))
     except (OSError, RuntimeError):
         source = "Source files stay unless Audiobind can verify their ownership and permissions."
@@ -12274,7 +12293,7 @@ def _delete_confirmation(unit, ingest_row: bool, output_counts: Counter, memo: d
     else:
         lead = f"This permanently removes {name} from Audiobind."
         tail = "Your files stay on disk, so the next scan finds the book again."
-    return f"{lead} {source} {output} {tail}"
+    return f"{lead} {source} {output} {tail}", removes_files
 
 
 #: P7: the delete warning is built when Delete is opened, never while a page renders
@@ -12299,11 +12318,14 @@ def delete_preflight(state, rel: str) -> dict | None:
         folder = _output_folder_key(unit.output)
         output_counts[folder] = state.output_folder_count(folder)
     ingest_row = is_ingest_row(unit)
+    summary, deletes_files = _delete_warning(unit, ingest_row, output_counts, {})
     return {
         "ok": True,
         "path": unit.path,
         "ingest": ingest_row,
-        "summary": _delete_confirmation(unit, ingest_row, output_counts, {}),
+        "summary": summary,
+        # 2026-12-17-ux-5: the modal softens its button to "Remove from library" only when this is False
+        "deletes_files": deletes_files,
     }
 
 

@@ -464,7 +464,10 @@ If Audiobind cannot verify the published files of an older row, it lists the exa
 deleting anything and asks once more: **Delete book and these files**, **Delete book, keep these
 files**, or **Stop - delete nothing** (Escape and clicking outside the window also stop). Removing a
 watch folder row keeps its torrent
-seeding and dismisses the row so scans skip it.
+seeding and dismisses the row so scans skip it. Its source files in the watch folder are never
+touched, and the confirmation names that folder. If the row has a converted copy Audiobind will
+delete, the window asks **Delete the converted copy?** and the button reads **DELETE PERMANENTLY**;
+only a row with nothing to delete from disk gets **Remove from library**.
 
 ## Dismissing a publication quarantine
 

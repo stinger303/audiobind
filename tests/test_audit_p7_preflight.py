@@ -120,7 +120,7 @@ const els = {
   'ab-modal': {hidden: true},
   'ab-modal-title': {textContent: ''},
   'ab-modal-warning': {textContent: ''},
-  'ab-modal-confirm': {textContent: '', disabled: false},
+  'ab-modal-confirm': {textContent: '', disabled: false, dataset: {}},
   'ab-modal-cancel': {textContent: 'Cancel', disabled: false, focus() {}},
 };
 const document = {getElementById: id => els[id]};
@@ -164,6 +164,22 @@ const tick = () => new Promise(r => setTimeout(r, 5));
   answer(4, {ok: true, summary: 'LATE'});
   await tick();
   out.closed = {disabled: els['ab-modal-confirm'].disabled};
+  // 2026-12-17-ux-5: what the title and the button say, for each kind of book and each answer
+  const labels = () => ({title: els['ab-modal-title'].textContent,
+                         button: els['ab-modal-confirm'].textContent,
+                         deletes: els['ab-modal-confirm'].dataset.deletes});
+  const ingest = n => ({dataset: {path: 'ingest:Torrent ' + n, source: 'ingest'}, focus() {}});
+  const cases = [['library', trigger(6), true], ['ingestDeletes', ingest(7), true],
+                 ['ingestKeeps', ingest(8), false], ['ingestUnsaid', ingest(9), undefined],
+                 ['libraryKeeps', trigger(10), false]];
+  for (const [name, who, deletes] of cases) {
+    els['ab-modal'].hidden = false;
+    abOpenDeleteModal(who);
+    out[name + 'Waiting'] = labels();
+    answer(pending.length - 1, {ok: true, summary: 'W', deletes_files: deletes});
+    await tick();
+    out[name] = labels();
+  }
   console.log(JSON.stringify(out));
 })();
 """
@@ -199,6 +215,22 @@ class DeleteModalWaitsForTheWarning(unittest.TestCase):
         self.assertEqual(out["refused"], {"disabled": True, "text": "That book is gone"})
         self.assertTrue(out["down"]["disabled"])
         self.assertIn("could not be checked", out["down"]["text"])
+
+    def test_ux5_the_button_says_delete_permanently_whenever_files_go(self):
+        """2026-12-17-ux-5: a watch-folder book's confirm said "Remove from library" even when it
+        deleted the published copy. Every book opens on the permanent wording; only a server answer
+        that nothing is deleted (deletes_files false) softens a watch-folder book's button."""
+        out = self.run_harness()
+        permanent = {"button": "DELETE PERMANENTLY", "deletes": "1"}
+        for name in ("library", "ingestDeletes", "ingestUnsaid", "libraryKeeps"):
+            for when in (name + "Waiting", name):
+                self.assertEqual({k: out[when][k] for k in permanent}, permanent, when)
+        self.assertEqual(out["ingestDeletesWaiting"]["title"], "Delete the converted copy?")
+        self.assertEqual(out["ingestDeletes"]["title"], "Delete the converted copy?")
+        self.assertEqual(out["ingestKeepsWaiting"]["button"], "DELETE PERMANENTLY")
+        self.assertEqual(out["ingestKeeps"], {"title": "Remove from Audiobind?",
+                                              "button": "Remove from library", "deletes": "0"})
+        self.assertEqual(out["library"]["title"], "Delete this book?")
 
 
 if __name__ == "__main__":

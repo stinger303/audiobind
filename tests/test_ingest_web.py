@@ -2,6 +2,7 @@
 
 import re
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from audiobind import ingest, web
@@ -15,9 +16,9 @@ from audiobind.config import CONFIG
 from audiobind.state import UnitState
 
 try:
-    from live import LiveServerCase, audited_row
+    from live import LiveServerCase, audited_row, published_row
 except ImportError:
-    from tests.live import LiveServerCase, audited_row
+    from tests.live import LiveServerCase, audited_row, published_row
 
 try:
     from test_ingest_discovery import touch, tree_snapshot
@@ -108,6 +109,27 @@ class TestIngestRows(IngestWebCase):
         self.assertNotIn('data-source="ingest"', library_row)
         self.assertEqual(library_row.count('data-source="library"'), 1)  # the row only
         self.assertIn("This permanently ", web.delete_preflight(self.state, "Author/Book")["summary"])
+
+    def test_ux5_ingest_delete_of_a_published_copy_is_permanent_and_names_the_source(self):
+        """2026-12-17-ux-5: deleting a watch-folder book's converted copy deletes published audio. The
+        preflight must say so (the modal's button reads DELETE PERMANENTLY from it) and name the source
+        files that stay."""
+        folder = self.out / "Andy Weir" / "Project Hail Mary"
+        touch(str(folder / "Project Hail Mary.m4b"), b"m4b")
+        row = self.state.get(KEY)
+        self.state.save(published_row(replace(row, status="converted",
+                                              output=str(folder / "Project Hail Mary.m4b"))))
+        found = web.delete_preflight(self.state, KEY)
+        self.assertIs(found["deletes_files"], True)
+        self.assertIn("This permanently deletes Project Hail Mary", found["summary"])
+        self.assertIn("This cannot be undone.", found["summary"])
+        source = str(self.ingest_root / TORRENT)
+        self.assertIn(f"Your source files in {source} stay untouched", found["summary"])
+
+    def test_ux5_ingest_delete_with_no_published_copy_deletes_nothing(self):
+        found = web.delete_preflight(self.state, KEY)
+        self.assertIs(found["deletes_files"], False)
+        self.assertNotIn("cannot be undone", found["summary"])
 
     def test_search_for_ingest_narrows_to_ingest_rows(self):
         body = re.search(r'<tbody id="ab-body">(.*?)</tbody>', render_with_details(self.state, query="ingest"), re.S)
@@ -203,6 +225,20 @@ class TestPageScript(unittest.TestCase):
         self.assertIn("warning.textContent = result.summary", body)
         self.assertIn("'Remove from library'", body)
         self.assertIn("'DELETE PERMANENTLY'", body)  # a library row puts the usual label back
+
+    def test_ux5_the_button_is_permanent_unless_the_server_says_nothing_is_deleted(self):
+        """2026-12-17-ux-5: the confirm button said "Remove from library" for every watch-folder book,
+        even when confirming deleted its converted copy for good."""
+        start = web.SCRIPT.index("function abOpenDeleteModal")
+        body = web.SCRIPT[start:web.SCRIPT.index("function abModalCancel", start)]
+        self.assertNotIn("ingest ? 'Remove from library'", body)
+        self.assertIn("confirmBtn.textContent = 'DELETE PERMANENTLY';", body)
+        soften = body.index("result.deletes_files === false")
+        self.assertLess(soften, body.index("'Remove from library'"))
+        self.assertLess(body.index("confirmBtn.textContent = 'DELETE PERMANENTLY';"), soften)
+        confirm = web.SCRIPT[web.SCRIPT.index("function abModalConfirm"):]
+        confirm = confirm[:confirm.index("const sendDelete")]
+        self.assertIn("btn.dataset.deletes === '0'", confirm)
 
     def test_ingest_success_toast(self):
         start = web.SCRIPT.index("function abModalConfirm")
