@@ -3924,14 +3924,16 @@ function abSaveSettings(fbId, quiet, only) {
   const fb = document.getElementById(fbId || 'ab-settings-fb');
   const settings = {};
   const clear = [];
+  const submitted = {};
   document.querySelectorAll('[data-setting]').forEach(wrap => {
     const key = wrap.dataset.setting;
     if (only && !only.has(key)) return;  // a tile's own Save (abSaveTile): that tile's settings only
-    const box = wrap.querySelector('input[data-clear]');
-    if (box && box.checked) { clear.push(key); return; }
     const el = abSettingControl(wrap);
     if (!el) return;
+    const box = wrap.querySelector('input[data-clear]');
+    if (box && box.checked) { clear.push(key); submitted[key] = el.value; return; }
     if (String(el.value) === String(el.dataset.initial)) return;
+    submitted[key] = el.value;
     settings[key] = abSettingValue(el);
   });
   if (Object.keys(settings).length === 0 && clear.length === 0) {
@@ -3963,21 +3965,31 @@ function abSaveSettings(fbId, quiet, only) {
       document.querySelectorAll('[data-setting]').forEach(wrap => {
         const key = wrap.dataset.setting;
         const el = abSettingControl(wrap);
-        if (!el || !Object.prototype.hasOwnProperty.call(settings, key)) return;
-        if (Object.prototype.hasOwnProperty.call(clamped, key)) {
-          el.value = String(clamped[key].saved);
+        if (!el || !Object.prototype.hasOwnProperty.call(submitted, key)) return;
+        const secret = wrap.hasAttribute('data-secret');
+        const clearing = clear.includes(key);
+        const acknowledged = Object.prototype.hasOwnProperty.call(clamped, key)
+          ? clamped[key].saved : settings[key];
+        const saved = secret ? '' : String(acknowledged);
+        // Only replace the submitted input. A newer edit must stay dirty against the saved value.
+        if (el.value === submitted[key] && el.value !== saved) {
+          el.value = saved;
           if (el.type === 'number') abUnitShow(el);
         }
-        if (wrap.hasAttribute('data-secret')) {
-          el.value = '';  // the page never keeps a secret, not even the one just typed
-          el.placeholder = 'set - leave blank to keep it';
+        if (secret) {
+          el.placeholder = clearing ? 'not set' : 'set - leave blank to keep it';
+          if (clearing) {
+            const box = wrap.querySelector('input[data-clear]');
+            if (box) box.checked = false;
+          }
         }
-        el.dataset.initial = el.value;
+        el.dataset.initial = saved;
         if (wrap.hasAttribute('data-reload')) reload = true;
       });
+      if (abSettingsDirty()) fb.textContent += ' - unsaved changes remain';
       if (reload && !quiet) {
         // the Watcher status, the "set here" marks and any clamped value are rendered by the server
-        setTimeout(() => { location.reload(); }, 700);
+        setTimeout(() => { if (!abSettingsDirty()) location.reload(); }, 700);
       }
       document.querySelectorAll('[data-setting] .ab-custom').forEach(mark => {
         const key = mark.dataset.field;
@@ -4093,6 +4105,8 @@ document.addEventListener('DOMContentLoaded', () => abNameSettings(document));
 // update it before any reload), so "differs from that" is exactly "not saved yet".
 function abSettingsDirty() {
   return [...document.querySelectorAll('[data-setting]')].some(wrap => {
+    const box = wrap.querySelector('input[data-clear]');
+    if (box && box.checked) return true;
     const el = abSettingControl(wrap);
     return el && String(el.value) !== String(el.dataset.initial);
   });

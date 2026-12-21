@@ -1,3 +1,111 @@
+# FIXES — pass/wq-2026-12-17-ux-4
+
+## 2026-12-17-ux-4 — Settings edits made during a save can be lost
+
+Severity HIGH · Kind UX · Source review-2026-12-17-ux-b3ac05d.md
+
+### What changed
+
+`abSaveSettings` in `audiobind/web.py` now snapshots the raw submitted input values and uses the
+acknowledged request value (or the server's clamped value) as each field's saved baseline. The
+handler updates the visible input only if it still contains the submitted value. Secret fields
+retain an empty baseline and newer typed secrets remain unsaved. Acknowledged Clear actions reset
+their checkboxes so a subsequent save can submit a replacement secret. The feedback says when
+unsaved changes remain, and scheduled reloads check for those edits before navigating.
+
+Updated `docs/using.md` and the existing Settings script tests. Added nine regression cases in
+`tests/test_settings_save_inflight.py` that execute the actual save and dirty-check functions in
+Node with controlled responses and timers. They cover a later select edit and its next POST,
+clamping with and without a later edit, numeric normalization, secret replacement and Clear,
+reload timing, and HTTP refusal.
+
+### Regression evidence
+
+The final regression file was run against a disposable archive of the parent `40c498c`.
+`python3 -m unittest tests.test_settings_save_inflight -v` exited 1.
+
+```
+----------------------------------------------------------------------
+Ran 9 tests in 0.201s
+
+FAILED (failures=6)
+```
+
+The same command on the fixed worktree exited 0.
+
+```
+----------------------------------------------------------------------
+Ran 9 tests in 0.181s
+
+OK
+```
+
+### Gate
+
+All checks ran after code commit `1ddde09` on branch `pass/wq-2026-12-17-ux-4` in the specified
+worktree. The earlier suite run was stopped after correcting a select fixture to use the actual
+`M4B + MP3` option. The complete gate was rerun on the amended code commit.
+
+`python3 -m unittest discover -s tests -q` (exit 0):
+
+```
+----------------------------------------------------------------------
+Ran 4546 tests in 828.355s
+
+OK
+```
+
+`VERIFY_PORT=40183 python3 docs/verify-page.py` (exit 0, 249 `ok` lines) used its own disposable
+server and state. Actual final output:
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check .` (exit 1 for inherited findings) used Ruff 0.17.8 from the existing temporary lint
+environment. Actual `ruff check . --statistics` output:
+
+```
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1144 errors.
+[*] 59 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+The pre-fix and committed-code JSON diagnostics were compared by relative file, rule, message and
+source line. Actual comparison output:
+
+```
+Before: 1144 After: 1144
+Added: 0 Removed: 0
+invalid-syntax: 0
+E501: 1049
+```
+
+The AGENTS.md lint gate passes with the pre-existing baseline. Matching, tiering and unit selection
+were untouched, so the separate matchbench gate was unnecessary. Full command logs are retained
+outside Git at `/tmp/ab-2026-12-17-ux-4/` (`full.log`, `verify.log`, `ruff.log`, `ruff-stats.log`,
+`ruff-compare.log`, `regression-before-final.log`, `regression-after-final.log`).
+
+### Needs decision
+
+None. The finding is fixed and the gate passes. The single finding commit includes this report,
+with application code and tests identical to the gated commit.
+
 # FIXES — pass/wq-2026-12-17-ux-3
 
 ## 2026-12-17-ux-3 — Narrator disagreements are incorrectly explained as runtime mismatches

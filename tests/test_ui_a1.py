@@ -223,7 +223,7 @@ class TestSettingsKeepUnsavedEdits(unittest.TestCase):
         self.assertIn("String(el.dataset.initial)", fn)  # the same test Save uses for "changed"
         # a successful save moves the baseline before it reloads, or Save itself would prompt
         save = body_of(script, "abSaveSettings")
-        self.assertLess(save.index("el.dataset.initial = el.value"), save.index("location.reload()"))
+        self.assertLess(save.index("el.dataset.initial = saved"), save.index("location.reload()"))
 
 
 class TestPhoneInputs(unittest.TestCase):

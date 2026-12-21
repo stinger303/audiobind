@@ -265,7 +265,7 @@ class SaveOnlyPostsMountedChangedFields(TabsCase):
         node = shutil.which("node")
         self.assertIsNotNone(node, "node is required to run the page-script tests")
         source = "\n".join(function_source(web.SETTINGS_SCRIPT, name) for name in
-                           ("abSettingControl", "abSettingValue", "abSaveSettings"))
+                           ("abSettingControl", "abSettingValue", "abSaveSettings", "abSettingsDirty"))
         script = """
 function wrap(key, value, initial) {
   const control = {tagName: 'INPUT', type: 'text', value, dataset: {initial}};
