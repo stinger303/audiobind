@@ -1817,41 +1817,45 @@ def write_labels(path: Path = LABELS) -> str:
 
 
 # ------------------------------------------------------------------------- corpus import
+def corpus_row_from_db(r: sqlite3.Row) -> dict:
+    """One corpus row from one ``units`` row. The single place a state-DB row becomes a corpus row,
+    shared by ``import`` and ``replay`` so a unit is rebuilt the same way in both."""
+    detail = {}
+    try:
+        detail = json.loads(r["detail"] or "{}") or {}
+    except ValueError:
+        pass
+    match = detail.get("match") or {}
+    source = detail.get("source") or {}
+    key = r["path"]
+    ingest_row = key.startswith(units.RESERVED_KEY_PREFIX)
+    files = int(source.get("files") or r["files"] or 1)
+    ext = os.path.splitext(key)[1].lower()
+    if "#" in key and not ingest_row:
+        shape = "bucket"
+    elif ingest_row and files == 1 and ext in AUDIO_EXT:
+        shape = "file"
+    else:
+        shape = "folder"
+    embedded = match.get("name_source") == "embedded"
+    return {
+        "key": key, "source": "ingest" if ingest_row else "library", "shape": shape, "name": "",
+        "files": str(files), "parts": str(int(source.get("parts") or 1)),
+        "hours": f"{float(r['hours'] or 0):.2f}", "status": r["status"] or "", "db_tier": r["confidence"] or "",
+        "db_asin": r["asin"] or "", "pin": r["asin_override"] or "",
+        "rec_title": match.get("query_title") or "", "rec_author": match.get("query_author") or "",
+        "name_source": match.get("name_source") or "",
+        "tag_author": (match.get("query_author") or "") if embedded else "",
+        "tag_title": (match.get("query_title") or "") if embedded else "",
+    }
+
+
 def corpus_from_db(db_path: str) -> list[dict]:
     """Corpus rows from a state database (read-only)."""
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
-    rows = []
-    for r in db.execute("SELECT * FROM units WHERE path IS NOT NULL AND path != '' ORDER BY path"):
-        detail = {}
-        try:
-            detail = json.loads(r["detail"] or "{}") or {}
-        except ValueError:
-            pass
-        match = detail.get("match") or {}
-        source = detail.get("source") or {}
-        key = r["path"]
-        ingest_row = key.startswith(units.RESERVED_KEY_PREFIX)
-        files = int(source.get("files") or r["files"] or 1)
-        ext = os.path.splitext(key)[1].lower()
-        if "#" in key and not ingest_row:
-            shape = "bucket"
-        elif ingest_row and files == 1 and ext in AUDIO_EXT:
-            shape = "file"
-        else:
-            shape = "folder"
-        embedded = match.get("name_source") == "embedded"
-        rows.append({
-            "key": key, "source": "ingest" if ingest_row else "library", "shape": shape, "name": "",
-            "files": str(files), "parts": str(int(source.get("parts") or 1)),
-            "hours": f"{float(r['hours'] or 0):.2f}", "status": r["status"] or "", "db_tier": r["confidence"] or "",
-            "db_asin": r["asin"] or "", "pin": r["asin_override"] or "",
-            "rec_title": match.get("query_title") or "", "rec_author": match.get("query_author") or "",
-            "name_source": match.get("name_source") or "",
-            "tag_author": (match.get("query_author") or "") if embedded else "",
-            "tag_title": (match.get("query_title") or "") if embedded else "",
-        })
-    return rows
+    return [corpus_row_from_db(r) for r in
+            db.execute("SELECT * FROM units WHERE path IS NOT NULL AND path != '' ORDER BY path")]
 
 
 def import_db(db_path: str, drop_missing: bool = False) -> str:

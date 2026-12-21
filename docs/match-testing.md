@@ -18,6 +18,7 @@ python -m tests.matchbench mutate --check   # ... and exit 1 if the profile diff
 python -m tests.matchbench mutate --cases   # flip every adversarial expectation; which ones does the gate notice (~1 s)
 python -m tests.matchbench mutate --cases --check   # ... and exit 1 if that differs from case_mutations.csv
 python -m tests.matchbench import --db /path/to/audiobind.db   # merge new library rows into the corpus
+python -m tests.matchbench replay --db /path/to/audiobind.db   # re-decide every pinned unit; exit 1 on a wrong auto-pick
 python -m tests.matchbench refresh      # fetch lookups the frozen cache lacks (network, additions only)
 python -m tests.matchbench drift        # re-fetch every frozen answer live; report what would change
 python -m tests.matchbench calibrate    # how well the synthetic catalog model matches real answers
@@ -337,6 +338,48 @@ Agreement proves nothing about what both paths have to assume, because the corpu
 better: a pinned row is matched without its pin; codecs are guessed from the extension and a
 folder's files are taken as MP3; embedded tags exist only for the rows where they won; a
 part-bucket's folder names are rebuilt from its key; the catalog is the frozen one.
+
+## Owner decisions: `replay --db`
+
+Every unit in the state DB with an `asin_override` is an edition somebody already decided, and the
+corpus holds only some of them (123 rows; the live DB had 169 pinned of 261 on 2026-12-20). `replay`
+asks, of each: would today's matcher still get there on its own?
+
+```bash
+python3 -m tests.matchbench replay --db /path/to/copy-of-audiobind.db            # only the rows that changed
+python3 -m tests.matchbench replay --db /path/to/copy-of-audiobind.db --all      # ... and the unchanged ones
+python3 -m tests.matchbench replay --db /path/to/copy-of-audiobind.db --json     # a JSON list, worst first
+```
+
+Each `units` row with a non-empty `asin_override` is rebuilt by the same function `import` uses
+(`bench.corpus_row_from_db`), then run through the bench's own row path (`bench.evaluate_row`) against
+the frozen catalog **without its pin**, so the question is whether the matcher would have found it.
+Nothing is fetched: a lookup the cache lacks makes the row `unknown`, never a failure.
+
+| status | meaning |
+| --- | --- |
+| `same` | the pipeline would convert/remux unseen, and the pick is the owner's ASIN |
+| `wrong_auto` | it would convert/remux unseen onto a **different** ASIN - the one that damages a library |
+| `ambiguous` | it would not convert unseen (hold or review), whichever edition it leans to |
+| `unknown` | cannot be judged offline: a frozen lookup is missing, the row cannot be rebuilt, or the matcher raised (the reason is printed) |
+
+Exit 1 if and only if some row is `wrong_auto`; otherwise 0. A DB that cannot be opened is exit 2 with
+the reason on stderr: that is not a verdict. `ambiguous` is for the owner to read, not a failure: a
+pick that was fine to convert is now held or sent to review, which is the safe direction.
+
+* **Coverage is the frozen cache's.** A pinned book that is not in the corpus has no cached search
+  answers, so most of a live DB's extra rows come back `unknown` until `refresh` has fetched them
+  (a reviewed act, see below). The summary line counts them; do not read "0 wrong_auto" as covering
+  them.
+* **Not every pin is the owner's.** `pin_source` is empty for a pin the operator set and `download`
+  for one the app set itself when it fetched the book for the wishlist. Both are replayed, and a
+  `download` pin is labelled in the text output (and carried in `--json`) so it can be told apart.
+* **Read-only, on a copy.** The DB is opened `mode=ro` with `query_only` on, and the bench's network
+  seal stays in place. SQLite still creates empty `-wal`/`-shm` files beside a WAL database it reads,
+  so point `--db` at a copy rather than the live file. The DB file itself is never written.
+* It is not part of the gate or the baseline, and `tests/test_matchbench_replay.py` is the only thing
+  the suite runs of it. It is unrelated to `docs/match-replay.py` above, which cross-checks the
+  corpus with a second implementation.
 
 ## Property tests: generated inputs on the public surface
 

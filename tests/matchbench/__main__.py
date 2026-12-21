@@ -1,4 +1,4 @@
-"""python -m tests.matchbench [check|accept|labels|mutate|import|refresh|drift|calibrate|results]
+"""python -m tests.matchbench [check|accept|labels|mutate|import|replay|refresh|drift|calibrate|results]
 - see docs/match-testing.md."""
 
 from __future__ import annotations
@@ -37,6 +37,11 @@ def main(argv=None) -> int:
     dr = sub.add_parser("drift", help="re-fetch every frozen response live and report what would change")
     dr.add_argument("--out", default="", help="write the live catalog here (never over the frozen one)")
     sub.add_parser("calibrate", help="how closely the synthetic catalog model reproduces the frozen answers")
+    rep = sub.add_parser("replay", help="re-decide every unit with an asin_override from a state DB "
+                                        "(read-only, offline); exit 1 if one would auto-convert another ASIN")
+    rep.add_argument("--db", required=True, help="path to the state database (opened read-only)")
+    rep.add_argument("--all", action="store_true", help="also print the rows whose decision is unchanged")
+    rep.add_argument("--json", action="store_true", help="print the rows as a JSON list")
     res = sub.add_parser("results", help="print this run's per-row results as CSV")
     res.add_argument("--all", action="store_true", help="include the adversarial cases")
     args = ap.parse_args(argv)
@@ -45,6 +50,18 @@ def main(argv=None) -> int:
     if cmd == "import":
         print(bench.import_db(args.db, args.drop_missing))
         return 0
+    if cmd == "replay":
+        import sqlite3
+
+        from . import replay
+
+        try:
+            results = replay.replay(args.db)
+        except (sqlite3.Error, OSError) as exc:
+            print(f"replay: cannot read {args.db}: {exc}", file=sys.stderr)
+            return 2
+        print(replay.render_json(results, args.all) if args.json else replay.render_text(results, args.all))
+        return replay.exit_code(results)
     if cmd == "labels":
         print(bench.write_labels())
         return 0

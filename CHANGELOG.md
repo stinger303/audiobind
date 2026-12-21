@@ -7,6 +7,17 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [Unreleased]
+
+### The owner's past decisions become a release check
+
+`python3 -m tests.matchbench replay --db <copy of the state DB>` takes every unit that has an
+`asin_override`, runs it through the current matcher offline against the frozen catalog (the pin is
+not given to the matcher), and prints only the decisions that moved: `wrong_auto` (it would now
+convert a different ASIN unseen), `ambiguous` (it would hold or review) and `unknown` (the frozen
+cache cannot answer). It exits 1 only on `wrong_auto`. Test tooling only: the matcher, the gate and
+the baseline are unchanged. See `docs/match-testing.md`.
+
 ## [0.26.15] - 2026-12-20
 
 ### Deluge 2.2 says which version it is
