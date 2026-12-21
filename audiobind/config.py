@@ -1003,16 +1003,25 @@ _LOGIN_LOGGED: set[tuple[str, str]] = set()
 
 def _without_login(key: str, value):
     """SEC-05c: a saved URL with ``user:pass@`` in it (a legacy or malformed value the Settings
-    validator never saw) is used without the login, and that is logged once - never the value."""
+    validator never saw) is used without the login, and that is logged once - never the value.
+    2026-12-17-support-3: an ``@`` outside the authority (``http://nas/qbit@other``) is not a login and
+    the value is kept as it is; one whose host cannot be read with certainty is not used at all ("")."""
     if key not in URL_SETTING_KEYS or not isinstance(value, str) or "@" not in value:
+        return value
+    try:
+        clean = strip_url_login(value)
+        why = ("held a login (user:pass@); it was removed and the address is used without it - "
+               "save the field again to store it clean")
+    except ValueError:
+        clean = ""
+        why = "has an @ but no clear host[:port]; it is not used - save the field again"
+    if clean == value:
         return value
     seen = (key, hashlib.sha256(value.encode("utf-8", "replace")).hexdigest())
     if seen not in _LOGIN_LOGGED:
         _LOGIN_LOGGED.add(seen)
-        logging.getLogger("audiobind").warning(
-            "saved setting %s held a login (user:pass@); it was removed and the address is used "
-            "without it - save the field again to store it clean", key)
-    return strip_url_login(value)
+        logging.getLogger("audiobind").warning("saved setting %s %s", key, why)
+    return clean
 
 
 def set_effective(state) -> None:

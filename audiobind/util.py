@@ -34,17 +34,34 @@ def redact_url(url) -> str:
     return text if at < 0 else f"{scheme}://***{rest[at:]}"
 
 
+#: 2026-12-17-support-3: what may stay in a URL authority once its login is gone - an RFC 3986 reg-name
+#: or a bracketed IPv6 literal, then an optional numeric port
+_URL_HOSTPORT_RE = re.compile(r"(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._~%!$&'()*+,;=-]+)(?::([0-9]{1,5}))?")
+
+
 def strip_url_login(url) -> str:
-    """SEC-05c: ``url`` without its login - everything up to the LAST ``@`` (after the scheme, if
-    there is one) is dropped, so a password holding ``/`` or ``@`` goes whole. No ``@``: unchanged."""
+    """SEC-05c: ``url`` without its login. 2026-12-17-support-3: the login is looked for only in the
+    authority - the text after ``scheme://`` (or from the start) up to the first ``/``, ``?`` or ``#``,
+    the same split urllib uses to pick the host - and ends at the last ``@`` there, so a password
+    with ``@`` in it goes whole. An ``@`` in the path, query or fragment is not a login and stays.
+    No ``@`` at all: unchanged. Raises ValueError when the value has an ``@`` but its host[:port] is
+    not well formed (e.g. ``http://user:p/w@host``, an unencoded ``/`` in a password) or the authority
+    holds a ``\\``: which host it
+    names is a guess, and a guess could hand the login to the wrong one."""
     text = str(url or "")
-    at = text.rfind("@")
-    if at < 0:
+    if "@" not in text:
         return text
-    scheme, sep, _rest = text.partition("://")
-    if sep and _URL_SCHEME_RE.fullmatch(scheme):
-        return f"{scheme}://{text[at + 1:]}"
-    return text[at + 1:]
+    scheme, sep, rest = text.partition("://")
+    if not sep or not _URL_SCHEME_RE.fullmatch(scheme):
+        scheme, sep, rest = "", "", text
+    end = min((i for i in (rest.find(c) for c in "/?#") if i >= 0), default=len(rest))
+    authority = rest[:end]
+    _login, at, hostport = authority.rpartition("@")
+    found = _URL_HOSTPORT_RE.fullmatch(hostport)
+    # "\" ends the host for a browser-style parser but not for urllib: the two would pick different hosts
+    if not found or int(found.group(1) or 0) > 65535 or "\\" in authority:
+        raise ValueError("URL authority is not host[:port]")
+    return text if not at else f"{scheme}{sep}{hostport}{rest[end:]}"
 
 
 YEAR_RE = re.compile(r"[\(\[]\s*(19|20)\d{2}\s*[\)\]]")

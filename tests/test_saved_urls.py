@@ -77,15 +77,40 @@ class StrippedOnReadTests(SavedUrlCase):
             self.store(qbit_url=f"http://{USER}:{SECRET}@other:8080")
         self.assertEqual(len(logs.output), 1)
 
-    def test_a_password_with_slash_or_at_is_removed_whole(self):
-        for raw, want in ((f"http://{USER}:p/{SECRET}@host:8080", "http://host:8080"),
-                          (f"http://{USER}:p@{SECRET}@host:8080/transmission/rpc",
+    def test_a_password_with_at_is_removed_whole(self):
+        for raw, want in ((f"http://{USER}:p@{SECRET}@host:8080/transmission/rpc",
                            "http://host:8080/transmission/rpc"),
                           (f"{USER}:{SECRET}@host:8080", "host:8080")):
             with self.subTest(raw=raw), self.assertLogs("audiobind", logging.WARNING):
                 self.store(transmission_url=raw)
                 got = config.setting_effective("transmission_url")
                 self.assertEqual(got, want)
+
+    def test_an_at_outside_the_authority_is_not_a_login(self):
+        # 2026-12-17-support-3: these are valid URLs for host "nas"; cutting at the last "@" sent
+        # the client (and its login) to other.example instead
+        for raw in ("http://nas/qbit@other.example", "http://nas:8080/x?to=a@other.example",
+                    "https://nas/rpc#me@other.example"):
+            with self.subTest(raw=raw), self.assertNoLogs("audiobind", logging.WARNING):
+                self.store(qbit_url=raw)
+                self.assertEqual(config.setting_effective("qbit_url"), raw)
+                self.assertEqual(config.effective_val("qbit_url"), raw)
+
+    def test_a_login_before_a_path_with_at_keeps_the_real_host(self):
+        with self.assertLogs("audiobind", logging.WARNING) as logs:
+            self.store(qbit_url=f"http://{USER}:{SECRET}@nas:8080/qbit@other.example")
+        self.assertEqual(config.setting_effective("qbit_url"), "http://nas:8080/qbit@other.example")
+        self.assertClean("\n".join(logs.output), "log")
+
+    def test_an_unclear_host_is_not_used(self):
+        # an unencoded "/" in a password reads, strictly, as host "legacyuser" with port "p" - malformed;
+        # the host after the "@" is a guess, and a guess can hand the login to the wrong server
+        for raw in (f"http://{USER}:p/{SECRET}@host:8080", f"http://{USER}:{SECRET}@", f"http://{USER}@h:99999",
+                    f"http://{USER}:{SECRET}@a b", f"http://{USER}:{SECRET}@h\\@other.example"):
+            with self.subTest(raw=raw), self.assertLogs("audiobind", logging.WARNING) as logs:
+                self.store(transmission_url=raw)
+                self.assertEqual(config.setting_effective("transmission_url"), "")
+                self.assertClean("\n".join(logs.output), "log")
 
     def test_a_well_formed_url_is_unchanged(self):
         with self.assertNoLogs("audiobind", logging.WARNING):
@@ -94,6 +119,30 @@ class StrippedOnReadTests(SavedUrlCase):
         self.assertEqual(config.setting_effective("rtorrent_url"), "scgi://rt:5000")
         self.assertEqual(config.setting_effective("qbit_url"), "http://env-qbit:8080")  # the env default
         self.assertEqual(config.effective_val("qbit_url"), "http://env-qbit:8080")
+
+
+class StripUrlLoginTests(unittest.TestCase):
+    def test_login_is_taken_only_from_the_authority(self):
+        from audiobind.util import strip_url_login
+
+        for raw, want in (("http://nas/qbit@other.example", "http://nas/qbit@other.example"),
+                          ("http://u:p@nas/qbit@other.example", "http://nas/qbit@other.example"),
+                          ("http://u:p@s@nas:8080?x=@y", "http://nas:8080?x=@y"),
+                          ("http://u:p@[::1]:8080/rpc", "http://[::1]:8080/rpc"),
+                          ("scgi://u@rt:5000", "scgi://rt:5000"),
+                          ("u:p@nas/a@b", "nas/a@b"),
+                          ("nas/a@b", "nas/a@b"),
+                          ("http://nas:8080", "http://nas:8080"),
+                          ("", "")):
+            self.assertEqual(strip_url_login(raw), want, raw)
+
+    def test_malformed_authority_is_rejected(self):
+        from audiobind.util import strip_url_login
+
+        for raw in ("http://u:p/w@host", "http://u:p@", "http://u@h:x", "http://u@h:70000", "http://u@[::1",
+                    "http://u@h\\@evil", "http://u@h:80:80", "u:p/w@host"):
+            with self.assertRaises(ValueError, msg=raw):
+                strip_url_login(raw)
 
 
 class NeverShownTests(SavedUrlCase):
