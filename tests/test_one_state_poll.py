@@ -31,6 +31,7 @@ function abQBar() {}
 function abBusy() { return busy; }
 function abReloadKeepPlace() { reloads += 1; }
 const document = {getElementById: () => null};
+const window = {};
 let lastCounts = null;
 %s
 (async () => {

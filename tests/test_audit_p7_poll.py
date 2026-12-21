@@ -153,6 +153,7 @@ TICK = """
 let reloads = 0, busy = false, lastCounts = null, calls = 0;
 const els = {};
 const document = {getElementById: id => els[id] || null};
+const window = {};
 const location = {href: ''};
 let answers = [];
 function fetch(url, init) {
@@ -212,6 +213,61 @@ const result = await tick();
 console.log(JSON.stringify({reloads, result}));
 """)
         self.assertEqual(out, {"reloads": 1, "result": "active"})
+
+    def test_a_change_before_the_first_poll_is_not_swallowed_as_the_baseline(self):
+        # ux-10: the page was built at r1; a conversion finished (r2) while the tab was hidden / a book
+        # window was open, so the first poll sees r2. It used to become the baseline and the page showed
+        # the old status until something else changed. Now it is pending until the page reloads.
+        out = self.run_tick("""
+window.AB_REV = 'r1';
+answers = [ok({...BASE, rev: 'r2'})];
+busy = true;
+const first = await tick();
+const whileOpen = reloads;
+busy = false;
+const later = [await tick(), await tick()];
+console.log(JSON.stringify({first, whileOpen, reloads: reloads > 0, later}));
+""")
+        self.assertEqual(out, {"first": "active", "whileOpen": 0, "reloads": True,
+                               "later": ["active", "active"]})
+
+    def test_a_first_poll_matching_the_page_is_the_baseline(self):
+        out = self.run_tick("""
+window.AB_REV = 'r1';
+answers = [ok(BASE)];
+const results = [await tick(), await tick()];
+console.log(JSON.stringify({reloads, results}));
+""")
+        self.assertEqual(out, {"reloads": 0, "results": ["idle", "idle"]})
+
+    def test_a_conversion_that_ends_behind_the_book_window_reloads_when_it_closes(self):
+        # the scenario the review described: the change lands while the window is open
+        out = self.run_tick("""
+window.AB_REV = 'r1';
+answers = [ok({...BASE, running: 'A/1'}), ok({...BASE, rev: 'r2'})];
+await tick();
+busy = true;
+await tick();
+const whileOpen = reloads;
+busy = false;
+await tick();
+console.log(JSON.stringify({whileOpen, after: reloads}));
+""")
+        self.assertEqual(out, {"whileOpen": 0, "after": 1})
+
+    def test_the_library_page_carries_the_revision_it_was_built_from(self):
+        from audiobind.state import State, UnitState
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = State(Path(tmp))
+            try:
+                state.save(UnitState(path="A/0", status="review"))
+                page = web.render(state, "all")
+                rev = web.snapshot(state)["rev"]
+            finally:
+                state.close()
+        data = json.loads(page.split('id="ab-data">', 1)[1].split("</script>", 1)[0])
+        self.assertEqual(data["AB_REV"], rev)
 
     def test_an_unchanged_idle_page_polls_and_reloads_nothing(self):
         out = self.run_tick("""

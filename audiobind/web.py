@@ -3097,7 +3097,15 @@ function abWatchState(d) {
   // Retry now / Choose the exact Audible edition always gets its fresh detail rendered
   const sig = JSON.stringify(d.counts) + '|' + d.running + '|' + (d.rev || '') + '|'
     + (d.scan && d.scan.scanning ? 'S' : '') + '|' + JSON.stringify(d.waiting || []);
-  if (lastCounts === null) { lastCounts = sig; return false; }
+  // ux-10: the first answer is the baseline only if it is what the page shows. When the server has moved
+  // past the revision the page was built from (a conversion finished while the tab sat hidden, or before
+  // the first poll with a book window open), that change is still pending: '' never equals a signature,
+  // so every poll counts it as moved until the page has actually reloaded
+  if (lastCounts === null) {
+    const behind = !!(window.AB_REV && d.rev && d.rev !== window.AB_REV);
+    lastCounts = behind ? '' : sig;
+    if (!behind) return false;
+  }
   const moved = sig !== lastCounts;
   if (moved && !abBusy() && !(d.scan && d.scan.scanning)) { abReloadKeepPlace(); }
   return moved;
@@ -11332,6 +11340,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     library and every Previous / Next link carries them."""
     mode = (view_mode or "").strip().lower()
     mode = mode if mode in VIEW_MODES else VIEW_MODES[0]
+    # ux-10: the revision this page is built from, read before the rows (as render_series does), so the
+    # page's first poll can tell a change it never showed from the baseline
+    rev = _page_revision(state)
     counts = state.counts()
     stats = library_stats(state)
     status = (status or "").strip().lower()
@@ -11791,7 +11802,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         query=_attr(query),
         page_data=_data_json({"AB_QUERY": query, "AB_STATUS": status, "AB_SERIES": series,
                               "AB_SOURCE": source, "AB_PAGES": pages,
-                              "AB_SORT_COLUMN": sort_column, "AB_SORT_DIR": sort_dir}),
+                              "AB_SORT_COLUMN": sort_column, "AB_SORT_DIR": sort_dir,
+                              "AB_REV": rev}),
         empty_more=empty_more,
     )
 
