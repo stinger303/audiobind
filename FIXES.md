@@ -1,4 +1,145 @@
-# FIXES — pass/wq-2026-12-19-web-2
+# FIXES — pass/wq-2026-12-19-web-3
+
+## 2026-12-19-web-3 — HIGH — Delete confirmation can authorize removal of a subsequently replaced book
+
+- **Status** Fixed. The required gate passed on the code commit (see below).
+- **Target** `/opt/data/wt-wq-2026-12-19-web-3`, branch `pass/wq-2026-12-19-web-3`, base `9bef773`.
+- **Commit** `3d16f15 2026-12-19-web-3: bind delete confirmation to the preflight revision and file
+  inventory`. The gate ran on that commit. The next commit adds only this report.
+- **Code vs brief** The cited lines resolve at the base, a few lines off. 12218-12223 is
+  `_delete_source_confirmation` (the warning text, built by the preflight). 2027-2028 is
+  `abModalConfirm`. 14201-14209 is the start of the `delete` branch of `_handle_unit_action`. The
+  evidence line `JSON.stringify({action:'delete', path: path, confirm: true, ...extra})` was at 2045.
+  It sent nothing that tied the confirm to the warning the operator had read. The executor re-read
+  the row under its locks and deleted whatever that row and its folders held *then*.
+
+### What changed
+
+- `audiobind/web.py`, new `delete_revision(unit)`. It is a sha256 over three things:
+  - the whole row, every column. This covers `output` and the recorded source ownership in `detail`.
+    Only `detail.reopen` is left out: the page clears it when it shows the book, and it does not
+    change what a delete removes.
+  - the source inventory a delete would take, through `pipeline.source_entries` (each entry's
+    size/mtime_ns, or kind/inode for links). It covers the recorded targets, or the unit's folder
+    for a legacy row with nothing recorded.
+  - the output folder's files, each with `file_identity` [size, mtime_ns], or just the output file
+    when it sits directly in the output root.
+
+  An unreadable or absent part becomes a marker string that is hashed with everything else, so it
+  never raises.
+- `delete_preflight` returns `"revision"`. It is computed *before* the warning text reads the disk,
+  so a change made while the warning is being built also invalidates the confirm.
+- In the delete executor, the revision is recomputed inside the `unit_writer` and `publication_lock`
+  hold, right after the post-recovery re-read of the row. If the confirm carries a `revision` that no
+  longer matches, the response is 409 `{"revision_changed": true, "source_partial": false, "error": …}`.
+  That happens before any output claim, legacy-file question, staging or removal, so nothing is
+  touched. An empty string counts as a mismatch.
+- Page script:
+  - `abOpenDeleteModal` stores the preflight's revision on the confirm button and arms
+    DELETE PERMANENTLY only when the answer carries one.
+  - `abModalConfirm` sends the revision with both requests (the first, and the F15 legacy-files
+    follow-up).
+  - On `revision_changed` it leaves the window open and fetches the current warning. It shows
+    "This book changed after this window opened … nothing was deleted. Check what Delete will
+    remove now, then confirm again." ahead of the new warning, and the button stays disabled until
+    that warning arrives.
+- `docs/using.md` (Deleting a book) describes the renewed confirmation.
+
+### Regression tests
+
+New file `tests/test_delete_revision.py`. It runs against a real server, with a node harness for the
+page script.
+
+- `test_a_book_reconverted_in_another_tab_is_not_deleted_on_the_old_confirmation` is the finding's
+  own scenario. After the preflight, the row is re-pointed to a new output in another folder. The
+  old revision gets a 409, and both outputs, the source and the row survive. A fresh preflight
+  returns a different revision, and that confirm deletes the book.
+- `test_a_source_file_that_arrived_after_the_warning_needs_a_new_confirmation` uses a legacy row
+  (the executor takes "what the folder holds now"). `02.mp3` is added after the warning, and the
+  delete is refused with the file intact.
+- `test_an_output_file_replaced_after_the_warning_needs_a_new_confirmation`: the output is rewritten
+  in place, and the delete is refused.
+- `test_an_unchanged_book_is_deleted_on_its_confirmation` and `test_an_empty_revision_is_not_a_confirmation`.
+- `test_seeing_the_recheck_notice_does_not_move_the_revision`.
+- `DialogSendsAndRenewsTheRevision` (node): the confirm sends `revision: "r1"`. On `revision_changed`
+  the window stays open and re-fetches `/api/delete-preflight`, disarmed and not busy. The new answer
+  re-arms it with `"CHANGED. NEW WARNING"` and revision `r2`, which the next confirm sends. An answer
+  without a revision does not arm the button.
+
+`tests/test_audit_p7_preflight.py`: the existing harness's fake preflight answers now carry
+`revision: 'r'`. Without it the button stays disarmed by design. The assertions are unchanged.
+
+Before the fix (the new test file run against base `9bef773`'s `web.py` in a throwaway copy):
+`Ran 7 tests` / `FAILED (failures=2, errors=5)`. The errors are `KeyError: 'revision'` (the base
+preflight has none). The live failure is `test_an_empty_revision_is_not_a_confirmation`: base
+answered 200 and deleted the book. After the fix: `Ran 7 tests` / `OK`.
+
+The first full-suite run (on the uncommitted change) was **red**: `Ran 4565 tests` /
+`FAILED (failures=19)`. Every failure was `TypeError: Cannot read properties of undefined (reading
+'revision')` in eight older node harnesses (`test_claim_race_toast`, `test_delete_modal_inflight`,
+`test_fix_b9_delete_toast`, `test_fix_c2_delete_truth`, `test_legacy_output_prompt`,
+`test_non_json_refusal`). Their stub confirm button has no `dataset`. The read became
+`(btn.dataset && btn.dataset.revision) || ''`, and those modules plus the new tests then gave
+`Ran 62 tests` / `OK`. The fix was committed and the gate below ran on that commit.
+
+### Gate (run on `3d16f15`)
+
+#### `python3 -m unittest discover -s tests -q`  (exit 0, 990 s)
+
+```
+watcher test (session) failed: RuntimeError
+watcher test (tracker) failed: RuntimeError
+watcher test (qbit) failed: ValueError
+watcher test (ip) failed: OSError
+watcher test (session) failed: TrackerAuthError
+.../tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4565 tests in 989.611s
+
+OK
+```
+
+The lines above the rule are expected log output from tests. They are not failures.
+
+#### `python3 docs/verify-page.py`
+
+The first run exited 1 with `OSError: [Errno 98] Address already in use`. Port 8099 was held
+elsewhere, and no check ran. It was rerun unchanged on a free port, with `VERIFY_PORT` set
+in-process through `runpy`: 249 `ok` checks. The last lines were:
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `ruff check .`
+
+`ruff` 0.17.4 is not on PATH. It was run through `briefs/tools/ruff_stats_s5.py --base=9bef773`, on
+the work tree and on a `git archive` copy of the base. There were zero `invalid-syntax` findings.
+The per-rule counts are identical (1049 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, …), with
+`Found 1144 errors.` on both sides. The first draft added 4 E501, and all four were wrapped before
+the commit.
+
+`tests.matchbench` was not run. The change does not touch matching, tiering or unit selection.
+
+### Needs decision
+
+- **A delete with no `revision` still runs as before.** The page always sends one now. A
+  script calling `POST /api/unit` `{"action":"delete","confirm":true}` without a revision (for
+  example with an API key) still deletes the book as it is at that moment. That is the old
+  contract, and it was kept so existing automation does not break. If you want every delete bound
+  to a reviewed preflight, make `revision` mandatory: a missing one would get the same 409. About 55
+  test posts and `docs/verify-page.py`'s ingest delete would then need to fetch
+  `/api/delete-preflight` first.
+- **The revision is strict.** Any change to the row, even one that leaves the files alone (for
+  example a scan updating `source_missed` or `updated_at`), asks the operator to confirm again. That
+  is the safe direction. If it proves noisy, the row part could be narrowed to `output`,
+  `output_root`, `source` and the ownership in `detail`.
+
+# Previous pass — pass/wq-2026-12-19-web-2
 
 ## 2026-12-19-web-2 — HIGH — Account forms can expose passwords in URLs
 
