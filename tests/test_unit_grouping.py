@@ -239,5 +239,52 @@ class CompatibilityNotSizeTests(GroupingCase):
         self.assertEqual(self.rels(), [("Epic", 20)])
 
 
+class NonLatinTitlesTests(GroupingCase):
+    """2026-12-17-support-8: the grouping keys used a-z0-9 only, so every non-Latin title was ""."""
+
+    def test_distinct_cyrillic_titles_with_part_markers_stay_two_books(self):
+        self.touch("Автор", "Война Part 1", "01.mp3")
+        self.touch("Автор", "Мир Part 2", "01.mp3")
+        self.assertEqual(self.rels(), [("Автор/Война Part 1", 1), ("Автор/Мир Part 2", 1)])
+
+    def test_distinct_cjk_titles_with_disc_markers_stay_two_books(self):
+        self.touch("作者", "三体 Disc 1", "01.mp3")
+        self.touch("作者", "球状闪电 Disc 2", "01.mp3")
+        self.assertEqual(self.rels(), [("作者/三体 Disc 1", 1), ("作者/球状闪电 Disc 2", 1)])
+
+    def test_a_cyrillic_part_set_still_groups(self):
+        self.touch("Автор", "Война Part 1", "01.mp3")
+        self.touch("Автор", "Война Part 2", "01.mp3")
+        self.assertEqual(self.rels(), [("Автор", 2)])
+
+    def test_two_cyrillic_part_sets_share_a_parent_apart(self):
+        for title in ("Война", "Мир"):
+            for part in (1, 2):
+                self.touch("Автор", f"{title} Part {part}", "01.mp3")
+        found = discover_units(self.root, [])
+        # accents fold as norm() folds them (NFKD drops the breve of й), so the key reads "воина"
+        self.assertEqual(self.rels(found), [("Автор//#воина", 2), ("Автор//#мир", 2)])
+        for unit in found:
+            self.assertEqual(len({p.name.split(" Part ")[0] for p in unit.parts}), 1)
+            # the key these sets had before the fix stays a legacy key, so old rows are not orphaned
+            self.assertIn("Автор#parts", unit.legacy_keys)
+
+    def test_a_latin_letter_without_ascii_decomposition_keeps_its_old_key_as_legacy(self):
+        for title in ("Søren", "Other"):
+            for part in (1, 2):
+                self.touch("Author", f"{title} Part {part}", "01.mp3")
+        found = {u.rel_path: u for u in discover_units(self.root, [])}
+        self.assertEqual(sorted(found), ["Author//#other", "Author//#søren"])
+        self.assertIn("Author#s ren", found["Author//#søren"].legacy_keys)
+        self.assertEqual(found["Author//#other"].legacy_keys, ("Author#other",))
+
+    def test_grouping_fold_matches_norm_on_ascii(self):
+        from audiobind.util import norm, norm_letters
+
+        for text in ("The Department Part 3", "Foo_Bar & Baz", "Ender's Game", "Café Noir", "  -x- "):
+            self.assertEqual(norm_letters(text), norm(text))
+        self.assertEqual(norm_letters("Война и Мир!"), "воина и мир")
+
+
 if __name__ == "__main__":
     unittest.main()

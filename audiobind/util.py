@@ -174,15 +174,32 @@ def norm(text: str | None) -> str:
     return _norm(text)
 
 
+def _fold(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    text = text.lower().replace("&", " and ").replace("_", " ")
+    return _NORM_APOSTROPHES_RE.sub("", text)
+
+
 @lru_cache(maxsize=8192)
 def _norm(text: str) -> str:
     # pure and called with the same few strings over and over (sim/title_sim normalise the
     # query once per candidate); the cache is bounded, so a long-running daemon cannot grow it
-    text = unicodedata.normalize("NFKD", text)
-    text = "".join(c for c in text if not unicodedata.combining(c))
-    text = text.lower().replace("&", " and ").replace("_", " ")
-    text = _NORM_APOSTROPHES_RE.sub("", text)
-    return _NORM_NON_ALNUM_RE.sub(" ", text).strip()
+    return _NORM_NON_ALNUM_RE.sub(" ", _fold(text)).strip()
+
+
+_NORM_NON_WORD_RE = re.compile(r"[\W_]+")
+
+
+def norm_letters(text: str | None) -> str:
+    """norm() that keeps letters and digits of every script, for folder-grouping comparisons.
+
+    norm() keeps only a-z0-9, so "Война" and "Мир" both fold to "" and would compare equal. Here
+    they stay distinct. An all-ASCII name folds exactly as norm() folds it.
+    """
+    if not text:
+        return ""
+    return _NORM_NON_WORD_RE.sub(" ", _fold(text)).strip()
 
 
 def clean(text: str | None) -> str:

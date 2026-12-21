@@ -13,7 +13,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, SOURCE_LIBRARY
-from .util import NOISE_RE, PART_RE, SEQ_RE, SERIES_DIR_RE, STOPWORDS, clean, collection_name, natkey, norm
+from .util import (
+    NOISE_RE,
+    PART_RE,
+    SEQ_RE,
+    SERIES_DIR_RE,
+    STOPWORDS,
+    clean,
+    collection_name,
+    natkey,
+    norm,
+    norm_letters,
+)
 
 AUDIO_EXT = {".mp3", ".m4b", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".opus", ".wav", ".wma"}
 
@@ -139,11 +150,16 @@ def group_key(name: str) -> str:
     Handles CamelCase runs like ``StoneColdUnabridgedPart1`` where \\b-anchored regexes
     never fire: markers and digits are stripped as plain substrings. Returns "" when the
     name was nothing but a marker (``Disc1``), so the caller can key on the parent instead.
+    Letters of every script are kept, so "Война Part 1" and "Мир Part 2" key apart.
     """
+    return _group_key(name, norm_letters)
+
+
+def _group_key(name: str, fold: Callable[[str], str]) -> str:
     stripped = PART_RE.sub(" ", name)
     stripped = NOISE_RE.sub(" ", stripped)
     stripped = re.sub(r"\d+", " ", stripped)
-    return norm(stripped)
+    return fold(stripped)
 
 
 def discover(root: str | Path, ignore: list[str]) -> list[dict]:
@@ -214,9 +230,9 @@ def _part_marker(name: str) -> re.Match | None:
     return found
 
 
-def _part_base(name: str, marker: re.Match) -> str:
+def _part_base(name: str, marker: re.Match, fold: Callable[[str], str] = norm_letters) -> str:
     """The name without its part marker, every other digit kept: "Foo 2 Part 1" -> "foo 2"."""
-    return norm(NOISE_RE.sub(" ", name[: marker.start()] + " " + name[marker.end():]))
+    return fold(NOISE_RE.sub(" ", name[: marker.start()] + " " + name[marker.end():]))
 
 
 def _leaf_bytes(leaf: dict) -> int:
@@ -244,6 +260,12 @@ def _is_part_set(members: list[dict]) -> bool:
     sizes = [_leaf_bytes(member) for member in members]
     smallest = min(sizes)
     return smallest == 0 or max(sizes) <= 6 * smallest
+
+
+def _bucket_keys(key: str, base: str) -> tuple[str, str]:
+    """(old_key, bucket_key) of a bucket from its group_key() key and its part-base evidence."""
+    old_key = MARKER_KEY if key.startswith("g:") else key
+    return old_key, old_key if base == ("" if key.startswith("g:") else key) else f"{old_key}#{base}"
 
 
 def group(leaves: list[dict]) -> list[BookUnit]:
@@ -278,8 +300,15 @@ def group(leaves: list[dict]) -> list[BookUnit]:
     units: list[BookUnit] = []
     for (parent, key, evidence), members in buckets.items():
         base = evidence[len("base:"):] if evidence.startswith("base:") else ""
-        old_key = MARKER_KEY if key.startswith("g:") else key
-        bucket_key = old_key if base == ("" if key.startswith("g:") else key) else f"{old_key}#{base}"
+        old_key, bucket_key = _bucket_keys(key, base)
+        legacy = {old_key, base}
+        # keys from before grouping kept non-Latin letters: a re-keyed bucket still meets its old rows
+        marker = _part_marker(members[0]["name"])
+        prior_key = _group_key(members[0]["name"], norm) or "g:"
+        prior_base = _part_base(members[0]["name"], marker, norm) if base else ""
+        prior_old_key, prior_bucket_key = _bucket_keys(prior_key, prior_base)
+        if prior_bucket_key != bucket_key:
+            legacy |= {prior_bucket_key, prior_old_key, prior_base}
         # a part set plays in ordinal order: "Disc 1" before "CD 2", whatever the marker words
         # sort to (_is_part_set guarantees each member has a marker and the ordinals differ)
         if evidence.startswith("base:"):
@@ -302,7 +331,7 @@ def group(leaves: list[dict]) -> list[BookUnit]:
             parent=parent,
             parts=[Part(name=os.path.basename(m["path"]), files=m["files"]) for m in members],
             key=bucket_key if shared else "",
-            legacy_keys=tuple(sorted({old_key, base} - {""})) if shared else (),
+            legacy_keys=tuple(sorted(legacy - {""})) if shared else (),
         )
         units.append(unit)
     units.sort(key=lambda u: (u.path, u.key))
