@@ -218,8 +218,8 @@ class TestIngestDiscovery(IngestConfigCase):
         touch(str(lib / "Author" / "Foo Part 1" / "01.mp3"))
         touch(str(lib / "Author" / "Foo Part 2" / "01.mp3"))
         units = discover_units(lib, CONFIG.ignore_globs)
-        # loose files stay units in the library, and shared-parent buckets keep their "#key"
-        self.assertEqual(sorted(u.rel_path for u in units), ["Author#foo", "Author/Book", "loose.mp3"])
+        # loose files stay units in the library, and shared-parent buckets have their own key namespace
+        self.assertEqual(sorted(u.rel_path for u in units), ["Author//#foo", "Author/Book", "loose.mp3"])
         self.assertTrue(all(u.source == "library" and u.state_key == u.rel_path for u in units))
 
     def test_find_any_unit_dispatches_on_the_key(self):

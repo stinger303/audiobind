@@ -21,6 +21,21 @@ AUDIO_EXT = {".mp3", ".m4b", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".opus", "
 #: state keys starting with this belong to ingest rows, never to library folders
 RESERVED_KEY_PREFIX = "ingest:"
 
+# relpath() never produces either spelling. Keep literal hash paths and synthetic
+# buckets apart from one another and from the ambiguous historical hash keys.
+LITERAL_HASH_PREFIX = "././"
+BUCKET_SEPARATOR = "//#"
+
+
+def split_unit_key(key: str) -> tuple[str, str, str]:
+    """Source path, separator and bucket for a relative state key (including legacy keys)."""
+    if BUCKET_SEPARATOR in key:
+        return key.partition(BUCKET_SEPARATOR)
+    if key.startswith(LITERAL_HASH_PREFIX):
+        return key[len(LITERAL_HASH_PREFIX):], "", ""
+    return key.partition("#")
+
+
 #: never handed to ffmpeg: a line break starts a new concat-list directive, NUL truncates
 UNSAFE_PATH_CHARS = {"\n": "a line break", "\r": "a carriage return", "\x00": "a NUL byte"}
 #: the start of the note on a book held for an unsafe name (advice.py keys off it)
@@ -53,7 +68,7 @@ class BookUnit:
     title_guess: str = ""
     series_guess: str = ""
     #: set when several part-buckets (or the parent's own audio) share one parent folder:
-    #: the unit is then keyed ``<parent>#<key>`` so it cannot collide with its siblings,
+    #: the unit is then keyed ``<parent>//#<key>`` so it cannot collide with its siblings,
     #: and it owns only its part folders - never the shared parent
     key: str = ""
 
@@ -77,11 +92,12 @@ class BookUnit:
     #: an ASIN found in brackets in an ingest name ("In Too Deep [B0CLGF5CFH]"); a candidate the
     #: matcher checks against the title, never a pin
     asin_hint: str = ""
+    #: possible old spellings, which require owner review if an old row still exists
+    legacy_keys: tuple[str, ...] = ()
 
     @property
     def state_key(self) -> str:
-        """This unit's row in the state DB. A library unit's key is its rel_path, exactly as
-        before ingest existed; an ingest unit's is prefixed so it never meets a library row."""
+        """This unit's row in the state DB, namespaced by source."""
         if self.source == SOURCE_INGEST:
             return INGEST_KEY_PREFIX + self.rel_path
         return self.rel_path
@@ -233,8 +249,8 @@ def group(leaves: list[dict]) -> list[BookUnit]:
     marker (disc/part/cd + number; a volume number is a book's own), their names are identical once
     that marker is removed (any other digit is content: "Dune 1" and "Dune 2" are two books), their
     ordinals differ, and their measured sizes fit the sixfold spread bound (_is_part_set).
-    Anything else is a unit of its own. The unit's key is still group_key(), so a
-    genuine part set keeps the rel_path (state key) it always had.
+    Anything else is a unit of its own. Shared buckets use both pieces of grouping evidence
+    so their identities do not depend on the other buckets present.
     """
     buckets: dict[tuple[str, str, str], list[dict]] = {}
     for leaf in leaves:
@@ -255,18 +271,11 @@ def group(leaves: list[dict]) -> list[BookUnit]:
     for parent, _key, _evidence in buckets:
         per_parent[parent] = per_parent.get(parent, 0) + 1
     leaf_paths = {leaf["path"] for leaf in leaves if not leaf.get("loose")}
-    # "Foo 1 Part 1/2" and "Foo 2 Part 1/2" share group_key "foo": key each on its own base then,
-    # never on which of them happened to be listed first
-    sets_per_key: dict[tuple[str, str], int] = {}
-    for (parent, key, _evidence), members in buckets.items():
-        if len(members) > 1:
-            sets_per_key[(parent, key)] = sets_per_key.get((parent, key), 0) + 1
-
     units: list[BookUnit] = []
     for (parent, key, evidence), members in buckets.items():
         base = evidence[len("base:"):] if evidence.startswith("base:") else ""
-        if base and len(members) > 1 and sets_per_key.get((parent, key), 0) > 1:
-            key = base
+        old_key = MARKER_KEY if key.startswith("g:") else key
+        bucket_key = old_key if base == ("" if key.startswith("g:") else key) else f"{old_key}#{base}"
         members.sort(key=lambda m: natkey(os.path.basename(m["path"])))
         single = len(members) == 1
         shared = not single and (
@@ -283,7 +292,8 @@ def group(leaves: list[dict]) -> list[BookUnit]:
             name=name,
             parent=parent,
             parts=[Part(name=os.path.basename(m["path"]), files=m["files"]) for m in members],
-            key=(MARKER_KEY if key.startswith("g:") else key) if shared else "",
+            key=bucket_key if shared else "",
+            legacy_keys=tuple(sorted({old_key, base} - {""})) if shared else (),
         )
         units.append(unit)
     units.sort(key=lambda u: (u.path, u.key))
@@ -386,6 +396,8 @@ def library_path_key(path: str | Path, root: Path) -> str:
     relative = os.path.relpath(path, root)
     if relative == os.curdir:
         relative = os.path.basename(os.path.abspath(path))
+    if "#" in relative:
+        return LITERAL_HASH_PREFIX + relative
     return "./" + relative if relative.startswith(RESERVED_KEY_PREFIX) else relative
 
 
@@ -396,30 +408,27 @@ def _name_units(units: list[BookUnit], root: Path, ingest: bool = False) -> list
     segment goes through clean_torrent_name first; library units are named exactly as they
     always were.
     """
-    seen: set[str] = set()
     for unit in units:
         rel_dir = os.path.relpath(unit.path, root)
         unit.rel_path = library_path_key(unit.path, root)
         guess_path = ""
+        legacy = os.path.basename(os.path.abspath(unit.path)) if rel_dir == os.curdir else rel_dir
+        if legacy.startswith(RESERVED_KEY_PREFIX):
+            legacy = "./" + legacy
         if unit.key:
-            unit.rel_path = f"{unit.rel_path}#{unit.key}"
-            # a shared parent ("Author/{Foo Part 1, Bar Part 1}") is not the book: guess
-            # from the bucket's own name, with the parent folder as context
+            # A redundant slash cannot occur in a literal relpath. Use the real parent
+            # even when the group lives directly under the root.
+            unit.rel_path = f"{rel_dir}{BUCKET_SEPARATOR}{unit.key}"
+            if unit.rel_path.startswith(RESERVED_KEY_PREFIX):
+                unit.rel_path = "./" + unit.rel_path
+            unit.legacy_keys = tuple(f"{legacy}#{key}" for key in (unit.legacy_keys or (unit.key,)))
+            # Guess from the bucket's own name, with the parent folder as context.
             guess_path = unit.name if rel_dir == os.curdir else os.path.join(rel_dir, unit.name)
-        elif ingest and is_single_file(unit):
-            # "Title (Unabridged).m4b" is guessed from "Title (Unabridged)"; the key keeps the
-            # full file name, which is what is on disk
+        elif unit.rel_path.startswith(LITERAL_HASH_PREFIX):
+            unit.legacy_keys = (legacy,)
+            guess_path = rel_dir
+        if ingest and is_single_file(unit):
             guess_path = unit.name
-        # Also handle a root name that becomes reserved only after the grouping suffix.
-        if unit.rel_path.startswith(RESERVED_KEY_PREFIX):
-            unit.rel_path = "./" + unit.rel_path
-        # rel_path is the state DB's primary key: it must stay unique, even against a real
-        # folder that happens to be named like a synthetic "<parent>#<key>"
-        base, n = unit.rel_path, 2
-        while unit.rel_path in seen:
-            unit.rel_path = f"{base}#{n}"
-            n += 1
-        seen.add(unit.rel_path)
         _guess(unit, guess_path, ingest=ingest)
     return units
 

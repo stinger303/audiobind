@@ -11,7 +11,7 @@ from pathlib import Path
 from .config import CONFIG
 from .ingest import configured_dir, rel_of
 from .state import INGEST_KEY_PREFIX, State, UnitState
-from .units import _skip, audio_files, library_path_key
+from .units import BUCKET_SEPARATOR, LITERAL_HASH_PREFIX, _skip, audio_files, library_path_key, split_unit_key
 
 DEFAULT_LIMIT = 5000
 ROUTE = "/api/library/drift"
@@ -59,6 +59,8 @@ def published_units(state: State) -> list[UnitState]:
 def source_exists(root: Path, key: str, *, exists=Path.exists) -> bool:
     # Prefer literal paths, which may themselves contain '#'. Grouped keys append
     # one or more suffixes to the directory (or to the name used for the root).
+    if BUCKET_SEPARATOR in key or key.startswith(LITERAL_HASH_PREFIX):
+        return exists(root / split_unit_key(key)[0])
     root_key = library_path_key(root, root)
     while True:
         if exists(root / key) or (key == root_key and audio_files(str(root))):

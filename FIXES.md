@@ -236,3 +236,167 @@ The match bench was not run because matching, tiering and unit selection did not
 ---
 
 _The previous pass's record (2026-12-17-support-1) is kept as committed in 5c9f92d._
+
+---
+
+## 2026-12-17-support-4 — HIGH — synthetic discovery keys can change row ownership
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-4`, branch `pass/wq-2026-12-17-support-4`.
+- **Code commit** `c73648d16726ce60dc8c74a2bdf8410bfdfa96a9`.
+- **What changed** Discovery uses `parent//#bucket` for shared multipart groups and `././` for literal
+  paths containing `#`. These spellings are distinct from ordinary relative paths and from historical
+  ambiguous hash keys. Group keys include the grouping and part-marker-stripped evidence, so adding
+  a numbered sequel cannot displace another bucket. Discovery no longer allocates numeric suffixes
+  according to which book was walked first. Source lookups, delete checks, ingest dismissals, queue
+  reconciliation and corpus reconstruction understand the new format. Ordinary book folders and
+  unshared multipart wrapper folders retain their path keys.
+- **Needs decision** Historical `parent#bucket` keys (including numbered collision suffixes) were
+  inherently ambiguous. Existing rows and ingest dismissals at those keys are retained. The scanner
+  logs the old and new keys and skips affected candidates without a canonical row until ownership is
+  resolved. The owner must determine the original owners and approve any re-keying of those records.
+  Owner review may be required even when only one of the possible sources remains on disk. No
+  automatic reassignment or migration of those records is included in this pass.
+
+### Regression evidence
+
+`tests.test_shared_parent.TestSharedParentKeys.test_keys_survive_adding_and_removing_a_colliding_folder`
+failed on the starting code for both library and ingest discovery. Actual failure excerpts:
+
+```
+AssertionError: 'Author#foo#2' != 'Author#foo'
+AssertionError: 'ingest:Author#foo#2' != 'ingest:Author#foo'
+Ran 1 test in 0.018s
+FAILED (failures=2)
+```
+
+The regression now checks that a literal book and a synthetic bucket retain distinct keys as the
+colliding literal disappears and reappears. Additional cases verify that numbered bucket keys are
+stable when a sequel is added, that a converted literal row skips only its own book during the real
+scan loop, and that old ambiguous rows survive for owner review. The existing shared-parent deletion
+and ingest tests exercise lookups using the new key format.
+
+Focused run:
+
+```
+python3 -m unittest tests.test_shared_parent tests.test_unit_grouping tests.test_ingest_discovery tests.test_delete_errors tests.test_ingest_single_file tests.test_library_drift tests.test_queue_hygiene -q
+----------------------------------------------------------------------
+Ran 156 tests in 10.088s
+
+OK
+```
+
+### Initial full gate and correction
+
+The first full run after code commit `4ca749d` uncovered six failures in the independent
+`docs/match-replay.py` gate. It joined the old corpus key directly to the discovered unit.
+Actual output excerpts:
+
+```
+The Power of Habit#power of habit: NOT REPLAYED - the scanner did not produce a unit with this key
+The Power of Habit//#power of habit: the scanner produced a unit no corpus row describes
+Ran 4508 tests in 880.844s
+FAILED (failures=6)
+```
+
+The replay now joins historical corpus IDs to unique legacy aliases emitted by discovery. It fails
+on ambiguous aliases or on two rows claiming the same discovered unit. The corpus and baseline
+values were retained. The first correction run of `python3 docs/match-replay.py` produced:
+
+```
+match-replay: 123 corpus rows, 123 replayed; runtime tolerance 15%, auto-convert tiers HIGH
+  tier/decision: COLLECTION/review 2, HIGH/convert 55, HIGH/remux 3, LOW/review 53, MEDIUM/review 3, NONE/review 7
+  embedded tags won: 2; replayed without a pin: 15; retry with no recorded tags: 18
+REPLAY: AGREES - asin, tier and decision equal baseline.csv on all 123 rows
+```
+
+`python3 -m unittest tests.test_match_replay -q` then finished with:
+
+```
+----------------------------------------------------------------------
+Ran 10 tests in 97.732s
+
+OK
+```
+
+### Gate (run after amended code commit c73648d)
+
+#### `python3 docs/verify-page.py`
+
+The default port 8099 was occupied (`OSError: [Errno 98] Address already in use`). The script supports
+`VERIFY_PORT`, so it was run against its own disposable server on port 8174 using
+`VERIFY_PORT=8174 python3 docs/verify-page.py`. Exit 0, 249 `ok` lines. Actual tail:
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `ruff check .`
+
+Ruff 0.17.8 was installed in a temporary lint environment outside the worktree. The lint command
+returned 1 for inherited cosmetic findings. Actual `ruff check . --statistics` output:
+
+```
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+   1	F841 	[ ] unused-variable
+Found 1145 errors.
+[*] 59 fixable with `--fix` (23 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+`invalid-syntax`: 0. Both HEAD before the fix (`355e15d`) and the code commit report 1,145 findings,
+including 1,049 E501 findings. Comparing the JSON diagnostics by relative file, rule, message and
+source line produced `added 0`, `removed 0`. No lint drift under the AGENTS.md gate.
+
+#### `python3 -m tests.matchbench`
+
+Exit 0. Actual output excerpts:
+
+```
+MATCH BENCH  audiobind 0.26.15  ·  corpus 123 real rows + 55 adversarial cases  ·  frozen catalog 349 responses (323 used, 0 missing)
+  runtime tolerance 15% (default)  ·  auto-convert tiers: HIGH
+
+A corpus admitted   123 graded (110 labelled, 13 out of scope), 0 skipped, 0 bench error(s), 0 unlabelled   admission problems: 0
+L label evidence    corroborated 91  consistent 15  contradicted 0  unverifiable 2  n/a 15   failures: 0
+D grade safety      wrong@HIGH 0 (known defects 2)   wrong@MEDIUM 0   wrong@LOW/COLL 5   right@HIGH 58   right@MEDIUM 3   right but LOW 38
+E explanation       0 violation(s) on the corpus, 0 on adversarial
+F decision          would_convert_wrong 0   would_hold_wrong 0   held a wrong pick 0   unverified writes 0   runtime unknown 0   (if AUTO_CONVERT=medium: wrong writes 0)
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+```
+
+#### `python3 -m unittest discover -s tests -q`
+
+Exit 0. Actual final output:
+
+```
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4508 tests in 859.869s
+
+OK
+```
+
+Zero lines beginning `ERROR:` or `FAIL:` in the final log. The backoff message comes from a test.
+
+Full command logs from this worktree were retained outside Git in `/tmp/support4-full-final.log`,
+`/tmp/support4-verify-final.log`, `/tmp/support4-ruff-final.log`,
+`/tmp/support4-matchbench-final.log`, and `/tmp/support4-independent-replay.log`.
+
+**Status** The collision fix and regression tests pass the full gate, including the independent
+replay and lint baseline comparison. The legacy ownership decision above remains for the owner.
+The final finding commit includes this report; no application code changed after the gated commit.

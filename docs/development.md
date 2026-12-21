@@ -21,6 +21,14 @@ title on the right, and semicolon folders can supply the author, series, marker 
 title explicitly. If the folder only supplies a marker, the reader can use an audio
 file stem, with its leading volume marker removed.
 
+Shared multipart buckets have state keys of the form `parent//#bucket`. The redundant
+slash distinguishes them from literal filesystem paths. A literal path containing `#`
+uses a `././` prefix, and the bucket identity includes both its grouping key and its
+part-marker-stripped base when they differ. Discovery never allocates numeric suffixes
+according to walk order. An existing ambiguous `parent#bucket` row or dismissal is kept
+for owner review; scans log the conflicting old and new keys and skip those candidates
+until ownership is resolved.
+
 ## Notes on correctness
 
 * **`+use_metadata_tags` must never be added to the ffmpeg command.** It makes the MP4 muxer drop

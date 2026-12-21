@@ -27,6 +27,7 @@ from . import ingest as ingest_mod
 from . import auth as auth_mod
 from . import discover as discover_mod
 from . import drift, queue_reconcile
+from .units import split_unit_key
 from . import hardcover as hardcover_mod
 from . import ipupdate as ipupdate_mod
 from . import overrides as overrides_mod
@@ -12037,7 +12038,10 @@ def current_source_ownership(unit_state, lib_root: Path, memo: dict | None = Non
 
 def _current_source_ownership(unit_state, lib_root: Path, memo: dict | None) -> dict:
     try:
-        raw = lib_root / unit_state.path.split("#", 1)[0]
+        name, marker, _ = split_unit_key(unit_state.path)
+        if marker:
+            return {"blocked": "the source folder holds more than one book; re-check the book"}
+        raw = lib_root / name
         target = pipeline_mod.source_target(lib_root, raw)
         if not os.path.lexists(target):
             return {}
@@ -12108,7 +12112,7 @@ def _delete_source_kind(targets: list[Path], src_path: Path | None) -> str:
 
 def _delete_source_confirmation(unit, memo: dict | None = None) -> str:
     root = Path(CONFIG.library_root).resolve()
-    source = root / unit.path.split("#", 1)[0]
+    source = root / split_unit_key(unit.path)[0]
     ownership = source_ownership_for(unit)
     targets = [root / name for name in ownership.get("targets", [])]
     kind = _delete_source_kind(targets, source)
@@ -14087,7 +14091,7 @@ class Handler(BaseHTTPRequestHandler):
             raw_targets: list[Path] = []
             if not ingest_row:
                 # Path traversal guard: resolve source inside LIBRARY_ROOT
-                src_path = (lib_root / rel.split("#", 1)[0]).resolve()
+                src_path = (lib_root / split_unit_key(rel)[0]).resolve()
                 try:
                     src_path.relative_to(lib_root)
                 except ValueError:

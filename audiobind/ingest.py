@@ -21,7 +21,7 @@ from pathlib import Path
 from .config import CONFIG, effective_val
 from .probe import probe_tags
 from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, key_source
-from .units import BookUnit, clean_torrent_name, discover_ingest_units, find_unit
+from .units import BookUnit, clean_torrent_name, discover_ingest_units, find_unit, split_unit_key
 from .util import clean
 
 log = logging.getLogger("audiobind")
@@ -210,6 +210,6 @@ def embedded_names(unit: BookUnit) -> tuple[str, str]:
 
 def source_dir(key: str) -> str:
     """The container path an ingest row's files live under (for the detail panel)."""
-    rel = rel_of(key).split("#", 1)[0]
+    rel = split_unit_key(rel_of(key))[0]
     configured = configured_dir()
     return str(Path(configured) / rel) if configured else rel

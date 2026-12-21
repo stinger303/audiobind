@@ -17,7 +17,7 @@ from .control import CONTROL
 from .pipeline import process_unit, recover_publications
 from .prefetch import PREFETCH, already_decided, next_eligible
 from .state import SOURCE_INGEST, State, UnitState, WriterBusy
-from .units import BookUnit, discover_units, is_single_file
+from .units import BookUnit, discover_units, is_single_file, split_unit_key
 
 log = logging.getLogger("audiobind")
 
@@ -92,7 +92,7 @@ def prune_dismissals(state: State) -> int:
                 continue
             rel = ingest.rel_of(key)
             # "Torrent#CD1"-style keys live in "Torrent"; a folder may also really contain a "#"
-            if rel and not any(os.path.lexists(root / p) for p in {rel, rel.split("#", 1)[0]} if p):
+            if rel and not any(os.path.lexists(root / p) for p in {rel, split_unit_key(rel)[0]} if p):
                 state.undismiss(key)
                 pruned += 1
                 log.info("watch folder: %s is gone from the watch folder - dismissal forgotten", key)
@@ -115,6 +115,26 @@ def skip_dismissed(state: State, units: list[BookUnit]) -> list[BookUnit]:
         kept.append(unit)
     if len(kept) != len(units):
         log.info("watch folder: %d unit(s) removed from Audiobind - skipped", len(units) - len(kept))
+    return kept
+
+
+def skip_legacy_keys(state: State, units: list[BookUnit]) -> list[BookUnit]:
+    """Preserve old ambiguous rows and dismissals for explicit ownership resolution."""
+    legacy = {path for path, _ in state.path_statuses()} | state.dismissed_keys()
+    aliases = set(legacy)
+    for path in legacy:
+        base, sep, number = path.rpartition("#")
+        while sep and number.isdecimal() and int(number) >= 2:
+            aliases.add(base)
+            base, sep, number = base.rpartition("#")
+    kept = []
+    for unit in units:
+        prefix = "ingest:" if unit.source == SOURCE_INGEST else ""
+        conflicts = sorted(prefix + key for key in unit.legacy_keys if prefix + key in aliases)
+        if conflicts and unit.state_key not in legacy:
+            log.warning("[%s] legacy key ownership needs review (%s) - skipped", unit.state_key, conflicts)
+        else:
+            kept.append(unit)
     return kept
 
 
@@ -146,6 +166,7 @@ def scan_once(state: State, force: bool = False) -> dict:
     if ingest_units:
         log.info("watch folder: %d unit(s) in %s", len(ingest_units), ingest.ingest_root())
         units = units + ingest_units
+    units = skip_legacy_keys(state, units)
     CONTROL.begin_scan(len(units))
     # PROVENANCE: the wishlist's claim on ingest paths, read from qBittorrent at most once, on first use
     claims = provenance.Claims(state, ingest_units)

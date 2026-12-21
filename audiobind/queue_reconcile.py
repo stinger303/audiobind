@@ -12,6 +12,7 @@ from . import drift, ingest
 from .config import CONFIG
 from .control import CONTROL
 from .state import State, UnitState, WriterBusy, file_claim
+from .units import BUCKET_SEPARATOR, LITERAL_HASH_PREFIX
 from .util import loads_dict
 
 log = logging.getLogger("audiobind")
@@ -44,7 +45,9 @@ def _source_exists(root: Path, row: UnitState, relative: str) -> bool:
     key = Path(relative)
     if not relative or key.is_absolute() or ".." in key.parts:
         raise ValueError("invalid source key")
-    if "#" in relative and not _exists(root / key):
+    if BUCKET_SEPARATOR in relative or (
+        "#" in relative and not relative.startswith(LITERAL_HASH_PREFIX) and not _exists(root / key)
+    ):
         # A bucket can disappear while its shared parent survives. Recent audits recorded
         # its own part folders. Legacy buckets without that inventory keep the parent fallback.
         source = loads_dict(row.detail).get("source")

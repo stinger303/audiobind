@@ -329,7 +329,9 @@ The two paths are built differently on purpose:
 
 A disagreement is a finding for the owner, with both values. Neither side is edited to agree. A row
 the scanner does not produce, or a catalog answer the cache lacks, is reported as `NOT REPLAYED`,
-never skipped. `tests/test_match_replay.py` asserts agreement on every suite run, and that the
+never skipped. Historical hash keys in the corpus are joined to a discovered unit only when
+exactly one unit advertises that legacy key; ambiguous aliases are disagreements.
+`tests/test_match_replay.py` asserts agreement on every suite run, and that the
 replay moves when the app does (a 20 % tolerance, a stricter title floor, a changed baseline value).
 
 Measured at 0.22.0-dev6: 123 of 123 rows replayed, 0 disagreements.

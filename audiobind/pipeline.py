@@ -27,9 +27,11 @@ from .units import (
     AUDIO_EXT,
     BookUnit,
     find_unit,
+    library_path_key,
     looks_like_collection,
     narrator_from_tags,
     owned_paths,
+    split_unit_key,
     unsafe_path_reason,
 )
 from .util import loads_dict, norm
@@ -86,7 +88,7 @@ def find_source_alias(key: str) -> BookUnit | None:
     """Re-check an existing library row whose parent became an internal symlink."""
     configured = Path(CONFIG.library_root).absolute()
     root = configured.resolve()
-    name, marker, part_key = key.partition("#")
+    name, marker, part_key = split_unit_key(key)
     raw = root / name
     try:
         actual = source_target(root, raw)
@@ -95,6 +97,8 @@ def find_source_alias(key: str) -> BookUnit | None:
     if actual == raw or actual.is_symlink():
         return None
     actual_key = actual.relative_to(root).as_posix() + marker + part_key
+    if not marker:
+        actual_key = library_path_key(actual, root)
     unit = find_unit(root, CONFIG.ignore_globs, actual_key)
     if unit is None:
         return None

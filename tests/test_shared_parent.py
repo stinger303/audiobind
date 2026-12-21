@@ -8,9 +8,15 @@ ran rmtree(/library/Author) - removing Foo, Bar *and* Baz.
 import os
 import tempfile
 import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest import mock
 
-from audiobind.state import UnitState
-from audiobind.units import discover_units, owned_paths
+from audiobind import daemon
+from audiobind.config import CONFIG
+from audiobind.control import CONTROL
+from audiobind.state import State, UnitState
+from audiobind.units import discover_ingest_units, discover_units, owned_paths
 
 try:
     from live import LiveServerCase, audited_row  # unittest discover -s tests
@@ -40,21 +46,21 @@ class TestSharedParentKeys(unittest.TestCase):
             self.assertEqual(len(rels), 3)
             self.assertEqual(len(set(rels)), 3)
             self.assertIn("Author/Baz", rels)
-            self.assertIn("Author#foo", rels)
-            self.assertIn("Author#bar", rels)
+            self.assertIn("Author//#foo", rels)
+            self.assertIn("Author//#bar", rels)
 
     def test_shared_units_guess_their_own_title(self):
         with tempfile.TemporaryDirectory() as root:
             shared_author(root)
             by_rel = {u.rel_path: u for u in discover_units(root, [])}
-            self.assertEqual(by_rel["Author#foo"].title_guess, "Foo")
-            self.assertEqual(by_rel["Author#bar"].title_guess, "Bar")
-            self.assertEqual(len(by_rel["Author#foo"].parts), 2)
+            self.assertEqual(by_rel["Author//#foo"].title_guess, "Foo")
+            self.assertEqual(by_rel["Author//#bar"].title_guess, "Bar")
+            self.assertEqual(len(by_rel["Author//#foo"].parts), 2)
 
     def test_shared_unit_owns_only_its_part_folders(self):
         with tempfile.TemporaryDirectory() as root:
             shared_author(root)
-            foo = next(u for u in discover_units(root, []) if u.rel_path == "Author#foo")
+            foo = next(u for u in discover_units(root, []) if u.rel_path == "Author//#foo")
             owned = sorted(os.path.basename(p) for p in owned_paths(foo))
             self.assertEqual(owned, ["Foo Part 1", "Foo Part 2"])
 
@@ -72,14 +78,75 @@ class TestSharedParentKeys(unittest.TestCase):
             for disc in (1, 2):
                 touch(os.path.join(root, "Book", f"Disc {disc}", "01.mp3"))
             rels = sorted(u.rel_path for u in discover_units(root, []))
-            self.assertEqual(rels, ["Book", "Book#parts"])
+            self.assertEqual(rels, ["Book", "Book//#parts"])
 
-    def test_rel_paths_stay_unique_against_a_real_hash_folder(self):
+    def test_keys_survive_adding_and_removing_a_colliding_folder(self):
+        for discover in (discover_units, discover_ingest_units):
+            with self.subTest(discover=discover.__name__), tempfile.TemporaryDirectory() as root:
+                literal = os.path.join(root, "Author#foo", "01.mp3")
+                touch(literal)
+                (unit,) = discover(root, [])
+                literal_key = unit.state_key
+                shared_author(root)
+                units = discover(root, [])
+                by_file = {file: u.state_key for u in units for file in u.files}
+                self.assertEqual(by_file[literal], literal_key)
+                group_file = os.path.join(root, "Author", "Foo Part 1", "01.mp3")
+                group_key = by_file[group_file]
+                self.assertNotEqual(group_key, literal_key)
+                os.unlink(literal)
+                self.assertEqual(next(u.state_key for u in discover(root, []) if group_file in u.files),
+                                 group_key)
+                touch(literal)
+                self.assertEqual(next(u.state_key for u in discover(root, []) if literal in u.files),
+                                 literal_key)
+
+    def test_numbered_bucket_keeps_its_key_when_a_sequel_is_added(self):
         with tempfile.TemporaryDirectory() as root:
-            shared_author(root)
-            touch(os.path.join(root, "Author#foo", "01.mp3"))  # a real folder with that name
-            rels = [u.rel_path for u in discover_units(root, [])]
-            self.assertEqual(len(rels), len(set(rels)))
+            touch(os.path.join(root, "Author", "Baz", "01.mp3"))
+            for n in (1, 2):
+                touch(os.path.join(root, "Author", f"Foo 1 Part {n}", "01.mp3"))
+            first = next(u.state_key for u in discover_units(root, []) if u.multi_part)
+            for n in (1, 2):
+                touch(os.path.join(root, "Author", f"Foo 2 Part {n}", "01.mp3"))
+            groups = [u for u in discover_units(root, []) if u.multi_part]
+            self.assertEqual(len({u.state_key for u in groups}), 2)
+            self.assertEqual(next(u.state_key for u in groups if u.parts[0].name == "Foo 1 Part 1"), first)
+
+    def test_scan_skips_the_converted_literal_but_processes_the_new_group(self):
+        with tempfile.TemporaryDirectory() as tmp, closing(State(Path(tmp) / "state")) as state:
+            root = Path(tmp) / "library"
+            literal = str(root / "Author#foo" / "01.mp3")
+            touch(literal)
+            (unit,) = discover_units(root, [])
+            state.save(UnitState(path=unit.state_key, status="converted", title="Literal"))
+            shared_author(str(root))
+            CONTROL.resume()
+            with (
+                mock.patch.object(CONFIG, "library_root", root),
+                mock.patch.object(daemon.ingest, "discover", return_value=[]),
+                mock.patch.object(daemon.PREFETCH, "schedule"),
+                mock.patch.object(daemon, "process_unit") as process,
+                mock.patch.object(daemon, "resolve_wishlist"),
+            ):
+                daemon.scan_once(state)
+            processed = [call.args[1] for call in process.call_args_list]
+            self.assertEqual(len(processed), 3)
+            self.assertFalse(any(literal in u.files for u in processed))
+            self.assertTrue(any(u.multi_part and u.title_guess == "Foo" for u in processed))
+            self.assertEqual(state.get(unit.state_key).title, "Literal")
+
+    def test_legacy_ambiguous_key_is_preserved_for_owner_review(self):
+        with tempfile.TemporaryDirectory() as tmp, closing(State(Path(tmp) / "state")) as state:
+            root = Path(tmp) / "library"
+            shared_author(str(root))
+            touch(str(root / "Author#foo" / "01.mp3"))
+            state.save(UnitState(path="Author#foo", status="converted", title="Unknown owner"))
+            with self.assertLogs("audiobind", level="WARNING") as logs:
+                remaining = daemon.skip_legacy_keys(state, discover_units(root, []))
+            self.assertEqual(len(remaining), 2)
+            self.assertEqual(state.get("Author#foo").title, "Unknown owner")
+            self.assertEqual(sum("legacy key ownership needs review" in line for line in logs.output), 2)
 
 
 class TestSharedParentDelete(LiveServerCase):
@@ -87,14 +154,14 @@ class TestSharedParentDelete(LiveServerCase):
         shared_author(str(self.lib))
         for unit in discover_units(self.lib, []):
             self.state.save(UnitState(path=unit.rel_path, status="review", title=unit.title_guess))
-        self.assertEqual(self.state.get("Author#foo").title, "Foo")
-        self.assertEqual(self.state.get("Author#bar").title, "Bar")
+        self.assertEqual(self.state.get("Author//#foo").title, "Foo")
+        self.assertEqual(self.state.get("Author//#bar").title, "Bar")
 
     def test_deleting_one_series_leaves_the_siblings_intact(self):
         shared_author(str(self.lib))
-        self.state.save(audited_row(self.lib, UnitState(path="Author#foo", status="review")))
-        self.state.save(UnitState(path="Author#bar", status="review"))
-        status, body = self.post({"action": "delete", "path": "Author#foo", "confirm": True})
+        self.state.save(audited_row(self.lib, UnitState(path="Author//#foo", status="review")))
+        self.state.save(UnitState(path="Author//#bar", status="review"))
+        status, body = self.post({"action": "delete", "path": "Author//#foo", "confirm": True})
         self.assertEqual(status, 200, body)
         self.assertTrue(body["source_removed"])
         author = self.lib / "Author"
@@ -103,8 +170,8 @@ class TestSharedParentDelete(LiveServerCase):
         self.assertTrue((author / "Bar Part 1" / "01.mp3").exists())
         self.assertTrue((author / "Bar Part 2" / "01.mp3").exists())
         self.assertTrue((author / "Baz" / "01.mp3").exists())
-        self.assertIsNone(self.state.get("Author#foo"))
-        self.assertIsNotNone(self.state.get("Author#bar"))
+        self.assertIsNone(self.state.get("Author//#foo"))
+        self.assertIsNotNone(self.state.get("Author//#bar"))
 
     def test_a_legacy_shared_parent_row_never_rmtrees_the_author_folder(self):
         # rows written by <=0.14.3 used "Author" for both series; that path is no longer a

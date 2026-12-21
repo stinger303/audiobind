@@ -41,7 +41,7 @@ from . import catalog, catalog_index, matching
 from . import overrides as overrides_mod
 from .config import CONFIG
 from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, key_source
-from .units import split_author_title
+from .units import split_author_title, split_unit_key
 from .util import SERIES_DIR_RE, clean, norm, sim
 from .util import loads_dict as _loads
 
@@ -111,7 +111,7 @@ def _from_folder(rel_path: str, author: str, title: str) -> tuple[str, str]:
     # an ingest row's key carries an "ingest:" prefix that is not part of any folder name
     if key_source(rel_path) == SOURCE_INGEST:
         rel_path = rel_path[len(INGEST_KEY_PREFIX):]
-    segments = [s for s in Path(rel_path.split("#", 1)[0]).parts if s]
+    segments = [s for s in Path(split_unit_key(rel_path)[0]).parts if s]
     if len(segments) < 2:
         return "", ""
     leaf, ancestors = segments[-1], segments[:-1]

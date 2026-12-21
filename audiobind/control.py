@@ -412,7 +412,9 @@ def unit_display_name(current_unit: str, title: str = "") -> str:
     key = current_unit or ""
     if key.startswith("ingest:"):
         key = key[len("ingest:"):]
-    base, _, part = key.partition("#")
+    from .units import split_unit_key
+
+    base, _, part = split_unit_key(key)
     name = base.rstrip("/").rsplit("/", 1)[-1]
     return f"{name} ({part})" if part else name
 

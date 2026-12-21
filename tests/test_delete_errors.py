@@ -42,13 +42,13 @@ class TestDeleteErrors(LiveServerCase):
         out_book.mkdir(parents=True)
         (out_book / "Foo.m4b").write_text("m4b")
         self.state.save(audited_row(self.lib, UnitState(
-            path="Author#foo", status="converted", output=str(out_book / "Foo.m4b")
+            path="Author//#foo", status="converted", output=str(out_book / "Foo.m4b")
         )))
         locked = self.lib / "Author" / "Foo Part 2"
         locked.chmod(0o500)
         try:
             status, body = self.post({
-                "action": "delete", "path": "Author#foo", "confirm": True, "legacy_output": "keep",
+                "action": "delete", "path": "Author//#foo", "confirm": True, "legacy_output": "keep",
             })
         finally:
             locked.chmod(0o755)
@@ -56,7 +56,7 @@ class TestDeleteErrors(LiveServerCase):
         self.assertTrue(body["source_partial"])
         self.assertIn("partly", body["error"])
         self.assertNotIn("source_kept", body)
-        self.assertIsNotNone(self.state.get("Author#foo"))  # not forgotten
+        self.assertIsNotNone(self.state.get("Author//#foo"))  # not forgotten
         self.assertTrue((out_book / "Foo.m4b").exists())  # output untouched
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions")

@@ -114,10 +114,12 @@ def lay_out(row: dict, library: Path, ingest_root: Path, durations: dict) -> str
         return f"{n_files} file(s) cannot fill {n_parts} parts"
     share = [n_files // n_parts + (1 if i < n_files % n_parts else 0) for i in range(n_parts)]
     if shape == "bucket":
-        # "<parent>#<key>": several part-buckets share <parent>; this one's folders reduce to <key>
-        if "#" not in rel:
+        # Several part-buckets share the parent; rebuild the part names from the key.
+        parent, separator, bucket = units.split_unit_key(rel)
+        if not separator:
             return "a bucket row without '#' in its key"
-        parent, bucket = rel.rsplit("#", 1)
+        if separator == units.BUCKET_SEPARATOR:
+            bucket = bucket.rsplit("#", 1)[-1]
         if n_parts < 2:
             return "a bucket row with one part (the scanner only keys a multi-part bucket)"
         for i in range(n_parts):
@@ -205,6 +207,14 @@ def replay(corpus_path: Path = CORPUS, cache_path: Path = CACHE) -> Replay:
 
         found = {u.state_key: u for u in units.discover_units(library, [])}
         found.update({u.state_key: u for u in units.discover_ingest_units(ingest_root, [])})
+        # Historical corpus labels still name the original keys. Join only when one
+        # discovered unit names that alias; never guess between competing units.
+        aliases: dict[str, list[units.BookUnit]] = {}
+        for unit in found.values():
+            prefix = units.RESERVED_KEY_PREFIX if unit.source == "ingest" else ""
+            for key in unit.legacy_keys:
+                aliases.setdefault(prefix + key, []).append(unit)
+        described: set[str] = set()
 
         def fake_probe(path, timeout: int = 60, raise_on_timeout: bool = False) -> Probe:
             codec = "aac" if Path(path).suffix.lower() in (".m4b", ".m4a") else "mp3"
@@ -233,8 +243,16 @@ def replay(corpus_path: Path = CORPUS, cache_path: Path = CACHE) -> Replay:
                 continue
             unit = found.get(row["key"])
             if unit is None:
-                out.problem = "the scanner did not produce a unit with this key"
+                candidates = aliases.get(row["key"], [])
+                if len(candidates) != 1:
+                    out.problem = ("the scanner produced ambiguous units for this legacy key" if candidates
+                                   else "the scanner did not produce a unit with this key")
+                    continue
+                unit = candidates[0]
+            if unit.state_key in described:
+                out.problem = "another corpus row already describes this discovered unit"
                 continue
+            described.add(unit.state_key)
             tags["now"] = (row.get("tag_author") or "", row.get("tag_title") or "")
             before = len(frozen.misses)
             audit = pipeline.audit_unit(unit)  # no pin: the pin is the owner's label
@@ -259,7 +277,7 @@ def replay(corpus_path: Path = CORPUS, cache_path: Path = CACHE) -> Replay:
                 out.notes.append("pinned in the app; replayed without the pin")
             if unit.source == "ingest" and not any(tags["now"]) and audit.match.confidence in ("NONE", "LOW"):
                 out.notes.append("embedded-tag retry had no recorded tags to read")
-        strays = sorted(k for k in found if k not in cannot and SCAFFOLD not in k)
+        strays = sorted(k for k in found if k not in described and k not in cannot and SCAFFOLD not in k)
     tolerance = float(config.effective_val("max_runtime_delta"))
     return Replay(rows, tolerance, sorted(config.effective_auto_tiers()), strays)
 

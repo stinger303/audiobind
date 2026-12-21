@@ -738,7 +738,7 @@ def rebuild_unit(row: dict) -> tuple[BookUnit | None, str, list[str]]:
     shape = row.get("shape") or "folder"
     bucket_key = ""
     if shape == "bucket":
-        rel, bucket_key = rel.rsplit("#", 1)
+        rel, _, bucket_key = units.split_unit_key(rel)
         flags.append("approx-name")
     path = root / rel
     if shape == "file":
@@ -752,7 +752,8 @@ def rebuild_unit(row: dict) -> tuple[BookUnit | None, str, list[str]]:
         unit = BookUnit(path=str(path), name=name, parent=str(path.parent), parts=parts, key=bucket_key)
     units._name_units([unit], root, ingest=ingest_row)
     rebuilt = (units.RESERVED_KEY_PREFIX if ingest_row else "") + unit.rel_path
-    if rebuilt != key:
+    legacy = {units.RESERVED_KEY_PREFIX + k if ingest_row else k for k in unit.legacy_keys}
+    if rebuilt != key and key not in legacy:
         return None, f"rebuilt key {rebuilt!r} differs from the row's", flags
     if ingest_row:
         unit.source = "ingest"
@@ -1831,7 +1832,8 @@ def corpus_row_from_db(r: sqlite3.Row) -> dict:
     ingest_row = key.startswith(units.RESERVED_KEY_PREFIX)
     files = int(source.get("files") or r["files"] or 1)
     ext = os.path.splitext(key)[1].lower()
-    if "#" in key and not ingest_row:
+    relative = key[len(units.RESERVED_KEY_PREFIX):] if ingest_row else key
+    if units.split_unit_key(relative)[1]:
         shape = "bucket"
     elif ingest_row and files == 1 and ext in AUDIO_EXT:
         shape = "file"

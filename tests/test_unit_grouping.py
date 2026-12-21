@@ -47,14 +47,14 @@ class NumberedTitlesTests(GroupingCase):
         self.touch("Author", "Dune 2", "01.mp3")
         self.touch("Author", "Messiah Part 1", "01.mp3")
         self.touch("Author", "Messiah Part 2", "01.mp3")
-        self.assertEqual(self.rels(), [("Author#messiah", 2), ("Author/Dune 1", 1), ("Author/Dune 2", 1)])
+        self.assertEqual(self.rels(), [("Author//#messiah", 2), ("Author/Dune 1", 1), ("Author/Dune 2", 1)])
 
     def test_two_numbered_books_each_in_parts_stay_two_books(self):
         for book in (1, 2):
             for part in (1, 2):
                 self.touch("Author", f"Foo {book} Part {part}", "01.mp3")
         found = discover_units(self.root, [])
-        self.assertEqual(self.rels(found), [("Author#foo 1", 2), ("Author#foo 2", 2)])
+        self.assertEqual(self.rels(found), [("Author//#foo#foo 1", 2), ("Author//#foo#foo 2", 2)])
         for unit in found:
             names = [p.name for p in unit.parts]
             self.assertEqual(len(names), 2)
@@ -106,13 +106,13 @@ class GenuinePartsTests(GroupingCase):
         self.touch("Big", "Disc 3", "01.mp3", size=115 * MB)
         self.assertEqual(self.rels(), [("Big", 3)])
 
-    def test_shared_parent_keys_are_unchanged(self):
-        # rel_path is the state DB's key: a real part set keeps the key it always had
+    def test_shared_parent_keys_distinguish_buckets(self):
+        # Shared bucket keys differ from real source paths.
         for book in ("Foo", "Bar"):
             for part in (1, 2):
                 self.touch("Author", f"{book} Part {part}", "01.mp3")
         self.touch("Author", "Baz", "01.mp3")
-        self.assertEqual(self.rels(), [("Author#bar", 2), ("Author#foo", 2), ("Author/Baz", 1)])
+        self.assertEqual(self.rels(), [("Author//#bar", 2), ("Author//#foo", 2), ("Author/Baz", 1)])
 
 
 class RuntimeCompatibilityTests(GroupingCase):
@@ -146,7 +146,7 @@ class CompatibilityNotSizeTests(GroupingCase):
         for vol in (1, 2):
             for part in (1, 2):
                 self.touch("Author", f"Saga Vol {vol} Part {part}", "01.mp3", size=288 * MB)
-        self.assertEqual(self.rels(), [("Author#saga vol 1", 2), ("Author#saga vol 2", 2)])
+        self.assertEqual(self.rels(), [("Author//#saga#saga vol 1", 2), ("Author//#saga#saga vol 2", 2)])
 
     def test_disc_1_and_disc_01_are_not_successive_parts(self):
         """The same ordinal twice is two copies of disc one, never discs one and two."""
