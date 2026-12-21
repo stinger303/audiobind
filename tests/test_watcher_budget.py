@@ -110,6 +110,34 @@ class TestWedgeBudget(BudgetCase):
         self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, TORRENT))
         self.assertEqual(self.cycle()["sent"], 1)
 
+    def test_per_day_cap_holds_within_one_cycle(self):
+        # 2026-12-20-core-4: a credit spent this cycle counts toward the day straight away
+        self.set_budget(wedge_per_day=2)  # no per-cycle cap
+        self.spent(1)
+        self.want("B000000001", title="Project Hail Mary")
+        self.want("B000000002", title="Artemis")
+        self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, TORRENT),
+                          answer(entry(1002, "Artemis")), (200, {}, TORRENT))
+        summary = self.cycle()
+        self.assertEqual((summary["sent"], summary["skipped_budget"]), (1, 1))
+        self.assertEqual(len(self.downloads()), 1, "the third credit of the day is never requested")
+        self.assertIn("2 freeleech credits spent in the last 24 hours", self.row("B000000002")["note"])
+        self.assertEqual(self.ledger(), 2)
+
+    def test_reserve_holds_within_one_cycle(self):
+        # 2026-12-20-core-4: the reserve floor counts this cycle's spends too
+        self.set_budget(wedge_reserve=1, wedge_per_day=3)  # no per-cycle cap
+        self.spent(1)
+        self.want("B000000001", title="Project Hail Mary")
+        self.want("B000000002", title="Artemis")
+        self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, TORRENT),
+                          answer(entry(1002, "Artemis")), (200, {}, TORRENT))
+        summary = self.cycle()
+        self.assertEqual((summary["sent"], summary["skipped_budget"]), (1, 1))
+        self.assertEqual(len(self.downloads()), 1, "the reserved credit is never requested")
+        self.assertIn("keeping 1 freeleech credit in reserve", self.row("B000000002")["note"])
+        self.assertEqual(self.ledger(), 2)
+
     def test_already_free_never_consults_the_budget(self):
         self.set_budget(wedge_reserve=1, wedge_per_cycle=1, wedge_per_day=1)  # would refuse any credit
         self.want()

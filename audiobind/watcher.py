@@ -1767,6 +1767,7 @@ class Watcher:
         state.prepare_tracker_add(asin, intent)
         if use_credit and budget is not None:
             budget.spent_cycle += 1
+            budget.spent_day += 1  # the day cap and reserve must see this cycle's spends too
         try:
             digest = qb.add_torrent(torrent, filename, category)
         except ClientError as exc:
