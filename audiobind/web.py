@@ -9372,9 +9372,12 @@ def _wizard_address_box(view: dict) -> str:
                                          "so the two match."))
     elif verdict == "mismatch":
         lines.append(_wizard_check(False, (
-            f"Your tracker session was created for {expected_html}, but your requests leave from {ip_html}. "
-            f"The session will be refused; create a new one from this address ({ip_html}) and paste it in "
-            "the next step. Until the two match, Audiobind does not contact your tracker.")))
+            f"The allowed IP is {expected_html}, but your requests leave from {ip_html}. "
+            "Until the two match, Audiobind does not contact your tracker. "
+            "If you intend to use this address, go to Settings &rarr; Watcher &rarr; Optional, set "
+            "&ldquo;Only reach the tracker from one IP&rdquo; "
+            f"to {ip_html} and save. Return to the guide. Create a session for this address and paste it in "
+            "the next step.")))
     elif verdict == "home":
         lines.append(_wizard_check(False, (
             "That is your home connection, so Audiobind will not contact your tracker from it. Send "

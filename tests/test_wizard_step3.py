@@ -138,10 +138,13 @@ class TestTheStep(Step3Case):
         self.expect(OTHER)
         _status, answer, _probe = self.check_again([SEEN])
         self.assertEqual(answer["verdict"], "mismatch")
-        text = self.text(self.page3())
-        self.assertIn(f"Your tracker session was created for {OTHER}, but your requests leave from {SEEN}.",
-                      text)
-        self.assertIn(f"The session will be refused; create a new one from this address ({SEEN})", text)
+        for page in (self.page3(), answer["html"]):
+            text = self.text(page)
+            self.assertIn(f"The allowed IP is {OTHER}, but your requests leave from {SEEN}.", text)
+            self.assertIn("Until the two match, Audiobind does not contact your tracker.", text)
+            self.assertIn("Settings → Watcher → Optional", text)
+            self.assertIn(f"set “Only reach the tracker from one IP” to {SEEN} and save", text)
+            self.assertIn("Create a session for this address and paste it in the next step.", text)
 
     def test_the_home_connection_is_named_as_such(self):
         with mock.patch.object(CONFIG, "tracker_home_ip", HOME):

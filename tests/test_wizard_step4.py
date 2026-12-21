@@ -255,10 +255,23 @@ class TestTheTest(Step4Case):
         self.configure()
         self.save({"expected_egress": OTHER})
         fake = FakeTracker()
+        replacement = COOKIE + "-replacement"
         with mock.patch.object(egress, "probe", return_value=SEEN):
+            self.save({"tracker_session": replacement})
             _status, answer, _raw = self.ask(fake)
-        self.assertEqual(fake.calls, [])
-        self.assertIn(f"Your tracker would see {SEEN}, but your session is for {OTHER}", answer["message"])
+            self.assertEqual(fake.calls, [])
+            self.assertFalse(answer["sent"])
+            message = answer["message"]
+            self.assertIn(f"Your tracker would see {SEEN}, but the allowed IP is {OTHER}", message)
+            self.assertIn(f"set 'Only reach the tracker from one IP' to {SEEN}", message)
+            self.assertIn("in Settings > Watcher > Optional and save", message)
+            self.assertIn("before testing again", message)
+            self.save({"expected_egress": SEEN})
+            status, answer, _raw = self.ask(fake)
+        self.assertEqual(status, 200, answer)
+        self.assertTrue(answer["sent"])
+        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(fake.calls[0]["headers"]["Cookie"], f"sid={replacement}")
 
     def test_the_test_is_signed_in_only(self):
         req = urllib.request.Request(self.base + wizard.API, data=b'{"action":"tracker_test"}', method="POST",

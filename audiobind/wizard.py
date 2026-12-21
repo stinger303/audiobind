@@ -396,8 +396,11 @@ def _guard_refusal(state, verdict: str, observed: str) -> str:
     if view["verdict"] == "home":
         return (f"Your tracker would see {observed}, your home connection, so nothing was sent. Send "
                 "Audiobind through your VPN (the tracker proxy) and test again.")
-    return (f"Your tracker would see {observed}, but your session is for {view['expected']}, so nothing was "
-            "sent: the session would be refused. Step 3 says what to do.")
+    return (f"Your tracker would see {observed}, but the allowed IP is {view['expected']}, "
+            "so nothing was sent. "
+            "If you intend to use this address, set 'Only reach the tracker from one IP' "
+            f"to {observed} in Settings > Watcher > Optional and save. "
+            "Use a session created for this address before testing again.")
 
 
 def _settings_failure(exc, status: int) -> str:

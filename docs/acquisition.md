@@ -54,8 +54,10 @@ restart.
    from. The step shows the address Audiobind's tracker requests leave from (through
    `TRACKER_PROXY` when set) and when it was last checked. When "Only reach the tracker from one
    IP" (`TRACKER_EXPECTED_EGRESS_IP`) is set it says whether the two match, and what happens when
-   they do not: the session is refused, so create a new one from the address shown. **Check
-   again** asks the same address lookup the egress guard uses, once; it never contacts the
+   they do not: Audiobind blocks tracker requests. If you intend to use the address shown, set
+   **Only reach the tracker from one IP** in **Settings > Watcher > Optional** to that address and
+   save. Return to the guide and use a session created for that address in step 4 before testing.
+   **Check again** asks the same address lookup the egress guard uses, once; it never contacts the
    tracker. Showing the page sends nothing, and a failed lookup never blocks **Continue**.
 4. **Your tracker** asks for the site's address, the session value, the cookie name, and the search
    settings (path, request, method, encoding, category, download path). When a tracker preset file is saved
