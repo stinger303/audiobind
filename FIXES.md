@@ -1,3 +1,101 @@
+# FIXES — pass/wq-2026-12-20-core-5
+
+## 2026-12-20-core-5 — HIGH — Uncertain tracker handoffs are automatically retried without accounting for possible credit loss
+
+- **Status** Fixed. The required gate passed.
+- **Target** `/opt/data/wt-wq-2026-12-20-core-5`, branch `pass/wq-2026-12-20-core-5`, base `46c9c64`.
+- **Commit** `ee2701b 2026-12-20-core-5: count uncertain credit spends and hold ambiguous handoffs for explicit Retry`. The gate ran on that commit, and this report is committed separately.
+- **Root cause** Suppose a credit download failed after the request had left the process, for example through a timeout, an error answer or a body that was not a torrent. `settle_tracker_handoff` then wrote nothing to `credit_spends` because the intent had no `spent_at` yet. It also parked the row as a plain `error`, and `wishlist_parked_before` handed that row to auto-retry after 24 h, which could spend a second credit. A handoff interrupted by a crash and reconciled at startup had the same gap.
+- **What changed**
+  - `state.py`
+    - Added the column `wishlist.handoff_review` (additive migration, `INTEGER NOT NULL DEFAULT 0`).
+    - `settle_tracker_handoff(..., uncertain=True)` handles a handoff that asked for a credit but has no recorded spend. It records that credit in the `credit_spends` ledger with the current timestamp and sets `handoff_review = 1`.
+    - `wishlist_parked_before` skips rows that have `handoff_review = 1`.
+    - Retry (`wishlist_retry`), re-download (`wishlist_redownload`), re-queue and any `wishlist_set_status(..., "wanted")` clear the flag. Clearing the flag is the explicit resolution.
+    - The migration flags existing `error` rows whose note is the old uncertain-handoff text ("a freeleech credit may have been spent" / "needs owner review before retrying"). The ledger is not back-filled for those rows because their spend time is unknown.
+  - `watcher.py`
+    - A failed download counts as uncertain only when it used a credit **and** the request was sent, meaning `TrackerClient.requests` increased. A credit download refused before sending spends nothing. A failed download that asked for no credit also spends nothing, and both remain eligible for auto-retry. The row note now states which case applies.
+    - `_reconcile_handoffs` settles every unresolved handoff as uncertain. A crash during a credit download is now counted as spent; before this fix it counted 0.
+    - Sometimes the download client refuses an add, and the presence check itself then fails, so it is unknown whether the torrent is there. That case is now held for review too. Its credit was already recorded.
+  - `docs/acquisition.md` replaces the sentence "Auto-retry does not exempt such a row" with the new rule.
+
+### Regression tests
+
+New module `tests/test_watcher_uncertain_handoff.py` (9 cases), plus one changed assertion. In `tests/test_watcher.py`, `test_restart_holds_unknown_tracker_download_for_review` previously expected 0 credits counted after a crash during a credit download. It now expects 1, which is the intended conservative behaviour.
+
+Before the fix (source files stashed, new tests run against `46c9c64` code):
+
+```
+ERROR: test_explicit_retry_resolves_the_hold
+ERROR: test_redownload_resolves_the_hold
+ERROR: test_add_with_an_unconfirmable_client_is_held
+ERROR: test_rows_parked_by_an_uncertain_handoff_before_the_column_are_held
+FAIL: test_a_request_that_never_left_spends_nothing_and_may_be_auto_retried
+FAIL: test_an_error_answer_to_a_credit_request_is_held_too
+FAIL: test_timeout_after_a_credit_request_is_counted_and_never_auto_retried
+FAIL: test_crash_during_a_credit_download_is_counted_and_held
+Ran 9 tests in 0.157s
+FAILED (failures=4, errors=4)
+```
+
+`test_a_failed_download_that_asked_for_no_credit_is_still_auto_retried` is a guard against over-holding, so it passes both before and after. After the fix, all 9 pass. The related modules (`test_watcher`, `test_watcher_auto_retry`, `test_watcher_budget`, `test_adopt_snatched`, `test_d1_data_safety` and the new one) gave `Ran 154 tests in 7.626s` / `OK`.
+
+### Gate (commit `ee2701b`)
+
+#### `python3 -m unittest discover -s tests -q`
+
+Exit 0. Actual tail:
+
+```
+----------------------------------------------------------------------
+Ran 4591 tests in 1008.067s
+
+OK
+```
+
+#### `python3 docs/verify-page.py`
+
+Port 8099 was held by another worktree on the first attempt (`OSError: [Errno 98] Address already in use`, before any check ran). The rerun used `VERIFY_PORT=8197`, set in-process through `runpy`. Actual final output:
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `ruff check .`
+
+Ruff 0.17.4 (`/home/hermes/.hermes/home/.local/bin/ruff`) was run through `briefs/tools/ruff_stats_s5.py --base=46c9c64`. The first run on the commit showed +2 E501, caused by two SQL string lines in `state.py`. Those lines were split and folded into the same commit. Final `--statistics`, identical for HEAD and for base `46c9c64`:
+
+```
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1144 errors.
+```
+
+No findings were added and there are 0 invalid-syntax findings. Matching, tiering and unit selection were untouched, so the match bench is not required.
+
+### Needs decision
+
+1. **Conservative counting of tracker error answers.** Any credit download that got a sent request and then failed is counted as one spent credit. That includes an HTTP 4xx/5xx answer from the tracker, not only a timeout. Counting this way can use up the daily wedge budget early when the tracker is unhealthy. The owner may know that the tracker never charges on an error status, and could then narrow the rule to "no answer / non-torrent 200". I did not guess at this.
+2. **Definite add failures.** Suppose the download client refuses the add and confirms the torrent is **not** present. The credit is certainly spent, and the note still says "Review the download client before retrying", but the row stays eligible for auto-retry. That case is not ambiguous, so I left it alone. The owner should decide whether it should also be held for an explicit Retry.
+3. **Legacy rows.** The migration only sets the hold on existing rows. It does not add ledger entries for their possible spends, because their spend time is unknown and they are most likely already outside the 24 h window.
+4. **No UI badge.** The hold is visible only through the row note. `handoff_review` is not exposed in `_wishlist_row` or the API.
+
+---
+
 # FIXES — pass/wq-2026-12-20-core-3
 
 ## 2026-12-20-core-3 — HIGH — Stop can be ignored before encoding or during publication preparation
