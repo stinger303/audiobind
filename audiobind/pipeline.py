@@ -762,10 +762,14 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace
         CONTROL.begin_unit(unit.state_key, title)
         CONTROL.set_heartbeat(heartbeat)
         try:
+            if CONTROL.stop_requested:
+                raise Stopped("stopped by operator")
             # one chapter plan (one ffprobe per file) shared by the encoder and metadata.json
             plan = _chapter_plan(unit, match.asin, audit)
             results = {}
             for fmt in todo:
+                if CONTROL.stop_requested:
+                    raise Stopped("stopped by operator")
                 log(f"  encoding {fmt.upper()}")
                 # nothing is published until every format has encoded and verified: a failed
                 # second encode fails the unit and leaves the library untouched, never an
@@ -793,6 +797,8 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace
                 if publication_folder_quarantined(state, out_path.parent):
                     audit.output_collision = "The output folder has a quarantined publication."
                     return None
+                if CONTROL.stop_requested:
+                    raise Stopped("stopped by operator")
                 published = _publish_recorded(state, audit, todo, results, paths, book,
                                               plan.chapters, duration, log)
             # AUDIT-TOP5-3: ABS looks once every file is placed and durable and the publication lock is
@@ -1055,6 +1061,10 @@ def _publish_recorded(state: State, audit: Audit, formats: list[str], results: d
         outcome = _record_row(state, audit, "converted", output=str(primary), result=result)
         plan["expected"] = expected
         state.seal_publication(attempt, plan, outcome)
+        # Staging and journal writes can take time. Honour Stop before changing any destination;
+        # the recovery path below discards the sealed but unplaced attempt.
+        if CONTROL.stop_requested:
+            raise Stopped("stopped by operator")
         for name, backup in backups.items():
             if _publication_identity(Path(name)) != before[name] or os.path.lexists(backup):
                 audit.output_collision = f"Output collision: {Path(name).name} changed during publication."

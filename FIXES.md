@@ -1,3 +1,115 @@
+# FIXES — pass/wq-2026-12-20-core-3
+
+## 2026-12-20-core-3 — HIGH — Stop can be ignored before encoding or during publication preparation
+
+- **Status** Fixed. The required gate passed.
+- **Target** `/opt/data/wt-wq-2026-12-20-core-3`, branch `pass/wq-2026-12-20-core-3`, base `1eea97e`.
+- **Commit** `2026-12-20-core-3: honour Stop through conversion and publication preparation`. The gate ran on code commit `8d8c38c`. The final commit includes this report.
+- **What changed** `Control.begin_unit()` preserves the Stop event already set during an audit or a wait for the encoder. The pipeline raises `Stopped` before chapter planning, before each format, and under the publication lock after verification. The encoder checks Stop at entry and again after output verification. The journaled publication checks Stop after staging and sealing, immediately before changing the destinations. The existing recovery path removes staging and preserves the previous output. The interrupted row and scratch cleanup use the existing `Stopped` handling. Resume clears the Stop event, and a swap already in progress finishes through the publication journal. `docs/using.md` documents these controls.
+
+### Regression tests
+
+The five targeted cases in the existing test modules exercise the control event, Stop during output probing, audit-to-encode cancellation, cancellation after the final format verifies, and cancellation during staging of a replacement. The pipeline cases check the interrupted status, no pending publication, scratch cleanup, no newly published audio, and preservation of prior files and recorded output when replacing.
+
+`python3 -m unittest tests.test_control.TestControl.test_begin_unit_preserves_a_stop_during_audit tests.test_encode_correctness.DurationCheckTests.test_stop_during_output_verification tests.test_d1_data_safety.StopConversionTests -v`
+
+Before the code fix, the five cases failed as follows (excerpts from `regression-before.log`).
+
+```
+AssertionError: False is not true
+AssertionError: Stopped not raised
+AssertionError: 'converted' != 'interrupted'
+AssertionError: Lists differ: ['m4b', 'mp3'] != []
+AssertionError: 'converted' != 'interrupted'
+----------------------------------------------------------------------
+Ran 5 tests in 0.226s
+
+FAILED (failures=5)
+```
+
+After the fix (`regression-after.log`):
+
+```
+test_begin_unit_preserves_a_stop_during_audit (tests.test_control.TestControl.test_begin_unit_preserves_a_stop_during_audit) ... ok
+test_stop_during_output_verification (tests.test_encode_correctness.DurationCheckTests.test_stop_during_output_verification) ... ok
+test_stop_after_last_encode_prevents_publication (tests.test_d1_data_safety.StopConversionTests.test_stop_after_last_encode_prevents_publication) ... ok
+test_stop_during_audit_prevents_encoding (tests.test_d1_data_safety.StopConversionTests.test_stop_during_audit_prevents_encoding) ... ok
+test_stop_during_staging_keeps_the_previous_book (tests.test_d1_data_safety.StopConversionTests.test_stop_during_staging_keeps_the_previous_book) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.155s
+
+OK
+```
+
+### Gate
+
+Logs are in `/tmp/audiobind-core-3-gate/`. Python 3.14.9, FFmpeg/FFprobe 7.0.2-static, Node.js 24.19.0 and Ruff 0.17.8 were used. The gate's PATH points to a disposable bin directory with symlinks to the existing standalone tools from an earlier pass; no project dependencies were added.
+
+#### `python3 -m unittest discover -s tests -q`
+
+Exit 0. Actual output from `full-suite.log`:
+
+```
+----------------------------------------------------------------------
+Ran 4582 tests in 1020.757s
+
+OK
+```
+
+#### `python3 docs/verify-page.py`
+
+Exit 0. Served the throwaway state on port 42203. The log recorded 249 `ok` checks. Actual final output:
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `ruff check .`
+
+Exit 1 for the existing lint findings. The Ruff JSON diagnostics were compared with the base commit by file, rule and message, including source text for E501 lines. No findings were added or removed. Actual `ruff check . --statistics` output:
+
+```
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1144 errors.
+[*] 59 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Comparison output:
+
+```
+Baseline diagnostics: 1144
+Current diagnostics: 1144
+Added diagnostics: 0
+Removed diagnostics: 0
+Baseline E501: 1049
+Current E501: 1049
+Current invalid-syntax: 0
+```
+
+This meets the repository lint gate. Matching, tiering and unit selection were unaffected, so the match bench was outside the required gate for this finding.
+
+### Needs decision
+
+None.
+
+---
+
 # FIXES — pass/wq-2026-12-20-core-2
 
 ## 2026-12-20-core-2 — HIGH — Changing tracker presets can expose the existing session cookie

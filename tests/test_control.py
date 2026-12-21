@@ -61,6 +61,11 @@ class TestControl(unittest.TestCase):
         self.assertFalse(self.c.stop_requested)
         self.assertFalse(self.c.paused)
 
+    def test_begin_unit_preserves_a_stop_during_audit(self):
+        self.c.stop()
+        self.c.begin_unit("Author/Book")
+        self.assertTrue(self.c.stop_requested)
+
     def test_current_unit_tracks_the_running_book(self):
         self.assertFalse(self.c.running)
         self.c.begin_unit("Author/Book")

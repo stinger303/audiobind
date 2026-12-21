@@ -968,6 +968,8 @@ def encode(
 
 
 def _encode(unit, match, book, work_dir, out_path, log, copy_audio, plan, fmt, publish, sequence):
+    if CONTROL.stop_requested:
+        raise Stopped("stopped by operator")
     work_dir.mkdir(parents=True, exist_ok=True)
     if plan is None:
         plan = plan_chapters(unit, match.asin)
@@ -1133,6 +1135,8 @@ def _encode(unit, match, book, work_dir, out_path, log, copy_audio, plan, fmt, p
         chapters_source=source,
         cover=cover_file if has_cover else None,
     )
+    if CONTROL.stop_requested:
+        raise Stopped("stopped by operator")
     if publish:
         publish_result(result, out_path)
     return result

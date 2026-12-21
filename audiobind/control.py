@@ -7,8 +7,8 @@ persistence lives in State.set_meta() ("paused", "dry_run", "watcher_dry_run"), 
 Three ways to intervene, and they are not the same thing:
 
 * **pause**   - finish the book being converted, then start nothing new.
-* **stop**    - abort the current ffmpeg now. The partial file never leaves the work directory,
-                so nothing corrupt reaches the library, and the book is retried on the next scan.
+* **stop**    - abort the current conversion, including any running ffmpeg. Unpublished files
+                are discarded, and the book is retried on the next scan after resuming.
 * **dry run** - decide everything, write nothing.
 """
 
@@ -166,7 +166,6 @@ class Control:
         self.current_unit = name
         self.current_title = title or ""
         self.progress = {}
-        self._stop.clear()
         self.dequeue(name)
 
     def begin_delete(self, rel: str) -> str:

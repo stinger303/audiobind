@@ -7,6 +7,7 @@ when it is not?
 import json
 import pathlib
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -112,6 +113,67 @@ class PublishCase(PipelineCase):
     @staticmethod
     def listing(folder: pathlib.Path) -> list[str]:
         return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
+
+
+class StopConversionTests(PublishCase):
+    def setUp(self):
+        super().setUp()
+        for name in ("_stop", "_paused"):
+            patcher = mock.patch.object(CONTROL, name, threading.Event())
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def assert_interrupted(self):
+        self.assertEqual(self.state.get(KEY).status, "interrupted")
+        self.assertFalse(CONTROL.running)
+        self.assertEqual(self.state.pending_publications(), [])
+        self.assertEqual(list(self.work.glob("attempt-*")), [])
+
+    def test_stop_during_audit_prevents_encoding(self):
+        real_audit = pipeline.audit_unit
+
+        def audit(*args, **kwargs):
+            result = real_audit(*args, **kwargs)
+            CONTROL.stop()
+            return result
+
+        with mock.patch.object(pipeline, "audit_unit", side_effect=audit):
+            self.run_process(KEY, "new", force=True, manual=True)
+        self.assertEqual(self.encode_calls, [])
+        self.assert_interrupted()
+        self.assertEqual(list(pipeline.CONFIG.output_root.rglob("*.m4b")), [])
+
+    def test_stop_after_last_encode_prevents_publication(self):
+        real_encode = self.fake_encode
+
+        def stop_after_encode(*args, **kwargs):
+            result = real_encode(*args, **kwargs)
+            if kwargs["fmt"] == "mp3":
+                CONTROL.stop()
+            return result
+
+        with mock.patch.object(self, "fake_encode", side_effect=stop_after_encode):
+            self.run_process(KEY, "new", force=True, manual=True)
+        self.assertEqual(self.encode_calls, ["m4b", "mp3"])
+        self.assert_interrupted()
+        self.assertEqual(list(pipeline.CONFIG.output_root.rglob("*.m4b")), [])
+        self.assertEqual(list(pipeline.CONFIG.output_root.rglob("*.mp3")), [])
+
+    def test_stop_during_staging_keeps_the_previous_book(self):
+        out = self.convert(KEY, "old")
+        before = {p.name: p.read_bytes() for p in out.parent.iterdir() if p.is_file()}
+        real_publish = encode.publish_result
+
+        def stop_during_stage(*args, **kwargs):
+            result = real_publish(*args, **kwargs)
+            CONTROL.stop()
+            return result
+
+        with mock.patch.object(encode, "publish_result", side_effect=stop_during_stage):
+            self.run_process(KEY, "new", force=True, manual=True, reencode=True)
+        self.assert_interrupted()
+        self.assertEqual({p.name: p.read_bytes() for p in out.parent.iterdir()}, before)
+        self.assertEqual(self.state.get(KEY).output, str(out))
 
 
 # --------------------------------------------------------------------------- CORE-02

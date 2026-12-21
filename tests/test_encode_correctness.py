@@ -71,6 +71,21 @@ class EncodeHarness(unittest.TestCase):
 
 # ---------------------------------------------------------------- 1. duration check
 class DurationCheckTests(EncodeHarness):
+    def test_stop_during_output_verification(self):
+        duration = mock.MagicMock()
+
+        def stop_during_probe():
+            CONTROL.stop()
+            return 60.0
+
+        duration.__float__.side_effect = stop_during_probe
+        with (
+            mock.patch.object(CONTROL, "_stop", threading.Event()),
+            mock.patch.object(CONTROL, "_paused", threading.Event()),
+            self.assertRaises(Stopped),
+        ):
+            self.run_encode(output=duration)
+
     def test_fifteen_minutes_short_of_ten_hours_is_rejected(self):
         with self.assertRaises(RuntimeError) as ctx:
             self.run_encode(total=600 * 60.0, output=585 * 60.0)
