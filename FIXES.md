@@ -1,4 +1,151 @@
-# FIXES — pass/wq-2026-12-17-support-5
+# FIXES — pass/wq-2026-12-17-support-6
+
+## 2026-12-17-support-6 — HIGH — non-finite runtime tolerances defeat edition protection
+
+- **Status**: Fixed. The full gate passed (output below).
+- **Target**: `/opt/data/wt-wq-2026-12-17-support-6`, branch `pass/wq-2026-12-17-support-6`, base `56312d4`.
+- **Commit**: `2026-12-17-support-6: require a finite MAX_RUNTIME_DELTA in (0, 1]`. The gate ran on code
+  commit `eb827bedd24b44769abf68797acf9faf18ed63dc`. The final commit is that commit amended to add
+  this report.
+- **Code vs brief**: the cited lines matched at HEAD. `audiobind/config.py` 292-296 was
+  `_env_float`, which returned `float(_env(name, str(default)))`, and its only caller was
+  `max_runtime_delta=_env_float("MAX_RUNTIME_DELTA", 0.15)`.
+- **Root cause**: `float()` accepts `inf`, `nan`, `1e309` (→ inf), negative values and zero.
+  - `inf`: `runtime_ok()` computes `abs(local - cat) / cat <= inf`, which is always True. Every
+    runtime gap passed, so the one guard against a wrong edition was off.
+  - `nan`: every comparison is False, so every searched match was held.
+  - Both crash the Settings page. `setting_env_defaults()` computes
+    `int(round(CONFIG.max_runtime_delta * 100))`, and at base that gives
+    `ValueError: cannot convert float NaN to integer` and
+    `OverflowError: cannot convert float infinity to integer`.
+- **What changed**:
+  - `audiobind/config.py`: the new `_runtime_delta(raw, rejected)` keeps a value only if it is finite,
+    above 0 and at most 1.0 (`RUNTIME_DELTA_ENV_RANGE`). Anything else falls back to the 0.15 default
+    and adds one line to `env_rejected`, the existing startup "is not used" list that
+    `_fallback_roots` and `_env_url` also use. Startup never crashes and the guard is never widened.
+    Unset or blank still means 0.15 with no line. The now-unused `_env_float` helper is removed.
+  - `docs/configuration.md`: the `MAX_RUNTIME_DELTA` row states the accepted range and the fallback.
+  - The Settings-saved path was already safe and is unchanged. `runtime_delta` is saved as an int
+    percentage validated against `SETTING_BOUNDS` (5-50, widened to fit the env value).
+
+### Regression test
+
+The test is `tests/test_audit_fixes.py`, class `TestEnvFloat`, which gains 3 tests:
+
+- `test_non_finite_or_out_of_range_tolerance_falls_back` covers `inf`, `Infinity`, `-inf`, `nan`,
+  `NaN`, `0`, `-0.2`, `1.5`, `1e309` and `abc`. Each value must give `max_runtime_delta == 0.15` and
+  exactly one `MAX_RUNTIME_DELTA` rejected line, and `setting_env_defaults()["runtime_delta"]` must
+  render as 15.
+- `test_finite_tolerance_in_range_is_kept` checks that 0.15, " 0.4 ", 0.6, 1 and 0.01 are kept, with
+  no rejected line.
+- `test_unset_or_blank_tolerance_is_the_default_without_a_line` checks that unset and blank both give
+  0.15 with no line.
+
+Before the fix, using base `56312d4:audiobind/config.py` in a scratch copy
+(`/opt/data/briefs/tools/s6_fail_before.py`), the output was:
+
+```
+AssertionError: inf != 0.15        (raw='inf')
+AssertionError: inf != 0.15        (raw='Infinity')
+AssertionError: -inf != 0.15       (raw='-inf')
+AssertionError: nan != 0.15        (raw='nan')
+AssertionError: nan != 0.15        (raw='NaN')
+AssertionError: 0.0 != 0.15        (raw='0')
+AssertionError: -0.2 != 0.15       (raw='-0.2')
+AssertionError: 1.5 != 0.15        (raw='1.5')
+AssertionError: inf != 0.15        (raw='1e309')
+AssertionError: 0 != 1 : []        (raw='abc' - fell back silently, no startup line)
+Ran 4 tests in 0.011s
+FAILED (failures=10)
+```
+
+(The excerpt is condensed: each `FAIL:` header line is folded into its subtest label.) After the fix,
+`python3 -m unittest tests.test_audit_fixes.TestEnvFloat -v` gives `Ran 4 tests in 0.007s` and `OK`.
+
+### Gate (on `eb827be`)
+
+#### `python3 -m unittest discover -s tests -q`
+
+This ran through `/opt/data/briefs/tools/s6_gate.py suite` as a harness background task, logging to
+`/tmp/s6-suite.log`. It exited 0, and the output ends with:
+
+```
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4514 tests in 853.913s
+
+OK
+
+exit 0 (855s) head=eb827bedd24b44769abf68797acf9faf18ed63dc
+```
+
+That is 4511 tests at the support-5 gate plus the 3 new ones. The watcher and ResourceWarning lines
+above it are expected log output from tests.
+
+#### `python3 docs/verify-page.py`
+
+This ran through `/opt/data/briefs/tools/s6_gate.py page`, which sets `VERIFY_PORT=8196` in-process
+because 8099 can be held by another worktree. The output ends with:
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+exit 0 (2s) head=eb827bedd24b44769abf68797acf9faf18ed63dc
+```
+
+#### `ruff check .`
+
+`ruff` is not on PATH, so this ran through `/opt/data/briefs/tools/ruff_stats_s5.py --base=56312d4`
+(ruff 0.17.4, `--statistics`, this tree and a `git archive` of the base side by side). Both trees
+report exactly the same counts:
+
+| rule | base 56312d4 | eb827be |
+|---|---|---|
+| E501 | 1049 | 1049 |
+| I001 | 26 | 26 |
+| F401 | 21 | 21 |
+| B905 | 16 | 16 |
+| UP031 | 15 | 15 |
+| F541 | 4 | 4 |
+| UP032, B023, W292, UP037, F811, B007 | 2 each | 2 each |
+| E741 | 1 | 1 |
+| invalid-syntax | 0 | 0 |
+| total | 1144 | 1144 |
+
+No finding was added and there is zero `invalid-syntax`.
+
+#### `python3 -m tests.matchbench` (extra; the tolerance feeds matching)
+
+Exit 0. The default tolerance is unchanged, so no decision moved:
+
+```
+  runtime tolerance 15% (default)  ·  auto-convert tiers: HIGH
+D grade safety      wrong@HIGH 0 (known defects 2)   wrong@MEDIUM 0   wrong@LOW/COLL 5   right@HIGH 58   right@MEDIUM 3   right but LOW 38
+F decision          would_convert_wrong 0   would_hold_wrong 0   held a wrong pick 0   unverified writes 0   runtime unknown 0   (if AUTO_CONVERT=medium: wrong writes 0)
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+GATE: PASS
+```
+
+### Needs decision
+
+- **The upper limit for the env value.** "Supported range" isn't defined anywhere, so I used
+  (0, 1.0]. That is the widest limit that still means something: at 1.0 a book may run anywhere from
+  0 to 2× the catalogue runtime. The Settings control is 5-50% but widens to fit the env value, and
+  `tests/test_settings_env.py` already relies on an env value of 0.60. Capping the env at the UI's 50%,
+  or using the UI's 5% floor, would be stricter, but it would quietly change a working 0.6 install to
+  0.15. That's the owner's call.
+- **Fallback vs refusal.** An invalid value falls back to 0.15 with a startup line, as a non-numeric
+  value already did (CHANGELOG 0.14.0: "no longer crashes startup"). It doesn't refuse to start the
+  way `INDEX_MAX_AGE_DAYS` does. The fallback can never widen the guard, but if the owner wants a hard
+  stop, that is a one-line change.
+- No CHANGELOG entry and no version bump, as the brief requires.
+
+---
+
+# Previous pass — pass/wq-2026-12-17-support-5
 
 ## 2026-12-17-support-5 — HIGH — CLI commands ignore saved conversion settings and preview mode
 

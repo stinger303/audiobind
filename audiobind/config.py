@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -289,11 +290,30 @@ def _env_list(name: str, default: str) -> list[str]:
     return [item.strip().lower() for item in raw.split(",") if item.strip()]
 
 
-def _env_float(name: str, default: float) -> float:
+#: MAX_RUNTIME_DELTA accepted from the environment: above 0, at most 1.0 (100%), and finite
+RUNTIME_DELTA_ENV_RANGE = (0.0, 1.0)
+RUNTIME_DELTA_DEFAULT = 0.15
+
+
+def _runtime_delta(raw: str, rejected: list) -> float:
+    """MAX_RUNTIME_DELTA: a finite fraction above 0 and at most 1.0 ("" = the default).
+
+    ``inf`` passed every runtime check, so the one guard against a wrong edition was off, and
+    ``nan``/``inf`` crashed the Settings page rendering the percentage. Anything outside the range
+    falls back to the default with one line in ``rejected`` - never a crash, never a wider guard."""
+    text = raw.strip()
+    if not text:
+        return RUNTIME_DELTA_DEFAULT
+    lo, hi = RUNTIME_DELTA_ENV_RANGE
     try:
-        return float(_env(name, str(default)))
-    except (TypeError, ValueError):
-        return default
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if math.isfinite(value) and lo < value <= hi:
+        return value
+    rejected.append(f"MAX_RUNTIME_DELTA {text!r} is not used: use a number above {lo:g} and at most "
+                    f"{hi:g} (0.15 = 15%); using {RUNTIME_DELTA_DEFAULT:g}")
+    return RUNTIME_DELTA_DEFAULT
 
 
 def _qbit_url(raw: str) -> str:
@@ -561,7 +581,7 @@ class Config:
             sample_rate=_env_int("SAMPLE_RATE", 44100),
             auto_convert=_env("AUTO_CONVERT", "high").lower(),
             output_format=_env("OUTPUT_FORMAT", "M4B").strip().upper() or "M4B",
-            max_runtime_delta=_env_float("MAX_RUNTIME_DELTA", 0.15),
+            max_runtime_delta=_runtime_delta(_env("MAX_RUNTIME_DELTA", ""), rejected),
             scan_interval_min=max(1, _env_int("SCAN_INTERVAL_MIN", 30)),
             dry_run=_env_bool("DRY_RUN", False),
             watch_dry_run=_env_bool("WATCH_DRY_RUN", False),

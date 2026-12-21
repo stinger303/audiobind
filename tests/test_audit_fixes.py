@@ -1,5 +1,6 @@
 """Regression tests for the v0.14.0 audit fixes."""
 
+import os
 import unittest
 from unittest.mock import patch
 
@@ -53,6 +54,36 @@ class TestEnvFloat(unittest.TestCase):
             self.skipTest("no from_env constructor")
         # a garbage value falls back to the default, whatever that default is
         self.assertEqual(cfg.max_runtime_delta, config.Config.max_runtime_delta)
+
+    def test_non_finite_or_out_of_range_tolerance_falls_back(self):
+        """2026-12-17-support-6: ``inf`` passed every runtime check (edition protection off) and
+        ``nan``/``inf`` crashed the Settings percentage. Each is refused, with a startup line."""
+        for raw in ("inf", "Infinity", "-inf", "nan", "NaN", "0", "-0.2", "1.5", "1e309", "abc"):
+            with self.subTest(raw=raw), patch.dict("os.environ", {"MAX_RUNTIME_DELTA": raw}):
+                cfg = config.Config.from_env()
+                self.assertEqual(cfg.max_runtime_delta, config.Config.max_runtime_delta)
+                lines = [line for line in config.rejected_env_lines(cfg) if "MAX_RUNTIME_DELTA" in line]
+                self.assertEqual(len(lines), 1, cfg.env_rejected)
+                self.assertIn(repr(raw), lines[0])
+                # the Settings page's percentage renders instead of raising
+                with patch.object(config, "CONFIG", cfg):
+                    self.assertEqual(config.setting_env_defaults()["runtime_delta"], 15)
+
+    def test_finite_tolerance_in_range_is_kept(self):
+        for raw, want in (("0.15", 0.15), (" 0.4 ", 0.4), ("0.6", 0.6), ("1", 1.0), ("0.01", 0.01)):
+            with self.subTest(raw=raw), patch.dict("os.environ", {"MAX_RUNTIME_DELTA": raw}):
+                cfg = config.Config.from_env()
+                self.assertEqual(cfg.max_runtime_delta, want)
+                self.assertFalse([line for line in cfg.env_rejected if "MAX_RUNTIME_DELTA" in line])
+
+    def test_unset_or_blank_tolerance_is_the_default_without_a_line(self):
+        for env in ({}, {"MAX_RUNTIME_DELTA": "  "}):
+            with self.subTest(env=env), patch.dict("os.environ", env):
+                if not env:
+                    os.environ.pop("MAX_RUNTIME_DELTA", None)
+                cfg = config.Config.from_env()
+                self.assertEqual(cfg.max_runtime_delta, 0.15)
+                self.assertFalse([line for line in cfg.env_rejected if "MAX_RUNTIME_DELTA" in line])
 
 
 class TestGradeGuards(unittest.TestCase):
