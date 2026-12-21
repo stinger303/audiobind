@@ -40,11 +40,18 @@ class ProbeDurationTests(unittest.TestCase):
 
     def test_no_stream_duration_falls_back_to_the_container(self):
         for streams in ([{"codec_type": "audio", "codec_name": "opus"}],
-                        [{"codec_type": "audio", "codec_name": "opus", "duration": "N/A"}],
-                        [{"codec_name": "mp3"}]):
+                        [{"codec_type": "audio", "codec_name": "opus", "duration": "N/A"}]):
             with self.subTest(streams=streams), \
                     mock.patch.object(probe.subprocess, "run", return_value=ffprobe_json(321.0, streams)):
                 self.assertEqual(probe.probe("/src/a.ogg").duration, 321.0)
+
+    def test_the_container_only_counts_when_there_is_an_audio_stream(self):
+        # 2026-12-17-support-12: a stream ffprobe did not call audio (or no stream at all) is no
+        # proof of audio, so the container's length is not used
+        for streams in ([{"codec_name": "mp3"}], [{"codec_type": "video", "codec_name": "h264"}], []):
+            with self.subTest(streams=streams), \
+                    mock.patch.object(probe.subprocess, "run", return_value=ffprobe_json(321.0, streams)):
+                self.assertEqual(probe.probe("/src/a.ogg").duration, 0.0)
 
 
 class SlackTests(unittest.TestCase):

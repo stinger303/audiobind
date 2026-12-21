@@ -59,10 +59,41 @@ class CoverFirstProbeTests(unittest.TestCase):
     def test_no_audio_stream_leaves_the_audio_fields_empty(self):
         info = probe_with([COVER], {"duration": "12.0"})
         self.assertEqual((info.codec, info.sample_rate, info.channels), ("", "", ""))
-        self.assertEqual(info.duration, 12.0)
+        # 2026-12-17-support-12: the container's 12 s is not audio, so the file is not measured
+        self.assertEqual(info.duration, 0.0)
+        self.assertFalse(info.ok)
+
+    def test_a_video_only_file_is_not_readable_audio(self):
+        # 2026-12-17-support-12: a positive container duration with only a video stream (its own
+        # duration too) used to read as a measured, ok file - matching and conversion then ran
+        # against audio that does not exist
+        video = {"codec_type": "video", "codec_name": "h264", "duration": "3600.0"}
+        for streams in ([video], [video, COVER], []):
+            with self.subTest(streams=streams):
+                info = probe_with(streams, {"duration": "3600.0", "bit_rate": "900000"})
+                self.assertEqual(info.duration, 0.0)
+                self.assertFalse(info.ok)
+                self.assertEqual(info.codec, "")
 
     def test_audio_first_is_unchanged(self):
         self.check_aac(probe_with([AUDIO, COVER]))
+
+
+@unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg")
+class RealVideoOnlyProbeTests(unittest.TestCase):
+    def test_a_real_video_only_file_is_not_measured(self):
+        # 2026-12-17-support-12, on disk: ffprobe reports a positive container duration for it
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "book.mp4"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=2",
+                 "-c:v", "mpeg4", str(path)],
+                check=True, timeout=120,
+            )
+            self.assertTrue(probe.probe_streams(path))  # the fixture has a (video) stream
+            info = probe.probe(path)
+        self.assertEqual(info.duration, 0.0)
+        self.assertFalse(info.ok)
 
 
 def one_file(path):

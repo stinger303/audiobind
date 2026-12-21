@@ -79,8 +79,11 @@ def probe(path: str | Path, timeout: int = 60, raise_on_timeout: bool = False) -
         fmt = data.get("format", {})
         streams = data.get("streams") or []
         audio = _first_audio_stream(streams)
+        # 2026-12-17-support-12: no audio stream, no measurement - a video-only file's container
+        # duration is not audio, so it reads as unmeasured (``ok`` False) rather than a playable book
+        duration = (_audio_duration(audio) or float(fmt.get("duration") or 0)) if audio else 0.0
         return Probe(
-            duration=_audio_duration(audio) or float(fmt.get("duration") or 0),
+            duration=duration,
             codec=audio.get("codec_name") or "",
             kbps=int(fmt.get("bit_rate") or 0) // 1000,
             sample_rate=str(audio.get("sample_rate") or ""),
