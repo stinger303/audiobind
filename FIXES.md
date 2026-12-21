@@ -1,4 +1,83 @@
-# FIXES — pass/wq-2026-12-17-support-13
+# FIXES — pass/wq-2026-12-17-support-7
+
+## 2026-12-17-support-7 — MED — Multipart books can be merged in reverse disc order
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-7`, branch `pass/wq-2026-12-17-support-7`, base `cf17140`,
+  fix commit `c1cc3ae`.
+- **Status** Fixed. The regression and repository gates passed.
+- **Source** review-2026-12-17-support-b3ac05d.md. The cited sort was present in `audiobind/units.py`
+  `group()`: `members.sort(key=lambda m: natkey(os.path.basename(m["path"])))`.
+- **Change** Members of a marked part bucket (evidence `base:`) now sort by the ordinal parsed with
+  `_part_marker()`, so `Disc 1`, `CD 2`, `Part 3` merge in that order whatever the marker words sort to.
+  `_is_part_set()` already guarantees every member carries a marker and the ordinals differ, so the key
+  is total. Single-member (`alone:`) buckets keep the natkey sort. The check uses the evidence prefix,
+  not `base`: a folder named only `Disc 1` has an empty base and would otherwise skip the fix.
+  `BookUnit.files` follows part order, so the merged audio order follows too. No doc describes part
+  ordering, so no doc changed.
+- **Regression** `tests/test_unit_grouping.py::GenuinePartsTests`:
+  `test_mixed_marker_words_merge_in_ordinal_order` (folders `Disc 1` / `CD 2` / `Part 3`, checks part
+  names and `unit.files`) and `test_mixed_marker_loose_files_merge_in_ordinal_order` (loose
+  `Book Disc 1.mp3` / `Book CD 2.mp3` at the root).
+
+### Regression evidence
+
+Before the code change, `python3 -m unittest tests.test_unit_grouping -k mixed_marker`:
+
+```text
+AssertionError: Lists differ: ['CD 2', 'Disc 1', 'Part 3'] != ['Disc 1', 'CD 2', 'Part 3']
+Ran 2 tests in 0.011s
+FAILED (failures=2)
+```
+
+After the fix, `python3 -m unittest tests.test_unit_grouping`:
+
+```text
+Ran 28 tests in 0.199s
+
+OK
+```
+
+### Gate (head `c1cc3ae`, runner `/opt/data/briefs/tools/s7_gate.py`)
+
+`python3 -m unittest discover -s tests -q`:
+
+```text
+----------------------------------------------------------------------
+Ran 4601 tests in 1031.261s
+
+OK
+
+exit 0 (1033s) head=c1cc3ae543af6972c2ca8631aaef39525f5924eb
+```
+
+`python3 docs/verify-page.py` (VERIFY_PORT=8197):
+
+```text
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+exit 0 (2s) head=c1cc3ae543af6972c2ca8631aaef39525f5924eb
+```
+
+`python3 -m tests.matchbench` and `python3 -m tests.matchbench check` (grouping changed; the plain bench
+never calls `units.group()`), both:
+
+```text
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+```
+
+`ruff check .` (ruff 0.17.4, not on PATH; `briefs/tools/ruff_stats_s5.py --base=cf17140`): HEAD and base
+are identical, 1144 findings — 1049 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, 2 each UP032,
+B023, W292, UP037, F811, B007, 1 E741. Zero `invalid-syntax`; no new E501.
+
+### Needs decision
+
+None. Note for the owner: units already converted from a mixed-marker set (for example `Disc 1` beside
+`CD 2`) before this fix may hold reversed audio; this pass does not re-scan or re-convert them.
 
 ## 2026-12-17-support-13 — MED — ID3 chapter tables omit chapters beyond 255
 
