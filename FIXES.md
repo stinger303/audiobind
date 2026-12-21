@@ -1,3 +1,126 @@
+# FIXES — pass/wq-2026-12-17-ux-10
+
+## 2026-12-17-ux-10 — MED — Library polling can permanently miss a completed state change
+
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-10`, branch `pass/wq-2026-12-17-ux-10`, base `11ef964`,
+  fix commit `c63525e`.
+- **Status** Fixed. The regression tests and the full gate passed. One point on the review's wording is
+  under Needs decision; no owner action is needed for the fix itself.
+- **Source** review-2026-12-17-ux-b3ac05d.md. The cited lines (2852-2860) are `abBusy()` at both
+  `b3ac05d` and HEAD. The poll code is `abWatchState()`, line 3095 at base.
+- **What HEAD actually did.** The review's literal evidence, "`lastCounts = sig` executes even when
+  `abBusy()` prevents the reload", is **not** what HEAD does after the first poll. `lastCounts` is
+  assigned only once, on the first answer. After that it never moves, so a change seen while a book
+  window is open stays "moved" on every poll, and the page reloads as soon as the window closes. A node
+  harness run of that exact scenario at base (converting, then done while busy, then the window closes)
+  reloaded. The new test `test_a_conversion_that_ends_behind_the_book_window_reloads_when_it_closes`
+  pins that behaviour and passes both before and after the fix.
+  The real permanent miss is that one assignment: **the first poll adopts whatever the server says as the
+  baseline, without comparing it to what the page was rendered from.** A change that lands between
+  render and the first poll is recorded as "already observed", and the page keeps showing the old status
+  until something else changes. That window is wide in practice. `abPollStart` does not poll while the
+  tab is hidden, so a library tab opened in the background, or left hidden over a reload, takes its
+  baseline only when it is next shown. It is also hit when the book window opens itself on load
+  (`?book=`, `data-reopen`) and a conversion ends before the first poll.
+- **Change** (the expected behaviour: keep the pending revision until the page has actually refreshed)
+  - `audiobind/web.py` `render()`: reads `rev = _page_revision(state)` before the rows (the same order
+    `render_series` uses, so a write during render errs towards a reload) and sends it as `AB_REV` in the
+    `ab-data` JSON block. The value is the same string `/api/state` returns as `rev`.
+  - `audiobind/web.py` `abWatchState()`: on the first answer, if `window.AB_REV` is set and `d.rev`
+    differs from it, the page is behind. `lastCounts` becomes `''`, which never equals a signature, so
+    every later poll counts the change as moved (and `tick()` stays `active`) until the page really
+    reloads. A matching first answer is still the baseline, as before. Pages without `AB_REV` behave as
+    before. No new global was added, so the existing harnesses that copy the function source still work.
+- **Tests**
+  - `tests/test_audit_p7_poll.py`, 4 new tests:
+    `test_a_change_before_the_first_poll_is_not_swallowed_as_the_baseline` (page built at r1, first poll
+    sees r2 while a book window is open: no reload while open, reload once closed, polls stay `active`),
+    `test_a_first_poll_matching_the_page_is_the_baseline` (no spurious reload),
+    `test_a_conversion_that_ends_behind_the_book_window_reloads_when_it_closes` (the review's scenario),
+    and `test_the_library_page_carries_the_revision_it_was_built_from` (`AB_REV` equals
+    `snapshot()["rev"]`).
+  - The `TICK` harness here and the `HARNESS` in `tests/test_one_state_poll.py` gain `const window = {};`.
+  - `tests/test_audit_p5_csp.py`: the pinned `ab-data` key list now includes `AB_REV`.
+
+### Regression evidence
+
+`python3 -m unittest tests.test_audit_p7_poll tests.test_one_state_poll` with HEAD's `audiobind/web.py`
+put back temporarily and the new tests kept (script `/tmp/ux10/before_after.py`, which restores the
+fixed file afterwards):
+
+```text
+=== BEFORE (HEAD web.py) ===
+ERROR: test_the_library_page_carries_the_revision_it_was_built_from (tests.test_audit_p7_poll.TickTests...)
+FAIL: test_a_change_before_the_first_poll_is_not_swallowed_as_the_baseline (tests.test_audit_p7_poll.TickTests...)
+Ran 22 tests in 0.418s
+FAILED (failures=1, errors=1)
+=== AFTER (fixed web.py) ===
+Ran 22 tests in 0.417s
+OK
+```
+
+The book-window scenario test and the baseline test pass both before and after, as they should.
+
+### Gate (commit `c63525e`)
+
+`python3 -m unittest discover -s tests -q` (run through `/tmp/ux10/gate.py suite`, backgrounded):
+
+```text
+--- suite: exit 0 in 1021s
+watcher test (session) failed: TrackerAuthError
+.../tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4615 tests in 1019.632s
+
+OK
+```
+
+(4611 at the previous pass, plus the 4 new poll tests. The three stderr lines are log output from
+existing watcher tests, not failures.)
+
+`python3 docs/verify-page.py`. Port 8099 was held by another worktree (`OSError: [Errno 98] Address
+already in use` on the first attempt), so it ran in-process via runpy on a free port
+(`/tmp/ux10/verify.py`):
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics` (ruff 0.17.4 through `/opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD~1`,
+because `ruff` is not on PATH here). The worktree and the base `11ef964` are identical:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+  ...
+Found 1144 errors.          (base 11ef964: Found 1144 errors.; invalid-syntax: 0 in both)
+```
+
+`python3 -m tests.matchbench` was not run. The change touches only the library page's status poll, not
+matching, tiering or unit selection. No browser check was run: there is no browser in this sandbox. The
+page script was exercised in node harnesses.
+
+### Needs decision
+
+- **The review's stated mechanism does not match HEAD.** HEAD never re-assigns `lastCounts` after the
+  first poll, so the "busy window swallows the change" path the review describes did not reproduce. The
+  fix targets the first-poll baseline, which is the place where an unseen change really is marked as
+  observed. The review's own scenario is now pinned by a test. If the reviewer had a different
+  reproduction in mind (for example a browser where the reload itself is refused), it should be filed
+  with steps.
+- **Side effect, by design.** A page whose first poll finds the server already moved on now reloads
+  once on that first poll (when nothing is busy and no scan is running). Before, it reloaded only on
+  the next change. In a library that changes every few seconds this adds no extra reloads, because each
+  change already caused one.
+
 # FIXES — pass/wq-2026-12-17-support-9
 
 ## 2026-12-17-support-9 — MED — Preflight accepts overlapping library and output directories
