@@ -146,7 +146,21 @@ class CompatibilityNotSizeTests(GroupingCase):
         for vol in (1, 2):
             for part in (1, 2):
                 self.touch("Author", f"Saga Vol {vol} Part {part}", "01.mp3", size=288 * MB)
-        self.assertEqual(self.rels(), [("Author//#saga#saga vol 1", 2), ("Author//#saga#saga vol 2", 2)])
+        for discover in (discover_units, discover_ingest_units):
+            with self.subTest(discover=discover.__name__):
+                found = discover(self.root, [])
+                self.assertEqual(self.rels(found), [("Author//#saga#saga vol 1", 2),
+                                                    ("Author//#saga#saga vol 2", 2)])
+                self.assertEqual([u.name for u in found], ["Saga Vol 1", "Saga Vol 2"])
+                self.assertEqual([u.title_guess for u in found], ["Saga Vol 1", "Saga Vol 2"])
+
+    def test_shared_bucket_name_removes_only_the_matched_marker(self):
+        for part in (1, 2):
+            self.touch("Author", f"The Department Part 3 Part {part}", "01.mp3")
+            self.touch("Author", f"StoneColdPart{part}", "01.mp3")
+        found = discover_units(self.root, [])
+        self.assertEqual({u.name for u in found}, {"The Department Part 3", "StoneCold"})
+        self.assertEqual({u.title_guess for u in found}, {"The Department Part 3", "StoneCold"})
 
     def test_disc_1_and_disc_01_are_not_successive_parts(self):
         """The same ordinal twice is two copies of disc one, never discs one and two."""

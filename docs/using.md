@@ -8,7 +8,8 @@ Discovery can group siblings with matching names and distinct part numbers such 
 `Part 1` and `Part 2`. The largest part can be up to six times the size of the smallest,
 including the final part. This bound allows uneven rips and splits sets with a wider
 spread. If part sizes are unavailable, discovery uses the names alone. Volume numbers
-identify separate books.
+identify separate books. When multipart books share a parent folder, their guessed
+titles retain the volume numbers (for example, `Saga Vol 1` and `Saga Vol 2`).
 
 ## Settings tiles
 

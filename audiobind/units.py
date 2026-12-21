@@ -186,7 +186,11 @@ MARKER_KEY = "parts"
 
 def _bucket_name(member_name: str) -> str:
     """'Foo Part 1' -> 'Foo': the shared book name of a part-bucket, for display and guessing."""
-    stripped = re.sub(r"\s+", " ", PART_RE.sub(" ", member_name)).strip(" -_.,")
+    marker = _part_marker(member_name)
+    if marker is None:
+        return member_name
+    base = member_name[:marker.start()] + " " + member_name[marker.end():]
+    stripped = re.sub(r"\s+", " ", base).strip(" -_.,")
     return stripped or member_name
 
 
