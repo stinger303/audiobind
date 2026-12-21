@@ -1078,17 +1078,40 @@ class Watcher:
             return False, f"the watcher is disabled: {reason}"
         if self.paused(state):
             return False, "the watcher is paused - resume it first"
-        if self.busy or self._cycle_lock.locked():
+        if not self._cycle_lock.acquire(blocking=False):
             return False, "a cycle is already running"
-        self._worker = threading.Thread(target=self._run_quietly, args=(state,), name="watcher-cycle", daemon=True)
-        self._worker.start()
+        # Reserve the cycle before returning to the HTTP caller. A status poll must not see
+        # an idle watcher while the accepted worker is still waiting to run.
+        self.busy = True
+        try:
+            self._worker = threading.Thread(target=self._run_quietly, args=(state,),
+                                            name="watcher-cycle", daemon=True)
+            self._worker.start()
+        except RuntimeError:
+            self._worker = None
+            self.busy = False
+            self._cycle_lock.release()
+            log.exception("wishlist watcher: could not start manual cycle")
+            return False, "the watcher could not start a cycle"
         return True, ""
 
     def _run_quietly(self, state) -> None:
+        started = time.time()
         try:
-            self.run_cycle(state, trigger="manual")
-        except Exception:  # noqa: BLE001 - a worker thread has nobody to raise to
-            log.exception("wishlist watcher: manual cycle failed")
+            try:
+                summary = self._cycle(state, trigger="manual")
+                # Settings can change between accepting a manual cycle and running it.
+                error = str(summary["skipped"]) if "at" not in summary else ""
+            except Exception:  # noqa: BLE001 - a worker thread has nobody to raise to
+                log.exception("wishlist watcher: manual cycle failed")
+                error = "Watcher cycle failed unexpectedly. See the logs for details."
+            if error:
+                state.set_meta(META_LAST_CYCLE, {"at": started, "trigger": "manual", "error": error})
+                state.set_meta(META_LAST_ERROR, {"at": time.time(), "message": error})
+                self.next_at = time.time() + watch_interval_min() * 60
+        finally:
+            self.busy = False
+            self._cycle_lock.release()
 
     def run_cycle(self, state, trigger: str = "timer") -> dict:
         """One cycle, start to end, on the calling thread. Returns its summary."""
@@ -1790,6 +1813,9 @@ class Watcher:
         """What the Settings page and GET /api/watcher show. Never a secret."""
         reason = disabled_reason()
         paused = self.paused(state)
+        # Read busy before the stored summary. If a cycle ends between these reads,
+        # the caller polls once more instead of mistaking an older summary for its result.
+        busy = self.busy
         last = state.get_meta(META_LAST_CYCLE) or {}
         error = state.get_meta(META_LAST_ERROR) or {}
         backoff = self._client.backoff.remaining() if self._client is not None else 0.0
@@ -1841,7 +1867,7 @@ class Watcher:
             "running": self.alive,
             "paused": paused,
             "watcher_dry_run": CONTROL.watcher_dry_run,
-            "busy": self.busy,
+            "busy": busy,
             "interval_min": watch_interval_min(),
             "max_per_cycle": watch_max_per_cycle(),
             "qbit_url": qbit_url(),

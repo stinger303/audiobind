@@ -392,6 +392,30 @@ class TestCycle(WatcherCase):
             self.w._worker.join(5)
         self.assertEqual(self.state.get_meta(watcher.META_LAST_CYCLE)["trigger"], "manual")
 
+    def test_accepted_cycle_is_busy_before_the_worker_runs(self):
+        with mock.patch.object(threading.Thread, "start"), \
+                mock.patch.object(self.w, "_cycle", return_value={"skipped": "paused"}):
+            self.assertEqual(self.w.request_cycle(self.state), (True, ""))
+            try:
+                self.assertTrue(self.w.status(self.state)["busy"])
+                self.assertEqual(self.w.request_cycle(self.state), (False, "a cycle is already running"))
+                self.assertEqual(self.w.run_cycle(self.state), {"skipped": "a cycle is already running"})
+            finally:
+                # Run the reserved worker synchronously so it releases its reservation.
+                self.w._worker.run()
+                self.w._worker = None
+        self.assertIn("paused", self.w.status(self.state)["last_cycle"]["error"])
+
+    def test_manual_cycle_failure_replaces_previous_result(self):
+        self.state.set_meta(watcher.META_LAST_CYCLE, {"at": 1, "sent": 4})
+        with mock.patch.object(self.w, "_cycle", side_effect=RuntimeError("unexpected failure")):
+            self.assertEqual(self.w.request_cycle(self.state), (True, ""))
+            self.w._worker.join(5)
+        status = self.w.status(self.state)
+        self.assertFalse(status["busy"])
+        self.assertEqual(status["last_cycle"]["trigger"], "manual")
+        self.assertIn("failed", status["last_cycle"]["error"])
+
 
 class TestDryRun(WatcherCase):
     def test_dry_run_logs_the_decision_and_downloads_nothing(self):

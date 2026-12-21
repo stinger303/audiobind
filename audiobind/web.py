@@ -5947,8 +5947,8 @@ function abCycle(btn) {
         btn.textContent = was; btn.disabled = false;
         return;
       }
-      abToast('Downloading your wishlist \\u2014 it runs in the background.');
-      setTimeout(() => { btn.textContent = was; btn.disabled = false; }, 8000);
+      if (out.res.busy) abToast('Checking your wishlist\\u2026');
+      abCycleStatus(btn, out.res);
     })
     .catch(err => {
       if (String(err && err.message) === 'signed out') return;
@@ -5956,6 +5956,51 @@ function abCycle(btn) {
       btn.textContent = was; btn.disabled = false;
     });
 }
+function abCycleStatus(btn, status) {
+  if (status.busy) {
+    btn.textContent = 'Checking\\u2026';
+    setTimeout(() => abCyclePoll(btn), 1500);
+    return;
+  }
+  delete btn.dataset.cycleRunning;
+  btn.textContent = 'Download wishlist';
+  const wishlist = document.getElementById('ab-watch-bar');
+  btn.disabled = !!wishlist || !status.enabled || !!status.paused;
+  abRailWanted(Object.values(status.counts || {}).reduce((total, count) => total + count, 0));
+  const message = status.cycle_message || 'Cycle ended. See Watcher settings for its last result.';
+  abToast(message);
+  if (wishlist) abCycleRefresh(message);
+}
+function abCyclePoll(btn) {
+  fetch('/api/watcher', {cache: 'no-store'}).then(r => {
+    if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
+    if (!r.ok) throw new Error('status unavailable');
+    return r.json();
+  }).then(status => {
+    if (typeof status.busy !== 'boolean') throw new Error('status unavailable');
+    abCycleStatus(btn, status);
+  }).catch(err => {
+    if (String(err && err.message) === 'signed out') return;
+    btn.textContent = 'Status unavailable\\u2026';
+    abToast('Could not check the wishlist cycle. Waiting for Audiobind to answer.');
+    setTimeout(() => abCyclePoll(btn), 6000);
+  });
+}
+function abCycleRefresh(message) {
+  // The server already renders the current status, note and actions for each wishlist row.
+  // Keep the outcome through that refresh, and wait if the operator is editing a row.
+  if (abPlaceLocked() || document.querySelector('.ab-wl-edit, .ab-wl-acts button:disabled')) {
+    setTimeout(() => abCycleRefresh(message), 1000);
+    return;
+  }
+  try { sessionStorage.setItem('abFlash', message); } catch (e) {}
+  abKeepPlace();
+  location.reload();
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = document.getElementById('ab-toprun');
+  if (btn && btn.dataset.cycleRunning) abCyclePoll(btn);
+});
 function abRailWanted(count) {
   const el = document.getElementById('ab-rail-wanted');
   if (el && typeof count === 'number') { el.textContent = count; el.hidden = count < 1; }
@@ -7016,6 +7061,34 @@ def _wedge_sentence(w: dict) -> str:
     return text + "."
 
 
+def _watcher_cycle_message(last: dict) -> str:
+    if not last.get("at"):
+        return ""
+    if last.get("error"):
+        title = f"Wishlist check stopped: {last['error']}"
+    elif last.get("watcher_dry_run"):
+        title = "Wishlist preview complete"
+    else:
+        title = "Wishlist check complete"
+    if "searched" not in last:
+        return title.rstrip(".") + "."
+    parts = [f"{int(last.get('searched') or 0)} searched",
+             f"{int(last.get('sent') or 0)} sent to download client",
+             f"{int(last.get('not_found') or 0)} not found"]
+    for key, label in (("refused", "refused by the tracker"), ("errors", "errors"),
+                       ("would_send", "would be sent (preview)"), ("adopted", "adopted"),
+                       ("would_adopt", "would be adopted (preview)"),
+                       ("skipped_budget", "skipped for credit budget"),
+                       ("downloaded", "finished downloading"), ("resolved", "now in library")):
+        if last.get(key):
+            parts.append(f"{int(last[key])} {label}")
+    if last.get("held"):
+        parts.append("held by the download limit")
+    if last.get("held_unsatisfied"):
+        parts.append("held by the unsatisfied snatch limit")
+    return title.rstrip(".") + ". " + ", ".join(parts) + "."
+
+
 def _watcher_bar(status: dict) -> str:
     """One line above the wishlist: is anything going to look for these books?"""
     link = '<span class="ab-spacer"></span><a href="/settings?tab=watcher#watcher">Watcher settings</a>'
@@ -7051,6 +7124,8 @@ def _watcher_bar(status: dict) -> str:
         if status["watcher_dry_run"]:
             bits.append('<span class="warn">Tracker download preview is on. Nothing is downloaded.</span>')
         text = " &#183; ".join(bits)
+    if not status.get("busy") and (message := _watcher_cycle_message(status.get("last_cycle") or {})):
+        text += "<br>" + _html(message)
     return f'<div class="ab-disc-bar" id="ab-watch-bar"><span>{text}</span>{link}</div>'
 
 
@@ -8696,9 +8771,11 @@ def _download_wishlist_button(state) -> str:
         return ""
     can_run = status.get("enabled") and not status.get("paused") and not status.get("busy")
     label = "Checking&hellip;" if status.get("busy") else "Download wishlist"
+    running = 'data-cycle-running="1" ' if status.get("busy") else ""
     return (
         '<button class="btn" type="button" id="ab-toprun" data-on-click="abCycle(this)"'
         f'{" disabled" if not can_run else ""} '
+        f'{running}'
         'title="Download wishlist: start one watcher cycle now. It searches for the books on your '
         'wishlist and adds what it finds, within your download caps and pacing.">'
         f"{label}</button>"
@@ -13868,8 +13945,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.rstrip("/") == "/api/watcher":
             status = watcher_mod.WATCHER.status(self.state)
-            body = {**status, "session_card": session_card(self.state, status)}
-            self._send(200, json.dumps(body).encode(), "application/json")
+            body = {**status, "session_card": session_card(self.state, status),
+                    "cycle_message": _watcher_cycle_message(status["last_cycle"])}
+            self._send(200, json.dumps(body).encode(), "application/json", {"Cache-Control": "no-store"})
             return
         if path.rstrip("/") == INDEX_STATUS_ROUTE:
             set_effective(self.state)
@@ -15407,7 +15485,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(400, b'{"error":"unknown action"}', "application/json")
             return
-        body = {"ok": True, "action": action, **watcher.status(self.state)}
+        status = watcher.status(self.state)
+        body = {"ok": True, "action": action, **status,
+                "cycle_message": _watcher_cycle_message(status["last_cycle"])}
         self._send(200, json.dumps(body).encode(), "application/json")
 
     def _handle_wizard(self) -> None:

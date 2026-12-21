@@ -5,6 +5,9 @@ Both surfaces post the same action to /api/watcher, so these tests hold the labe
 Nothing here touches the network: the watcher's status is stubbed.
 """
 
+import json
+import shutil
+import subprocess
 import unittest
 from unittest import mock
 
@@ -49,6 +52,13 @@ class DownloadWishlistButtonTests(StateCase):
     def test_disabled_while_paused_and_while_a_cycle_runs(self):
         self.assertIn('id="ab-toprun" data-on-click="abCycle(this)" disabled', self._render("discover", paused=True))
         self.assertIn(">Checking&hellip;</button>", self._render("discover", busy=True))
+        self.assertIn('data-cycle-running="1"', self._render("wishlist", busy=True))
+
+    def test_wishlist_shows_the_latest_cycle_result(self):
+        html = self._render("wishlist", last_cycle={"at": 1, "searched": 2, "sent": 1, "refused": 1,
+                                                    "error": "tracker refused <request>"})
+        self.assertIn("Wishlist check stopped: tracker refused &lt;request&gt;", html)
+        self.assertIn("2 searched, 1 sent to download client, 0 not found, 1 refused by the tracker", html)
 
     def test_absent_without_a_configured_watcher(self):
         html = self._render("discover", configured=False)
@@ -79,6 +89,69 @@ class SettingsButtonRenameTests(StateCase):
              mock.patch.object(web.watcher_mod.WATCHER, "status", return_value=_status(self.state)):
             for html in (web.render_discover(self.state), web.render_discover(self.state, tab="wishlist")):
                 self.assertNotIn("Run a cycle now", html)
+
+
+class DownloadWishlistFeedbackTests(unittest.TestCase):
+    def test_button_waits_for_cycle_and_refreshes_wishlist_with_outcome(self):
+        # Exercise the served script with a deterministic timer and HTTP responses.
+        harness = """
+const timers = [], calls = [], saved = {};
+const btn = {textContent: 'Download wishlist', disabled: false, dataset: {}};
+const toast = {textContent: '', classList: {add: () => {}, remove: () => {}}};
+const running = {busy: true, enabled: true, counts: {wanted: 1}};
+const finished = {busy: false, enabled: true, counts: {error: 1}, cycle_message: '1 refused by the tracker'};
+const responses = [running, running, finished];
+let reloads = 0, editing = false;
+const document = {getElementById: id => id === 'ab-toast' ? toast : id === 'ab-watch-bar' ? {} : null,
+                  querySelector: () => editing ? {} : null,
+                  addEventListener: () => {}};
+const window = {addEventListener: () => {}};
+const location = {reload: () => { reloads++; }};
+const sessionStorage = {setItem: (k, v) => { saved[k] = v; }};
+const abPlaceLocked = () => false, abKeepPlace = () => {};
+const clearTimeout = () => {};
+const setTimeout = (fn, ms) => { if (ms !== 5000) timers.push(fn); };
+const fetch = async (url, opts) => {
+  calls.push([url, opts && opts.method || 'GET']);
+  return {ok: true, json: async () => responses.shift()};
+};
+const flush = () => new Promise(resolve => setImmediate(resolve));
+"""
+        scenario = """
+(async () => {
+  abCycle(btn);
+  await flush();
+  const started = {disabled: btn.disabled, text: btn.textContent};
+  if (timers.length) timers.shift()();
+  await flush();
+  const stillRunning = {disabled: btn.disabled, text: btn.textContent, reloads};
+  editing = true;
+  if (timers.length) timers.shift()();
+  await flush();
+  const whileEditing = reloads;
+  editing = false;
+  if (timers.length) timers.shift()();
+  await flush();
+  console.log(JSON.stringify({started, stillRunning, whileEditing, calls, reloads, saved,
+                              toast: toast.textContent}));
+})();
+"""
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required to run the page-script tests")
+        result = subprocess.run([node, "-e", harness + web.DISCOVER_SCRIPT + scenario],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout)
+        self.assertTrue(out["started"]["disabled"])
+        self.assertTrue(out["stillRunning"]["disabled"])
+        self.assertEqual(out["stillRunning"]["reloads"], 0)
+        self.assertEqual(out["whileEditing"], 0)
+        self.assertEqual(out["calls"], [["/api/watcher", "POST"], ["/api/watcher", "GET"],
+                                       ["/api/watcher", "GET"]])
+        self.assertEqual(out["reloads"], 1)
+        finished_message = "1 refused by the tracker"
+        self.assertEqual(out["saved"]["abFlash"], finished_message)
+        self.assertEqual(out["toast"], finished_message)
 
 
 if __name__ == "__main__":

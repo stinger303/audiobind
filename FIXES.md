@@ -1,3 +1,139 @@
+# FIXES — pass/wq-2026-12-17-ux-11
+
+## 2026-12-17-ux-11 — MED — Download wishlist provides no completion or failure feedback
+
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-11`, branch `pass/wq-2026-12-17-ux-11`, base `e41165a`.
+- **Source** review-2026-12-17-ux-b3ac05d.md. At this pass's base, `abCycle` accepted the watcher POST, showed
+  a background-download toast and unconditionally reset the button eight seconds later.
+- **Status** Fixed. The code and tests in `1238a7d` passed the gate below. This report is folded into the same
+  finding commit. The report amendment changes only `FIXES.md`.
+
+### Changes
+
+- `audiobind/web.py` keeps Download wishlist busy while `/api/watcher` reports a running cycle. A failed status
+  poll shows that status is unavailable and tries the read again. A page opened mid-cycle also follows its status.
+  The completion feedback uses the stored cycle's search, handoff, miss, refusal, error, preview, and budget
+  outcomes. The Wishlist refreshes its server-rendered rows, counts, notes, and actions, preserving the outcome
+  toast and scroll position. It waits for open row editors, confirmations, or pending row actions before refreshing.
+  The last cycle's result remains above the Wishlist.
+- `audiobind/watcher.py` reserves the cycle before accepting the request so the first status poll can see that
+  it is busy even before the worker runs. It records early skips and unexpected failures before releasing the
+  reservation. Previously these could leave an unrelated previous cycle's summary on screen.
+- `docs/acquisition.md` describes the feedback and refresh.
+
+### Regression evidence
+
+The new Node-based browser-script test checks a running cycle, a second busy poll, a tracker refusal, a deferred
+refresh while editing, and preservation of the result through the refresh. The watcher tests check that an accepted
+cycle is busy before its thread runs, that another cycle cannot obtain its reservation, and that early skips or
+unexpected failures replace the previous result. Page and HTTP tests check the escaped persistent summary and
+the real watcher status endpoint's counts after a mocked tracker search.
+
+The three initial regression tests ran against the base before the fix:
+
+```text
+FAIL: test_button_waits_for_cycle_and_refreshes_wishlist_with_outcome
+      AssertionError: False is not true (the button reset while the cycle was still running)
+FAIL: test_accepted_cycle_is_busy_before_the_worker_runs
+      AssertionError: False is not true
+ERROR: test_manual_cycle_failure_replaces_previous_result
+       KeyError: 'trigger'
+Ran 3 tests in 0.067s
+FAILED (failures=2, errors=1)
+```
+
+Focused checks with the implementation:
+
+```text
+$ python3 -m unittest tests.test_download_wishlist_button tests.test_watcher tests.test_watcher_web -q
+----------------------------------------------------------------------
+Ran 74 tests in 6.330s
+
+OK
+
+$ python3 -m unittest tests.test_download_wishlist_button -q
+----------------------------------------------------------------------
+Ran 10 tests in 0.147s
+
+OK
+```
+
+The second focused run includes the final edit-refresh guard and test changes.
+
+### Gate (code commit `1238a7d`, Python 3.14.9)
+
+**1. Full unit suite.** The first run of `python3 -m unittest discover -s tests -q` on the final code commit
+exited 139 (`Segmentation fault`), immediately after the API-credential tests. Earlier findings in this file
+record an intermittent crash at the same point. Two earlier runs on superseded code commits were intentionally
+interrupted when the refresh guard and test formatting were amended. The final code commit was therefore run
+again with `PYTHONFAULTHANDLER=1 python3 -m unittest discover -s tests -q`, in a background process, exit 0.
+The diagnostic run completed the entire suite:
+
+```text
+----------------------------------------------------------------------
+Ran 4619 tests in 1004.335s
+
+OK
+```
+
+Logs: `/tmp/ux11-gate-unittest.log` (native crash), `/tmp/ux11-gate-unittest-faulthandler.log` (successful run).
+
+**2. Page verification.** The initial default-port attempt failed with `OSError: [Errno 98] Address already in use`.
+The final run used `VERIFY_PORT=39203` with the script's throwaway state directory, exit 0, 249 `ok` checks.
+Actual tail from `/tmp/ux11-gate-verify-page.log`:
+
+```text
+       /assets/wizard.419e347e7625e315.js  12898 bytes, 3503 gzip
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+**3. Ruff.** `ruff check .` (0.17.4, existing executable `/home/hermes/.hermes/home/.local/bin/ruff`)
+exited 1 for the existing lint baseline. Actual `ruff check . --statistics` output:
+
+```text
+1048	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1143 errors.
+[*] 59 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+JSON diagnostics were compared against a temporary `git archive` of `e41165a` by file, rule, message and
+source text for E501. The output of the comparison:
+
+```text
+Base diagnostics: 1144
+Current diagnostics: 1143
+Added: 0
+Removed: 1
+Current invalid-syntax: 0
+```
+
+The removed E501 was the existing watcher worker-construction line. The lint gate meets the baseline requirement.
+Logs: `/tmp/ux11-gate-ruff.log`, `/tmp/ux11-gate-ruff-statistics.log`, `/tmp/ux11-gate-ruff-baseline.log`.
+
+**4. Match bench.** Matching, tiering, and unit selection are unchanged. The match gate is inapplicable.
+
+### Needs decision
+
+None for this finding. The intermittent native test-run crash is recorded above, and the diagnostic full suite
+passed. The fix and gate used local throwaway data and mocked tracker responses.
+
+---
+
 # FIXES — pass/wq-2026-12-17-ux-10
 
 ## 2026-12-17-ux-10 — MED — Library polling can permanently miss a completed state change

@@ -238,6 +238,10 @@ class TestWatcherApi(LiveServerCase):
         self.assertEqual(transport_calls, [SEARCH_URL] * 2)  # the query ladder: title + author, title alone
         self.assertIn("not found on the tracker", self.state.wishlist_get("B000000001")["note"])
         self.assertEqual(self.state.get_meta(watcher.META_LAST_CYCLE)["trigger"], "manual")
+        status, body = self.request("/api/watcher")
+        self.assertEqual(status, 200)
+        self.assertFalse(body["busy"])
+        self.assertIn("1 searched, 0 sent to download client, 1 not found", body["cycle_message"])
 
     def test_retry(self):
         add(self.state, "B000000001", "not_found", note="x")

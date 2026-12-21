@@ -251,7 +251,9 @@ The watcher has its own **Preview tracker downloads** switch (Settings > Watcher
 library preview on the main page: it searches and notes what it *would* download, and downloads
 nothing. Clicking the switch saves the change immediately and confirms whether tracker download preview is on or off.
 Settings > **Watcher** shows its status (last and next cycle, last error, backoff),
-**Download wishlist** and **Pause watcher** (kept across restarts); these, and **Preview tracker downloads**, appear once the tracker settings are complete. The **Download wishlist** button also sits in the top bar of Discover books and the Wishlist, where it posts the same one-cycle action. Tracker sessions are often locked to
+**Download wishlist** and **Pause watcher** (kept across restarts); these, and **Preview tracker downloads**, appear once the tracker settings are complete. The **Download wishlist** button also sits in the top bar of Discover books and the Wishlist, where it posts the same one-cycle action. It stays busy while the cycle runs,
+shows the result (including refusals or errors), and refreshes the Wishlist's statuses and notes when the
+cycle ends. The last cycle's result remains above the wishlist. Tracker sessions are often locked to
 an IP address: create the session for the IP the container reaches the tracker from. Below the Watcher status,
 open the tiles **1 Tracker**, **2 Session**, **3 Download client** and **4 Watching** to edit those fields or
 test them. Each tile has its own **Save**; the guard, Check IP and the allowed-IP updater are under **Optional**.
