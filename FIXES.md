@@ -1,4 +1,115 @@
-# FIXES — pass/wq-2026-12-17-support-7
+# FIXES — pass/wq-2026-12-17-support-8
+
+## 2026-12-17-support-8 — MED — Distinct non-Latin book titles collapse into the same multipart group
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-8`, branch `pass/wq-2026-12-17-support-8`, base `4ea2d39`,
+  fix commit `34bada8`.
+- **Status** Fixed. The regression tests and the repository gate passed. One item is left for the
+  owner (see Needs decision).
+- **Source** review-2026-12-17-support-b3ac05d.md. Confirmed at HEAD: `util._NORM_NON_ALNUM_RE =
+  re.compile(r"[^a-z0-9]+")`, and `units.group_key()` / `units._part_base()` both fold with `norm()`.
+  So `Война Part 1` and `Мир Part 2` each got key `""`, which fell back to `g:<parent>`, and evidence
+  `base:`. They landed in one bucket, their ordinals 1 and 2 differ, and they merged into one book.
+- **Change**
+  - `audiobind/util.py`: moved the shared NFKD / accent / `&` / `_` / apostrophe folding into `_fold()`.
+    `norm()` produces exactly the same output as before. New `norm_letters()` does the same folding
+    but splits on `[\W_]+`, so letters and digits of every script are kept.
+  - `audiobind/units.py`: `group_key()` and `_part_base()` now fold with `norm_letters`, through
+    `_group_key(name, fold)` and a `fold` parameter. Matching still uses `norm()` and is unchanged.
+  - Key stability: for an all-ASCII name, `norm_letters(x) == norm(x)`, so no existing ASCII key
+    changes. A shared bucket's key changes only when its name has letters with no ASCII decomposition
+    (Cyrillic, CJK, `ø`, `ß`, …). In that case its pre-fix key forms (prior bucket key, prior old key,
+    prior base) are added to `legacy_keys`. `daemon.skip_legacy_keys()` then reports any old state row
+    under the old key as "legacy key ownership needs review" instead of silently converting a
+    duplicate. The bucket-key formula moved unchanged into `_bucket_keys()` so it can be applied to
+    both the old and new forms.
+  - Accents still fold as `norm()` folds them, so `й` becomes `и` and the key for `Война` reads `воина`.
+  - No doc describes the grouping fold, so no doc changed.
+- **Regression** `tests/test_unit_grouping.py::NonLatinTitlesTests` (6 tests): Cyrillic
+  `Война Part 1` / `Мир Part 2` stay two books; CJK `三体 Disc 1` / `球状闪电 Disc 2` stay two books; a
+  Cyrillic `Война Part 1/2` set still groups; two Cyrillic sets in one parent key apart and carry
+  `Автор#parts` as a legacy key; `Søren` keeps `Author#s ren` as a legacy key while ASCII `Other`
+  keeps exactly `("Author#other",)`; `norm_letters == norm` on ASCII samples.
+
+### Regression evidence
+
+Before the code change (the `audiobind/` edits set aside, tests kept), `python3 -m unittest tests.test_unit_grouping`:
+
+```text
+ERROR: test_grouping_fold_matches_norm_on_ascii (...NonLatinTitlesTests...)   # norm_letters did not exist
+FAIL: test_a_latin_letter_without_ascii_decomposition_keeps_its_old_key_as_legacy (...)
+FAIL: test_distinct_cjk_titles_with_disc_markers_stay_two_books (...)
+FAIL: test_distinct_cyrillic_titles_with_part_markers_stay_two_books (...)
+FAIL: test_two_cyrillic_part_sets_share_a_parent_apart (...)
+Ran 34 tests in 0.191s
+FAILED (failures=4, errors=1)
+```
+
+After the fix, `python3 -m unittest tests.test_unit_grouping tests.test_units tests.test_shared_parent`:
+
+```text
+Ran 76 tests in 2.399s
+
+OK
+```
+
+### Gate (content of `34bada8`)
+
+`python3 -m unittest discover -s tests -q`:
+
+```text
+----------------------------------------------------------------------
+Ran 4607 tests in 1011.538s
+
+OK
+
+[exited with code 0]
+```
+
+`python3 docs/verify-page.py`. Port 8099 was held by another worktree (`OSError: [Errno 98] Address
+already in use`), so it ran in-process via runpy with `VERIFY_PORT=8127`:
+
+```text
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+(The `watcher test (tracker) failed: AssertionError` line in its output is server logging from the
+deliberate fail-closed check. That check reports `ok`, and the same line appears in earlier passes.)
+
+`ruff check . --statistics` (ruff 0.17.4 through `/opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD`;
+`ruff` is not on PATH here). The worktree and base `4ea2d39` are identical:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  ...
+Found 1144 errors.          (base: Found 1144 errors.; invalid-syntax: 0 in both)
+```
+
+`python3 -m tests.matchbench` and `python3 -m tests.matchbench check` (grouping changed). The bench does
+not call `units.group()`, so this shows only that matching did not move:
+
+```text
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+GATE: PASS
+```
+
+### Needs decision
+
+- **Re-keyed non-Latin shared buckets.** A live library with existing state for a non-Latin multipart
+  bucket in a shared parent (old key `parts`) or a Latin name with `ø`/`ß`/`æ` (old key e.g. `s ren`)
+  will show the new unit as "legacy key ownership needs review" on the next scan. That is the safe
+  default, chosen so nothing converts twice. The owner decides whether to re-adopt those rows. A
+  folder that was wrongly merged *without* a shared parent was keyed by the parent path. Its old
+  merged row is not linked to the two new units: they are processed as new books, and the old
+  merged row (and any merged output it produced) remains for the owner to review and remove.
+- **Matching still uses the Latin-only `norm()`.** Non-Latin titles still score 0 similarity in
+  `matching.py`. Changing that moves matches, so it needs the `docs/match-testing.md` programme and is
+  outside this finding.
 
 ## 2026-12-17-support-7 — MED — Multipart books can be merged in reverse disc order
 
