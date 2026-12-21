@@ -280,7 +280,12 @@ def group(leaves: list[dict]) -> list[BookUnit]:
         base = evidence[len("base:"):] if evidence.startswith("base:") else ""
         old_key = MARKER_KEY if key.startswith("g:") else key
         bucket_key = old_key if base == ("" if key.startswith("g:") else key) else f"{old_key}#{base}"
-        members.sort(key=lambda m: natkey(os.path.basename(m["path"])))
+        # a part set plays in ordinal order: "Disc 1" before "CD 2", whatever the marker words
+        # sort to (_is_part_set guarantees each member has a marker and the ordinals differ)
+        if evidence.startswith("base:"):
+            members.sort(key=lambda m: int(_part_marker(m["name"]).group(2)))
+        else:
+            members.sort(key=lambda m: natkey(os.path.basename(m["path"])))
         single = len(members) == 1
         shared = not single and (
             per_parent[parent] > 1 or parent in leaf_paths or any(m.get("loose") for m in members)

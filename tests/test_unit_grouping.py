@@ -106,6 +106,23 @@ class GenuinePartsTests(GroupingCase):
         self.touch("Big", "Disc 3", "01.mp3", size=115 * MB)
         self.assertEqual(self.rels(), [("Big", 3)])
 
+    def test_mixed_marker_words_merge_in_ordinal_order(self):
+        """2026-12-17-support-7: "CD 2" sorts before "Disc 1" alphabetically; parts follow the ordinal."""
+        disc1 = self.touch("Novel", "Disc 1", "01.mp3")
+        cd2 = self.touch("Novel", "CD 2", "01.mp3")
+        part3 = self.touch("Novel", "Part 3", "01.mp3")
+        (unit,) = discover_units(self.root, [])
+        self.assertEqual([p.name for p in unit.parts], ["Disc 1", "CD 2", "Part 3"])
+        self.assertEqual(unit.files, [disc1, cd2, part3])
+
+    def test_mixed_marker_loose_files_merge_in_ordinal_order(self):
+        cd2 = self.touch("Book CD 2.mp3")
+        disc1 = self.touch("Book Disc 1.mp3")
+        found = units.group(units.discover(self.root, []))
+        merged = [u for u in found if len(u.parts) == 2]
+        self.assertEqual(len(merged), 1, [(u.path, len(u.parts)) for u in found])
+        self.assertEqual(merged[0].files, [disc1, cd2])
+
     def test_shared_parent_keys_distinguish_buckets(self):
         # Shared bucket keys differ from real source paths.
         for book in ("Foo", "Bar"):
