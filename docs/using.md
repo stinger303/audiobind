@@ -437,6 +437,11 @@ docker exec audiobind audiobind health             # exit 0 while the daemon is 
 docker exec -it audiobind audiobind reset-password # forgot the password: set a new one
 ```
 
+`audit`, `scan` and `convert` use your saved Settings (Auto-convert, bitrate, runtime tolerance and
+the rest), not only the environment defaults. `scan` and `convert` also honour the saved Dry run
+switch (and `DRY_RUN=true`), so with Dry run on they decide and log what they would write but
+publish nothing. While scanning is paused, `scan` stops before the first book.
+
 The library header shows when the service last checked in and when a scan last finished.
 The service can keep checking in while scanning is paused. The watch folder's availability is shown in the sidebar.
 

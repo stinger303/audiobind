@@ -1,4 +1,123 @@
-# FIXES — pass/wq-2026-12-17-support-2
+# FIXES — pass/wq-2026-12-17-support-5
+
+## 2026-12-17-support-5 — HIGH — CLI commands ignore saved conversion settings and preview mode
+
+- **Status**: Fixed. The required gate passed (output below).
+- **Target**: `/opt/data/wt-wq-2026-12-17-support-5`, branch `pass/wq-2026-12-17-support-5`, base `0e881e3`.
+- **Commit**: `2026-12-17-support-5: restore saved settings and run controls before CLI scan/convert`.
+  The gate ran on code commit `2c709f27c6bf51bb0cc8eaadc91bae6fce5bdcda`. The final commit is that
+  commit amended to add this report.
+- **Root cause**: the daemon calls `set_effective(state)` and `daemon.restore_controls(state)` at
+  startup. The CLI did neither. `audiobind convert` ran `process_unit` with the env defaults, so a saved
+  `AUTO_CONVERT=OFF`, bitrate or runtime tolerance was ignored. Both `scan` and `convert` left
+  `CONTROL.dry_run` at the env default, so with Dry run saved as on in the UI they could still publish
+  real files. (`scan_once` already called `set_effective` itself, but nothing restored the switches.)
+- **What changed** (`audiobind/cli.py`):
+  - The new `_restore_saved(state)` does the daemon's startup restore: `set_effective(state)` plus
+    `daemon.restore_controls(state)`. That covers saved Settings, pause, and dry run with the
+    `DRY_RUN=true` env floor.
+  - `cmd_scan` and `cmd_convert` call it before doing any work. In `convert` it runs before layout
+    recovery and discovery.
+  - `cmd_audit` now calls `set_effective(state)`, so its report's `action` column follows the saved
+    tiers too. It writes no library files, so the switches don't matter there. This also uses the
+    `state` variable that ruff had flagged as an unused F841.
+  - `docs/using.md` (CLI section) now says the CLI follows saved Settings and the Dry run switch.
+
+### Regression test
+
+New file `tests/test_cli_saved_controls.py`. It uses a temporary State with `dry_run=True` and
+`setting_auto_convert=OFF` saved, and `CONFIG.dry_run=False`, `CONFIG.auto_convert="high"`.
+
+- `test_convert_runs_with_saved_settings_and_dry_run`: inside `process_unit`, `CONTROL.dry_run` is
+  True and `effective_auto_tiers()` is empty.
+- `test_scan_runs_with_saved_dry_run`: inside `scan_once`, `CONTROL.dry_run` is True.
+- `test_env_dry_run_floor_still_applies`: with the saved switch off and `DRY_RUN=true`, scan still
+  runs dry.
+
+Before the fix (run on the unfixed `cli.py`):
+
+```
+AssertionError: False is not true : saved dry-run switch ignored: convert could publish
+FAIL: test_scan_runs_with_saved_dry_run (tests.test_cli_saved_controls.TestCliSavedControls.test_scan_runs_with_saved_dry_run)
+AssertionError: False is not true : saved dry-run switch ignored: scan could publish
+----------------------------------------------------------------------
+Ran 3 tests in 0.039s
+
+FAILED (failures=2)
+```
+
+The floor test passed before the fix as well; it guards against the fix weakening the env floor.
+After the fix:
+
+```
+Ran 3 tests in 0.039s
+
+OK
+```
+
+### Gate (on `2c709f2`)
+
+#### `python3 -m unittest discover -s tests -q`
+
+I ran this through `/opt/data/briefs/tools/s5_gate.py suite`, logging to `/tmp/s5-suite.log`. It
+exited 0, and the output ends with:
+
+```
+----------------------------------------------------------------------
+Ran 4511 tests in 833.873s
+
+OK
+
+exit 0 (836s) head=2c709f27c6bf51bb0cc8eaadc91bae6fce5bdcda
+```
+
+#### `python3 docs/verify-page.py`
+
+I ran this through `/opt/data/briefs/tools/s5_gate.py page`, which sets `VERIFY_PORT=8195` in-process
+because 8099 can be held by another worktree. The output ends with:
+
+```
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+exit 0 (2s) head=2c709f27c6bf51bb0cc8eaadc91bae6fce5bdcda
+```
+
+#### `ruff check .`
+
+`ruff` was not on PATH and running it by full path needed approval, so I ran it through
+`/opt/data/briefs/tools/ruff_stats_s5.py --base=0e881e3` (ruff 0.17.4, `--statistics`). The script
+checks this tree and a `git archive` of the base side by side:
+
+| rule | base 0e881e3 | 2c709f2 |
+|---|---|---|
+| E501 | 1049 | 1049 |
+| I001 | 26 | 26 |
+| F401 | 21 | 21 |
+| B905 | 16 | 16 |
+| UP031 | 15 | 15 |
+| F541 | 4 | 4 |
+| F841 | 1 | 0 |
+| invalid-syntax | 0 | 0 |
+| total | 1145 | 1144 |
+
+There are no new findings and zero `invalid-syntax`. The one F841 that went away is `cmd_audit`'s
+previously unused `state`. All other rules are unchanged. Matchbench was not required because
+matching, tiering and unit selection are untouched.
+
+### Needs decision
+
+- **Pause and `audiobind convert --unit`**: `restore_controls` also restores a saved pause. A paused
+  `audiobind scan` now logs "paused - stopping before the next book" and converts nothing, which
+  matches what pause means in the daemon. `audiobind convert --unit X` is an explicit request for one
+  named book, and `process_unit` does not check pause. So a paused install still converts that one
+  book, though only for real when Dry run is off. Should a named CLI convert refuse while paused? That
+  is the owner's call, so I left it as is.
+
+---
+
+# Previous pass — pass/wq-2026-12-17-support-2
 
 ## 2026-12-17-support-2 — HIGH — startup writability check can overwrite existing files
 

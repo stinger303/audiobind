@@ -81,8 +81,17 @@ def _find(units, wanted: str):
     sys.exit(f"ambiguous: {[u.rel_path for u in partial][:5]}")
 
 
+def _restore_saved(state: State) -> None:
+    """2026-12-17-support-5: what the daemon restores at startup - the saved Settings overrides (a saved
+    AUTO_CONVERT=OFF, say) and the persisted switches (pause, dry run, with the DRY_RUN env floor) -
+    so a CLI run decides and writes exactly as the daemon would, never with the env defaults."""
+    set_effective(state)
+    daemon.restore_controls(state)
+
+
 def cmd_audit(args) -> int:
     state = State(CONFIG.state_dir)
+    set_effective(state)
     units = discover_units(CONFIG.library_root, CONFIG.ignore_globs)
     print(f"{len(units)} unit(s) under {CONFIG.library_root}")
     rows = []
@@ -125,6 +134,7 @@ def cmd_audit(args) -> int:
 
 def cmd_scan(args) -> int:
     state = State(CONFIG.state_dir)
+    _restore_saved(state)
     result = daemon.scan_once(state, force=args.force)
     print(json.dumps(result))
     return 0
@@ -132,6 +142,7 @@ def cmd_scan(args) -> int:
 
 def cmd_convert(args) -> int:
     state = State(CONFIG.state_dir)
+    _restore_saved(state)
     try:
         abs_layout.recover(state)
     except WriterBusy as exc:
