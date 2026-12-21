@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from unittest import mock
 
-from audiobind import preset, wizard
+from audiobind import config, preset, wizard
 
 try:
     from test_wizard_preset import APPLY, EVERYTHING, GOOD, PERSONAL_KEYS, PresetStepCase, words
@@ -48,8 +48,13 @@ class DefinitionsCase(PresetStepCase):
         """Run nothing; return the setting keys each write would touch (collected by the caller's patch)."""
         sets = []
         real = self.state.set_meta_many
-        return sets, mock.patch.object(self.state, "set_meta_many",
-                                       side_effect=lambda values: (sets.append(set(values)), real(values))[1])
+
+        def record(values):
+            # 2026-12-20-core-2: the session's origin binding rides in the same write; it is not a setting
+            sets.append(set(values) - {config.SESSION_BINDING_META})
+            return real(values)
+
+        return sets, mock.patch.object(self.state, "set_meta_many", side_effect=record)
 
 
 class TestWhatTheFolderLists(DefinitionsCase):
@@ -132,6 +137,9 @@ class TestFilling(DefinitionsCase):
         self.assertEqual(answer["label"], "Example One")
         self.assertEqual(sets, [{f"setting_{key}" for key in preset.FILLABLE.values()}])
         self.assertEqual({key: self.state.get_meta(f"setting_{key}") for key in PERSONAL_KEYS}, before)
+        # the session pasted before any address is bound to the first one, the definition's own
+        binding = self.state.get_meta(config.SESSION_BINDING_META)
+        self.assertEqual(binding["origin"], config.tracker_origin(self.state.get_meta("setting_tracker_url")))
         self.assertEqual(self.state.get_meta("setting_tracker_url"), "https://tracker.example")
 
     def test_the_button_never_replaces_what_is_saved(self):

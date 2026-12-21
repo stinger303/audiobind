@@ -187,6 +187,9 @@ class TestApplying(PresetStepCase):
                                side_effect=lambda values: (written.append(set(values)), real(values))[1]):
             status, answer = self.apply()
         self.assertEqual(status, 200, answer)
+        # 2026-12-20-core-2: the one write also binds the session (pasted before any address) to this origin
+        self.assertEqual(self.state.get_meta(config.SESSION_BINDING_META)["origin"], "https://tracker.example:443")
+        written = [keys - {config.SESSION_BINDING_META} for keys in written]
         self.assertEqual(written, [{f"setting_{key}" for key in preset.FILLABLE.values()}])
         self.assertEqual({key: self.state.get_meta(f"setting_{key}") for key in PERSONAL_KEYS}, before)
         self.assertEqual(self.state.get_meta("setting_tracker_session"), COOKIE)

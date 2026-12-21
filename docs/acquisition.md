@@ -92,7 +92,7 @@ If anything is missing, it links to the step where you can fix it.
 | `TRACKER_DOWNLOAD_PARAM` | `tid` | Query parameter carrying the torrent id |
 | `TRACKER_FREELEECH_PARAM` | *(unset)* | Query parameter that spends a freeleech credit, e.g. `fl`. Empty = never sent |
 | `TRACKER_COOKIE_NAME` | *(unset)* | **Required.** The session cookie's name |
-| `TRACKER_SESSION` | *(unset)* | **Required.** The session value issued by the tracker. See the MAM instructions in step 4 above. The UI, API and logs keep it hidden |
+| `TRACKER_SESSION` | *(unset)* | **Required.** The session value issued by the tracker. See the MAM instructions in step 4 above. The UI, API and logs keep it hidden. The session is tied to the tracker URL's origin (scheme, host and port) it was given for: a preset, Save or reset that points `TRACKER_URL` at another origin stops sending it, and the field reads *not set* until you paste a session for the new site |
 
 `TRACKER_SEARCH_BODY` is the document sent to the search endpoint, for example
 `{"q": "{{title}} {{author}}"}`. `{{title}}` and `{{author}}` are replaced with the wanted book's

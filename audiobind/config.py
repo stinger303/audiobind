@@ -1024,14 +1024,99 @@ def _without_login(key: str, value):
     return clean
 
 
+#: 2026-12-20-core-2: the meta row that ties the tracker session to the tracker origin it was given for:
+#: {"origin": "scheme://host:port", "fp": sha256 of the session}. Never a setting and never on a page.
+SESSION_BINDING_META = "tracker_session_binding"
+#: where set_effective publishes that row, in the same map as the overrides (one snapshot for both);
+#: not a setting key, so is_custom / setting_effective never see it
+_BINDING_SLOT = "~tracker_session_binding"
+
+
+def tracker_origin(url) -> str:
+    """``scheme://host:port`` of a tracker URL, lower-cased with the default port filled in; "" when the
+    value has no readable http(s) host. Two URLs with the same origin get the same cookie from a browser."""
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(str(url or "").strip())
+        scheme, host, port = parts.scheme.lower(), (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        return ""
+    if scheme not in ("http", "https") or not host:
+        return ""
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{scheme}://{host}:{port or (443 if scheme == 'https' else 80)}"
+
+
+def _session_fingerprint(session: str) -> str:
+    return hashlib.sha256(str(session).encode("utf-8", "replace")).hexdigest()
+
+
+def _raw_value(key: str, overrides: dict):
+    """A setting's value in ``overrides`` (a saved override, else the container's) before the session rule."""
+    return overrides[key] if key in overrides else setting_env(key)
+
+
+def _bound_session(session, overrides: dict):
+    """2026-12-20-core-2: the tracker session as it may be sent. A session bound to one tracker origin is
+    withheld ("") while the tracker URL points at another origin: a preset or a Save that moves the
+    tracker never carries the old site's cookie to the new host. A fresh paste binds it again."""
+    binding = overrides.get(_BINDING_SLOT)
+    if not str(session or "").strip() or not isinstance(binding, dict) or not binding.get("origin"):
+        return session
+    if binding.get("fp") != _session_fingerprint(session):
+        return session  # not the value that was bound (a container value never saved here)
+    if tracker_origin(_raw_value("tracker_url", overrides)) == binding["origin"]:
+        return session
+    return ""
+
+
+def session_binding_write(written: dict) -> dict:
+    """The meta row to store in the SAME transaction as ``written`` ({setting key: value, or None for
+    "back to the container value"}) so the tracker session stays tied to the origin it was given for.
+    Call it after set_effective, before the write. {} = nothing to change.
+
+    - a session in the write (typed, cleared or reset) is bound to the tracker URL it is saved with;
+    - a write that leaves the session alone keeps its binding; a session that was never bound (saved
+      before this rule, or the container's) is bound to the origin it has been sent to until now - so
+      a write that moves the tracker elsewhere withholds it until a fresh one is pasted."""
+    if not any(key in written for key in ("tracker_url", "tracker_session")):
+        return {}
+    before = _EFFECTIVE
+    after = {key: value for key, value in before.items() if key not in written}
+    after.update({key: _without_login(key, value) for key, value in written.items() if value is not None})
+    session = str(_raw_value("tracker_session", after) or "")
+    if not session.strip():
+        # no session to bind: drop a binding left from an earlier one, else write nothing at all
+        return {SESSION_BINDING_META: None} if _BINDING_SLOT in before else {}
+    new_origin = tracker_origin(_raw_value("tracker_url", after))
+    if "tracker_session" in written:
+        origin = new_origin
+    else:
+        binding = before.get(_BINDING_SLOT)
+        if (isinstance(binding, dict) and binding.get("origin")
+                and binding.get("fp") == _session_fingerprint(session)):
+            return {}
+        # never bound: tie it to where it has been going (or, set before any URL, to the first one)
+        origin = tracker_origin(_raw_value("tracker_url", before)) or new_origin
+    if not origin:
+        return {SESSION_BINDING_META: None}
+    return {SESSION_BINDING_META: {"origin": origin, "fp": _session_fingerprint(session)}}
+
+
 def set_effective(state) -> None:
     """Refresh all effective overrides from the State DB."""
-    stored = state.get_meta_many([f"setting_{key}" for key in SETTING_KEYS])  # one query, not one per key
+    stored = state.get_meta_many([f"setting_{key}" for key in SETTING_KEYS]  # one query, not one per key
+                                 + [SESSION_BINDING_META])
     global _EFFECTIVE
-    _EFFECTIVE = {
+    effective = {
         key: _without_login(key, stored[f"setting_{key}"])
         for key in SETTING_KEYS if stored.get(f"setting_{key}") is not None
     }
+    if isinstance(stored.get(SESSION_BINDING_META), dict):
+        effective[_BINDING_SLOT] = stored[SESSION_BINDING_META]
+    _EFFECTIVE = effective
 
 
 def effective_values(names):
@@ -1053,7 +1138,11 @@ def _effective_value(name: str, overrides: dict):
             return raw / 100.0  # percentage -> float tolerance
         if setting_key == "vip":
             return str(raw).strip().upper() == "YES"
+        if setting_key == "tracker_session":
+            return _bound_session(raw, overrides)
         return raw
+    if setting_key == "tracker_session":
+        return _bound_session(getattr(CONFIG, name), overrides)
     return getattr(CONFIG, name)
 
 
@@ -1065,8 +1154,11 @@ def is_custom(name: str) -> bool:
 
 def setting_effective(key: str):
     """Return the effective value for a setting key (e.g. ``runtime_delta``)."""
-    if key in _EFFECTIVE:
-        return _EFFECTIVE[key]
+    overrides = _EFFECTIVE
+    if key == "tracker_session":
+        return _bound_session(_raw_value(key, overrides), overrides)
+    if key in overrides:
+        return overrides[key]
     return setting_env(key)
 
 

@@ -373,12 +373,15 @@ class TestConnectionTests(WatcherSettingsCase):
         self.assertEqual(status, 502)
         self.assertIn("HTTP 403", json.loads(body)["message"])
         watcher.WATCHER._client = watcher.WATCHER._built = None
-        self.save({"settings": {"tracker_url": "http://127.0.0.1:9"}})
+        # 2026-12-20-core-2: another origin needs its own session (the container's is bound to its URL)
+        self.save({"settings": {"tracker_url": "http://127.0.0.1:9",
+                                "tracker_session": "LOOPBACK-SESSION-VALUE-0123456789"}})
         status, _h, body = self.call("/api/watcher/test-tracker", {})
         self.assertEqual(status, 502)
         self.assertIs(json.loads(body)["ok"], False)
         self.assertIn("could not be reached", json.loads(body)["message"])
         self.assertNotIn("ENV-SESSION-VALUE", body)
+        self.assertNotIn("LOOPBACK-SESSION-VALUE", body)
 
     def test_tracker_test_obeys_the_egress_guard_and_missing_settings(self):
         boom = mock.Mock(side_effect=AssertionError("the tracker must not be contacted"))
@@ -498,11 +501,19 @@ class TestLiveEffect(WatcherSettingsCase):
             for key, value in submitted.items():
                 self.assertEqual(self.state.get_meta(f"setting_{key}"), value, key)
             self.assertEqual(len(batches), 1, batches)
+            # 2026-12-20-core-2: the session's origin binding is part of the same single write
+            binding = batches[0].pop(config.SESSION_BINDING_META)
+            self.assertEqual(binding["origin"], "https://gui.example:443")
             self.assertEqual(batches[0], {f"setting_{key}": value for key, value in submitted.items()})
 
             batches.clear()
             status, answer, body = self.save({"reset_keys": ["tracker_url", "tracker_session"]})
             self.assertEqual(status, 200, body)
+            self.assertEqual(len(batches), 1, batches)
+            # the container's session, back in use, is bound to the container's address in the same write
+            binding = batches[0].pop(config.SESSION_BINDING_META, None)
+            if CONFIG.tracker_session:
+                self.assertEqual(binding["origin"], config.tracker_origin(CONFIG.tracker_url))
             self.assertEqual(batches, [{"setting_tracker_url": None, "setting_tracker_session": None}])
             self.assertIsNone(self.state.get_meta("setting_tracker_url"))
             self.assertIsNone(self.state.get_meta("setting_tracker_session"))

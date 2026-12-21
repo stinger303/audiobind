@@ -61,6 +61,7 @@ from .config import (
     effective_val,
     is_custom,
     normalise_session_paste,
+    session_binding_write,
     set_effective,
     setting_bounds,
     FIXED_BOUNDS,
@@ -14899,7 +14900,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             set_effective(self.state)
             tracker_before = watcher_mod.tracker_effective_values()
-            self.state.set_meta_many({f"setting_{key}": None for key in reset_keys})
+            # 2026-12-20-core-2: the session's origin binding is stored in the same transaction
+            reset = {key: None for key in reset_keys}
+            self.state.set_meta_many({**{f"setting_{key}": None for key in reset_keys},
+                                      **session_binding_write(reset)})
             set_effective(self.state)
             if any(key in INDEX_SETTING_KEYS for key in reset_keys):
                 catalog_index.reset()
@@ -15008,7 +15012,8 @@ class Handler(BaseHTTPRequestHandler):
         set_effective(self.state)
         tracker_before = watcher_mod.tracker_effective_values()
         # one transaction: a reader never sees the new tracker address paired with the old session
-        self.state.set_meta_many({f"setting_{key}": value for key, value in validated.items()})
+        self.state.set_meta_many({**{f"setting_{key}": value for key, value in validated.items()},
+                                  **session_binding_write(validated)})  # 2026-12-20-core-2
 
         set_effective(self.state)
         if any(key in INDEX_SETTING_KEYS for key in validated):
@@ -15308,7 +15313,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         keys = plan["fill"] + (plan["replace"] if overwrite else [])
         if keys:
-            self.state.set_meta_many({f"setting_{key}": preset.values[key] for key in keys})
+            # 2026-12-20-core-2: a preset that moves the tracker to another origin leaves the session bound to
+            # the old one - it is withheld until a fresh cookie is pasted for the new site
+            written = {key: preset.values[key] for key in keys}
+            self.state.set_meta_many({**{f"setting_{key}": value for key, value in written.items()},
+                                      **session_binding_write(written)})
             set_effective(self.state)
             watcher_mod.WATCHER.settings_changed(self.state)
         self._send(200, json.dumps({
