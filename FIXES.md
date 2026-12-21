@@ -1,4 +1,117 @@
-# FIXES — pass/wq-2026-12-17-support-11
+# FIXES — pass/wq-2026-12-17-support-12
+
+## 2026-12-17-support-12 — MED — Probe accepts media without an audio stream as readable
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-12`, branch `pass/wq-2026-12-17-support-12`, base `d40d15d`.
+- **Fix commit** `1c76f82 2026-12-17-support-12: require an audio stream before probe reports a duration`.
+- **Status** Fixed. Every gate passed. Nothing was pushed, tagged, deployed or version-bumped.
+- **Root cause** `probe.probe()` set `duration=_audio_duration(audio) or float(fmt.get("duration") or 0)`.
+  When ffprobe listed no audio stream, `audio` was `{}`, so the container duration was used. As a result, a
+  video-only file, or a file with no streams at all, came back with a positive duration and `Probe.ok` True.
+  `pipeline.audit_unit` then counted it as readable and added it to `hours`, which matching uses, and
+  `encode._probe_sources` treated it as measured.
+- **Change** In `audiobind/probe.py`, the duration is now 0.0 when `_first_audio_stream` finds no stream with
+  `codec_type == "audio"`. The container duration is still the fallback when an audio stream exists but has no
+  length of its own (CORE-01d). Callers did not need changes, because a 0 duration already means unmeasured:
+  `audit_unit` counts the file in `audit.unreadable`. The output check in `encode.py:1098` probes our own
+  m4b/mp3, which always has audio, and it already requires an AAC/MP3 stream separately.
+- **Tests**
+  - New: `tests/test_probe_audio_stream.py::CoverFirstProbeTests.test_a_video_only_file_is_not_readable_audio`
+    (faked ffprobe: video only, video plus cover, no streams).
+  - New: `tests/test_probe_audio_stream.py::RealVideoOnlyProbeTests.test_a_real_video_only_file_is_not_measured`
+    (a real 2 s mpeg4 video-only file made with ffmpeg).
+  - New: `tests/test_duration_like_for_like.py::ProbeDurationTests.test_the_container_only_counts_when_there_is_an_audio_stream`.
+  - Updated: `test_no_audio_stream_leaves_the_audio_fields_empty` now expects duration 0.0 and `ok` False, where
+    it used to expect 12.0, the old behaviour.
+  - Moved: the `[{"codec_name": "mp3"}]` case (a stream with no `codec_type`) was a subtest of
+    `test_no_stream_duration_falls_back_to_the_container`. It is now in the new container-only test and expects
+    0.0. When asked for `codec_type`, ffprobe always reports it, so an untyped stream is no proof of audio.
+
+### Regression evidence
+
+The new and updated tests were run with the fix to `probe.py` temporarily reversed (`git apply -R`) and then
+restored:
+
+```text
+$ python3 -m unittest tests.test_probe_audio_stream tests.test_duration_like_for_like
+FAIL: test_a_video_only_file_is_not_readable_audio (...) (streams=[{'codec_type': 'video', 'codec_name': 'h264', 'duration': '3600.0'}])
+FAIL: test_a_video_only_file_is_not_readable_audio (...) (streams=[{... 'h264' ...}, {'codec_type': 'video', 'codec_name': 'mjpeg'}])
+FAIL: test_a_video_only_file_is_not_readable_audio (...) (streams=[])
+FAIL: test_no_audio_stream_leaves_the_audio_fields_empty (...)
+FAIL: test_a_real_video_only_file_is_not_measured (...)
+FAIL: test_the_container_only_counts_when_there_is_an_audio_stream (...) (streams=[{'codec_name': 'mp3'}])
+FAIL: test_the_container_only_counts_when_there_is_an_audio_stream (...) (streams=[{'codec_type': 'video', 'codec_name': 'h264'}])
+FAIL: test_the_container_only_counts_when_there_is_an_audio_stream (...) (streams=[])
+Ran 15 tests in 0.800s
+FAILED (failures=8)
+```
+
+With the fix:
+
+```text
+$ python3 -m unittest tests.test_probe_audio_stream tests.test_duration_like_for_like tests.test_duration_probe_timeout tests.test_ffmpeg_hardening
+----------------------------------------------------------------------
+Ran 38 tests in 0.876s
+
+OK
+```
+
+### Post-commit gate on `1c76f82`
+
+`python3 -m unittest discover -s tests -q` (exit 0, `grep -cE '^(FAIL|ERROR):'` = 0):
+
+```text
+----------------------------------------------------------------------
+Ran 4598 tests in 1028.491s
+
+OK
+```
+
+`python3 docs/verify-page.py`. Port 8099 was in use by another worktree (`OSError: [Errno 98] Address already in
+use`), so it ran in-process through runpy with `VERIFY_PORT=8312`:
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics`. ruff is not on PATH in the sandbox, so this used
+`/opt/data/briefs/tools/ruff_stats_s5.py --base=d40d15d` (ruff 0.17.4). Branch and base give the same result,
+with zero `invalid-syntax`:
+
+```text
+=== HEAD working tree            === base d40d15d
+1049  E501 line-too-long         1049  E501
+  26  I001                         26  I001
+  21  F401                         21  F401
+  16  B905                         16  B905
+  15  UP031                        15  UP031
+   4  F541                          4  F541
+   2  UP032 / B023 / W292 / UP037 / F811 / B007 (each, both trees)
+   1  E741                          1  E741
+Found 1144 errors.               Found 1144 errors.
+```
+
+`python3 -m tests.matchbench`. A video-only file's runtime used to feed `audit.hours`, so the bench was run
+even though no matching code changed. Note that the bench replays recorded fixtures and does not probe real
+files, so it cannot exercise this path directly:
+
+```text
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+```
+
+### Needs decision
+
+- None required for this finding. For the owner's information: a folder whose only "media" is video now shows
+  up as unreadable files (`audit.unreadable`) with 0 h, where before it had a runtime and could reach matching.
+  No status, wording or UI was changed for this case. If the owner wants video-only files named explicitly in
+  the notes, for example "no audio stream", that would be a separate change.
+
 
 ## 2026-12-17-support-11 — IPv4-mapped IPv6 addresses can bypass the home-IP guard
 
