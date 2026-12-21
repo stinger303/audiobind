@@ -1,4 +1,126 @@
-# FIXES — pass/wq-2026-12-19-web-3
+# FIXES — pass/wq-2026-12-20-core-2
+
+## 2026-12-20-core-2 — HIGH — Changing tracker presets can expose the existing session cookie
+
+- **Status** Fixed. The gate passed on the code commit (output below).
+- **Target** `/opt/data/wt-wq-2026-12-20-core-2`, branch `pass/wq-2026-12-20-core-2`, base `caa4de5`.
+- **Commit** `6aea02c 2026-12-20-core-2: bind the tracker session to the tracker origin it was given for`.
+  The gate ran on that commit. The next commit adds only this report.
+- **Code vs brief**
+  - These cited lines resolve at the base: `preset.py` 55-69 (`FILLABLE`, with `"TRACKER_URL": "tracker_url"`),
+    `watcher.py` 185-186 (`make_tracker` passes `tracker_session`), and `tracker.py` 1182 (the `Cookie` header).
+  - `web.py` 15096-15100 does not resolve: at the base those lines are in the wishlist handler. The preset
+    write is in `_handle_watcher_preset`, at line 15311 at the base:
+    `set_meta_many({f"setting_{key}": preset.values[key] ...})`.
+  - The same hole existed in two other places that write `tracker_url` without touching the session: the
+    Settings Save (`_handle_settings`) and `reset_keys`.
+
+### What changed
+
+- `audiobind/config.py`
+  - `tracker_origin(url)`: `scheme://host:port`, lower-cased, with the default port filled in. It is `""`
+    when the URL has no readable http(s) host.
+  - A new meta row, `tracker_session_binding = {"origin", "fp"}`. `fp` is the sha256 of the session; the
+    session itself is never stored there. `set_effective` publishes the row in the same snapshot map as the
+    overrides, under a slot that is not a setting key.
+  - `_bound_session` is applied in `setting_effective`, `effective_val` and `effective_values`. If the session
+    matches the bound fingerprint and the tracker URL's origin differs from the bound origin, the session is
+    returned as `""`. Everything that sends it reads these getters: `make_tracker`, the route snapshot, the
+    MAM IP updater and the wizard test. With the session empty, the client refuses (`the tracker session is
+    not set`) and the Watcher field reads *not set*, so a fresh session has to be pasted.
+  - `session_binding_write(written)` returns the binding row to store in the **same** transaction as a
+    settings write:
+    - A session in the write (typed or reset) is bound to the URL saved with it.
+    - A session left alone keeps its binding.
+    - A session that was never bound (saved before this fix, or the container's) is bound to the origin it
+      has been sent to. A session set before any address is bound to the first one.
+    - No session and no binding: nothing is written.
+- `audiobind/web.py`: preset apply, Settings Save and `reset_keys` each merge `session_binding_write(...)`
+  into their single `set_meta_many`.
+- `docs/acquisition.md`: the `TRACKER_SESSION` row says the session is tied to the URL's origin.
+- Tests:
+  - New file `tests/test_session_origin_binding.py`, 12 tests:
+    - A preset to another host withholds the session (Cookie header, getter and route).
+    - A fresh paste for the new host is sent.
+    - A same-origin preset (`HTTPS://Tracker.example:443/`) keeps the session.
+    - A session saved before this fix is withheld.
+    - The container session is withheld.
+    - A Save to another host, port or scheme withholds it.
+    - Moving back to the original origin sends it again.
+    - Resetting to the container URL withholds it.
+    - A session pasted before any URL is bound to the first URL.
+    - `tracker_origin` cases.
+    - The binding row never holds the session.
+  - Changes to existing tests:
+    - `test_watcher_gui_settings.py::test_tracker_refusal_and_unreachable_fail_closed` saved a new host
+      (`http://127.0.0.1:9`) and expected the container session to be sent there. That is the leak this
+      finding closes. The test now pastes a session for that host and still checks that an unreachable
+      tracker fails closed without echoing either session.
+    - `test_a_multi_setting_save_is_one_write_and_never_calls_set_meta`: the binding is part of the one
+      write. The test now asserts the binding's origin, then checks the settings keys as before.
+    - `test_definitions.py` (`written()` helper, plus a binding assertion) and
+      `test_wizard_preset.py::test_applying_writes_exactly_the_fillable_settings_and_none_of_the_personal_ones`:
+      the binding row is not a setting. It is left out of the "exactly the fillable settings" comparison, and
+      its origin is asserted. No personal setting is written, as before.
+
+### Fails before, passes after
+
+The new test file was run against a `git archive` of the base `caa4de5`:
+
+```
+FAIL: test_the_old_session_is_not_sent_to_the_new_host (...TestAPresetThatMovesTheTracker...)
+... 7 failures, 4 errors in total
+Ran 12 tests in 6.275s
+FAILED (failures=7, errors=4)
+```
+
+The one test that also passes on the base is `test_a_fresh_session_pasted_for_the_new_host_is_sent`. A fresh
+session was already sent before the fix. On `6aea02c`: `Ran 12 tests ... OK`.
+
+### Gate (commit `6aea02c`)
+
+**1. Unit suite.** Run on a `git archive` copy of `6aea02c` with
+`python3 -X faulthandler -m unittest discover -s tests -t . -v` (log: `/tmp/core2-gate/gate-6aea02c.log`):
+
+```
+Ran 4577 tests in 1004.188s
+OK
+```
+
+**2. Earlier gate runs, recorded rather than retried blindly:**
+
+- **First full run, uncommitted tree, `-q`: `exit -11` (SIGSEGV), no `Ran` line.** The log ends with
+  `test_audit_p6_apikeys` lines. This is the same spot as the intermittent crash recorded on 2026-12-20 in the
+  ux-1 pass, just before `test_audit_p7_discover`'s threaded worker tests.
+- **Diagnostic rerun with faulthandler on the first commit (`5166dfc`): no crash.** Result:
+  `Ran 4577 tests`, `FAILED (failures=5)`. All five were caused by this change: three preset tests and two
+  watcher-GUI tests that asserted the exact write set or expected the old session to reach a new host. They
+  were fixed as described above, and the fix was folded into the single commit `6aea02c`. The final run is
+  green.
+
+**3. `docs/verify-page.py`.** Port 8099 was held by another process (`OSError: [Errno 98]`). It was run in
+process with `VERIFY_PORT=8214`:
+
+```
+FAILURES: none
+```
+
+**4. `ruff check .`.** Run through `briefs/tools/ruff_stats_s5.py --base=caa4de5`, ruff 0.17.4. The worktree and
+the base are identical: 1144 findings, of which E501 1049, I001 26, F401 21, B905 16, F541 4, and
+**0 invalid-syntax**. There are no new findings.
+
+### Needs decision (owner)
+
+- **Container URL changed between restarts.** A session that was never bound is still sent to the new URL
+  when the owner changes the container's `TRACKER_URL` between restarts and nothing is saved in the app. This
+  applies to a session saved before this fix, or the container's own `TRACKER_SESSION`. Binding at startup
+  would not help, because it would bind to the new URL. Closing it means treating every unbound session as
+  withheld after upgrade, which makes every existing install paste its cookie once. Left as is.
+- **Session verdict after a preset.** Applying a preset still does not clear the stored "session OK / rejected"
+  verdict, as before this fix. A Save does clear it. That is outside this finding. Once the session is
+  withheld, the watcher reports `TRACKER_SESSION` as not set and does not run.
+- **Intermittent SIGSEGV.** This is the second time it has hit near `test_audit_p7_discover`, on two different
+  branches. The run that crashed had no faulthandler, so there is no traceback yet.
 
 ## 2026-12-19-web-3 — HIGH — Delete confirmation can authorize removal of a subsequently replaced book
 
