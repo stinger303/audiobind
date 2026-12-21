@@ -3674,7 +3674,8 @@ ACCOUNT_HTML = """<section class="ab-acct" aria-labelledby="ab-acct-head">
   <h2 class="ab-acct-head" id="ab-acct-head">Account</h2>
   <div class="ab-acct-who">Signed in as <b id="ab-acct-user">{acct_user}</b>.
     Changing the password or username signs out every other browser; this one stays signed in.</div>
-  <form class="ab-acct-form" data-acct="password" data-on-submit="abAccountSubmit(this)">
+  <form class="ab-acct-form" method="post" action="/api/account" data-acct="password"
+        data-on-submit="abAccountSubmit(this)">
     <span class="ab-acct-title">Change password</span>
     <label class="ab-acct-lbl">Current password
       <input class="ab-in" name="current" type="password" autocomplete="current-password" required></label>
@@ -3687,7 +3688,8 @@ ACCOUNT_HTML = """<section class="ab-acct" aria-labelledby="ab-acct-head">
     <div class="ab-acct-row"><button class="ab-save" type="submit">Change password</button>
       <span class="ab-fb" data-acct-fb role="status"></span></div>
   </form>
-  <form class="ab-acct-form" data-acct="username" data-on-submit="abAccountSubmit(this)">
+  <form class="ab-acct-form" method="post" action="/api/account" data-acct="username"
+        data-on-submit="abAccountSubmit(this)">
     <span class="ab-acct-title">Change username</span>
     <label class="ab-acct-lbl">New username
       <input class="ab-in" name="username" type="text" autocomplete="username" autocapitalize="none"
@@ -3706,7 +3708,8 @@ ACCOUNT_LEGACY_HTML = """<section class="ab-acct" aria-labelledby="ab-acct-head"
   <div class="ab-acct-who">You are signed in with the access token (AUTH_TOKEN), which is
     deprecated. Create an account to sign in with a username and password instead. Once it
     exists, AUTH_TOKEN stops working and every other browser is signed out.</div>
-  <form class="ab-acct-form" data-acct="create" data-on-submit="abAccountSubmit(this)">
+  <form class="ab-acct-form" method="post" action="/api/account" data-acct="create"
+        data-on-submit="abAccountSubmit(this)">
     <span class="ab-acct-title">Create account</span>
     <label class="ab-acct-lbl">Username
       <input class="ab-in" name="username" type="text" autocomplete="username" autocapitalize="none"
@@ -3741,7 +3744,7 @@ API_KEYS_HTML = """<section class="ab-acct" aria-labelledby="ab-keys-head">
            aria-label="The new credential" data-on-click="abSelectSelf(this)">
   </div>
   <ul class="ab-keys" id="ab-keys">{rows}</ul>
-  <form class="ab-acct-form" data-on-submit="abKeyCreate(this)">
+  <form class="ab-acct-form" method="post" action="/api/credentials" data-on-submit="abKeyCreate(this)">
     <span class="ab-acct-title">New credential</span>
     <label class="ab-acct-lbl">Label (what it is for)
       <input class="ab-in" name="label" type="text" maxlength="{label_max}" autocomplete="off"

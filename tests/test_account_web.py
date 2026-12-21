@@ -1,6 +1,7 @@
 """0.16.0-dev2: first-run setup, username + password sign-in, legacy AUTH_TOKEN, Settings >
 Account, Bearer with the account password - through the real HTTP handler."""
 
+import html.parser
 import json
 import logging
 import os
@@ -777,6 +778,65 @@ class RenderTests(AccountCase):
         section = web.render_account_section(self.state)
         self.assertNotIn("ab-setting-label", section)
         self.assertIn('class="ab-acct-form"', section)
+
+
+class _Forms(html.parser.HTMLParser):
+    """Each <form>'s attributes and the names of the password inputs inside it."""
+
+    def __init__(self):
+        super().__init__()
+        self.forms = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form":
+            self.forms.append((attrs, []))
+        elif tag == "input" and attrs.get("type") == "password" and attrs.get("name") and self.forms:
+            self.forms[-1][1].append(attrs["name"])
+
+
+class CredentialFormsPost(AccountCase):
+    """2026-12-19-web-2: a form with a named password field must say method="post". A form that
+    names no method is a GET when its script never runs. The browser then puts the password in the
+    query string, so it lands in history and in a reverse proxy's access log."""
+
+    def credential_forms(self, page):
+        parser = _Forms()
+        parser.feed(page)
+        return [(attrs, names) for attrs, names in parser.forms if names]
+
+    def assert_all_post(self, page, expect):
+        forms = self.credential_forms(page)
+        self.assertEqual(len(forms), expect, [a for a, _ in forms])
+        for attrs, names in forms:
+            self.assertEqual((attrs.get("method") or "").lower(), "post", (attrs, names))
+            self.assertTrue((attrs.get("action") or "").startswith("/"), (attrs, names))
+
+    def test_account_and_credential_forms_post(self):
+        self.state.create_credentials(USER, auth_mod.hash_password(PASSWORD))
+        # change password, change username, new API credential
+        section = web.render_account_section(self.state) + web.render_api_keys_section(self.state)
+        self.assert_all_post(section, 3)
+        self.assert_all_post(full_settings(self.state), 3)
+
+    def test_legacy_create_account_form_posts(self):
+        CONFIG.auth_token = TOKEN
+        self.assert_all_post(web.render_account_section(self.state), 1)
+
+    def test_a_scriptless_form_post_changes_nothing(self):
+        """What the browser sends when the script did not load: a urlencoded POST to the form's action.
+        It is refused (the API only takes JSON), and the password is not changed."""
+        jar = self.setup_account()
+        before = self.state.get_credentials().password_hash
+        new = "another long password"
+        fields = {"current": PASSWORD, "new_password": new, "confirm": new}
+        status, _, _ = self.form("/api/account", fields, {**jar, "Origin": self.base})
+        self.assertEqual(status, 415)
+        status, _, _ = self.form("/api/credentials", {"label": "x", "scope": "read", "current": PASSWORD},
+                                 {**jar, "Origin": self.base})
+        self.assertEqual(status, 415)
+        self.assertEqual(self.state.get_credentials().password_hash, before)
+        self.assertEqual(self.state.list_api_keys(), [])
 
 
 class LogoutIsPostOnly(AccountCase):
