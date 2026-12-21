@@ -1930,8 +1930,11 @@ function unitRedownload(trigger) {
 // disk (mounts, the source folder, the output folder) and a page of books must not do that for every
 // book nobody deletes. DELETE PERMANENTLY stays disabled until the answer arrives, and the server checks
 // everything again when the delete is confirmed - this text authorises nothing.
+// 2026-12-19-web-3: the answer carries the book's revision, and the confirm sends it back: the server
+// deletes only a book still at that revision, so a replaced or re-converted book is asked about again
+// (``note`` says why) instead of being deleted on a confirmation about what it was.
 let abDeleteSeq = 0;
-function abOpenDeleteModal(trigger) {
+function abOpenDeleteModal(trigger, note) {
   abDeleteTrigger = trigger;
   const seq = ++abDeleteSeq;
   const ingest = trigger.dataset.source === 'ingest';
@@ -1947,6 +1950,7 @@ function abOpenDeleteModal(trigger) {
   confirmBtn.disabled = true;
   confirmBtn.textContent = 'DELETE PERMANENTLY';
   confirmBtn.dataset.deletes = '1';
+  confirmBtn.dataset.revision = '';
   modal.hidden = false;
   document.getElementById('ab-modal-cancel').focus();
   // an answer for a window that was closed, or reopened for another book, is not for this one
@@ -1957,8 +1961,10 @@ function abOpenDeleteModal(trigger) {
     .then(abJson)
     .then(result => {
       if (!current()) return;
-      if (result && result.ok && result.summary) {
+      if (result && result.ok && result.summary && result.revision) {
         warning.textContent = result.summary;
+        if (note) warning.textContent = note + ' ' + result.summary;
+        confirmBtn.dataset.revision = result.revision;
         if (ingest && result.deletes_files === false) {
           titleEl.textContent = 'Remove from Audiobind?';
           confirmBtn.textContent = 'Remove from library';
@@ -2032,6 +2038,7 @@ function abModalConfirm() {
   const removeOnly = trigger.dataset.source === 'ingest' && btn.dataset.deletes === '0';
   const cancelBtn = document.getElementById('ab-modal-cancel');
   const label = btn.textContent;
+  const revision = (btn.dataset && btn.dataset.revision) || '';
   const busy = on => {
     abDeleteBusy = on;
     abHoldReload = on;  // F04: no background reload until this delete has done its own
@@ -2042,7 +2049,8 @@ function abModalConfirm() {
   btn.textContent = removeOnly ? 'removing\u2026' : 'deleting\u2026';
   abToast(removeOnly ? 'removing from Audiobind\u2026' : 'deleting permanently\u2026');
   const sendDelete = extra => fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({action:'delete', path: path, confirm: true, ...extra})}).then(abJson);
+    body: JSON.stringify({action:'delete', path: path, confirm: true, revision: revision, ...extra})})
+    .then(abJson);
   // F05: an outcome a reload follows is saved too, so the next page shows it again (abShowFlash)
   const keep = text => { abToast(text); try { sessionStorage.setItem('abFlash', text); } catch (e) {} };
   sendDelete({})
@@ -2064,6 +2072,13 @@ function abModalConfirm() {
         busy(false);
         if (trigger.focus) trigger.focus();
         abToast('Stopped - nothing was deleted.');
+        return;
+      }
+      if (result.revision_changed) {
+        // 2026-12-19-web-3: nothing was deleted; the window asks again about the book as it is now
+        busy(false);
+        abToast('Nothing was deleted - the book changed. Check it again.');
+        abOpenDeleteModal(trigger, result.error);
         return;
       }
       if (!result.ok) {
@@ -12305,6 +12320,65 @@ def _delete_warning(unit, ingest_row: bool, output_counts: Counter,
 #: P7: the delete warning is built when Delete is opened, never while a page renders
 DELETE_PREFLIGHT_ROUTE = "/api/delete-preflight"
 DELETE_UNCHECKED = "File removal could not be checked. Cancel and open the book details."
+#: 2026-12-19-web-3: the confirm named a revision the book is no longer at
+DELETE_REVISION_CHANGED = ("This book changed after this window opened (it was re-converted, replaced or its "
+                           "files changed), so nothing was deleted. Check what Delete will remove now, "
+                           "then confirm again.")
+
+
+def _delete_inventory(read) -> object:
+    """``read()``, or why it could not be read - an unreadable inventory is part of the revision too."""
+    try:
+        return read()
+    except (OSError, ValueError, RuntimeError) as exc:
+        return f"unreadable: {type(exc).__name__}"
+
+
+def delete_revision(unit) -> str:
+    """2026-12-19-web-3: a digest of everything a delete of ``unit`` acts on - the row itself (its
+    output, its recorded source ownership) and the files on disk it would take: the source targets'
+    inventory and the output folder's files with their [size, mtime_ns].
+
+    The preflight hands it to the dialog and the confirm sends it back. The executor recomputes it
+    under the book and publication locks, so a book that another tab replaced or re-converted, or
+    whose files changed, after the warning was shown is not deleted on a confirmation about
+    something else."""
+    try:
+        detail = json.loads(unit.detail) if unit.detail else {}
+    except ValueError:
+        detail = unit.detail
+    if isinstance(detail, dict):
+        # the page clears the re-check notice flag when it shows the book (POST /api/recheck-ack):
+        # that marks the notice as seen and changes nothing a delete would remove
+        detail = {key: value for key, value in detail.items() if key != "reopen"}
+    row = {**vars(unit), "detail": detail}
+    source: dict = {}
+    if not is_ingest_row(unit):
+        lib_root = Path(CONFIG.library_root).resolve()
+        names = source_ownership_for(unit).get("targets") or [split_unit_key(unit.path)[0]]
+        for name in names:
+            raw = lib_root / name
+
+            def read(raw=raw):
+                if not os.path.lexists(pipeline_mod.source_target(lib_root, raw)):
+                    return "absent"
+                return pipeline_mod.source_entries(lib_root, [raw])
+
+            source[name] = _delete_inventory(read)
+    output: object = {}
+    if unit.output:
+        published = Path(unit.output)
+
+        def read_output():
+            folder = published.parent.resolve()
+            if folder == Path(CONFIG.output_root).resolve() or not folder.is_dir():
+                return {published.name: pipeline_mod.file_identity(published)}
+            return {name: pipeline_mod.file_identity(folder / name)
+                    for name in pipeline_mod.folder_files(folder)}
+
+        output = _delete_inventory(read_output)
+    material = json.dumps({"row": row, "source": source, "output": output}, sort_keys=True, default=str)
+    return hashlib.sha256(material.encode()).hexdigest()
 
 
 def delete_preflight(state, rel: str) -> dict | None:
@@ -12324,12 +12398,17 @@ def delete_preflight(state, rel: str) -> dict | None:
         folder = _output_folder_key(unit.output)
         output_counts[folder] = state.output_folder_count(folder)
     ingest_row = is_ingest_row(unit)
+    # 2026-12-19-web-3: taken before the wording reads the disk, so a change while it is being
+    # built moves the book off this revision and the confirm is refused rather than trusted
+    revision = delete_revision(unit)
     summary, deletes_files = _delete_warning(unit, ingest_row, output_counts, {})
     return {
         "ok": True,
         "path": unit.path,
         "ingest": ingest_row,
         "summary": summary,
+        # 2026-12-19-web-3: the confirm sends this back; the executor deletes only at this revision
+        "revision": revision,
         # 2026-12-17-ux-5: the modal softens its button to "Remove from library" only when this is False
         "deletes_files": deletes_files,
     }
@@ -14326,6 +14405,16 @@ class Handler(BaseHTTPRequestHandler):
                 unit_state = self.state.get(rel)
                 if unit_state is None:
                     self._send(200, b'{"ok":true,"already":"gone"}', "application/json")  # AB-CLAIM-RACE-PROD
+                    return
+                # 2026-12-19-web-3: the dialog's confirmation is about the revision its warning was
+                # built from. A book replaced, re-converted or changed on disk since then is a book
+                # nobody reviewed: refuse, and the dialog asks again with the current warning.
+                shown = payload.get("revision")
+                if shown is not None and shown != delete_revision(unit_state):
+                    log.info("HARD DELETE %s; stopped before removing anything: changed since the "
+                             "confirmation was shown", rel)
+                    self._send(409, json.dumps({"error": DELETE_REVISION_CHANGED, "revision_changed": True,
+                                                "source_partial": False}).encode(), "application/json")
                     return
                 planned = plan_output(unit_state, again=True)
                 if planned is None:

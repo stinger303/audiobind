@@ -460,6 +460,11 @@ parent inside the library and refuses paths that escape the library. Special ent
 named pipes stay in place and are listed after the other source files are deleted.
 A delete that detects a late arrival during staging restores the staged files and keeps the row.
 
+The confirmation covers the book as the window showed it. Another tab might replace or re-convert
+the book while the window is open, or its source or output files might change. In that case
+**DELETE PERMANENTLY** deletes nothing. The window shows what Delete would remove now and asks
+you to confirm again.
+
 If Audiobind cannot verify the published files of an older row, it lists the exact paths before
 deleting anything and asks once more: **Delete book and these files**, **Delete book, keep these
 files**, or **Stop - delete nothing** (Escape and clicking outside the window also stop). Removing a

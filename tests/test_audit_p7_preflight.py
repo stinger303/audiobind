@@ -140,13 +140,13 @@ const tick = () => new Promise(r => setTimeout(r, 5));
   abOpenDeleteModal(a);
   out.waiting = {disabled: els['ab-modal-confirm'].disabled,
                  text: els['ab-modal-warning'].textContent, url: urls[0]};
-  answer(0, {ok: true, summary: 'WARNING A'});
+  answer(0, {ok: true, summary: 'WARNING A', revision: 'r'});
   await tick();
   out.armed = {disabled: els['ab-modal-confirm'].disabled, text: els['ab-modal-warning'].textContent};
   // a slow answer for a window that was closed and reopened for another book must not arm the new one
   abOpenDeleteModal(trigger(2));
   abOpenDeleteModal(trigger(3));
-  answer(1, {ok: true, summary: 'STALE FOR 2'});
+  answer(1, {ok: true, summary: 'STALE FOR 2', revision: 'r'});
   await tick();
   out.stale = {disabled: els['ab-modal-confirm'].disabled, text: els['ab-modal-warning'].textContent};
   // an error keeps Confirm disabled
@@ -161,7 +161,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
   // closed before the answer
   abOpenDeleteModal(trigger(5));
   els['ab-modal'].hidden = true;
-  answer(4, {ok: true, summary: 'LATE'});
+  answer(4, {ok: true, summary: 'LATE', revision: 'r'});
   await tick();
   out.closed = {disabled: els['ab-modal-confirm'].disabled};
   // 2026-12-17-ux-5: what the title and the button say, for each kind of book and each answer
@@ -176,7 +176,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
     els['ab-modal'].hidden = false;
     abOpenDeleteModal(who);
     out[name + 'Waiting'] = labels();
-    answer(pending.length - 1, {ok: true, summary: 'W', deletes_files: deletes});
+    answer(pending.length - 1, {ok: true, summary: 'W', revision: 'r', deletes_files: deletes});
     await tick();
     out[name] = labels();
   }
