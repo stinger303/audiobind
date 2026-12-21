@@ -1,4 +1,110 @@
-# FIXES — pass/wq-2026-12-17-support-3
+# FIXES — pass/wq-2026-12-19-web-2
+
+## 2026-12-19-web-2 — HIGH — Account forms can expose passwords in URLs
+
+- **Status** Fixed. The required gate passed on the code commit (see below).
+- **Target** `/opt/data/wt-wq-2026-12-19-web-2`, branch `pass/wq-2026-12-19-web-2`.
+- **Commit** `cb697c2 2026-12-19-web-2: credential forms say method="post"`. The gate ran on that
+  commit. The next commit adds only this report.
+- **Code vs brief** The cited lines have moved a few lines down at HEAD, but they point at the same
+  forms. Lines 3660-3680 and 3692-3705 are `ACCOUNT_HTML` (change password, change username). Line
+  3704 on is `ACCOUNT_LEGACY_HTML` (create account). The 3727-3736 range is the start of
+  `API_KEYS_HTML`, whose new-credential form also carries a named `current` password field. That
+  makes four forms. None named a method, so without the script they submitted as GET.
+
+### What changed
+
+- `audiobind/web.py`: the four forms now carry `method="post"` with an explicit `action`. The
+  three account forms post to `/api/account`, and the new-credential form posts to
+  `/api/credentials`. These are the endpoints that `abAccountSubmit` / `abKeyCreate` already call.
+  When the script runs, nothing changes: the handler builds a JSON body, `fetch`es it and cancels
+  the native submit. When it does not run, the browser sends a urlencoded POST body to that path.
+  No password goes into the URL, history or proxy log. `_post_refusal` answers that request 415
+  ("requests must be sent as application/json") before it routes, so nothing is changed. CSP
+  `form-action 'self'` allows both actions.
+- Nothing else was touched. Every other `<form>` in `web.py` was checked:
+  - login, setup and sign-out already say `method="post"`.
+  - search and discover are deliberate GETs with no secrets.
+  - The secret inputs in Settings (`_watch_secret_control`) and the wizard (`ab-wiz-pass`,
+    `ab-wiz-tsession`) have **no `name`**, so a native submit never serialises them. See "Needs
+    decision".
+
+### Regression tests
+
+`tests/test_account_web.py`, new class `CredentialFormsPost`. It parses the HTML with
+`html.parser` and finds every `<form>` that contains a named `type="password"` input:
+
+- `test_account_and_credential_forms_post`: with an account, there are exactly 3 such forms in
+  the section render and 3 in the full Settings page. Each one has `method="post"` and an action
+  starting with `/`.
+- `test_legacy_create_account_form_posts`: on an AUTH_TOKEN install, the create-account form does
+  the same.
+- `test_a_scriptless_form_post_changes_nothing`: a same-origin urlencoded POST (what a scriptless
+  submit sends) to `/api/account` and `/api/credentials` gets a 415. The password hash is unchanged
+  and no API key is created. This pins the server behaviour that makes the new `action` safe. It
+  passed before the fix as well.
+
+Before the fix (new test, old `web.py`): `Ran 3 tests` / `FAILED (failures=2)`. The failure was
+`AssertionError: '' != 'post'` for `data-acct="password"` and for `data-acct="create"`.
+After: `python3 -m unittest tests.test_account_web tests.test_settings_tabs tests.test_settings_tiles`
+→ `Ran 112 tests in 49.291s` / `OK`.
+
+### Gate (run on `cb697c2`)
+
+#### `python3 -m unittest discover -s tests -q`  (exit 0, 857 s)
+
+```
+watcher test (qbit) failed: ValueError
+watcher test (ip) failed: OSError
+watcher test (session) failed: TrackerAuthError
+.../tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4558 tests in 856.914s
+
+OK
+```
+
+The lines above the rule are expected log output from tests. They are not failures.
+
+#### `python3 docs/verify-page.py`
+
+The first run exited 1 with `OSError: [Errno 98] Address already in use`. Port 8099 was held
+elsewhere, and no check ran. It was rerun unchanged with `VERIFY_PORT=8219`, set in-process
+through `runpy`: 249 `ok` checks, including "settings: API credentials panel (... new-credential
+form with label, scope and password ...)". The last lines were:
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `ruff check .`
+
+`ruff` 0.17.4 was run through `briefs/tools/ruff_stats_s5.py --base=HEAD`, on the work tree and on
+a `git archive` copy of the base `3d0880b`. There were zero `invalid-syntax` findings. The per-rule
+counts are identical: 1049 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ...,
+`Found 1144 errors.` on both sides. The first draft of the test added 2 E501, and both lines were
+wrapped before the commit.
+
+`tests.matchbench` was not run. The change does not touch matching, tiering or unit selection.
+
+### Needs decision
+
+- **Settings and wizard forms still name no method.** `#ab-settings-form` and the three wizard
+  forms rely on `data-prevent-submit` (JS). Their secret inputs (qBittorrent password, tracker
+  session) have no `name`, so a scriptless GET cannot carry them today, and they were left alone
+  to keep this fix to the finding. If you want defence in depth, so that a future `name=` on a
+  secret input cannot reintroduce the leak, add `method="post"` to those forms as well. Without the
+  script, those forms would then POST to the page path and get a 404 JSON instead of reloading the
+  page.
+- A scriptless submit of an account form now shows a raw JSON 415 page. Nothing leaks and nothing
+  changes. A friendlier no-script page would mean accepting urlencoded bodies on `/api/account`,
+  which `_post_refusal` refuses on purpose (cross-site request guard), so it was not done.
+
+# Previous pass — pass/wq-2026-12-17-support-3
 
 ## 2026-12-17-support-3 — HIGH — URL credential stripping can redirect credentials to an unintended host
 
