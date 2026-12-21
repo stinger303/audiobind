@@ -1800,9 +1800,6 @@ function stop_now() {
 function dry(on) {
   abControl({action: 'dry_run', value: on}, 250, abClickedButton());
 }
-function abWatcherDry(on) {
-  abControl({action: 'watcher_dry_run', value: on}, 0, abClickedButton());
-}
 // Retry now / Convert anyway / Choose the exact Audible edition, from a detail panel or a table row:
 // each of those carries data-path, so the nearest one names the book
 // A manual action answers at once and works on a thread, so a refusal that lands two seconds later
@@ -7552,8 +7549,10 @@ def render_watcher_section(state) -> str:
         state_html = '<span class="warn">Paused</span> &#8212; no cycle runs until you resume it'
     else:
         state_html = '<span class="ok">Enabled</span>' + (" &#8212; running a cycle now" if s["busy"] else "")
-    if s["configured"] and s["watcher_dry_run"]:
-        state_html += ' &#183; <span class="warn">Tracker download preview is on</span>'
+    state_html += (
+        f'<span id="ab-watch-dry-status"{"" if s["watcher_dry_run"] else " hidden"}>'
+        ' &#183; <span class="warn">Tracker download preview is on</span></span>'
+    )
     guard = s.get("egress_guard") or "off"
     if guard == "blocked":
         warn += (
@@ -8321,6 +8320,45 @@ function abWatcher(action) {
       fb.textContent = 'could not reach the daemon';
       if (run) run.disabled = false;
     });
+}
+// Preview tracker downloads is a saved control, independent of library conversions. Update in place.
+function abWatcherDry(on) {
+  const btn = document.getElementById('ab-watch-dry');
+  const fb = document.getElementById('ab-watch-fb');
+  const status = document.getElementById('ab-watch-dry-status');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  fb.className = 'ab-fb';
+  fb.textContent = 'saving...';
+  return abFetchTimed('/api/control', {action: 'watcher_dry_run', value: on})
+    .then(res => {
+      if (res.status === 401) return;
+      if (!res.ok) {
+        fb.className = 'ab-fb ab-bad';
+        fb.textContent = abHttpProblem(res);
+        return;
+      }
+      const saved = res.body.watcher_dry_run;
+      if (typeof saved !== 'boolean') {
+        fb.className = 'ab-fb ab-bad';
+        fb.textContent = 'Audiobind did not confirm the preview state. Refresh to check.';
+        return;
+      }
+      btn.setAttribute('aria-pressed', String(saved));
+      btn.classList.toggle('on', saved);
+      btn.setAttribute('data-on-click', 'abWatcherDry(' + !saved + ')');
+      btn.title = 'Searches and reports what it would download, never downloads. Click to turn it ' +
+                  (saved ? 'off' : 'on') + '.';
+      status.hidden = !saved;
+      fb.className = 'ab-fb ab-good';
+      fb.textContent = saved ? 'Tracker download preview is on: no downloads.'
+                             : 'Tracker download preview is off: downloads allowed.';
+    })
+    .catch(err => {
+      fb.className = 'ab-fb ab-bad';
+      fb.textContent = abFetchProblem(err);
+    })
+    .finally(() => { btn.disabled = false; });
 }
 function abWatchPoll() {
   fetch('/api/watcher').then(r => {

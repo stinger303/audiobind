@@ -247,7 +247,8 @@ is skipped and the book's note says so; with Yes it is an ordinary candidate.
 
 The watcher has its own **Preview tracker downloads** switch (Settings > Watcher, or `WATCH_DRY_RUN`), separate from the
 library preview on the main page: it searches and notes what it *would* download, and downloads
-nothing. Settings > **Watcher** shows its status (last and next cycle, last error, backoff),
+nothing. Clicking the switch saves the change immediately and confirms whether tracker download preview is on or off.
+Settings > **Watcher** shows its status (last and next cycle, last error, backoff),
 **Download wishlist** and **Pause watcher** (kept across restarts); these, and **Preview tracker downloads**, appear once the tracker settings are complete. The **Download wishlist** button also sits in the top bar of Discover books and the Wishlist, where it posts the same one-cycle action. Tracker sessions are often locked to
 an IP address: create the session for the IP the container reaches the tracker from. Below the Watcher status,
 open the tiles **1 Tracker**, **2 Session**, **3 Download client** and **4 Watching** to edit those fields or

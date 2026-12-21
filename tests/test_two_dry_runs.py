@@ -1,6 +1,10 @@
 """0.18.0-dev8: library and tracker previews are two independent switches."""
 
+import json
 import pathlib
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -17,10 +21,12 @@ from audiobind.state import State
 
 try:
     from live import LiveServerCase
+    from test_manual_outcome import function_source
     from test_watcher import TORRENT, FakeQbit, WatcherCase, answer, entry
     from tracker_cfg import SETTINGS
 except ImportError:
     from tests.live import LiveServerCase
+    from tests.test_manual_outcome import function_source
     from tests.test_watcher import TORRENT, FakeQbit, WatcherCase, answer, entry
     from tests.tracker_cfg import SETTINGS
 
@@ -192,12 +198,14 @@ class TestControlApiAndPages(LiveServerCase):
         self.assertIn('id="ab-watch-dry"', html)
         self.assertIn('data-on-click="abWatcherDry(true)"', html)
         self.assertRegex(html, r'id="ab-watch-dry"[^>]*aria-pressed="false"')
+        self.assertIn('id="ab-watch-dry-status" hidden', html)
         CONTROL.set_dry_run(False)
         CONTROL.set_watcher_dry_run(True)
         html = full_settings(self.state)
         self.assertIn('data-on-click="abWatcherDry(false)"', html)
         self.assertIn('class="btn dry on" id="ab-watch-dry"', html)
         self.assertRegex(html, r'id="ab-watch-dry"[^>]*aria-pressed="true"')
+        self.assertIn('id="ab-watch-dry-status">', html)
         self.assertIn("without downloading", html)
 
     def test_panel_toggle_is_usable_in_every_combination(self):
@@ -208,6 +216,73 @@ class TestControlApiAndPages(LiveServerCase):
                 html = full_settings(self.state)
                 self.assertIn('data-on-click="abWatcherDry(%s)"' % ("false" if watch else "true"), html)
                 self.assertNotIn('id="ab-watch-dry" disabled', html)
+
+    def test_settings_script_switches_preview_and_reports_the_saved_state(self):
+        html = web.render_settings(self.state, "watcher")
+        self.assertIn(web.SETTINGS_PAGE_SRC, html)
+        click = re.search(r'data-on-click="(abWatcherDry\(true\))"', html).group(1)
+        script = web.ASSETS[web.SETTINGS_PAGE_SRC].body.decode()
+        self.assertTrue("function abWatcherDry(" in script, "Settings bundle is missing abWatcherDry")
+        shared = web.ASSETS[web.NAV_SRC].body.decode()
+        helpers = "\n".join(function_source(shared, name) for name in
+                            ("abFetchTimed", "abFetchProblem", "abHttpProblem"))
+        harness = r"""
+const assert = require('node:assert/strict');
+const AB_FETCH_TIMEOUT_MS = 20000;
+const attrs = {'aria-pressed': 'false', 'data-on-click': INITIAL_CLICK};
+const btn = {disabled: false, setAttribute: (k, v) => { attrs[k] = v; },
+             classList: {toggle: (k, v) => { btn.on = v; }}, on: false};
+const fb = {}, status = {hidden: true};
+const document = {getElementById: id => ({'ab-watch-dry': btn, 'ab-watch-fb': fb,
+                                          'ab-watch-dry-status': status})[id]};
+const calls = [];
+let reply = {ok: true, status: 200, body: {ok: true, watcher_dry_run: true}};
+globalThis.fetch = (url, init) => {
+  calls.push([url, JSON.parse(init.body)]);
+  assert.equal(btn.disabled, true);
+  if (!reply) return Promise.reject(new Error('offline'));
+  return Promise.resolve({...reply, json: () => Promise.resolve(reply.body)});
+};
+async function click() { await eval(attrs['data-on-click']); assert.equal(btn.disabled, false); }
+async function check() {
+  await click();
+  assert.deepEqual(calls[0], ['/api/control', {action: 'watcher_dry_run', value: true}]);
+  assert.equal(attrs['aria-pressed'], 'true');
+  assert.equal(btn.on, true);
+  assert.equal(status.hidden, false);
+  assert.equal(fb.className, 'ab-fb ab-good');
+  assert.match(fb.textContent, /preview is on/i);
+  reply.body.watcher_dry_run = false;
+  await click();
+  assert.deepEqual(calls[1], ['/api/control', {action: 'watcher_dry_run', value: false}]);
+  assert.equal(attrs['aria-pressed'], 'false');
+  assert.equal(btn.on, false);
+  assert.equal(status.hidden, true);
+  assert.match(fb.textContent, /preview is off/i);
+  reply = {ok: false, status: 503, body: {error: 'save failed'}};
+  await click();
+  assert.equal(attrs['aria-pressed'], 'false');
+  assert.equal(fb.className, 'ab-fb ab-bad');
+  assert.equal(fb.textContent, 'save failed');
+  reply = null;
+  await click();
+  assert.equal(attrs['aria-pressed'], 'false');
+  assert.equal(fb.className, 'ab-fb ab-bad');
+  assert.match(fb.textContent, /Could not reach Audiobind/);
+  reply = {ok: true, status: 200, body: {ok: true, watcher_dry_run: false}};
+  await click();
+  assert.equal(calls[4][1].value, true);
+  assert.equal(attrs['aria-pressed'], 'false'); // use the resulting state, not the requested value
+  assert.match(fb.textContent, /preview is off/i);
+}
+check().catch(err => { console.error(err); process.exitCode = 1; });
+"""
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required to run the page-script tests")
+        js = "\n".join((helpers, function_source(script, "abWatcherDry"),
+                        harness.replace("INITIAL_CLICK", json.dumps(click))))
+        result = subprocess.run([node, "-"], input=js, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_api_watcher_and_wishlist_bar_read_the_watcher_switch(self):
         CONTROL.set_dry_run(True)

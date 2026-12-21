@@ -1,3 +1,149 @@
+# FIXES — pass/wq-2026-12-17-ux-2
+
+## 2026-12-17-ux-2 — HIGH — Preview tracker downloads switch does nothing
+
+- **Status** — Fixed. Full suite, rendered-page and lint baseline gates pass. The initial quiet
+  suite run hit a Discover worker segfault; the diagnostic rerun completed successfully.
+- **Target** — `/opt/data/wt-wq-2026-12-17-ux-2`, branch `pass/wq-2026-12-17-ux-2`,
+  base `9ae69fe`. The gate ran on code commit `df6f59ddcc5ad23295bc8170015ba2244dd0d2aa`.
+  The final finding commit adds this report to the same code.
+- **Root cause** — The Watcher panel's `data-on-click="abWatcherDry(...)"` named a function in
+  the Library page script, which is absent from the Settings asset.
+- **Fix** — `abWatcherDry` now belongs to the Settings Watcher script. It sends the explicit
+  boolean to the existing `POST /api/control` action `watcher_dry_run` using the shared bounded
+  request helper. While saving, the switch is disabled. The server response determines the
+  switch's pressed state, appearance, next click value, tooltip and Watcher status banner.
+  The live status text confirms preview on or off. A refusal or connection failure displays
+  feedback and restores the button. The switch updates in place, preserving unsaved form edits.
+  The library dry-run control remains independent. `docs/acquisition.md` describes the immediate
+  save and confirmation.
+
+### Regression evidence
+
+`tests/test_two_dry_runs.py` now exercises the handler from the registered Settings asset using
+Node, the click from a rendered Watcher panel, and the shared request helpers with simulated HTTP
+responses. It covers enabling and disabling preview, the correct action and explicit JSON
+boolean, the switch and status updates, a 503 save refusal, a connection failure, and a response
+whose saved state differs from the request. The existing tests exercise the real control API and
+verify that the library and tracker switches remain independent. The old Library-script assertion
+in `tests/test_ui_a1.py` now covers the Library controls.
+
+Before the fix, the new regression failed because the Settings bundle lacked the function.
+Actual output excerpt:
+
+```text
+FAIL: test_settings_script_switches_preview_and_reports_the_saved_state (tests.test_two_dry_runs.TestControlApiAndPages.test_settings_script_switches_preview_and_reports_the_saved_state)
+AssertionError: 'function abWatcherDry(' not found in ...
+Ran 1 test in 0.525s
+FAILED (failures=1)
+```
+
+Targeted `python3 -m unittest tests.test_two_dry_runs tests.test_ui_a1 -v` finished with:
+
+```text
+Ran 42 tests in 3.335s
+
+OK
+```
+
+### Gate (code commit df6f59d)
+
+#### `python3 -m unittest discover -s tests -q`
+
+Initial run with `PYTHONFAULTHANDLER=1` exited 139. The actual traceback showed the Discover
+worker in a SQLite write concurrently with the main thread closing the connection during test
+teardown:
+
+```text
+Fatal Python error: Segmentation fault
+
+Current thread ... [ab-search_0] (most recent call first):
+  File ".../audiobind/state.py", line 2036 in catalog_seen_put
+  File ".../audiobind/discover.py", line 514 in search
+  File ".../audiobind/discover.py", line 734 in _run
+
+Thread ... [python3] (most recent call first):
+  File ".../audiobind/state.py", line 2295 in close
+  File ".../tests/live.py", line 119 in tearDown
+```
+
+This matches the Discover worker crash area documented in the preceding finding report. Those
+code paths are outside this fix. After reconciling the failure from the traceback, the full
+suite was run with `PYTHONFAULTHANDLER=1 python3 -m unittest discover -s tests -v` on the same
+commit and Python 3.14.9. It exited 0. Actual output:
+
+```text
+ test_settings_script_switches_preview_and_reports_the_saved_state (test_two_dry_runs.TestControlApiAndPages.test_settings_script_switches_preview_and_reports_the_saved_state) ... ok
+----------------------------------------------------------------------
+Ran 4523 tests in 874.084s
+
+OK
+```
+
+No `FAIL:` or `ERROR:` lines. The Discover worker tests completed in the diagnostic run.
+
+#### `python3 docs/verify-page.py`
+
+Ran with a throwaway state directory and `VERIFY_PORT=18176` on this worktree. Exit 0, with
+249 `ok` checks. Actual tail:
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `ruff check .`
+
+Ruff 0.17.4, made available on PATH from `/home/hermes/.hermes/home/.local/bin`. Exit 1 for
+existing lint findings, with zero `invalid-syntax` and zero new findings. Actual
+`ruff check . --statistics` output:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1144 errors.
+[*] 59 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Both the base and code commit have **1,144 findings, including 1,049 E501**. JSON diagnostics
+compared by relative file, rule, message and source line yielded:
+
+```text
+Baseline findings: 1144
+After findings: 1144
+Compared by path, rule, message and source line
+Added: 0
+Removed: 0
+invalid-syntax: 0
+E501: 1049
+```
+
+The lint gate in AGENTS.md is satisfied. No matching, tiering or unit-selection code changed,
+so the separate matchbench command is not required.
+
+Full raw logs are retained outside Git at `/tmp/audiobind-ux2-gate/` (`regression-before.log`,
+`targeted.log`, `full.log`, `full-diagnostic.log`, `verify.log`, `ruff.log`,
+`ruff-statistics.log`, `ruff-before.json`, `ruff-after.json`).
+
+**Needs decision** — None for this finding. The unrelated Discover teardown crash is recorded
+above for the owner. No release, merge, push, deployment, live config write or service restart
+was performed.
+
+---
+
 # FIXES — pass/wq-2026-12-17-ux-1
 
 ## 2026-12-17-ux-1 — HIGH — Publication quarantine recovery points to a nonexistent control

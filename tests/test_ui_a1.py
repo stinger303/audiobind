@@ -59,7 +59,7 @@ class TestControlFeedback(unittest.TestCase):
         self.assertIn("working", fn)
         self.assertIn("out.ok", fn)
         self.assertIn("abToast(", fn)
-        for name in ("act", "stop_now", "dry", "abWatcherDry"):
+        for name in ("act", "stop_now", "dry"):
             self.assertIn("abControl(", body_of(src, name))
             self.assertNotIn("location.reload()", body_of(src, name))
 
