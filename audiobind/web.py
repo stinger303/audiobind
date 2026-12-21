@@ -42,6 +42,7 @@ from .advice import (
     GROUP_TITLES,
     explain,
     group_order,
+    narrator_conflict,
     reason_numbers,
     short_reason,
 )
@@ -10937,6 +10938,13 @@ def render_detail(state, unit) -> str:
                     "ASIN {a} matches at <b>{c}</b>, below your {t} "
                     "auto-convert setting."
                 ).format(a=_html(unit.asin or "the one you set"), c=unit.confidence or "?", t=tier)
+        elif unit.status == "held" and narrator_conflict(unit.note, data):
+            conflict = narrator_conflict(unit.note, data)
+            btxt = (
+                "<b>Re-checked &mdash; still a different narrator.</b> "
+                "Your files are read by {m}; {a} is read by {t}."
+            ).format(m=_html(conflict["file"]), a=_html(conflict["asin"]),
+                     t=_html(" and ".join(conflict["catalog"])))
         elif unit.status == "held":
             btxt = (
                 "<b>Re-checked &mdash; still not a runtime match.</b> "

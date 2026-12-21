@@ -52,6 +52,36 @@ def _unreadable(note: str, detail: dict | None) -> tuple[int, int]:
     return int(found.group(1)), max(total, 0)
 
 
+#: AB-NARRATOR-MATCH: provenance.narrator_conflict_note, the lead of a narrator hold's note
+_NARRATOR_NOTE = re.compile(
+    r"^this file is read by (?P<file>.+?), and (?P<asin>\S+) is read by (?P<catalog>.+?)\. "
+    r"Is this the right recording\?",
+    re.I,
+)
+
+
+def narrator_conflict(note: str, detail: dict | None) -> dict:
+    """The narrator disagreement a held book was held for: {"file", "source", "asin", "catalog"},
+    or {} when it was held for something else. The note must lead with the narrator question
+    (pipeline holds on it first), so a hold that merely carries the evidence keeps its own reason."""
+    note = (note or "").strip()
+    found = _NARRATOR_NOTE.match(note)
+    if not found:
+        return {}
+    conflict = ((detail or {}).get("match") or {}).get("narrator_conflict") or {}
+    catalog = [str(n) for n in (conflict.get("catalog") or []) if n]
+    if conflict.get("file") and catalog:
+        return {"file": str(conflict["file"]), "source": str(conflict.get("source") or ""),
+                "asin": str(conflict.get("asin") or found.group("asin")), "catalog": catalog}
+    # a row without the detail blob still names both in its note
+    return {"file": found.group("file"), "source": "", "asin": found.group("asin"),
+            "catalog": [found.group("catalog")]}
+
+
+def _readers(names) -> str:
+    return " and ".join(names)
+
+
 # --- the one-line WHY cell and the "Needs you" groups (0.21.0) -----------------------------
 
 #: the statuses that wait on the operator: the "Needs you" view lists exactly these
@@ -99,6 +129,11 @@ GROUP_REASONS = {
     "no_catalog_match": (
         "Held",
         "Nothing in the catalog looked like these folders. Find the book on Audible and paste its ASIN.",
+    ),
+    "narrator_conflict": (
+        "Held",
+        "Your files name a different narrator than the Audible edition we found. Choose the "
+        "edition that matches your recording before anything is written.",
     ),
     "runtime_short": ("Held", _RUNTIME_HEADER),
     "runtime_long": ("Held", _RUNTIME_HEADER),
@@ -181,6 +216,9 @@ def short_reason(status, confidence="", note="", detail=None) -> tuple[str, str]
             return "unsafe_name", "Unsafe file name"
         if lower.startswith("no catalog match"):
             return "no_catalog_match", "No catalog match"
+        if narrator_conflict(note, detail):
+            # held for a different recording, not for its length
+            return "narrator_conflict", "Different narrator"
         if re.search(r"\d+\s+unreadable", lower):
             # a damaged rip, not an edition question (0.21.0: never blamed on the edition)
             return "damaged_files", "Damaged files"
@@ -202,6 +240,9 @@ def reason_numbers(status, confidence="", note="", detail=None) -> str:
     pair = f"{hours:.2f} h vs {catalog_hours:.2f} h" if both else ""
     if key in ("runtime_short", "runtime_long"):
         return pair
+    if key == "narrator_conflict":
+        conflict = narrator_conflict(note, detail)
+        return f"{conflict['file']} vs {_readers(conflict['catalog'])}"
     if key == "damaged_files":
         bad, _total = _unreadable(note or "", detail)
         parts = [f"{bad} file{'' if bad == 1 else 's'} unreadable"] if bad else []
@@ -319,6 +360,21 @@ def _explain_base(
             f"{note[0].upper()}{note[1:]}. Nothing in the catalog looked like this folder's title, "
             "so no other book's title was put on it.",
             "Find the book on Audible and paste its ASIN, then press Convert.",
+        )
+
+    conflict = narrator_conflict(note, detail) if status == "held" else {}
+    if conflict:
+        mine, asin, theirs = conflict["file"], conflict["asin"], _readers(conflict["catalog"])
+        where = {"name": " (from the folder name)", "tags": " (from the files' tags)"}.get(
+            conflict["source"], ""
+        )
+        return (
+            f"Your files are read by {mine}{where}, but the Audible edition we found, {asin}, is "
+            f"read by {theirs}. A different narrator means a different recording, so this is a "
+            "question of which edition you have - the runtime is not what held it.",
+            f"Open Choose the exact Audible edition and pick the one read by {mine}, or paste its "
+            f"ASIN, then press Convert. Sure your copy is the one read by {theirs}? Press Convert "
+            f"anyway to keep {asin}.",
         )
 
     if status == "held":

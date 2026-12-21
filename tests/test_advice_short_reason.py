@@ -27,6 +27,9 @@ CASES = (
         "runtime_long",
         "Runtime 55% long",
     ),
+    # 2026-12-17-ux-3: a narrator hold is an edition question, never "Runtime differs"
+    ("held", "LOW", "this file is read by Jeff Hays, and B0KFBBBBBB is read by Dick Hill. Is this the "
+     "right recording?", None, "narrator_conflict", "Different narrator"),
     ("held", "HIGH", "runtime mismatch", None, "runtime_gap", "Runtime differs"),
     ("held", "HIGH", "", None, "runtime_gap", "Runtime differs"),
     ("held", "MEDIUM", DAMAGED_HELD, None, "damaged_files", "Damaged files"),

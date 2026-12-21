@@ -97,8 +97,9 @@ The narrator counts when both sides name one. Your side is the name's `(Read by 
 If the name says nothing, it is the first file's `narrator` tag, or a `composer` / `comment` tag that
 says "read by X". A bare composer or artist tag is never taken as the narrator. When a match would
 convert at High and the catalog entry is read by someone else, the book is held instead, with the note
-*this file is read by X, and B0… is read by Y. Is this the right recording?* Pick the right edition
-from the panel, or use **Convert anyway**. When two recordings of the same book both pass every other
+*this file is read by X, and B0… is read by Y. Is this the right recording?* Its reason reads
+**Different narrator** with both names, never a runtime gap. Pick the right edition from the panel, or
+use **Convert anyway**. When two recordings of the same book both pass every other
 check, the one read by your narrator is ranked first. The note says so, and the grade is still earned
 on title, author and runtime. A narrator match never raises a grade. If either side names no narrator,
 nothing changes.

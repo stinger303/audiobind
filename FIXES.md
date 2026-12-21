@@ -1,4 +1,95 @@
-# FIXES — pass/wq-2026-12-17-ux-2
+# FIXES — pass/wq-2026-12-17-ux-3
+
+## 2026-12-17-ux-3 — Narrator disagreements are incorrectly explained as runtime mismatches
+
+Severity HIGH · Kind COPY · Source review-2026-12-17-ux-b3ac05d.md
+
+### Root cause
+
+`pipeline._narrator_check` holds a HIGH pick whose catalog narrators don't include the narrator the
+files name. It records status `held`, a note that leads with
+`provenance.narrator_conflict_note` ("this file is read by X, and B0… is read by Y. Is this the right
+recording?") and the evidence in `detail.match.narrator_conflict`. `advice.short_reason` and
+`advice._explain_base` had only one held story after the unsafe-name, no-catalog-match and damaged-file
+checks: the runtime one. So the book got "Runtime differs", the runtime-gap sentence, the "Sure the
+files are complete?" next step and the runtime-tolerance group header. A re-check showed "Re-checked —
+still not a runtime match" (`web.py`, the `reopen` banner).
+
+### What changed (the single commit on this branch starting `2026-12-17-ux-3:`)
+
+- `audiobind/advice.py`: new `narrator_conflict(note, detail)` recognises a narrator hold. The row's
+  note must lead with the narrator question, which is the reason the pipeline held it. The names come
+  from `detail.match.narrator_conflict`, or from the note when a row has no detail blob. A hold for
+  another reason that only carries the evidence keeps its own reason.
+  - `short_reason` → `("narrator_conflict", "Different narrator")`, checked before damaged files and
+    before runtime.
+  - `reason_numbers` → "Jeff Hays vs Dick Hill" beside the label.
+  - `GROUP_REASONS["narrator_conflict"]` → Held: "Your files name a different narrator than the Audible
+    edition we found. Choose the edition that matches your recording before anything is written."
+  - `explain` names both narrators, where the file's narrator came from (folder name or tags), the
+    ASIN, and that this is an edition decision, not a runtime one. The next step says to open Choose
+    the exact Audible edition and pick the one read by X, or paste its ASIN, or use Convert anyway to
+    keep the ASIN.
+- `audiobind/web.py`: the re-check banner for a narrator hold reads "Re-checked — still a different
+  narrator. Your files are read by X; B0… is read by Y." Runtime holds keep "still not a runtime match".
+- `docs/using.md`: the narrator paragraph says the reason reads **Different narrator** with both
+  names.
+- Tests: new `tests/test_narrator_hold_advice.py` (14 tests). `tests/test_advice_short_reason.py` gets
+  the new key in its CASES table (its coverage test requires every GROUP_REASONS key).
+
+### Fails before, passes after
+
+The new test file was run against an isolated `git archive HEAD` copy of the parent commit `667a22c`
+(`/opt/data/briefs/tools/ux3_fail_before.py`):
+
+```
+Ran 14 tests in 0.054s
+FAILED (failures=9, errors=1)
+exit 1
+```
+
+The 4 that passed before are the guards: runtime holds keep "Runtime …" and their banner, a
+provenance hold carrying the evidence is not called a narrator hold, and a review row stays
+`low_match`. After the fix, the related modules together (`test_narrator_hold_advice`,
+`test_detail_panel`, `test_advice`, `test_advice_names_real_buttons`, `test_advice_short_reason`,
+`test_narrator_match`): `Ran 77 tests … OK`.
+
+### Gate (run on the committed fix, `7160fc5` before FIXES.md was folded in; code is identical)
+
+`python3 -m unittest discover -s tests -q` (exit 0):
+
+```
+----------------------------------------------------------------------
+Ran 4537 tests in 857.247s
+
+OK
+```
+
+`docs/verify-page.py` (port 8099 was held by another worktree, so it ran with `VERIFY_PORT=8143` set
+in-process via runpy):
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics`: `ruff` is not on PATH, so it ran
+`/home/hermes/.hermes/home/.local/bin/ruff` 0.17.4 through `briefs/tools/ruff_stats_s5.py --base=HEAD`
+before the commit. The working tree and the base are identical: `Found 1144 errors`, `1049 E501`,
+zero `invalid-syntax`. No new findings.
+
+`python3 -m tests.matchbench` was not run. This change is advice and UI copy only; matching, tiering
+and unit selection are untouched, and the confidence/status the pipeline records is unchanged.
+
+### Needs decision (owner)
+
+- None blocking. The copy is new operator-facing wording ("Different narrator", the group sentence,
+  the explanation and the banner), so the owner may want to approve it against the v0.12.3 voice.
+- Not changed: a narrator hold is recorded at confidence LOW, so the Match tab meter still reads "Low
+  confidence". That is the pipeline's deliberate demotion, not runtime copy, and it is outside this
+  finding.
 
 ## 2026-12-17-ux-2 — HIGH — Preview tracker downloads switch does nothing
 
