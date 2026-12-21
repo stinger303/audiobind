@@ -120,13 +120,13 @@ says "read by X". A bare composer or artist tag is never taken as the narrator. 
 convert at High and the catalog entry is read by someone else, the book is held instead, with the note
 *this file is read by X, and B0… is read by Y. Is this the right recording?* Its reason reads
 **Different narrator** with both names, never a runtime gap. Pick the right edition from the panel, or
-use **Convert anyway**. When two recordings of the same book both pass every other
+press **Convert**. When two recordings of the same book both pass every other
 check, the one read by your narrator is ranked first. The note says so, and the grade is still earned
 on title, author and runtime. A narrator match never raises a grade. If either side names no narrator,
 nothing changes.
 
 A book graded Low says why, and the reason ends *graded LOW, not converted automatically*. When you
-use **Convert anyway** and the book is converted, that ending becomes *graded LOW, converted because
+press **Convert** and the book is converted, that ending becomes *graded LOW, converted because
 you asked*. The reason itself (the runtime gap, the collection, the series evidence) stays on the row.
 
 The status page is also the control panel:

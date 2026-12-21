@@ -1,259 +1,105 @@
-# FIXES — pass/wq-2026-12-17-ux-8
+# FIXES — pass/wq-2026-12-17-ux-12
 
-## 2026-12-17-ux-8 — MED — Re-download can queue a request that the operator cannot access
+## 2026-12-17-ux-12 — MED — Book recovery instructions refer to obsolete button names
 
-- **Target** `/opt/data/wt-wq-2026-12-17-ux-8`, branch `pass/wq-2026-12-17-ux-8`, base `a43f4cf`.
-- **Source** review-2026-12-17-ux-b3ac05d.md. The brief cites `web.py` 11048-11055, but at base those lines are the
-  `conv_error` block. The Re-download code is the `redownload_button` build in `render_detail` (about 11236) and the
-  `action == "redownload"` branch of `/api/unit` (about 14206).
-  - The button was enabled whenever the book had a valid ASIN, and the server queued a wishlist row on that test alone.
-  - The Wishlist rail tab and the watcher are shown only when `watcher_mod.configured()` is true.
-  - So a library-only install queued a job that nothing would ever fetch, and there was no Wishlist to manage it from.
-- **Status** Fixed in commit `e337878`. FIXES.md is in a separate commit.
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-12`, branch `pass/wq-2026-12-17-ux-12`, base `69f9cc3`.
+- **Source** review-2026-12-17-ux-b3ac05d.md. At base, `advice.py` told people to press **Retry now**,
+  **Convert anyway** and **Scan now**. A library book's controls are **Check match** and **Convert** (detail window
+  `web.py` `actions_row`, row menu `kebab_menu`), and the Library toolbar's button is **Scan for new books**.
+- **Status** Fixed in one commit (code, tests, docs and this report). The gate below ran on code commit
+  `c012f0f`. The commit was then amended to add only this `FIXES.md` section.
 
 ### Changes
 
-- `audiobind/web.py`, book window: with no configured watcher (the same check that hides the Wishlist tab), Re-download
-  is rendered **disabled** and its title names the prerequisite. A hint under the actions row reads "Re-download asks
-  your tracker for a fresh copy, so it needs downloading set up first: Settings › Watcher" and links to
-  `/settings?tab=watcher`. That tab is always rendered, so the link is never dead.
-  - With a watcher configured, the button keeps its existing behaviour, including the existing no-ASIN disabled state.
-- `audiobind/web.py`, `/api/unit` `redownload`: before any lookup or write, a request made without a configured
-  watcher gets **409** and nothing is queued. The error reads: "…downloading is not set up, so nothing was queued.
-  Set it up in Settings > Watcher, then try again. Your current copy is untouched." The response also carries
-  `"settings": "/settings?tab=watcher"`.
-  - This also covers a stale page and the older client path that sends the ASIN in the payload.
-  - The existing JS shows `error` in a toast and re-enables the button.
-- `docs/using.md`: the book-window section now describes Re-download: it deletes nothing, the job goes on the
-  Wishlist, and it needs a configured watcher, with a link to Settings > Watcher.
-- `tests/test_redownload_needs_watcher.py` (new, 5 tests). With no watcher:
-  - the request is refused with the Settings pointer, no wishlist row is written and the book is unchanged;
-  - the payload-ASIN path is refused too;
-  - the window shows the disabled button and the hint links to `/settings?tab=watcher`.
+- `audiobind/advice.py`: every `explain()` recovery sentence and `GROUP_REASONS` sentence now names a real
+  button. "Convert anyway" is now **Convert** (the button's own tooltip says it converts despite the flags).
+  "Scan now" is now **Scan for new books**. The Stopped group's "Retry / now starts them over" (split over two
+  source lines, so the old line-based test never saw it) now says **Convert** starts them over.
+- Effects, not only names. A plain scan skips `held`/`review` rows (`prefetch.DECIDED`), so "rename it, then scan
+  again / press Scan now" would not re-check a held book with an unsafe file name. Both the explanation and the
+  group sentence now say **Check match**, which re-reads the folder from disk (`_prepare_manual` →
+  `ingest.find_any_unit`). Scan advice is kept only where a scan does pick the book up: a dry-run `ready` row (not in
+  `DECIDED`), a collection split into new folders, and a book that has never been looked at.
+- `audiobind/encode.py`: the unmeasured-file and signalled-ffmpeg failure notes (shown as "Recorded error" and
+  "What Audiobind recorded") said "then press Retry now". They now say "then press Convert". This applies only to
+  rows recorded from now on. Notes already stored keep their old text.
+- Docs: `docs/using.md`, `docs/configuration.md` (`MANUAL_WORKERS` row and the layout warning) and
+  `docs/install.md` now use **Convert** / **Check match**.
+- Tests: `tests/test_advice_names_real_buttons.py` gains `RecoveryCopyNamesTheScreensButtons`. It renders all 19
+  `explain()` branches, every `GROUP_REASONS` sentence and both encoder notes, and checks that:
+  - no old label appears;
+  - every "press X" starts with a real button label;
+  - those labels are rendered controls;
+  - the unsafe-name advice uses Check match.
 
-  The other 2 tests are controls with a watcher: the button is live with no hint, and the request still queues.
-- Existing tests that exercise a working Re-download now say they assume a watcher. Each test's `setUp` patches
-  `web.watcher_mod.configured` to `True`, and the patch is undone in cleanup. Before this fix those tests were
-  silently relying on a library-only install accepting the request. Affected classes:
-  - `RedownloadTests` and `RedownloadButtonTests` in `tests/test_redownload.py`
-  - `ReplacementCase` in `tests/test_audit_p3.py`
-  - `RedownloadConfirmationTests` in `tests/test_audit_p1.py`
-  - `DetailCase` in `tests/test_audit_p7_detail.py`
-
-  The assertions are unchanged.
+  Four existing assertions that pinned "Convert anyway" now expect "Press Convert" (`test_advice`,
+  `test_advice_short_reason`, `test_narrator_hold_advice`).
 
 ### Regression evidence
 
-The new module, run against `audiobind/web.py` at HEAD (base). The file was swapped in and restored by `/tmp/ux8_before.py`:
+The new test class against the base `advice.py`/`encode.py` (fix temporarily reverted, test kept):
 
 ```text
-FAIL: test_a_request_carrying_its_own_asin_is_refused_too
-FAIL: test_the_book_window_explains_the_prerequisite_and_links_to_settings
-FAIL: test_the_request_is_refused_and_nothing_is_queued
-Ran 5 tests in 2.596s
-FAILED (failures=3)
-restored: True
-```
-
-With the fix, the new module plus every module that touches re-download:
-
-```text
-$ python3 -m unittest tests.test_redownload_needs_watcher tests.test_redownload tests.test_audit_p3 \
-    tests.test_audit_p1 tests.test_audit_p7_detail tests.test_redownload_not_queued tests.test_manual_outcome \
-    tests.test_adopt_snatched tests.test_watcher_uncertain_handoff tests.test_advice_names_real_buttons
-Ran 166 tests in 48.685s
-OK
-```
-
-### Gate (run on `e337878`)
-
-```text
-$ python3 -m unittest discover -s tests -q      # via /tmp/ux8_gate.py suite (log /tmp/ux8_suite.log)
-Ran 4634 tests in 1030.543s
-OK
-
-$ python3 docs/verify-page.py
-OSError: [Errno 98] Address already in use      # 8099 held by another worktree; rerun on a free port via runpy
-$ python3 /tmp/ux8_gate.py verify                # sets VERIFY_PORT in-process, then runs docs/verify-page.py
-  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
-
-FAILURES: none
-
-$ python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD   # ruff 0.17.4; `ruff` is not on PATH
-working tree: 1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.  (no invalid-syntax)
-base HEAD:    1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.
-```
-
-Every ruff rule has the same count as the base, with zero invalid-syntax. The suite count is the ux-7 count (4629)
-plus the 5 new tests.
-
-`tests.matchbench` was not run because matching, tiering and unit selection are untouched.
-
-### Needs decision
-
-- **What "set up" means.** The gate is `watcher_mod.configured()`, meaning every tracker setting is filled in. That is
-  the same check that decides whether the Wishlist tab and the watcher bar appear, so a queued job always has a visible
-  place to be managed. A watcher that is configured but **disabled** (for example, no qBittorrent address yet) or
-  **paused** still accepts the request. The Wishlist's watcher bar already shows that state and links to Settings.
-  The owner should decide whether Re-download should also refuse in those states. I did not guess.
-- **The rest of the brief.** Nothing else in it is open.
-
-## 2026-12-17-ux-7 — MED — Discover and Series actions become stuck after connection failures
-
-- **Target** `/opt/data/wt-wq-2026-12-17-ux-7`, branch `pass/wq-2026-12-17-ux-7`, base `a3beb22`.
-- **Source** review-2026-12-17-ux-b3ac05d.md (the brief cites `web.py` 2114; at base the declaration was at 2147).
-  `const AB_DOWN` was declared only in the Library page script (`SCRIPT`). `SERIES_SCRIPT` (`abSeriesMark`,
-  `abSeriesWant`, `abSeriesWantAll`) and `DISCOVER_SCRIPT` (`abWant`, the wishlist remove, `abRetry`, `abRequeue`
-  and others) call `abToast(AB_DOWN)` in their `.catch`. Those pages load `nav` and their own asset, not `library`, so
-  a dropped connection threw `ReferenceError: AB_DOWN is not defined` inside the handler. The button stayed disabled
-  on "adding…" and no toast appeared.
-- **Status** Fixed in commit `b160d2f`. FIXES.md is in a separate commit.
-
-### Changes
-
-- `audiobind/web.py`: the `AB_DOWN` declaration and its comment moved unchanged from `SCRIPT` into `NAV_SCRIPT`, which
-  every page loads first (`<script src="{nav_src}">` comes before `{page_src}`). It is declared once. A second
-  top-level `const` in a page script would be a redeclaration SyntaxError that kills the whole page script.
-- `tests/test_redownload_not_queued.py`: the harness reads the AB_DOWN text from `web.NAV_SCRIPT` instead of
-  `web.SCRIPT`. Without this, its fallback `'down'` would fail `test_an_unreachable_daemon_names_a_step_that_still_exists`.
-- `tests/test_shared_down_message.py` (new, 4 tests):
-  - It loads the served `nav` + `series` and `nav` + `discover` assets into a node `vm` with a `fetch` that rejects.
-  - It calls `abSeriesWant`, `abSeriesWantAll`, `abSeriesMark`, `abWant`, `abRetry` and `abRequeue`.
-  - For each one it asserts: no unhandled rejection, the toast starts "Could not reach the daemon.", and the button
-    is enabled again with its label restored.
-  - Static checks: AB_DOWN is declared once in `NAV_SCRIPT` and in no other JS asset, and every page whose asset uses
-    it loads nav before the page script.
-
-### Regression evidence
-
-The new test, run on a `git archive HEAD` copy of the base with only the test file added (`/tmp/ux7_before.py`):
-
-```text
-test_discover_wishlist_actions ... FAIL
-test_series_wishlist_actions ... FAIL
-test_declared_in_nav_only ... FAIL
-test_every_page_that_uses_it_loads_nav ... ok
-AssertionError: Lists differ: ['AB_DOWN is not defined'] != []
-Ran 4 tests in 0.046s
+FAIL: test_every_press_names_a_real_button (...RecoveryCopyNamesTheScreensButtons...)
+    self.assertEqual(offenders, [])
+FAIL: test_no_explanation_names_an_old_button (...RecoveryCopyNamesTheScreensButtons...)
+    self.assertEqual(offenders, [])
+Ran 8 tests in 0.004s
 FAILED (failures=3)
 ```
 
-With the fix:
+With the fix: `python3 -m unittest tests.test_advice_names_real_buttons tests.test_advice
+tests.test_advice_short_reason tests.test_narrator_hold_advice` → `Ran 47 tests in 0.051s` / `OK`.
+
+### Gate (code commit `c012f0f`, Python 3.14.9)
+
+**1. Full unit suite.** `python3 -m unittest discover -s tests -q`, background task, exit 0. Tail:
 
 ```text
-$ python3 -m unittest tests.test_shared_down_message tests.test_redownload_not_queued tests.test_error_remedies
-Ran 13 tests in 0.663s
+----------------------------------------------------------------------
+Ran 4623 tests in 1004.517s
+
 OK
 ```
 
-### Gate (run on `b160d2f`)
+The traceback and `wishlist watcher:` lines above that tail are stderr from tests that inject failures on purpose
+(`RuntimeError: unexpected failure` is a mock `side_effect`). They are not failures.
+
+**2. Page verification.** `docs/verify-page.py` with `VERIFY_PORT=8212`, set in-process via `runpy` because the
+default 8099 may be held by another worktree. Tail:
 
 ```text
-$ python3 -m unittest discover -s tests -q
-Ran 4629 tests in 1001.436s
-OK
-
-$ python3 docs/verify-page.py
-OSError: [Errno 98] Address already in use      # 8099 held by another worktree; rerun on a free port via runpy
-$ python3 /tmp/ux7_verify.py                     # sets VERIFY_PORT in-process, then runs docs/verify-page.py
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
   ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
 
 FAILURES: none
-
-$ python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD   # ruff 0.17.4; `ruff` is not on PATH
-working tree: 1048 E501 ... Found 1143 errors.   (no invalid-syntax)
-base a3beb22: 1048 E501 ... Found 1143 errors.
 ```
 
-Every ruff rule has the same count as the base. The moved `AB_DOWN` line is 111 characters, the same pre-existing
-E501 in its new place. The two long lines in the new test were wrapped before the commit.
+**3. Ruff.** ruff 0.17.4 at `/home/hermes/.hermes/home/.local/bin/ruff`, run through
+`briefs/tools/ruff_stats_s5.py --base=69f9cc3`. It runs `--statistics` on this tree and on a `git archive` of the
+base. `ruff check .` exits 1 on the existing lint baseline in both.
 
-`tests.matchbench` was not run: matching, tiering and unit selection are untouched.
+| | E501 | F401 | I001 | invalid-syntax | total |
+|---|---|---|---|---|---|
+| this branch | 1048 | 20 | 26 | 0 | 1142 |
+| base `69f9cc3` | 1048 | 21 | 26 | 0 | 1143 |
 
-### Needs decision
+No new E501. The first run showed +2 E501 from two lines in the new test, which were wrapped before the gate
+commit. The other categories (B905 16, UP031 15, F541 4, …) are identical.
 
-Nothing for this finding. A side note: `SERIES_SCRIPT` and `DISCOVER_SCRIPT` each still define their own `abToast`
-(5 s, with no long-text extension). The Library one is in `SCRIPT`. That is outside this finding and was left as it is.
+**4. Match bench.** Not run, and not required. Only copy changed; no matching, tiering or unit-selection code.
 
-## 2026-12-17-ux-14 — MED — Book-detail documentation directs operators to the wrong tab
+### Left for the owner
 
-- **Target** `/opt/data/wt-wq-2026-12-17-ux-14`, branch `pass/wq-2026-12-17-ux-14`, base `69f9cc3`.
-- **Source** review-2026-12-17-ux-b3ac05d.md. At base, `docs/using.md` 73-75 listed only the **Overview**,
-  **Files** and **History** tabs, and 490-491 said that a review-queue book's runtime comparison and Audible match
-  are on the Overview tab, adding "Choose another edition or edit overrides there". `audiobind/web.py` renders four
-  tabs (`tabs = (("overview", …), ("match", …), ("files", …), ("history", …))`, line 11294). The `match`
-  panel holds the evidence, the runtime comparison, the ASIN row, the other editions with **Use this edition**,
-  and the Metadata editor (`ab-edit`, built at 11108). A book in `review`/`held` opens on Match.
-- **Status** Fixed in one commit: the doc, the test and this report. No code change was needed because the UI was
-  right and the guide was wrong.
-
-### Changes
-
-- `docs/using.md`, book window paragraph: lists all four tabs with what each holds. **Match** is named as the place
-  to decide the edition and set the Metadata overrides. It also says which tab a book opens on (Match for
-  Review/Held, marked red; Overview otherwise).
-- `docs/using.md`, review-queue paragraph: a waiting book opens on **Match** (match, runtime comparison, other
-  editions), and edition and override changes are made there. A failed conversion's error is on **Overview**, where
-  `conv_error` renders.
-- `tests/test_book_tabs_doc.py` (new, 6 tests) renders a Review book window and reads its tab strip and panels.
-  It asserts:
-  - the guide names every rendered tab;
-  - the edition, ASIN and override controls are in the Match panel and not in Overview;
-  - the guide's Match item carries the edition and override guidance, and its Overview item does not mention editions;
-  - the open-on-Match rule is documented;
-  - the review-queue advice names Match before "Choose another edition".
-
-### Regression evidence
-
-The new tests, run against `docs/using.md` at base (file swapped in and restored by `/tmp/ux14_before.py`):
-
-```text
-FAIL: test_the_guide_names_the_tab_a_waiting_book_opens_on
-FAIL: test_the_review_queue_advice_points_at_match
-Ran 6 tests in 0.022s
-FAILED (failures=6, errors=1)
-restored: True
-```
-
-(The failure count includes subtests. The `names_every_rendered_tab` and `sends_edition_decisions_to_match`
-tests also failed or errored at base.) With the fix:
-
-```text
-$ python3 -m unittest tests.test_book_tabs_doc -v
-Ran 6 tests in 0.015s
-OK
-```
-
-### Gate (run on the finding commit's tree)
-
-```text
-$ python3 -m unittest discover -s tests -q
-Ran 4625 tests in 1010.191s
-OK
-
-$ python3 docs/verify-page.py
-OSError: [Errno 98] Address already in use      # 8099 held by another worktree; rerun on 8214 via runpy
-$ python3 -c "...os.environ['VERIFY_PORT'] = '8214'...runpy.run_path('docs/verify-page.py', run_name='__main__')"
-  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
-
-FAILURES: none
-
-$ ruff check . --statistics   (via python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD; ruff 0.17.4)
-worktree (incl. new test): 1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.
-base HEAD 69f9cc3:         1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.
-invalid-syntax: 0 in both. No new findings.
-```
-
-`ruff` is not on PATH in this sandbox, so the runner script found the binary itself. The match bench was not run
-because the change touches no matching, tiering or unit selection.
-
-### Needs decision
-
-None.
-
----
-
-# FIXES — pass/wq-2026-12-17-ux-11
+- `audiobind/provenance.py` (the cut-down-reading hold note) and `docs/using.md` say "Delete the file and
+  **Retry** to fetch the full reading". **Retry** is the Wishlist row's button, so the name is real. The book's own
+  **Re-download** button now offers to fetch a fresh copy *without* deleting anything. Which path to recommend is
+  a behaviour choice, so it was left unchanged.
+- The unlock toast ("Unlocked - Re-check against Audible…") and the delete refusals ("Re-check the book before
+  deleting") use "re-check" as a verb rather than a button name. They are not status explanations and were left
+  as they are. Say if they should read **Check match** too.
+- Code comments and docstrings still say "Retry now / Convert anyway" in places (`web.py`, `pipeline.py`). They are
+  not user-visible and were left alone to keep the diff to the finding.
 
 ## 2026-12-17-ux-11 — MED — Download wishlist provides no completion or failure feedback
 

@@ -124,7 +124,7 @@ GROUP_REASONS = {
     "unsafe_name": (
         "Held",
         "A file or folder name has a line break or another unsafe character in it. Rename it on "
-        "the share, then scan again.",
+        "the share, then press Check match.",
     ),
     "no_catalog_match": (
         "Held",
@@ -153,8 +153,8 @@ GROUP_REASONS = {
     ),
     "stopped": (
         "Stopped",
-        "These conversions were stopped part way. Nothing broken reached your library; Retry "
-        "now starts them over.",
+        "These conversions were stopped part way. Nothing broken reached your library; Convert "
+        "starts them over.",
     ),
 }
 
@@ -293,7 +293,7 @@ def _explain_base(
     if status == "ready":
         return (
             "This book passed every check. Preview library conversions is on, so no files were written.",
-            "Turn off Preview library conversions in Library, then press Scan now or choose Convert anyway.",
+            "Turn off Preview library conversions in Library, then press Scan for new books or Convert.",
         )
 
     if status == "gone":
@@ -352,7 +352,7 @@ def _explain_base(
             f"Held: {note[len('unsafe file name: '):] or 'a file or folder name is unsafe'}. "
             "Audiobind won't hand a name with a line break or NUL byte to ffmpeg - it could "
             "smuggle extra instructions into the merge.",
-            "Rename the file or folder on the share (no line breaks), then press Scan now.",
+            "Rename the file or folder on the share (no line breaks), then press Check match.",
         )
 
     if status == "held" and note.startswith("no catalog match"):
@@ -374,12 +374,12 @@ def _explain_base(
             "question of which edition you have - the runtime is not what held it.",
             f"Open Choose the exact Audible edition and pick the one read by {mine}, or paste its "
             f"ASIN, then press Convert. Sure your copy is the one read by {theirs}? Press Convert "
-            f"anyway to keep {asin}.",
+            f"to keep {asin}.",
         )
 
     if status == "held":
         options = (
-            "Sure the files are complete? Press Convert anyway. Wrong edition in the "
+            "Sure the files are complete? Press Convert. Wrong edition in the "
             "catalog? Paste the right ASIN, then press Convert."
         )
         bad, total = _unreadable(note, detail)
@@ -425,33 +425,33 @@ def _explain_base(
         if unreadable:
             return (
                 f"{unreadable.group(1)} source files are damaged or in a format we can't read.",
-                "Replace or re-rip those files, then press Convert. Convert anyway won't "
+                "Replace or re-rip those files, then press Convert. Converting before that won't "
                 "help - it hits the same broken file.",
             )
         if confidence == "NONE":
             return (
                 "We couldn't find this book on Audible, so there's nothing trustworthy to label it with.",
-                "Find it on Audible and paste its ASIN, then press Convert. Or Convert "
-                "anyway to go with the folder name.",
+                "Find it on Audible and paste its ASIN, then press Convert. Or press Convert "
+                "now to go with the folder name.",
             )
         if confidence == "COLLECTION":
             return (
                 "This folder looks like several books bundled together, not one title.",
-                "Split it into one folder per book and press Scan now - or set it to one "
-                "exact Audible entry with its ASIN and Convert anyway.",
+                "Split it into one folder per book and press Scan for new books - or set it "
+                "to one exact Audible entry with its ASIN and press Convert.",
             )
         if confidence == "LOW":
             return (
                 "The match we found isn't trustworthy - the folder name and the Audible entry disagree.",
                 "Paste the correct ASIN, then press Convert. Sure the title is right? "
-                "Convert anyway skips the check.",
+                "Press Convert - it skips the check.",
             )
         low_tier = (tier or "high").lower()
         if low_tier == "off":
             return (
                 "We found the Audible entry for this book and it matched, but "
                 "auto-convert is off - every conversion waits for your OK.",
-                "Cover and title below look right? Press Convert anyway. Want it "
+                "Cover and title below look right? Press Convert. Want it "
                 "locked in? Open Choose the exact Audible edition.",
             )
         return (
@@ -462,8 +462,8 @@ def _explain_base(
                 f"exactly. Auto-convert is set to {low_tier.capitalize()}, so anything less than a sure "
                 "match waits for your OK."
             ),
-            "Cover and title below look right? Press Convert anyway. Want it locked in? "
+            "Cover and title below look right? Press Convert. Want it locked in? "
             "Open Choose the exact Audible edition to keep your match.",
         )
 
-    return (note or "We haven't looked at this book yet.", "Press Scan now and we'll take a look.")
+    return (note or "We haven't looked at this book yet.", "Press Scan for new books and we'll take a look.")

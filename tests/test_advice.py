@@ -20,7 +20,7 @@ class TestExplain(unittest.TestCase):
         why, todo = explain("held", "HIGH", "runtime 9.74h vs catalog 3.45h", DETAIL)
         self.assertIn("9.74", why)
         self.assertIn("3.45", why)
-        self.assertIn("Convert anyway", todo)
+        self.assertIn("Press Convert", todo)
 
     def test_held_parses_runtimes_from_a_legacy_note(self):
         why, _todo = explain("held", "HIGH", "runtime 12.95h vs catalog 7.65h", {})
@@ -60,7 +60,7 @@ class TestExplain(unittest.TestCase):
     def test_medium_fallback_names_the_actual_tier(self):
         why, todo = explain("review", "MEDIUM", "", {}, tier="high")
         self.assertIn("Auto-convert is set to High", why)
-        self.assertIn("Convert anyway", todo)
+        self.assertIn("Press Convert", todo)
 
     def test_medium_fallback_respects_the_off_tier(self):
         why, todo = explain("review", "MEDIUM", "", {}, tier="off")

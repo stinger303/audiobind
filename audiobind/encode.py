@@ -112,7 +112,7 @@ def unmeasured_reason(paths: list[str]) -> str:
     return (
         f"ffprobe could not read {', '.join(names)}{more}, so the book's length is unknown and the "
         "converted file could not be checked - nothing was converted. Replace or re-rip that file, "
-        "then press Retry now"
+        "then press Convert"
     )[:300]
 
 
@@ -889,7 +889,7 @@ def killed_by_signal(returncode: int | None) -> str:
 def _signalled(killed: str, doing: str) -> str:
     """The failure note for a signalled ffmpeg: what happened, and that the book may be fine."""
     return (f"ffmpeg {killed} while {doing}, so nothing was converted. The source files may be fine - "
-            "check the server's free memory, then press Retry now")[:300]
+            "check the server's free memory, then press Convert")[:300]
 
 
 def _normalise_parts(files: list[str], work_dir: Path, channels: int | None = None,

@@ -55,7 +55,7 @@ class NarratorHoldWords(unittest.TestCase):
         self.assertNotIn("Your files run", why)
         self.assertIn("Choose the exact Audible edition", todo)
         self.assertIn("read by Jeff Hays", todo)
-        self.assertIn(f"Convert anyway to keep {ASIN}", todo)
+        self.assertIn(f"Press Convert to keep {ASIN}", todo)
         self.assertNotIn("Sure the files are complete", todo)
 
     def test_a_tag_sourced_narrator_says_where_it_came_from(self):
