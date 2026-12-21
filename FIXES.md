@@ -1,4 +1,93 @@
-# FIXES — pass/wq-2026-12-17-support-10
+# FIXES — pass/wq-2026-12-17-support-11
+
+## 2026-12-17-support-11 — IPv4-mapped IPv6 addresses can bypass the home-IP guard
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-11`, branch `pass/wq-2026-12-17-support-11`, base `eb0fc34`.
+- **Fix commit** `a32fadc 2026-12-17-support-11: canonicalize IPv4-mapped IPv6 in the home-IP guard`.
+- **Status** Fixed. Every gate passed. Nothing was pushed, tagged, deployed or version-bumped.
+- **Root cause** `egress._same` compared `ipaddress.ip_address(a) == ipaddress.ip_address(b)`, and `ipupdate._ip`
+  canonicalised with `str(ipaddress.ip_address(...))`. Neither one unwraps an IPv4-mapped address, so
+  `::ffff:192.0.2.1` compared unequal to `192.0.2.1`. The result was that `egress.judge` said `ok` for the home
+  connection, and `ipupdate.decide` could offer the home address as the allowed IP.
+- **Change** Added `egress.canonical_ip(text)`. It returns the canonical spelling, or `""` when the text is not an
+  address, and it reduces an IPv4-mapped IPv6 address to the IPv4 address inside it. `egress._same`,
+  `egress._valid` (the probe answer) and `ipupdate._ip` all use it, so both modules canonicalise the same way.
+  `ipupdate` now imports `egress` instead of `ipaddress`, and there is no import cycle. The non-address
+  fallback is unchanged: `_same` still compares the raw text.
+- **Tests** `tests/test_ipupdate.py::TestDecide.test_ipv4_mapped_home_ip_still_refuses`,
+  `tests/test_vpn_guard.py::TestEgressModule.test_judge_ipv4_mapped_home_ip_is_the_same_host`,
+  `tests/test_vpn_guard.py::TestEgressModule.test_probe_reports_an_ipv4_mapped_answer_as_ipv4`.
+
+### Regression evidence
+
+The new tests were run against the original `egress.py`/`ipupdate.py`, with the source temporarily set aside and then restored:
+
+```text
+$ python3 -m unittest tests.test_ipupdate.TestDecide tests.test_vpn_guard.TestEgressModule
+----------------------------------------------------------------------
+Ran 19 tests in 0.002s
+
+FAILED (failures=3)
+```
+
+With the fix:
+
+```text
+$ python3 -m unittest tests.test_ipupdate tests.test_vpn_guard
+----------------------------------------------------------------------
+Ran 123 tests in 9.298s
+
+OK
+```
+
+### Post-commit gate on `a32fadc`
+
+`python3 -m unittest discover -s tests -q` (exit 0):
+
+```text
+----------------------------------------------------------------------
+Ran 4595 tests in 1015.459s
+
+OK
+```
+
+`python3 docs/verify-page.py`. Port 8099 was in use by another worktree, so it ran in-process through runpy
+with `VERIFY_PORT=8131`:
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics`. ruff is not on PATH in the sandbox, so this used
+`/opt/data/briefs/tools/ruff_stats_s5.py --base=eb0fc34` (ruff 0.17.4). Branch and base give the same result,
+with zero `invalid-syntax`:
+
+```text
+=== HEAD working tree            === base eb0fc34
+1049  E501 line-too-long         1049  E501
+  26  I001                         26  I001
+  21  F401                         21  F401
+  16  B905                         16  B905
+  15  UP031                        15  UP031
+   4  F541                          4  F541
+   2  UP032 / B023 / W292 / UP037 / F811 / B007 (each, both trees)
+   1  E741                          1  E741
+Found 1144 errors.               Found 1144 errors.
+```
+
+The matchbench was not run because no matching, tiering or unit-selection code changed.
+
+### Needs decision
+
+- None required for this finding. Out of scope and not changed: the other spellings that can embed an IPv4
+  address are NAT64 `64:ff9b::/96`, 6to4 `2002::/16` and deprecated IPv4-compatible `::a.b.c.d`. They are still
+  treated as distinct addresses. The config loader (`config.py` around lines 82 and 971) also still saves a
+  mapped home IP in its mapped spelling. That is now harmless because every comparison canonicalises, but the
+  owner may want the setting normalised when it is saved.
+
 
 ## 2026-12-17-support-10 — Multipart title guessing removes distinguishing volume numbers
 
