@@ -53,6 +53,37 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(self.cfg.state_dir.exists())
         self.assertFalse(self.cfg.work_dir.exists())
 
+    def assert_nested_rejected_before_writing(self):
+        with self.assertRaisesRegex(RuntimeError, "must not be nested"):
+            self.cfg.preflight()
+        self.assertFalse(self.cfg.state_dir.exists())
+        self.assertFalse(self.cfg.work_dir.exists())
+
+    def test_output_inside_library_is_rejected_before_writing(self):
+        self.cfg.output_root = self.cfg.library_root / "converted"
+        self.assert_nested_rejected_before_writing()
+        self.assertFalse(self.cfg.output_root.exists())
+
+    def test_output_symlinked_into_library_is_rejected(self):
+        inner = self.cfg.library_root / "converted"
+        inner.mkdir()
+        self.cfg.output_root.rmdir()
+        self.cfg.output_root.symlink_to(inner, target_is_directory=True)
+        self.assert_nested_rejected_before_writing()
+        self.assertEqual(list(inner.iterdir()), [])
+
+    def test_library_inside_output_is_rejected_before_writing(self):
+        inner = self.cfg.output_root / "incoming"
+        inner.mkdir()
+        self.cfg.library_root = inner
+        self.assert_nested_rejected_before_writing()
+        self.assertEqual(list(self.cfg.output_root.iterdir()), [inner])
+
+    def test_sibling_with_shared_name_prefix_is_accepted(self):
+        self.cfg.output_root = self.cfg.library_root.with_name("library-out")
+        self.cfg.preflight()
+        self.assertTrue(self.cfg.output_root.is_dir())
+
     def test_success_creates_directories_and_removes_probe(self):
         self.cfg.output_root.rmdir()
         self.cfg.preflight()

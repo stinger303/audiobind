@@ -664,8 +664,14 @@ class Config:
         """Fail early and loudly instead of halfway through a conversion."""
         if not self.library_root.exists():
             raise RuntimeError(f"library root {self.library_root} does not exist")
-        if self.library_root.resolve() == self.output_root.resolve():
+        library, output = self.library_root.resolve(), self.output_root.resolve()
+        if library == output:
             raise RuntimeError("LIBRARY_ROOT and OUTPUT_ROOT must be different directories")
+        # nested either way, a scan rediscovers published books as sources (or publishing writes
+        # into the source tree), so neither root may sit inside the other
+        if output.is_relative_to(library) or library.is_relative_to(output):
+            raise RuntimeError(f"LIBRARY_ROOT ({library}) and OUTPUT_ROOT ({output}) must not be "
+                               "nested inside one another")
         self.ensure_dirs()
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.output_root,
