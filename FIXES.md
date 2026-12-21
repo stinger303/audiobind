@@ -1,4 +1,127 @@
-# FIXES — pass/wq-2026-12-17-support-6
+# FIXES — pass/wq-2026-12-17-ux-1
+
+## 2026-12-17-ux-1 — HIGH — Publication quarantine recovery points to a nonexistent control
+
+- **Status**: Fixed. The gate is green on the code commit (output below), with one first-run
+  SIGSEGV recorded and reconciled under "Gate".
+- **Target**: `/opt/data/wt-wq-2026-12-17-ux-1`, branch `pass/wq-2026-12-17-ux-1`, base `16caab7`.
+- **Commit**: `2026-12-17-ux-1: add a confirmed Dismiss publication quarantine control to the Files tab`.
+  The gate ran on code commit `8c08e9d4e93b583c642d82ff3272b2dca05575e1`. The final commit is that
+  commit amended to add this report.
+- **Code vs brief**: the cited lines matched at HEAD. `audiobind/web.py` 14216 refused a delete with
+  "This output folder has a quarantined publication. Release it from the Files tab on the book first."
+  The Files tab (`render_detail`) built only "Your source files" and "What you got". The only release
+  was the raw `POST /api/unit` action `dismiss_publication_quarantine`, documented in
+  `docs/using.md` 466-472.
+- **What changed**:
+  - `render_detail` (`web.py`): a book with a row in `quarantined_publications` gets a
+    **Publication quarantine** section at the top of its Files tab. It shows the recorded reason and
+    what to inspect, plus a **Dismiss publication quarantine** button. Books that aren't quarantined
+    are unchanged.
+  - `abUnitAction` (page script): the new action shows a `confirm()` that names the book and says the
+    published files, backups and staged files stay on disk. It then sends the **existing** action with
+    `confirm: true`, toasts the server's message and reloads. Cancel sends nothing. The API is unchanged.
+  - Folder-level delete refusal: the quarantine can belong to a **different** book that shares the
+    output folder, so "the book" was ambiguous. The new `web.quarantined_folder_refusal()` names the
+    holder(s) by title (key as fallback), using the new `State.quarantined_publication_holders()` and
+    `pipeline.publication_folder_quarantine_holders()`. It also names the control.
+  - The book's own delete refusal adds "Use Dismiss publication quarantine on this book's Files tab."
+    after the stored reason. The stored note is unchanged.
+  - `docs/using.md` "Dismissing a publication quarantine" now describes the Files tab control. The
+    API is still documented for scripts.
+
+### Regression test
+
+`tests/test_ux_1_quarantine_dismiss.py` has 8 tests on a real `State` with a real quarantined
+publication (`begin_publication` + `quarantine_publication`):
+
+- Files tab shows the reason and the button. A book that isn't quarantined has no button.
+- Unconfirmed dismiss gives 409. Confirmed gives 200, clears the quarantine, and the button is gone.
+- `publication_folder_quarantine_holders` returns the holder for the folder and `[]` elsewhere.
+- The folder refusal names "Quarantined Book" and the control. The old dead-end text is gone.
+- The book's own `delete` returns 409, with the reason plus the Files tab pointer.
+- Page script under node: accepting the confirm sends
+  `{"action": "dismiss_publication_quarantine", "path": …, "confirm": true}`, toasts and reloads.
+  Cancelling sends nothing.
+
+Before/after: against a `git archive HEAD` copy of the pre-fix code, **6 of 8 fail**
+(`FAILED (failures=3, errors=3)`). The 2 that pass on both sides are guards: no button when not
+quarantined, and the API dismiss itself. After the fix: `Ran 8 tests … OK`.
+
+### Gate (run on code commit 8c08e9d)
+
+The suite and verify-page ran in an isolated `git archive` copy
+(`/opt/data/briefs/gates/p7-8c08e9d/`). ruff ran on the worktree at that commit. `ruff` is not on PATH
+here, so it ran via `briefs/tools/ruff_stats_s5.py` (ruff 0.17.4).
+
+#### `python3 -m unittest discover -s tests -q`
+
+The **first run crashed with SIGSEGV** (exit -11) after about 770 tests. It printed no `Ran` line and,
+without faulthandler, no traceback. Its log ended 48 test dots after the last
+`test_audit_p6_apikeys` log line. In verbose order that puts the crash at test 49-50:
+`tests.test_audit_p7_discover.TheWorkerCoalescesAndIsBounded`, the threaded discover-search worker.
+That code is untouched by this change. The `test_audit_p7_detail` tests that exercise `render_detail`
+ran before it and passed. I did not just rerun it. A diagnostic rerun with `-X faulthandler -v` on the
+same isolated tree (`segv-run1.log`) finished clean:
+
+```
+exit 0; log /opt/data/briefs/gates/p7-8c08e9d/segv-run1.log; 5290 lines
+Ran 4522 tests in 859.804s
+OK
+```
+
+All 8 `test_ux_1_quarantine_dismiss` tests are `ok` in that run. 17 tests skipped. There were no
+FAIL/ERROR lines.
+
+#### `python3 docs/verify-page.py`
+
+```
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+FAILURES: none
+```
+
+(exit 0)
+
+#### `ruff check .`
+
+The commit and base `16caab7` are identical: **1144 total, 1049 E501, 0 invalid-syntax**. The first
+version of the commit added one E501, a long `assertIn` in the new test. It was wrapped and amended
+before this gate ran.
+
+```
+=== HEAD working tree (/opt/data/wt-wq-2026-12-17-ux-1)
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1144 errors.
+=== base HEAD~1
+(identical block, Found 1144 errors.)
+```
+
+`python3 -m tests.matchbench` was not run: matching, tiering and unit selection were not touched.
+
+### Needs decision / for the owner
+
+- **Intermittent SIGSEGV in the suite**: it happened once and didn't reproduce in a full rerun.
+  Best evidence points at the threaded `test_audit_p7_discover` worker tests. It isn't caused by this
+  change, but it isn't proven pre-existing either, because the crash run had no faulthandler. If it
+  happens again, `briefs/tools/ux1_segv_probe.py <gate-dir>` reruns a gate tree with faulthandler.
+- Not checked in a browser: there's no browser in this sandbox. The button's markup, its rendering
+  through `/api/detail`, and the click handler (under node) are covered by tests. Its visual placement
+  on the Files tab was not seen.
+
+# Previous pass — pass/wq-2026-12-17-support-6
 
 ## 2026-12-17-support-6 — HIGH — non-finite runtime tolerances defeat edition protection
 

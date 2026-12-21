@@ -959,6 +959,13 @@ def publication_folder_quarantined(state: State, folder: Path) -> bool:
                for held in state.quarantined_publication_folders())
 
 
+def publication_folder_quarantine_holders(state: State, folder: Path) -> list[str]:
+    """The book keys whose quarantined publication overlaps ``folder``."""
+    folder = folder.resolve()
+    return sorted({unit for unit, held in state.quarantined_publication_holders()
+                   if folder.is_relative_to(held) or held.is_relative_to(folder)})
+
+
 def _quarantined(audit: Audit) -> bool:
     """True when the refusal is about a half-finished publication, not a file in the way.
 

@@ -654,6 +654,12 @@ class State:
             rows = self.connection.execute("SELECT plan FROM quarantined_publications").fetchall()
         return [Path(json.loads(row["plan"])["stage"]).parent for row in rows]
 
+    def quarantined_publication_holders(self) -> list[tuple[str, Path]]:
+        """(book key, output folder) for every quarantined publication."""
+        with self._lock:
+            rows = self.connection.execute("SELECT unit, plan FROM quarantined_publications").fetchall()
+        return [(row["unit"], Path(json.loads(row["plan"])["stage"]).parent) for row in rows]
+
     def dismiss_publication_quarantine(self, unit: str) -> bool:
         with self._durable_publication():
             row = self.connection.execute(

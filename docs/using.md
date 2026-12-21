@@ -465,11 +465,14 @@ seeding and dismisses the row so scans skip it.
 
 ## Dismissing a publication quarantine
 
-An interrupted publication that Audiobind cannot recover adds a note to the book. You can
-release it using the authenticated `POST /api/unit` action `dismiss_publication_quarantine`
-with the book's `path` and `"confirm": true`. First inspect the published files, backups and
-staged files. Dismissing the quarantine leaves them all on disk and allows book operations
-to resume, subject to the usual file ownership checks.
+An interrupted publication that Audiobind cannot recover adds a note to the book, and the book's
+**Files** tab shows a **Publication quarantine** section with the reason. First inspect the
+published files, backups and staged files, then choose **Dismiss publication quarantine** there and
+confirm. Dismissing the quarantine leaves them all on disk and allows book operations to resume,
+subject to the usual file ownership checks. A delete refused because another book's quarantine
+holds the output folder names that book. The same release is available to scripts as the
+authenticated `POST /api/unit` action `dismiss_publication_quarantine` with the book's `path` and
+`"confirm": true`.
 
 In the review queue, open a book to see why it is waiting (the Overview tab: the conversion error, the
 runtime comparison or the Audible match). Choose another edition or edit overrides there.

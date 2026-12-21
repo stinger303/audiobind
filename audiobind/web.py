@@ -1867,6 +1867,12 @@ it is. The old file is kept beside it as a .bak- copy; delete that once you are 
 Nothing is deleted and nothing is moved before the encode, so a restart cannot leave the book without
 its audio.`)) return;
     note = 'moving the existing file aside, then converting…';
+  } else if (action === 'dismiss_publication_quarantine') {
+    if (!confirm('Dismiss the publication quarantine for \\u201c' + abBookTitle(el.dataset.path) +
+                 '\\u201d?\\n\\nDismissing leaves the published files, backups and staged files on disk ' +
+                 'and lets book operations resume. Inspect them first.')) return;
+    body.confirm = true;
+    note = 'dismissing the publication quarantine…';
   } else if (action === 'recheck') {
     note = 're-checking against Audible…';
   } else if (action === 'redownload') {
@@ -1886,8 +1892,10 @@ its audio.`)) return;
         btn.textContent = label;
         return;
       }
-      if (action === 'redownload' && out.res.message) abToast(out.res.message);
-      if (action === 'redownload') { setTimeout(() => location.reload(), 1600); return; }
+      if ((action === 'redownload' || action === 'dismiss_publication_quarantine') && out.res.message) {
+        abToast(out.res.message);
+      }
+      if (action === 'redownload' || action === 'dismiss_publication_quarantine') { setTimeout(() => location.reload(), 1600); return; }
       // wait for the book to actually move before reloading, so a refusal is not silent
       abSettleUnit(body.path, () => location.reload());
     })
@@ -11156,6 +11164,18 @@ def render_detail(state, unit) -> str:
         + editor
     )
     files = block("Your source files", before) + block(after_title, after)
+    # 2026-12-17-ux-1: an unrecoverable publication blocks every book operation on this book and its
+    # output folder; the Delete refusal sends the operator here, so the release control lives here
+    quarantine = state.publication_quarantine(path)
+    if quarantine:
+        files = (
+            '<div class="ab-bw-quarantine"><h4>Publication quarantine</h4>'
+            f'<p role="status">{_html(quarantine)}</p>'
+            '<p class="ab-hint">Inspect the published files, backups and staged files in the output '
+            "folder first. Dismissing leaves them all on disk and lets book operations resume.</p>"
+            '<button type="button" class="warn" data-on-click="abUnitAction(this,'
+            "'dismiss_publication_quarantine')\">Dismiss publication quarantine</button></div>"
+        ) + files
     history = block("History", book_history(unit, data, locked, pin_source, now))
     rail = book_rail(unit, data, custom_overrides, src, out, now)
     return (
@@ -12497,6 +12517,17 @@ def audiobind_wrote_output(unit_state) -> bool:
     """True only for a row whose ``output`` is a book Audiobind itself encoded and published
     (pipeline.wrote_output; which files in its folder are Audiobind's is pipeline.wrote_files)."""
     return pipeline_mod.wrote_output(unit_state)
+
+
+def quarantined_folder_refusal(state, folder: Path) -> str:
+    """2026-12-17-ux-1: why a delete stopped at a quarantined output folder. The quarantine may
+    belong to another book, so name it and the control that releases it."""
+    names = ", ".join(
+        f"“{(held.title if (held := state.get(key)) else '') or key}”"
+        for key in pipeline_mod.publication_folder_quarantine_holders(state, folder)
+    ) or "the book that holds it"
+    return (f"This output folder has a quarantined publication. Open {names}, inspect its files, "
+            "then use Dismiss publication quarantine on its Files tab.")
 
 
 def output_sharers(state, rel: str, folder: Path) -> int:
@@ -14194,6 +14225,7 @@ class Handler(BaseHTTPRequestHandler):
                 pipeline_mod._recover_publications(self.state)
                 reason = self.state.publication_quarantine(rel)
                 if reason:
+                    reason += " Use Dismiss publication quarantine on this book's Files tab."
                     self._send(409, json.dumps({"error": reason}).encode(), "application/json")
                     return
                 claim = conversion_claim(rel)
@@ -14213,8 +14245,8 @@ class Handler(BaseHTTPRequestHandler):
                 not_ours, out_trash, out_shared, out_wrote, out_name = planned
                 if out_trash is not None:
                     if pipeline_mod.publication_folder_quarantined(self.state, out_trash):
-                        self._send(409, b'{"error":"This output folder has a quarantined publication. Release it from the Files tab on the book first."}',
-                                   "application/json")
+                        error = quarantined_folder_refusal(self.state, out_trash)
+                        self._send(409, json.dumps({"error": error}).encode(), "application/json")
                         return
                     output_claim.enter_context(self.state.output_writer(out_trash))
 
