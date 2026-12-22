@@ -20,8 +20,9 @@ something needs attention) or red **Not set**. The line under the name says what
 for you. Tiles stay on the page and dim once they are ready. Open a tile to edit its fields there. Each
 tile has its own **Save**, which saves only that tile's fields. A tile whose value is set in the container
 has a **Check** button instead. **Save settings** at the bottom still saves every change on every tab.
-Edits made while a save is in progress stay unsaved until the next Save. Automatic page reloads after
-saving are skipped while unsaved edits remain.
+Edits made while a save is in progress stay unsaved until the next Save. This also applies to **Reset**
+and to the setup guide's tracker step. Automatic page reloads after saving are skipped while unsaved
+edits remain.
 
 | Tab | Tiles |
 |---|---|

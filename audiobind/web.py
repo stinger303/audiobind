@@ -4054,6 +4054,11 @@ function abResetSettings() {
                'limits, membership tier and allowed IP will use the values from the container ' +
                'environment.')) return;
   const fb = document.getElementById('ab-reset-general-fb');
+  const before = new Map();  // control -> its value when Reset was pressed
+  document.querySelectorAll('[data-setting]').forEach(wrap => {
+    const el = abSettingControl(wrap);
+    if (el) before.set(el, el.value);
+  });
   fb.className = 'ab-fb';
   fb.textContent = 'resetting...';
   fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'},
@@ -4065,16 +4070,22 @@ function abResetSettings() {
           const el = abSettingControl(wrap);
           const env = body.env_defaults[wrap.dataset.setting];
           if (!el || env === undefined) return;
-          el.value = String(env);
-          if (el.type === 'range') abRangeShow(el);
-          if (el.type === 'number') abUnitShow(el);
-          el.dataset.initial = el.value;
+          // a box changed while the reset was pending keeps that edit, unsaved against the new baseline
+          if (before.has(el) && el.value !== before.get(el)) {
+            el.dataset.initial = String(env);
+          } else {
+            el.value = String(env);
+            if (el.type === 'range') abRangeShow(el);
+            if (el.type === 'number') abUnitShow(el);
+            el.dataset.initial = el.value;
+          }
           const mark = wrap.querySelector('.ab-custom');
           if (mark) mark.hidden = true;
         });
         abSyncProfile();
         fb.className = 'ab-fb ab-good';
         fb.textContent = 'reset to environment defaults';
+        if (abSettingsDirty()) fb.textContent += ' - unsaved changes remain';
         setTimeout(() => { fb.textContent = ''; fb.className = 'ab-fb'; }, 6000);
       } else {
         fb.className = 'ab-fb ab-bad';
@@ -10154,10 +10165,14 @@ function abWizardAddress() {
 // checks apply. A blank session box keeps the saved cookie. Resolves true when saved; says why in `fb`.
 function abWizTrackerSave(fb) {
   const settings = {};
+  const submitted = new Map();  // box -> what it held when sent; the reply acknowledges only that
   document.querySelectorAll('#ab-wiz-tracker-form [data-key]').forEach(el => {
-    if (el.hasAttribute('data-secret')) { if (el.value) settings[el.dataset.key] = el.value; return; }
+    if (el.hasAttribute('data-secret')) {
+      if (el.value) { settings[el.dataset.key] = el.value; submitted.set(el, el.value); }
+      return;
+    }
     const value = el.value.trim();
-    if (value !== el.dataset.initial) settings[el.dataset.key] = value;
+    if (value !== el.dataset.initial) { settings[el.dataset.key] = value; submitted.set(el, el.value); }
   });
   const clearBox = document.getElementById('ab-wiz-tclear');
   const clear = clearBox && clearBox.checked && !settings.tracker_session ? ['tracker_session'] : [];
@@ -10167,8 +10182,10 @@ function abWizTrackerSave(fb) {
       if (!res.ok) {
         fb.className = 'ab-fb ab-bad'; fb.textContent = abHttpProblem(res); return false;
       }
-      document.querySelectorAll('#ab-wiz-tracker-form [data-key]').forEach(el => {
-        if (el.hasAttribute('data-secret')) el.value = ''; else el.dataset.initial = el.value.trim();
+      // A box typed in while this save was pending keeps the newer value, still unsaved for the next save.
+      submitted.forEach((sent, el) => {
+        if (!el.hasAttribute('data-secret')) el.dataset.initial = settings[el.dataset.key];
+        else if (el.value === sent) el.value = '';
       });
       return true;
     });
