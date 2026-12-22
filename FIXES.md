@@ -1,3 +1,131 @@
+# FIXES — pass/wq-2026-12-22-core-2
+
+## 2026-12-22-core-2 — HIGH BUG — Unsatisfied snatch accounting loses torrents after conversion
+
+- Target — `/opt/data/wt-wq-2026-12-22-core-2`, branch `pass/wq-2026-12-22-core-2`, base `61b5191`.
+- Source — `review-2026-12-22-core-cb3584f.md`.
+- Code commit — `afb347a`. The report-only amendment records the gate evidence in the same finding commit.
+
+### What changed
+
+The watcher budget reads a persistent SQLite `snatch_hashes` ledger through the existing
+`wishlist_snatch_hashes()` API. Each normalized, nonempty hash is recorded once in the same
+transaction as a successful tracker handoff or a wishlist hash update. A successful handoff
+records its hash even if the wishlist row was removed before the add finished. Migration imports
+hashes still present in existing wishlist rows, idempotently. The ledger survives conversion,
+manual removal, re-queueing and database restart. A hash still present in the download client's
+category contributes to the budget while progress or ratio is below 1.0. A fully downloaded,
+seeded torrent or one missing from the client is satisfied, as before. `docs/acquisition.md`
+describes this behavior.
+
+### Regression evidence
+
+Four new cases in `tests.test_watcher_budget` exercise conversion and the next cycle's hold
+through restart and ratio completion, re-queue/removal and duplicate normalized hashes,
+removal while a successful tracker handoff is in flight, and importing old wishlist hashes
+through migration and restart. Before the fix, all four failed. Actual output excerpts follow.
+
+```
+AssertionError: None != 1
+AssertionError: 0 != 2
+AssertionError: 0 != 1
+AssertionError: Lists differ: [] != ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']
+----------------------------------------------------------------------
+Ran 4 tests in 0.089s
+
+FAILED (failures=4)
+```
+
+After the fix, `python3 -m unittest -v tests.test_watcher_budget tests.test_watcher tests.test_adopt_snatched`
+(exit 0):
+
+```
+----------------------------------------------------------------------
+Ran 121 tests in 2.890s
+
+OK
+```
+
+### Gate
+
+Environment — Python 3.14.9, FFmpeg/FFprobe 9.0.1, Node 26.15.1, Ruff 0.17.4. Ruff was absent
+from PATH, so the existing binary at `/home/hermes/.hermes/home/.local/bin/ruff` was used.
+Complete logs and exit codes are in `/tmp/wq-2026-12-22-core-2-gate/`. The first full-suite run
+was intentionally stopped (exit 143) after Ruff found two new E501 diagnostics. Both lines were
+wrapped, the finding commit was amended, and the gate restarted on `afb347a`.
+
+`python3 -m unittest discover -s tests -q` (exit 0):
+
+```
+----------------------------------------------------------------------
+Ran 4698 tests in 1046.918s
+
+OK
+```
+
+The full suite also ran the embedded match benchmark. Matching, tiering and unit selection
+are unaffected by the ledger change, so no separate match benchmark was required. Actual output:
+
+```
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py` (exit 0, 249 `ok` checks on a throwaway server):
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .` (exit 0):
+
+```
+All checks passed!
+```
+
+`ruff check .` (exit 1 for existing diagnostics). Actual `ruff check . --statistics` output:
+
+```
+1048	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  20	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1142 errors.
+[*] 58 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Comparison of baseline and final JSON diagnostics by file, rule, message and source line:
+
+```
+Baseline: 1142 After: 1142
+New diagnostics: 0 Removed diagnostics: 0
+Invalid-syntax: 0
+New E501: 0
+```
+
+All required gates meet the repository criteria.
+
+### Needs decision
+
+None for the fix. Hashes from wishlist rows already deleted before the migration cannot be
+recovered from the surviving wishlist data. Historical obligations would need owner-supplied
+evidence to identify the affected torrents.
+
+---
+
 # FIXES — pass/wq-2026-12-22-core-1
 
 ## 2026-12-22-core-1 — HIGH BUG — Ingest can permanently publish an incomplete download

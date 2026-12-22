@@ -159,10 +159,12 @@ the reserve, none). A freeleech credit is never refunded, so the watcher budgets
 | Freeleech credits kept in reserve | `WEDGE_RESERVE` | `1` | 0-50 | Keep this many of today's allowance unspent, in case you want them |
 | Unsatisfied snatches allowed | `WATCH_MAX_UNSATISFIED` | `0` | 0-500 | A cycle adds nothing while this many torrents the watcher added are below 100% or below a 1.0 ratio |
 
-The numbers come from one read-only qBittorrent request per cycle plus a ledger of the credits the
-watcher spent; the tracker is never asked. The site's own wedge count is not read, so the reserve is
-enforced against the ledger: the watcher stops spending once the last 24 hours reach the daily cap minus
-the reserve. **If qBittorrent cannot be read, no credit is spent that cycle** (books that are already
+The numbers come from one read-only qBittorrent request per cycle plus ledgers of credits spent and
+torrents added or adopted by the watcher; the tracker is never asked. A torrent continues to count
+while it is unsatisfied even after its book is converted, removed from the wishlist, or re-queued.
+Existing wishlist hashes are imported when the database opens. The site's own wedge count is not read,
+so the reserve is enforced against the ledger: the watcher stops spending once the last 24 hours reach
+the daily cap minus the reserve. **If qBittorrent cannot be read, no credit is spent that cycle** (books that are already
 free still go through, and a torrent that is already free never touches the budget). This includes a
 successful HTTP response whose JSON is not a torrent list. A refused book stays wanted with the
 reason in its note. A torrent qBittorrent no longer has counts as satisfied. A dry run says what it

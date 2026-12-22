@@ -12,7 +12,7 @@ from unittest import mock
 
 from audiobind import qbit, watcher
 from audiobind.config import CONFIG
-from audiobind.state import State
+from audiobind.state import State, UnitState
 from tests.test_watcher import FakeQbit, NOTHING, TORRENT, WatcherCase, answer, entry
 
 DAY = 86400
@@ -252,6 +252,60 @@ class TestUnsatisfied(BudgetCase):
         FakeQbit.snatch_map["f" * 40] = (0.1, 0.0)  # in the category, not added by the watcher
         self.assertEqual(self.budget().unsatisfied, 0)
 
+    def test_converted_book_still_holds_until_its_ratio_is_satisfied(self):
+        self.set_budget(watch_max_unsatisfied=1)
+        self.want()
+        self.fake_tracker(answer(entry(1001, "Project Hail Mary", free=True)), (200, {}, TORRENT))
+        self.assertEqual(self.cycle()["sent"], 1)
+        digest = self.row()["torrent_hash"]
+        self.state.wishlist_set_status("B000000001", "downloaded")
+        FakeQbit.snatch_map[digest] = (1.0, 0.2)
+        self.state.save(UnitState(path="ingest:Project Hail Mary", status="converted",
+                                  title="Project Hail Mary", author="Andy Weir", asin="B000000001",
+                                  output="/output/x.m4b"))
+        self.assertEqual(watcher.resolve_library(self.state), ["B000000001"])
+        self.assertIsNone(self.row())
+        self.state.close()
+        self.state = State(pathlib.Path(self.dir.name))
+        self.want("B000000002", title="Artemis")
+        self.fake_tracker()
+        summary = self.cycle()
+        self.assertEqual(summary.get("held_unsatisfied"), 1)
+        self.assertEqual(self.transport.calls, [])
+
+        FakeQbit.snatch_map[digest] = (1.0, 1.0)
+        self.fake_tracker(answer(entry(1002, "Artemis", free=True)), (200, {}, TORRENT))
+        self.assertEqual(self.cycle()["sent"], 1)
+
+    def test_requeued_and_removed_rows_keep_all_their_distinct_hashes(self):
+        self.snatches((1.0, 0.2))
+        asin = "B0SNATCH000"
+        self.assertTrue(self.state.wishlist_requeue(asin))
+        self.state.wishlist_set_status(asin, "downloading", torrent_hash="A" * 40)
+        self.want("B000000002", title="Artemis")
+        self.state.wishlist_set_status("B000000002", "downloading", torrent_hash="a" * 40)
+        self.state.wishlist_remove(asin)
+        self.state.wishlist_remove("B000000002")
+        FakeQbit.snatch_map["a" * 40] = (0.5, 0.0)
+        self.assertEqual(self.budget().unsatisfied, 2)
+        self.assertCountEqual(self.state.wishlist_snatch_hashes(), [f"{1:040x}", "a" * 40])
+        FakeQbit.snatch_map.clear()
+        self.assertEqual(self.budget().unsatisfied, 0)
+
+    def test_successful_handoff_is_recorded_even_if_the_wishlist_row_is_removed(self):
+        self.want()
+        self.fake_tracker(answer(entry(1001, "Project Hail Mary", free=True)), (200, {}, TORRENT))
+
+        def add_and_remove(*args):
+            self.state.wishlist_remove("B000000001")
+            return "f" * 40
+
+        with mock.patch.object(FakeQbit, "add_torrent", side_effect=add_and_remove):
+            self.assertEqual(self.cycle()["sent"], 1)
+        self.assertIsNone(self.row())
+        FakeQbit.snatch_map["f" * 40] = (1.0, 0.2)
+        self.assertEqual(self.budget().unsatisfied, 1)
+
 
 class TestLedger(BudgetCase):
     def test_the_ledger_survives_a_restart(self):
@@ -274,6 +328,20 @@ class TestLedger(BudgetCase):
             state = State(pathlib.Path(d))
             self.assertEqual(state.wedges_spent_since(0), 0)
             state.close()
+
+    def test_migration_preserves_hashes_from_existing_wishlist_rows(self):
+        self.want()
+        self.want("B000000002", title="Artemis")
+        self.state.wishlist_set_status("B000000001", "downloading", torrent_hash=" A" + "A" * 39 + " ")
+        self.state.wishlist_set_status("B000000002", "downloading", torrent_hash="a" * 40)
+        self.state.connection.execute("DROP TABLE IF EXISTS snatch_hashes")
+        self.state.close()
+        self.state = State(pathlib.Path(self.dir.name))
+        self.state.wishlist_remove("B000000001")
+        self.state.wishlist_remove("B000000002")
+        self.state.close()
+        self.state = State(pathlib.Path(self.dir.name))
+        self.assertEqual(self.state.wishlist_snatch_hashes(), ["a" * 40])
 
 
 class TestMaySpend(unittest.TestCase):

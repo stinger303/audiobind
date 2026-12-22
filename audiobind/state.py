@@ -532,6 +532,10 @@ class State:
                 "SELECT tracker_tid, wedge_at FROM wishlist WHERE wedge_spent > 0 AND wedge_at IS NOT NULL"
             )
         self.connection.execute("CREATE INDEX IF NOT EXISTS idx_credit_spends_at ON credit_spends(spent_at)")
+        # Snatches outlive wishlist rows too: a converted book may still need to seed.
+        self.connection.execute("CREATE TABLE IF NOT EXISTS snatch_hashes (torrent_hash TEXT PRIMARY KEY)")
+        for row in self.connection.execute("SELECT DISTINCT torrent_hash FROM wishlist"):
+            self._record_snatch_hash_locked(row["torrent_hash"])
 
     def _migrate_locks(self) -> None:
         """Once per database: every correction typed before field locks existed was a human
@@ -1849,6 +1853,9 @@ class State:
                     "INSERT INTO credit_spends (tracker_tid, spent_at) VALUES (?, ?)",
                     (intent["tid"], spent_at),
                 )
+            if status == WISHLIST_DOWNLOADING:
+                # The client accepted it even if the wishlist row was removed during the handoff.
+                self._record_snatch_hash_locked(digest)
             if status:
                 now = time.time()
                 self.connection.execute(
@@ -1902,6 +1909,8 @@ class State:
                 sets.append("checked_at = ?")
                 params.append(now)
             self.connection.execute(f"UPDATE wishlist SET {', '.join(sets)} WHERE asin = ?", (*params, asin))
+            if torrent_hash is not None:
+                self._record_snatch_hash_locked(torrent_hash)
         return True
 
     def wedges_spent_since(self, when: float) -> int:
@@ -1935,13 +1944,19 @@ class State:
                 (str(note), asin, expect, str(note)))
         return cursor.rowcount > 0
 
+    def _record_snatch_hash_locked(self, digest: str | None) -> None:
+        """Remember a hash in the caller's transaction, once per torrent."""
+        digest = str(digest or "").strip().lower()
+        if digest:
+            self.connection.execute(
+                "INSERT OR IGNORE INTO snatch_hashes (torrent_hash) VALUES (?)", (digest,)
+            )
+
     def wishlist_snatch_hashes(self) -> list[str]:
-        """Info hashes (lower case) of every torrent the watcher added."""
+        """Info hashes of torrents the watcher added or adopted, including resolved wishlist rows."""
         with self._lock:
-            rows = self.connection.execute(
-                "SELECT torrent_hash FROM wishlist WHERE torrent_hash IS NOT NULL AND torrent_hash != ''"
-            ).fetchall()
-        return [r[0].strip().lower() for r in rows if r[0].strip()]
+            rows = self.connection.execute("SELECT torrent_hash FROM snatch_hashes").fetchall()
+        return [r[0] for r in rows]
 
     def wishlist_record_check(self, asin: str, note: str, miss: bool) -> int | None:
         """A search that changed nothing about a "wanted" row: store when it was checked and
