@@ -1,4 +1,111 @@
-# FIXES — pass/wq-2026-12-17-ux-9
+# FIXES — pass/wq-2026-12-19-web-10
+
+## 2026-12-19-web-10 — MED — Settings edited during a save can be silently lost
+
+- **Target** `/opt/data/wt-wq-2026-12-19-web-10`, branch `pass/wq-2026-12-19-web-10`, base `c4452dc`.
+- **Source** review-2026-12-19-web-5c9f92d.md.
+- **Status** Fixed in commit `e5f4544`. FIXES.md is in a separate commit.
+
+### What the brief cited vs. what HEAD has
+
+- The review ran at `5c9f92d`. There, `abSaveSettings` ended its reply handler with
+  `el.dataset.initial = el.value` for every submitted key, which is the evidence line.
+- `f86f327` (2026-12-17-ux-4, "preserve edits made while saving settings") landed after the review and is an
+  ancestor of HEAD.
+  - It already makes `abSaveSettings` record a `submitted` map and acknowledge only those values.
+  - `tests/test_settings_save_inflight.py` covers it.
+- At HEAD, `web.py` 3928-3941 / 3956-3973 are the toast helper, `abSettingValue` and the start of
+  `abSaveSettings`. That save is correct, so I left it unchanged.
+- The same defect was still present in two other places that set `data-initial` when the reply arrives. Those
+  are what this commit fixes.
+
+### Changes (`audiobind/web.py`)
+
+1. **Setup guide, step 4: `abWizTrackerSave`** (`WIZARD_SCRIPT`).
+   - On success it used to set `data-initial = el.value.trim()` on **every** tracker box, including boxes it
+     had not sent. It also emptied the session box unconditionally.
+   - So a value typed while the save was pending was marked saved, and the next Save and test skipped it. A
+     cookie typed meanwhile was wiped.
+   - Now it records a `submitted` map (box → value sent). The reply sets the baseline only for sent boxes, to
+     the trimmed value that was actually sent.
+   - It empties a session box only if the box still holds the cookie that was sent.
+2. **Settings > Reset: `abResetSettings`** (`SETTINGS_SCRIPT`).
+   - On success it used to overwrite every reset control with the environment value and mark it clean. That
+     included a control edited while the request was pending.
+   - Now it snapshots values when Reset is pressed. An edited control keeps the edit, gets the environment
+     value as its baseline, and so stays dirty.
+   - The feedback adds " - unsaved changes remain", matching `abSaveSettings`.
+- `docs/using.md`: the ux-4 sentence now says it applies to Reset and the guide's tracker step too.
+
+### Test
+
+`tests/test_save_inflight_web10.py` (new). It runs the real functions, extracted with `function_source`,
+under node with a request held open while boxes change. It has 8 cases:
+
+- 4 fail before the fix: box changed mid-save, unsent box edited mid-save, session typed mid-save, and Reset
+  with a box edited mid-reset.
+- 4 are guards that pass both before and after: trimmed value is the baseline, unchanged session is emptied,
+  refused save keeps the old baseline, and an unedited Reset box shows the env value.
+
+Before the fix (on `c4452dc`'s web.py):
+
+```
+FAIL: test_box_edited_while_resetting_keeps_the_edit_against_the_new_baseline
+FAIL: test_box_changed_while_saving_stays_unsaved_and_is_sent_next
+FAIL: test_box_not_sent_but_edited_while_saving_is_not_marked_saved
+FAIL: test_session_typed_while_saving_is_kept_for_the_next_save
+Ran 8 tests in 0.262s
+FAILED (failures=4)
+```
+
+After: new and neighbouring suites (`test_save_inflight_web10`, `test_settings_save_inflight`, `test_ui_a1`,
+`test_wizard_step4`, `test_wizard_timeout`, `test_audit_p7_settings`) give `Ran 113 tests ... OK`.
+
+### Gate (on `e5f4544`)
+
+`python3 -m unittest discover -s tests -q`:
+
+```
+----------------------------------------------------------------------
+Ran 4654 tests in 1069.539s
+
+OK
+```
+
+`python3 docs/verify-page.py`:
+- Port 8099 was held by another process (`OSError: [Errno 98] Address already in use`).
+- I reran it in-process via runpy with `VERIFY_PORT=8131`. Nothing else changed.
+- Result: 249 `ok` lines, 0 failure lines, and the last line is:
+
+```
+FAILURES: none
+```
+
+`ruff check .`:
+- `ruff` is not on PATH. I ran `/home/hermes/.hermes/home/.local/bin/ruff` 0.17.4 through
+  `briefs/tools/ruff_stats_s5.py --base=c4452dc`.
+- HEAD and base are identical: no new findings and no `invalid-syntax`.
+
+```
+=== HEAD working tree      1048 E501   Found 1142 errors.
+=== base c4452dc           1048 E501   Found 1142 errors.
+```
+
+(Full statistics, identical on both sides: 1048 E501, 26 I001, 20 F401, 16 B905, 15 UP031, 4 F541, 2 each of
+UP032/B023/W292/UP037/F811/B007, 1 E741.)
+
+`tests.matchbench` was not run, because no matching, tiering or unit-selection code changed.
+
+### Left for the owner
+
+- Not changed, and possibly worth a follow-up: in step 2 of the guide, `abWizardClientTest` writes
+  `b.saved_url` (the address the server kept after its loopback retry) into the address box when the test
+  returns.
+  - If the address is edited during that test, the edit is replaced on screen.
+  - Nothing is marked saved wrongly, because `abWizSave` posts every box each time with no `data-initial`.
+  - It is outside this finding's "marked as saved / skipped on the next save" defect, so I left it.
+- No browser was available here. The checks are the node harnesses above and `verify-page.py`, not a live
+  click-through.
 
 ## 2026-12-17-ux-9 — MED — Setup completion overlooks unsuccessful connection tests
 
