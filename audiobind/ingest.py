@@ -21,7 +21,14 @@ from pathlib import Path
 from .config import CONFIG, effective_val
 from .probe import probe_tags
 from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, key_source
-from .units import BookUnit, clean_torrent_name, discover_ingest_units, find_unit, split_unit_key
+from .units import (
+    BookUnit,
+    clean_torrent_name,
+    discover_ingest_units,
+    find_ingest_unit_under,
+    find_unit,
+    split_unit_key,
+)
 from .util import clean
 
 log = logging.getLogger("audiobind")
@@ -174,7 +181,7 @@ def find_ingest_unit(key: str) -> BookUnit | None:
     if root is None or not is_ingest(key):
         return None
     rel = rel_of(key)
-    return next((u for u in discover_ingest_units(root, CONFIG.ignore_globs) if u.rel_path == rel), None)
+    return find_ingest_unit_under(root, CONFIG.ignore_globs, rel)  # 2026-12-19-web-13: not the whole folder
 
 
 def find_any_unit(key: str) -> BookUnit | None:

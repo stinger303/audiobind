@@ -471,9 +471,107 @@ def _name_units(units: list[BookUnit], root: Path, ingest: bool = False) -> list
     return units
 
 
+def _walked_dir(root: str, parts: tuple[str, ...], ignore: list[str]) -> str | None:
+    """``root/parts`` as discover()'s os.walk would reach it, or None when the walk never enters it.
+
+    Each step is matched by name in its parent's listing, as the walk lists it: a hidden or ignored
+    name, a symlink (never descended) or an unreadable parent stops it there.
+    """
+    path = root
+    for name in parts:
+        try:
+            with os.scandir(path) as entries:
+                entry = next((e for e in entries if e.name == name), None)
+            if entry is None or _skip(name, ignore) or not entry.is_dir() or entry.is_symlink():
+                return None
+        except OSError:
+            return None
+        path = os.path.join(path, name)
+    return path
+
+
+def _scoped_leaves(root: str, ignore: list[str], rel: str) -> tuple[list[dict], set[str]]:
+    """(leaves, parents): the discover() leaves that decide the unit keyed ``rel``.
+
+    2026-12-19-web-13: group() buckets a leaf only with its siblings, so a unit depends on nothing
+    but the leaves under its own parent and whether that parent holds audio itself. The unit keyed
+    ``rel`` names a source path P: a single leaf at P has P's folder as its parent, a grouped unit
+    has P as its parent. Listing those two folders instead of walking the whole root gives the very
+    same units for every parent in ``parents``; units of any other parent are incomplete and must be
+    dropped by the caller.
+    """
+    source = split_unit_key(rel)[0]
+    if source.startswith(LITERAL_HASH_PREFIX):  # "././a#b" spells a literal path, see library_path_key
+        source = source[len(LITERAL_HASH_PREFIX):]
+    parts = Path(source).parts
+    if any(part in ("/", "..") for part in parts):
+        return [], set()
+    leaves: dict[str, dict] = {}
+    parents = set()
+    for scope in dict.fromkeys((parts[:-1], parts)):  # shallowest first: walk order within a bucket
+        parent = _walked_dir(root, scope, ignore)
+        if parent is None or parent in parents:
+            continue
+        parents.add(parent)
+        try:
+            with os.scandir(parent) as entries:
+                names = []
+                for entry in entries:
+                    try:
+                        if entry.is_dir():
+                            names.append(entry.name)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+        for name in sorted(n for n in names if not _skip(n, ignore)):
+            path = os.path.join(parent, name)
+            if os.path.islink(path):
+                continue
+            files = audio_files(path)
+            if files:
+                leaves.setdefault(path, {"path": path, "name": name, "parent": parent, "files": files})
+        if scope:
+            # whether the parent is a leaf itself decides whether its bucket is shared
+            files = audio_files(parent)
+            if files:
+                leaves.setdefault(parent, {"path": parent, "name": os.path.basename(parent),
+                                           "parent": os.path.dirname(parent), "files": files})
+        else:
+            for path in audio_files(parent):
+                leaves[path] = {"path": path, "name": os.path.splitext(os.path.basename(path))[0],
+                                "parent": root, "files": [path], "loose": True}
+    return list(leaves.values()), parents
+
+
 def find_unit(root: str | Path, ignore: list[str], rel: str) -> BookUnit | None:
-    """The unit on disk whose rel_path is ``rel``, or None."""
-    return next((u for u in discover_units(root, ignore) if u.rel_path == rel), None)
+    """The unit on disk whose rel_path is ``rel``, or None.
+
+    The same answer as searching discover_units(), from the one or two folders that can hold it
+    (_scoped_leaves): a manual action on one book must not walk the whole library.
+    """
+    root = Path(root)
+    leaves, parents = _scoped_leaves(str(root), ignore, rel)
+    units = [u for u in group(leaves) if u.parent in parents]
+    return next((u for u in _name_units(units, root) if u.rel_path == rel), None)
+
+
+def find_ingest_unit_under(root: str | Path, ignore: list[str], rel: str) -> BookUnit | None:
+    """discover_ingest_units()'s unit whose rel_path is ``rel``, or None, read as find_unit() reads."""
+    root = Path(root)
+    if not root.is_dir():
+        return None
+    leaves, parents = _scoped_leaves(str(root), ignore, rel)
+    units = [u for u in group([leaf for leaf in leaves if not leaf.get("loose")]) if u.parent in parents]
+    for leaf in leaves:
+        filename = os.path.basename(leaf["path"])
+        if leaf.get("loose") and not _skip(filename, ignore):
+            units.append(BookUnit(path=leaf["path"], name=leaf["name"], parent=str(root),
+                                  parts=[Part(name=filename, files=list(leaf["files"]))]))
+    unit = next((u for u in _name_units(units, root, ingest=True) if u.rel_path == rel), None)
+    if unit is not None:
+        unit.source = SOURCE_INGEST
+    return unit
 
 
 # ------------------------------------------------------------------ name parsing
