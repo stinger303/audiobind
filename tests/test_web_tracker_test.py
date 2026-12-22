@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from audiobind import tracker, watcher
+from audiobind.config import CONFIG
 
 try:
     from live import LiveServerCase, seed_account
@@ -17,6 +18,7 @@ from tests.tracker_cfg import COOKIE, make_client, tracker_cfg
 
 ROUTE = "/api/watcher/test-session"
 TYPED = "typed-not-saved-value-0123456789"
+SAVED = "saved-cookie-value-0123456789"
 # AB-SESSION-PROOF-3: TYPED is not the saved cookie, so every Test of it says so
 PASSED_UNSAVED = "That cookie works, but it is not the one saved \u2014 press Save to use it."
 FAILED_UNSAVED = " That cookie is not the one saved, so the session the app uses is unaffected."
@@ -46,11 +48,11 @@ class SessionTestCase(LiveServerCase):
 
     def setUp(self):
         super().setUp()
-        self.cfg = tracker_cfg("saved-cookie")
+        self.cfg = tracker_cfg(SAVED)
         self.cfg.start()
         self.net = Net(self.answer)
         # the watcher's own client: it holds the backoff the Test must clear (or leave alone)
-        self.shared = make_client(transport=Net(AssertionError("the shared client must not send")))
+        self.shared = make_client(SAVED, transport=Net(AssertionError("the shared client must not send")))
         self.shared.backoff.fail_fixed(180)
         self.shared.backoff.failures = 2
         self.patches = [
@@ -90,11 +92,38 @@ class Success(SessionTestCase):
     def test_a_blank_box_tests_the_saved_value_through_the_watchers_client(self):
         self.shared.backoff.ok()
         self.shared.transport = self.net
-        self.shared._session = "saved-cookie"
         status, body = self.press("")
         self.assertEqual(status, 200, body)
         self.assertEqual(len(self.net.calls), 1)
-        self.assertEqual(self.net.calls[0][2]["Cookie"], f"{COOKIE}=saved-cookie")
+        self.assertEqual(self.net.calls[0][2]["Cookie"], f"{COOKIE}={SAVED}")
+
+    def test_pasting_the_saved_cookie_cannot_bypass_backoff(self):
+        self.shared.transport = self.net
+        until = self.shared.backoff.until
+        for session in ("", SAVED):
+            with self.subTest(session=session):
+                status, body = self.press(session)
+                self.assertEqual(status, 502, body)
+                self.assertEqual((body["ok"], body["sent"], body["unsaved"]), (False, False, False))
+                self.assertIn("Try again in", body["message"])
+                self.assertEqual(self.net.calls, [])
+                self.assertEqual(self.shared.backoff.until, until)
+
+    def test_route_change_while_waiting_refuses_saved_and_new_cookies(self):
+        self.shared.backoff.ok()
+        self.shared.transport = self.net
+
+        def change_route():
+            CONFIG.tracker_proxy = "http://different-vpn:8888"
+
+        for session in (SAVED, TYPED):
+            with self.subTest(session=session), mock.patch.object(CONFIG, "tracker_proxy", ""), \
+                    mock.patch.object(self.shared.limiter, "wait", side_effect=change_route):
+                status, body = self.press(session)
+                self.assertEqual(status, 502, body)
+                self.assertFalse(body["sent"])
+                self.assertIn("routing settings changed", body["message"])
+                self.assertEqual(self.net.calls, [])
 
 
 class Rejected(SessionTestCase):
@@ -168,7 +197,7 @@ class Rendering(SessionTestCase):
         field = field[:field.index("</div></div>") + 12]
         self.assertIn('id="ab-test-session"', field)
         self.assertIn("abTestSession()", field)
-        self.assertNotIn("saved-cookie", page)
+        self.assertNotIn(SAVED, page)
 
     def test_a_non_string_session_is_refused(self):
         status, _body = self.request(ROUTE, {"session": 5})

@@ -337,6 +337,7 @@ class TestsRecordOnlyTheVerdict(ProofCase):
         self.save(tracker_session=COOKIE_A)
         self.net.answer = (401, {}, b"")
         for typed in (COOKIE_A, ""):
+            watcher.WATCHER.client().backoff.ok()
             self.state.set_meta(watcher.META_SESSION, None)
             answer = self.press_failing(typed)
             self.assertEqual((answer["ok"], answer["unsaved"]), (False, False), typed)

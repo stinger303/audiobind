@@ -2955,3 +2955,103 @@ The match bench was not run because matching, tiering and unit selection did not
 ---
 
 _The previous pass's record (2026-12-17-support-1) is kept as committed in 5c9f92d._
+
+
+---
+
+## 2026-12-19-web-6 — Pasting the saved tracker cookie bypasses tracker backoff
+
+**Fixed.** `audiobind/wizard.py` uses the existing watcher client whenever the supplied cookie is
+blank or byte-identical to the effective saved cookie. Only a genuinely different cookie gets a
+one-off client with the shared spacing and its own backoff. Both paths hold the originally captured
+route's `checked()` context, including the check immediately after rate limiting. The one-off client
+receives the typed cookie, and validation uses the saved route snapshot.
+`docs/using.md` explains the wait for a Test of the saved cookie.
+
+### Regression evidence
+
+Two new HTTP endpoint tests in `tests/test_web_tracker_test.py` use fake tracker transports and
+exercise the saved-cookie backoff and a route change during rate-limiter waiting for both saved
+and new cookies. The saved fixture was lengthened to satisfy the session input validator. The
+existing rejected-session proof test resets its backoff between independent cases so both can
+exercise the rejection response.
+
+Before the fix, the two new tests failed. The pasted saved cookie returned 200, `sent=True` and
+`unsaved=False` during backoff, and both typed-cookie cases returned 200 after the simulated route
+change. The regression run produced the following output.
+
+```
+AssertionError: 200 != 502 : {'ok': True, 'sent': True, 'unsaved': False, 'message': 'Signed in. The search answered with 2 results.'}
+----------------------------------------------------------------------
+Ran 2 tests in 3.566s
+
+FAILED (failures=4)
+```
+
+With the fix, `python3 -m unittest tests.test_web_tracker_test tests.test_session_proof tests.test_wizard_step4 -q` passed.
+
+```
+----------------------------------------------------------------------
+Ran 108 tests in 79.525s
+
+OK
+```
+
+### Gate
+
+Target `pass/wq-2026-12-19-web-6` in `/opt/data/wt-wq-2026-12-19-web-6`. Gate run after code
+commit `43e6881`; the report-only amendment records its evidence in the same finding commit.
+
+`python3 -m unittest discover -s tests -q` (exit 0)
+
+```
+----------------------------------------------------------------------
+Ran 4676 tests in 1031.253s
+
+OK
+```
+
+`python3 docs/verify-page.py` (exit 0 on the throwaway server; initial port 8099 was occupied,
+so the script was run with `VERIFY_PORT=47711`). 249 `ok` lines. Final output follows.
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check .` (Ruff 0.17.6, exit 1 for the existing baseline). The following is the actual `ruff check . --statistics` output.
+
+```
+1048	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  20	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1142 errors.
+[*] 58 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Comparison of diagnostics by path, rule, message and source line against base `31b18e7`.
+
+```
+Baseline: 1142 After: 1142
+New diagnostics: 0 Removed diagnostics: 0
+Invalid-syntax: 0
+New E501: 0
+```
+
+The match bench was not required because matching, tiering and unit selection did not change.
+
+### Needs decision
+
+None.

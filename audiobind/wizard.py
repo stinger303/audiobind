@@ -16,7 +16,6 @@ save path. It owns no configuration of its own.
 
 from __future__ import annotations
 
-import contextlib
 import ipaddress
 import re
 import time
@@ -481,16 +480,16 @@ def _test_tracker(state, query: str, session: str, settings_page: bool) -> dict:
     saved = route.settings["tracker_session"]
     # the one decision: does this Test speak for the saved cookie? byte-identical or it does not
     unsaved = bool(session) and session != saved
-    if session:
+    if unsaved:
+        # Keep the captured saved route for revalidation; only the one-off client uses the typed cookie.
         typed = MappingProxyType({**route.settings, "tracker_session": session})
-        route = watcher.TrackerRoute(typed, route.id)
-        client = watcher.make_tracker(route)
-        client.limiter = watcher.WATCHER.client().limiter
+        client = watcher.make_tracker(watcher.TrackerRoute(typed, route.id))
+        client.limiter = watcher.WATCHER.client(route).limiter
     else:
         client = watcher.WATCHER.client(route)
     before = client.requests
     try:
-        with (contextlib.nullcontext() if session else route.checked()):
+        with route.checked():
             try:
                 found = client.search(title)
             finally:
