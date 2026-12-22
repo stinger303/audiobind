@@ -1,3 +1,95 @@
+# FIXES — pass/wq-2026-12-19-web-11
+
+## 2026-12-19-web-11 — MED — Applying a tracker preset preserves an obsolete session verdict
+
+- **Target** `/opt/data/wt-wq-2026-12-19-web-11`, branch `pass/wq-2026-12-19-web-11`, base `a27b765`.
+- **Source** review-2026-12-19-web-5c9f92d.md.
+- **Status** Fixed in commit `53ad5ce`. FIXES.md is in a separate commit.
+
+### What the brief cited vs. what HEAD has
+
+- The line numbers have moved since the brief was built.
+  - The brief's 14653-14658 is `_tracker_settings_saved`, now at `audiobind/web.py` 15039-15044.
+  - The brief's 15098-15102 is the write in `_handle_watcher_preset`, now at 15495-15505.
+- The evidence still holds at the base. The preset handler wrote tracker settings and called only
+  `WATCHER.settings_changed`.
+  - So the backoff was not reset.
+  - A stored "signed in" verdict for the old endpoints survived. The Connection row kept showing it for a
+    configuration that had never been tested.
+
+### Change (`audiobind/web.py`, `_handle_watcher_preset`)
+
+- It now takes `watcher.tracker_effective_values()` before the one-transaction write, then calls
+  `self._tracker_settings_saved(tracker_before)` after `set_effective`. This is the same handling Save and
+  Reset-to-container use: the backoff always resets, and the verdict is forgotten only when an effective tracker
+  value changed.
+- Nothing changes when the preset writes nothing: a 409 waiting for confirm, or every value already in use.
+- Every preset field (`preset.FILLABLE`) is in `watcher.TRACKER_CLIENT_SETTINGS`, so the "touches a tracker
+  key" guard is always true here.
+- A preset never writes a client-connection key, so `client_settings_changed` is not needed.
+- `docs/using.md` (Connection row paragraph): this paragraph said "Saving anything else about the tracker ... never
+  erases a verdict". The code and `tests/test_session_proof.py::test_a_save_that_changes_another_tracker_key_forgets_it`
+  say otherwise, so I corrected it and added the preset case.
+
+### Test
+
+`tests/test_preset_tracker_change.py` (new) has 3 cases. Each case starts with a live server, a stored verdict and
+an armed backoff.
+
+- `test_a_preset_that_changes_an_endpoint_forgets_the_verdict_and_the_backoff`: **fails before** the fix and
+  passes after.
+- `test_a_preset_waiting_for_confirm_changes_nothing`: guard, passes both before and after.
+- `test_a_preset_with_only_the_values_in_use_keeps_the_verdict`: guard, passes both before and after.
+
+Before the fix (`git checkout HEAD~1 -- audiobind/web.py`, then the new test, then restore):
+
+```
+FAIL: test_a_preset_that_changes_an_endpoint_forgets_the_verdict_and_the_backoff (tests.test_preset_tracker_change.PresetForgetsObsoleteVerdict.test_a_preset_that_changes_an_endpoint_forgets_the_verdict_and_the_backoff)
+AssertionError: 'signed_in' != 'unknown'
+Ran 3 tests in 1.571s
+FAILED (failures=1)
+```
+
+After: `Ran 3 tests in 1.559s` / `OK`.
+
+### Gate
+
+- **Full suite** `python3 -m unittest discover -s tests -q`, exit 0:
+
+  ```
+  Ran 4657 tests in 1040.849s
+
+  OK
+  ```
+
+  - It ran on the fix's code. `web.py` and the tests are byte-identical to `53ad5ce`.
+  - After the suite started, only a test comment was shortened (for E501) and `docs/using.md` was edited.
+    Neither is code the suite runs.
+- **verify-page** on `53ad5ce`, through runpy with `VERIFY_PORT=8212` because 8099 was held by another worktree
+  (`Errno 98`). The run listed 249 `ok` checks and ended:
+
+  ```
+  FAILURES: none
+  ```
+
+- **ruff** (`ruff check . --statistics`, via `briefs/tools/ruff_stats_s5.py --base=a27b765`): the worktree and
+  the base are identical.
+
+  ```
+  1048 E501 · 26 I001 · 20 F401 · 16 B905 · 4 F541 · Found 1142 errors   (HEAD)
+  1048 E501 · 26 I001 · 20 F401 · 16 B905 · 4 F541 · Found 1142 errors   (base a27b765)
+  ```
+
+  - There are no `invalid-syntax` findings.
+  - The first draft of the test had one 111-column line. It was fixed before the final commit.
+- **matchbench**: not run. Nothing in matching, tiering or unit selection changed.
+
+### Needs decision
+
+- None.
+
+---
+
 # FIXES — pass/wq-2026-12-19-web-10
 
 ## 2026-12-19-web-10 — MED — Settings edited during a save can be silently lost
