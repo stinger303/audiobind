@@ -14381,17 +14381,20 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         if action == "set_meta":
-            if self.state.get(rel) is None:
+            clean = overrides_mod.normalise(payload.get("fields") or {})
+            # a human edit locks the field; a box emptied by hand hands it back to the catalog.
+            # 2026-12-19-web-5: one transaction under the book's writer claim, so an overlapping
+            # save cannot unlock this one's new correction and a deleted book is not re-created
+            try:
+                with self.state.unit_writer(rel):
+                    now_locked = self.state.save_overrides(rel, clean, overrides_mod.custom_fields(clean))
+            except WriterBusy as exc:
+                self._send(409, json.dumps({"error": str(exc)}).encode(), "application/json")
+                return
+            if now_locked is None:
                 self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
                 return
-            before = overrides_mod.custom_fields(self.state.get_overrides(rel))
-            clean = overrides_mod.normalise(payload.get("fields") or {})
-            self.state.set_overrides(rel, clean)
-            # a human edit locks the field; a box emptied by hand hands it back to the catalog
-            self.state.lock_fields(rel, overrides_mod.custom_fields(clean))
-            for gone in sorted(before - overrides_mod.custom_fields(clean)):
-                self.state.unlock_field(rel, gone)
-            locked = sorted(self.state.locked_fields(rel))
+            locked = sorted(now_locked)
             logging.getLogger("audiobind").info(
                 "metadata overrides saved for %s: %s (locked: %s)",
                 rel,
@@ -14421,10 +14424,16 @@ class Handler(BaseHTTPRequestHandler):
             if self.state.get(rel) is None:
                 self._send(404, b'{"error":"That book is no longer here - it may have been deleted in another tab. Reload the page."}', "application/json")
                 return
-            if not self.state.unlock_field(rel, field):
+            try:
+                with self.state.unit_writer(rel):
+                    unlocked = self.state.unlock_field(rel, field)
+                    locked = sorted(self.state.locked_fields(rel))
+            except WriterBusy as exc:
+                self._send(409, json.dumps({"error": str(exc)}).encode(), "application/json")
+                return
+            if not unlocked:
                 self._send(409, b'{"error":"that field is not locked"}', "application/json")
                 return
-            locked = sorted(self.state.locked_fields(rel))
             logging.getLogger("audiobind").info("unlocked %s for %s", field, rel)
             self._send(
                 200,

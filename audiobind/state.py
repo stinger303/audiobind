@@ -1249,6 +1249,32 @@ class State:
                 (path, "review", json.dumps(data), time.time(), key_source(path)),
             )
 
+    def save_overrides(self, path: str, data: dict, custom) -> set[str] | None:
+        """The editor's Save: store the corrections, lock the ``custom`` fields and unlock each
+        field that carried a correction before and does not now, all in one transaction, so an
+        overlapping save or unlock cannot erase this one's new correction (2026-12-19-web-5).
+
+        Only an existing row is written: a book deleted since the page loaded stays deleted
+        (None) instead of being re-created by an upsert. Returns the fields now locked."""
+        custom = set(custom)
+        with self._lock, self._txn():
+            row = self.connection.execute("SELECT overrides FROM units WHERE path = ?", (path,)).fetchone()
+            if row is None:
+                return None
+            # the corrections stored before this save; the ASIN pin is not one of them
+            before = {f for f, v in loads_dict(row["overrides"]).items()
+                      if v and f in LOCKABLE_FIELDS and f != "asin"}
+            self.connection.execute(
+                "UPDATE units SET overrides = ?, updated_at = ? WHERE path = ?",
+                (json.dumps(data), time.time(), path),
+            )
+            wanted = [f for f in custom if f in LOCKABLE_FIELDS]
+            if wanted:
+                self._lock_fields_locked(path, wanted)
+            for gone in sorted(before - custom):
+                self._unlock_field_locked(path, gone)
+            return self._locked_fields_locked(path)
+
     def get_overrides(self, path: str) -> dict:
         with self._lock:
             row = self.connection.execute("SELECT overrides FROM units WHERE path = ?", (path,)).fetchone()
@@ -1444,21 +1470,25 @@ class State:
         wanted = [f for f in fields if f in LOCKABLE_FIELDS]
         if not wanted:
             return
-        now = time.time()
         with self._lock, self._txn():
-            self.connection.executemany(
-                "INSERT OR IGNORE INTO field_locks (path, field, locked_at) VALUES (?,?,?)",
-                [(path, f, now) for f in wanted],
-            )
-            row = self.connection.execute("SELECT * FROM units WHERE path = ?", (path,)).fetchone()
-            if row is not None:
-                current = _unit_from_row(row)
-                fixed = self._honour_locks_locked(current)
-                if (fixed.title, fixed.author) != (current.title, current.author):
-                    self.connection.execute(
-                        "UPDATE units SET title = ?, author = ? WHERE path = ?",
-                        (fixed.title, fixed.author, path),
-                    )
+            self._lock_fields_locked(path, wanted)
+
+    def _lock_fields_locked(self, path: str, wanted) -> None:
+        """lock_fields() inside a transaction the caller already holds."""
+        now = time.time()
+        self.connection.executemany(
+            "INSERT OR IGNORE INTO field_locks (path, field, locked_at) VALUES (?,?,?)",
+            [(path, f, now) for f in wanted],
+        )
+        row = self.connection.execute("SELECT * FROM units WHERE path = ?", (path,)).fetchone()
+        if row is not None:
+            current = _unit_from_row(row)
+            fixed = self._honour_locks_locked(current)
+            if (fixed.title, fixed.author) != (current.title, current.author):
+                self.connection.execute(
+                    "UPDATE units SET title = ?, author = ? WHERE path = ?",
+                    (fixed.title, fixed.author, path),
+                )
 
     def unlock_field(self, path: str, field: str) -> bool:
         """One click unlocks: the field goes back to following Audible's catalog.
@@ -1471,49 +1501,53 @@ class State:
         if field not in LOCKABLE_FIELDS:
             return False
         with self._lock, self._txn():
-            cursor = self.connection.execute(
-                "DELETE FROM field_locks WHERE path = ? AND field = ?", (path, field)
-            )
-            if cursor.rowcount == 0:
-                return False
-            # updated_at moves so rev() (the web poll) sees the unlock in every open tab: the
-            # Unlock action returns without a re-audit, so nothing else would move it
-            if field == "asin":
-                self.connection.execute(
-                    "UPDATE units SET asin_override = '', pin_failures = 0, pin_source = '', updated_at = ? "
-                    "WHERE path = ?",
-                    (time.time(), path),
-                )
-                return True
-            row = self.connection.execute(
-                "SELECT overrides, detail FROM units WHERE path = ?", (path,)
-            ).fetchone()
-            if row is None:
-                return True
-            try:
-                data = json.loads(row["overrides"] or "{}")
-            except ValueError:
-                data = {}
-            data = data if isinstance(data, dict) else {}
-            data.pop(field, None)
+            return self._unlock_field_locked(path, field)
+
+    def _unlock_field_locked(self, path: str, field: str) -> bool:
+        """unlock_field() inside a transaction the caller already holds."""
+        cursor = self.connection.execute(
+            "DELETE FROM field_locks WHERE path = ? AND field = ?", (path, field)
+        )
+        if cursor.rowcount == 0:
+            return False
+        # updated_at moves so rev() (the web poll) sees the unlock in every open tab: the
+        # Unlock action returns without a re-audit, so nothing else would move it
+        if field == "asin":
             self.connection.execute(
-                "UPDATE units SET overrides = ?, updated_at = ? WHERE path = ?",
-                (json.dumps(data) if data else "", time.time(), path),
+                "UPDATE units SET asin_override = '', pin_failures = 0, pin_source = '', updated_at = ? "
+                "WHERE path = ?",
+                (time.time(), path),
             )
-            if field in ("title", "authors"):
-                try:
-                    match = (json.loads(row["detail"] or "{}") or {}).get("match") or {}
-                except (ValueError, AttributeError):
-                    match = {}
-                if field == "title" and match.get("title"):
-                    self.connection.execute(
-                        "UPDATE units SET title = ? WHERE path = ?", (str(match["title"]), path)
-                    )
-                if field == "authors" and match.get("authors"):
-                    self.connection.execute(
-                        "UPDATE units SET author = ? WHERE path = ?", (str(match["authors"][0]), path)
-                    )
             return True
+        row = self.connection.execute(
+            "SELECT overrides, detail FROM units WHERE path = ?", (path,)
+        ).fetchone()
+        if row is None:
+            return True
+        try:
+            data = json.loads(row["overrides"] or "{}")
+        except ValueError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        data.pop(field, None)
+        self.connection.execute(
+            "UPDATE units SET overrides = ?, updated_at = ? WHERE path = ?",
+            (json.dumps(data) if data else "", time.time(), path),
+        )
+        if field in ("title", "authors"):
+            try:
+                match = (json.loads(row["detail"] or "{}") or {}).get("match") or {}
+            except (ValueError, AttributeError):
+                match = {}
+            if field == "title" and match.get("title"):
+                self.connection.execute(
+                    "UPDATE units SET title = ? WHERE path = ?", (str(match["title"]), path)
+                )
+            if field == "authors" and match.get("authors"):
+                self.connection.execute(
+                    "UPDATE units SET author = ? WHERE path = ?", (str(match["authors"][0]), path)
+                )
+        return True
 
     def _honour_locks_locked(self, state: UnitState) -> UnitState:
         """A locked title/author is never overwritten: whatever a rescan, re-check or re-rip

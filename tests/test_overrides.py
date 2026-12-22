@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 from audiobind import encode, overrides, web
 
@@ -286,6 +287,109 @@ class TestEditorUI(unittest.TestCase):
             sign_out_urllib()
             server.shutdown()
             server.server_close()
+
+
+class TestConcurrentMetadataSaves(unittest.TestCase):
+    """2026-12-19-web-5: a metadata save is one transaction under the book's writer claim."""
+
+    REL = "Lewis/Moneyball"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.state = State(pathlib.Path(self.dir.name))
+        self.state.save(UnitState(
+            path=self.REL, status="converted", title="Moneyball", author="Michael Lewis",
+            detail=json.dumps({"match": {"title": "Moneyball", "authors": ["Michael Lewis"]}}),
+        ))
+        CONFIG.web_port = 0
+        web.Handler.state = self.state
+        self.server = web.serve(self.state)
+        sign_in_urllib(self.state)
+
+    def tearDown(self):
+        sign_out_urllib()
+        self.server.shutdown()
+        self.server.server_close()
+        self.state.close()
+        self.dir.cleanup()
+
+    def post(self, body):
+        """(status, json body) - an HTTP error is an answer here, not an exception."""
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{CONFIG.web_port}/api/unit", method="POST",
+            data=json.dumps(body).encode(), headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            with exc:
+                return exc.code, json.loads(exc.read())
+
+    def test_an_overlapping_save_never_loses_its_correction_to_the_other_ones_unlock(self):
+        """Save A clears the title while save B sets one. B lands inside A's save: B's 200 must
+        mean B's title is stored and locked, never wiped by A's unlock a moment later."""
+        self.state.set_overrides(self.REL, {"title": "Old"})
+        self.state.lock_fields(self.REL, {"title"})
+        real = overrides.custom_fields
+        fired, b_result = [], []
+
+        def custom_fields(data):
+            # A's save asks for custom_fields of its own (empty) correction set: B goes then
+            # (before the fix that was after A wrote {} and before A unlocked the old title)
+            if data == {} and not fired:
+                fired.append(True)
+                b_result.append(self.post(
+                    {"action": "set_meta", "path": self.REL, "fields": {"title": "From B"}}))
+            return real(data)
+
+        with mock.patch.object(overrides, "custom_fields", custom_fields):
+            a_status, _ = self.post({"action": "set_meta", "path": self.REL, "fields": {"title": ""}})
+        self.assertEqual(a_status, 200)
+        self.assertEqual(len(b_result), 1, "the second save never ran inside the first")
+        b_status, b_body = b_result[0]
+        if b_status == 200:  # B was told its title is saved and locked: it must be
+            self.assertEqual((self.state.get_overrides(self.REL), self.state.locked_fields(self.REL)),
+                             ({"title": "From B"}, {"title"}), "A's unlock erased B's correction")
+        # the claim is held for the whole of A's save, so B is told to try again
+        self.assertEqual(b_status, 409, b_body)
+        self.assertEqual(self.state.get_overrides(self.REL), {})
+        self.assertEqual(self.state.locked_fields(self.REL), set())
+
+    def test_a_save_racing_a_delete_does_not_recreate_the_book(self):
+        """The book is deleted after the page loaded: Save is a 404 and the row stays gone."""
+        real = overrides.normalise
+        deleted = []
+
+        def normalise(data):
+            # the save has read the form (and, before the fix, already checked the row is
+            # there): the book is deleted now, before anything is written
+            if not deleted:
+                deleted.append(self.state.delete(self.REL))
+            return real(data)
+
+        with mock.patch.object(overrides, "normalise", normalise):
+            status, body = self.post({"action": "set_meta", "path": self.REL, "fields": {"title": "X"}})
+        self.assertEqual(deleted, [True])
+        self.assertEqual(status, 404, body)
+        self.assertIsNone(self.state.get(self.REL))
+        self.assertEqual(self.state.locked_fields(self.REL), set())
+
+    def test_save_overrides_locks_unlocks_and_refuses_a_missing_row(self):
+        self.assertEqual(
+            self.state.save_overrides(self.REL, {"title": "T", "series": "S"}, {"title", "series"}),
+            {"title", "series"})
+        self.assertEqual(self.state.save_overrides(self.REL, {"series": "S"}, {"series"}), {"series"})
+        self.assertEqual(self.state.get_overrides(self.REL), {"series": "S"})
+        self.assertEqual(self.state.get(self.REL).title, "Moneyball")  # back to the catalog
+        self.assertIsNone(self.state.save_overrides("gone/book", {"title": "T"}, {"title"}))
+        self.assertIsNone(self.state.get("gone/book"))
+
+    def test_a_save_while_another_run_holds_the_book_is_refused(self):
+        with self.state.unit_writer(self.REL):
+            status, body = self.post({"action": "set_meta", "path": self.REL, "fields": {"title": "X"}})
+        self.assertEqual(status, 409, body)
+        self.assertEqual(self.state.get_overrides(self.REL), {})
 
 
 if __name__ == "__main__":
