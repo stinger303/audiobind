@@ -1,3 +1,83 @@
+# FIXES — pass/wq-2026-12-17-ux-14
+
+## 2026-12-17-ux-14 — MED — Book-detail documentation directs operators to the wrong tab
+
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-14`, branch `pass/wq-2026-12-17-ux-14`, base `69f9cc3`.
+- **Source** review-2026-12-17-ux-b3ac05d.md. At base, `docs/using.md` 73-75 listed only the **Overview**,
+  **Files** and **History** tabs, and 490-491 said that a review-queue book's runtime comparison and Audible match
+  are on the Overview tab, adding "Choose another edition or edit overrides there". `audiobind/web.py` renders four
+  tabs (`tabs = (("overview", …), ("match", …), ("files", …), ("history", …))`, line 11294). The `match`
+  panel holds the evidence, the runtime comparison, the ASIN row, the other editions with **Use this edition**,
+  and the Metadata editor (`ab-edit`, built at 11108). A book in `review`/`held` opens on Match.
+- **Status** Fixed in one commit: the doc, the test and this report. No code change was needed because the UI was
+  right and the guide was wrong.
+
+### Changes
+
+- `docs/using.md`, book window paragraph: lists all four tabs with what each holds. **Match** is named as the place
+  to decide the edition and set the Metadata overrides. It also says which tab a book opens on (Match for
+  Review/Held, marked red; Overview otherwise).
+- `docs/using.md`, review-queue paragraph: a waiting book opens on **Match** (match, runtime comparison, other
+  editions), and edition and override changes are made there. A failed conversion's error is on **Overview**, where
+  `conv_error` renders.
+- `tests/test_book_tabs_doc.py` (new, 6 tests) renders a Review book window and reads its tab strip and panels.
+  It asserts:
+  - the guide names every rendered tab;
+  - the edition, ASIN and override controls are in the Match panel and not in Overview;
+  - the guide's Match item carries the edition and override guidance, and its Overview item does not mention editions;
+  - the open-on-Match rule is documented;
+  - the review-queue advice names Match before "Choose another edition".
+
+### Regression evidence
+
+The new tests, run against `docs/using.md` at base (file swapped in and restored by `/tmp/ux14_before.py`):
+
+```text
+FAIL: test_the_guide_names_the_tab_a_waiting_book_opens_on
+FAIL: test_the_review_queue_advice_points_at_match
+Ran 6 tests in 0.022s
+FAILED (failures=6, errors=1)
+restored: True
+```
+
+(The failure count includes subtests. The `names_every_rendered_tab` and `sends_edition_decisions_to_match`
+tests also failed or errored at base.) With the fix:
+
+```text
+$ python3 -m unittest tests.test_book_tabs_doc -v
+Ran 6 tests in 0.015s
+OK
+```
+
+### Gate (run on the finding commit's tree)
+
+```text
+$ python3 -m unittest discover -s tests -q
+Ran 4625 tests in 1010.191s
+OK
+
+$ python3 docs/verify-page.py
+OSError: [Errno 98] Address already in use      # 8099 held by another worktree; rerun on 8214 via runpy
+$ python3 -c "...os.environ['VERIFY_PORT'] = '8214'...runpy.run_path('docs/verify-page.py', run_name='__main__')"
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check . --statistics   (via python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD; ruff 0.17.4)
+worktree (incl. new test): 1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.
+base HEAD 69f9cc3:         1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.
+invalid-syntax: 0 in both. No new findings.
+```
+
+`ruff` is not on PATH in this sandbox, so the runner script found the binary itself. The match bench was not run
+because the change touches no matching, tiering or unit selection.
+
+### Needs decision
+
+None.
+
+---
+
 # FIXES — pass/wq-2026-12-17-ux-11
 
 ## 2026-12-17-ux-11 — MED — Download wishlist provides no completion or failure feedback

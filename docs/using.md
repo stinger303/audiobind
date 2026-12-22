@@ -71,9 +71,21 @@ browser remembers your choice; `?view=grid|list|table` in the address picks one 
 without a fetched cover shows a tile with its initials.
 
 Clicking a book (or Enter on a focused row) opens its window: cover, status, match and the actions
-**Check match**, **Convert**, **Use this ASIN** and **Delete**, then the **Overview**, **Files** and
-**History** tabs and a details rail (ASIN, match percentage and its reason, duration, narrator,
-series, average bitrate, source path). Escape, the close button or a click outside closes it and
+**Check match**, **Convert**, **Use this ASIN** and **Delete**, then four tabs and a details rail
+(ASIN, match percentage and its reason, duration, narrator, series, average bitrate, source path):
+
+- **Overview** - what the book is: its synopsis and series, and what Audiobind recorded when a
+  conversion failed or was interrupted.
+- **Match** - how it was matched, and where you change that: the match evidence and the runtime
+  comparison, the ASIN box, the other editions with **Use this edition**, and the **Metadata**
+  overrides. Decide which edition to use here.
+- **Files** - your source files and what the conversion made (or will make), and the
+  **Publication quarantine** section when one applies.
+- **History** - what Audiobind keeps about the book: its status and since when, the last message,
+  and what you pinned or locked.
+
+A book in **Review** or **Held** opens on **Match**, which is marked in red; any other book opens on
+**Overview**. Escape, the close button or a click outside closes it and
 returns you to the row. The same four actions sit in each row's **⋮** menu, which appears when you
 hover over or tab to the row.
 
@@ -487,5 +499,6 @@ holds the output folder names that book. The same release is available to script
 authenticated `POST /api/unit` action `dismiss_publication_quarantine` with the book's `path` and
 `"confirm": true`.
 
-In the review queue, open a book to see why it is waiting (the Overview tab: the conversion error, the
-runtime comparison or the Audible match). Choose another edition or edit overrides there.
+In the review queue, open a book to see why it is waiting. It opens on the **Match** tab: the Audible
+match, the runtime comparison and the other editions. Choose another edition or edit overrides there.
+A failed conversion's error is on the **Overview** tab.
