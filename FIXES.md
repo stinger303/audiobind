@@ -1,4 +1,91 @@
-# FIXES — pass/wq-2026-12-19-web-9
+# FIXES — pass/wq-2026-12-20-core-10
+
+## 2026-12-20-core-10 — MED BUG — Structured series-position conflicts do not prevent wrong-volume downloads
+
+- **Target**: `/opt/data/wt-wq-2026-12-20-core-10`, branch `pass/wq-2026-12-20-core-10`, base `ad03003`.
+- **Source**: review-2026-12-20-core-47cd859.md. The cited lines resolve at the base: `wrong_product()`'s
+  position check (`c_strong, c_weak = series_positions(name)`), `series_exact()`, and the
+  `select_candidate()` loop that calls both.
+- **Commit**: `8e17570` (fix, tests and doc). This FIXES.md entry is the second commit.
+
+### Root cause
+
+`wrong_product()` reads positions only from the result's **name** and the row's title or
+sequence. The torrent's structured `series` field (`[(series name, sequence)]`) reached only
+`series_exact()`, which is one element of the **rank key**. So when the result was the only
+candidate, or every candidate disagreed, a torrent named `The Way of Kings` by the right author
+with `series=[("The Stormlight Archive", "2")]` was still selected for a row that wants Stormlight
+#1. That is a wrong-volume snatch.
+
+### What changed
+
+- `audiobind/tracker.py`
+  - New `series_conflict(row, torrent)`. It rejects a candidate only when all of these hold:
+    the row names a series and a sequence; the torrent has an entry for the **same** series
+    (`sim >= TITLE_MATCH`, the threshold `series_exact` uses); both sides name **exactly one**
+    position; and **no** entry for that series agrees. Positions go through the existing
+    `_sequence_positions` canonicaliser, so `01`, `1.0` and `Book 1` all read as `1`.
+  - New `_one_position()`. Only a bare number, `Book N`, `Vol N`, `Part N`, `No. N` or `#N` counts
+    as a position. A range (`1-3`), a list (`1, 2`) or words are not read, so they can never
+    veto anything. `_sequence_positions("1, 2")` alone would have returned `{"1"}` and wrongly
+    rejected Book 2.
+  - `select_candidate()` runs `wrong_product(...) or series_conflict(...)`. A conflicting torrent
+    goes down the existing rejection path (`#id 'name' rejected: its series field lists Book 2 of
+    'The Stormlight Archive' and the wishlist wants Book 1`). It is never ranked, and never
+    adopted as already-snatched.
+  - Unchanged: `series_exact` still ranks an agreeing entry first. A book in several series
+    (`Cosmere #12`) is not vetoed by an entry for another series.
+- `tests/test_tracker_client.py`
+  - `test_a_contradictory_series_field_is_rejected_not_just_ranked`: a lone wrong-volume torrent
+    is refused with the reason, both normally and with `adopt_snatched=True`.
+  - `test_series_field_only_vetoes_within_the_same_series_and_one_position`: these are still
+    accepted: another series, an agreeing `Book 1`, one agreeing entry among two, a range, a
+    list, an empty sequence, and a row with no sequence.
+  - The existing `test_series_sequence_match_is_preferred` still passes: the wrong volume is now
+    rejected rather than outranked, and the right one is picked with `series match`.
+  - **Fails before, passes after**: with the new tests run against the base `tracker.py`,
+    `Ran 62 tests ... FAILED (failures=1)`
+    (`test_a_contradictory_series_field_is_rejected_not_just_ranked`). With the fix,
+    `Ran 62 tests ... OK`.
+- `docs/acquisition.md` (step 3, rejected results): the torrent's series field counts too.
+
+### Gate
+
+The suite started before the commit, on a working tree whose only changes were the three files
+in `8e17570` (`git diff --stat ad03003 8e17570`: tracker.py, acquisition.md,
+test_tracker_client.py; nothing was edited after). Exit 0, last lines:
+
+```
+----------------------------------------------------------------------
+Ran 4681 tests in 1033.870s
+
+OK
+```
+
+The first `docs/verify-page.py` run hit `OSError: [Errno 98] Address already in use` on port 8099,
+which another worktree holds. Rerun at `8e17570` with a clean tree and a free port
+(`VERIFY_PORT=57143`), exit 0:
+
+```
+FAILURES: none
+```
+
+ruff 0.17.4 (`/opt/data/briefs/tools/ruff_stats_s5.py --base=ad03003`): `Found 1142 errors` at
+HEAD and at base, with identical per-rule counts (1048 E501, 26 I001, 20 F401, 16 B905, 15 UP031,
+4 F541, ...). There are **zero** `invalid-syntax` findings, and the E501 count is unchanged from
+base.
+
+`python3 -m tests.matchbench` was not run. This changes tracker candidate selection
+(`tracker.select_candidate`), not `matching.py`, tiering or unit selection, and the bench never
+calls the tracker.
+
+### Needs decision
+
+- None was required for the fix. One policy point for the owner: only the row's **structured**
+  sequence is compared with the torrent's series field. A position stated only in the row's
+  title is already handled by `wrong_product` against the torrent's name, but it is not checked
+  against the series field, because a title position is not tied to a series name. Say if you
+  want that widened.
 
 ## 2026-12-19-web-9 — MED SECURITY — Read-scoped API credentials can access owner account information
 
