@@ -1,3 +1,113 @@
+# FIXES — pass/wq-2026-12-19-web-12
+
+## 2026-12-19-web-12 — MED — Library search results remain stale indefinitely
+
+- **Target** `/opt/data/wt-wq-2026-12-19-web-12`, branch `pass/wq-2026-12-19-web-12`, base `b8d7279`.
+- **Source** review-2026-12-19-web-5c9f92d.md.
+- **Status** Fixed. The implementation commit `f387404` passed the gate, then this report-only
+  amendment folded the evidence into the single finding commit.
+
+### Changes
+
+- `audiobind/web.py`: `abBusy()` now defers refreshes for focused inputs, book windows, menus
+  and modal confirmations. The shared reload helper also protects open native dialogs. Removing
+  the nonempty-search check lets both the revision watcher and the completed-encode card
+  trigger refreshes once the operator leaves the search box or closes the dialog.
+- The existing reload-position snapshot (`abKeepPlace` / `abRestorePlace`) now also saves and
+  restores the exact search box value, including an empty string. This preserves local edits
+  even when the reloaded URL already contains a submitted `q`. The existing search input
+  handler and filter initialization still apply the words to the new rows.
+- `docs/using.md` describes when background refreshes resume and how search text is retained.
+
+### Regression tests
+
+`tests/test_library_search_refresh.py` executes the actual page and navigation functions in Node.
+It covers a pending revision while the search is focused or a dialog/menu is open, an idle search
+with a finished encode card, and restoring edited or cleared text over a submitted search.
+
+Before the fix (base script constants taken from `git show b8d7279:audiobind/web.py`):
+
+```text
+FAIL: test_finished_encode_card_reloads_with_an_idle_search (tests.test_library_search_refresh.LibrarySearchRefreshTests.test_finished_encode_card_reloads_with_an_idle_search)
+FAIL: test_reload_restores_local_edits_to_a_submitted_search (tests.test_library_search_refresh.LibrarySearchRefreshTests.test_reload_restores_local_edits_to_a_submitted_search)
+FAIL: test_revision_change_waits_for_editing_and_dialogs_then_reloads_filtered_results (tests.test_library_search_refresh.LibrarySearchRefreshTests.test_revision_change_waits_for_editing_and_dialogs_then_reloads_filtered_results)
+Ran 3 tests in 0.064s
+FAILED (failures=3)
+```
+
+Both refresh tests reported `0 !== 1` (zero reloads); the restore test retained `Dune` instead of
+`Dune Messiah`.
+
+After the fix, the new tests plus `tests.test_one_state_poll`, `tests.test_delete_modal_lock`
+and `tests.test_page_assets` ran together:
+
+```text
+----------------------------------------------------------------------
+Ran 17 tests in 0.209s
+
+OK
+```
+
+### Gate (run after commit `f387404`)
+
+`python3 -m unittest discover -s tests -q` — exit 0:
+
+```text
+----------------------------------------------------------------------
+Ran 4660 tests in 1033.982s
+
+OK
+```
+
+`VERIFY_PORT=44305 python3 docs/verify-page.py` — exit 0. The real server used a throwaway database
+and available loopback port. 249 `ok` checks, final line:
+
+```text
+FAILURES: none
+```
+
+`ruff check .` — exit 1 due to the existing baseline. Statistics from the same Ruff 0.17.8 binary
+(`/tmp/support4-lint/bin/ruff`) on the base and fix:
+
+```text
+1048	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  20	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1142 errors.
+[*] 58 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Comparing the diagnostics by path, code, message and source line yielded:
+
+```text
+Baseline findings: 1142
+Current findings: 1142
+New diagnostics: 0
+Removed diagnostics: 0
+Invalid-syntax: 0
+New E501: 0
+```
+
+The lint gate meets the baseline requirement in AGENTS.md. Matching, tiering and unit selection
+were untouched, so the match bench was unnecessary. Raw logs are in `/tmp/audiobind-web12-gate/`
+(`unittest.log`, `verify.log`, `ruff.log`, `ruff-before.json`, `ruff-after.json`, and regression logs).
+
+### Needs decision
+
+None.
+
+---
+
 # FIXES — pass/wq-2026-12-19-web-11
 
 ## 2026-12-19-web-11 — MED — Applying a tracker preset preserves an obsolete session verdict

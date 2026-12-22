@@ -1493,6 +1493,7 @@ NAV_SCRIPT = """
 // focus sits on a button, so neither test below saw it. abHoldReload is set by a confirmed action and
 // holds every background reload off until that action has done its own.
 let abHoldReload = false;
+const SEARCH_KEY = 'audiobind_query';
 function abModalOpen() {
   const modal = document.getElementById('ab-modal');
   return abHoldReload || !!(modal && !modal.hidden);
@@ -1503,10 +1504,12 @@ function abPlaceLocked() {
     !!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
 function abKeepPlace() {
+  const box = document.getElementById('ab-search');
   try {
     sessionStorage.setItem('abPlace', JSON.stringify({
       y: Math.round(window.scrollY || 0),
-      open: Array.from(document.querySelectorAll('details[open][id]')).map(d => d.id)
+      open: Array.from(document.querySelectorAll('details[open][id]')).map(d => d.id),
+      query: box ? box.value : undefined
     }));
   } catch (e) {}
 }
@@ -1619,6 +1622,11 @@ function abRestorePlace() {
   try { place = JSON.parse(sessionStorage.getItem('abPlace') || 'null'); } catch (e) { place = null; }
   if (!place) return;
   try { sessionStorage.removeItem('abPlace'); } catch (e) {}
+  const box = document.getElementById('ab-search');
+  if (box && typeof place.query === 'string') {
+    box.value = place.query;
+    try { sessionStorage.setItem(SEARCH_KEY, box.value); } catch (e) {}
+  }
   (place.open || []).forEach(id => { const d = document.getElementById(id); if (d) d.open = true; });
   if (!place.y) return;  // top of the page is where it already is: nothing to put back
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
@@ -2711,7 +2719,6 @@ function abViewKey(ev, btn) {
   } catch (e) {}
   if (want) abSetView(want, false);
 })();
-const SEARCH_KEY = 'audiobind_query';
 const AB_NUMERIC = {why: true, tier: true, status: true, runtime: true, scan: true, title: false};
 let abSort = {column: window.AB_SORT_COLUMN || 'scan', dir: window.AB_SORT_DIR || 'desc'};
 function abSearchBox() { return document.getElementById('ab-search'); }
@@ -2888,8 +2895,6 @@ document.addEventListener('DOMContentLoaded', () => {
   abApplyView();
 });
 function abBusy() {
-  const box = abSearchBox();
-  if (box && (document.activeElement === box || box.value.trim() !== '')) return true;
   if (abBookOpen()) return true;
   if (abMenuOpen()) return true;
   if (abModalOpen()) return true;  // F04: the delete confirmation, opened from the row's menu

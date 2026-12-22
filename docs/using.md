@@ -63,6 +63,8 @@ and the page number are all in the address (`/?status=all&series=Dune&page=2`), 
 reloaded, and come back to with the Back button; Previous and Next keep every filter you set. **Series**
 lists every series in the books the other filters leave, not only the ones on this page. Typing in the search
 box narrows the books on the page; pressing Enter searches the whole library within the chosen status.
+Background refreshes wait while an input has focus or a book window, menu or dialog is open. Once you
+leave the input or close the window, the results update with your search words still in the box.
 Picking a status, source or series loads that view from its first page, and so does changing the sort.
 
 The list has three views, switched with the Grid / List / Table control beside the filter bar: **Grid**
