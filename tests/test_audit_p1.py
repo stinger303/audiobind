@@ -462,6 +462,10 @@ class RedownloadConfirmationTests(RawServerCase):
 
     def setUp(self):
         super().setUp()
+        # 2026-12-17-ux-8: Re-download is offered only where a watcher can fetch the copy
+        watching = mock.patch.object(web.watcher_mod, "configured", return_value=True)
+        watching.start()
+        self.addCleanup(watching.stop)
         self.state.save(UnitState(path="Child/Echo Burning", status="review", title="Echo Burning",
                                   author="Lee Child", confidence="LOW", asin=ASIN, hours=14.5))
 

@@ -89,6 +89,12 @@ A book in **Review** or **Held** opens on **Match**, which is marked in red; any
 returns you to the row. The same four actions sit in each row's **⋮** menu, which appears when you
 hover over or tab to the row.
 
+The window also has **Re-download**, which asks your tracker for a fresh copy of a book with an
+ASIN. It deletes nothing: the job goes on the **Wishlist** for the watcher, and your current copy stays
+until the new one has converted. Re-download needs downloading set up first. Without a configured
+watcher the button is off, and the window links to **Settings > Watcher**. Audiobind refuses the
+request instead of queuing a job that nothing would fetch.
+
 **Needs your review** checks saved source paths at startup and on every scan, including
 **Check for missing sources** on the queue page. After two consecutive checks find the source
 missing, or one check finds it missing at startup, a row with no output on disk moves to

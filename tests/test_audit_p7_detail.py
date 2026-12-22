@@ -30,6 +30,10 @@ def boom(*args, **kwargs):
 class DetailCase(LiveServerCase):
     def setUp(self):
         super().setUp()
+        # 2026-12-17-ux-8: Re-download is offered only where a watcher can fetch the copy
+        watching = mock.patch.object(web.watcher_mod, "configured", return_value=True)
+        watching.start()
+        self.addCleanup(watching.stop)
         for n, path in enumerate(BOOKS):
             self.state.save(UnitState(
                 path=path, status="review" if n % 3 else "converted", title=f"Book {n:02d}", author="Someone",

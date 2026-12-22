@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from audiobind import watcher, web
 
@@ -45,6 +46,10 @@ def touch(path, data=b"audio"):
 class ReplacementCase(LiveServerCase):
     def setUp(self):
         super().setUp()
+        # 2026-12-17-ux-8: Re-download is offered only where a watcher can fetch the copy
+        watching = mock.patch.object(web.watcher_mod, "configured", return_value=True)
+        watching.start()
+        self.addCleanup(watching.stop)
         self.published = self.out / "Child" / "Echo Burning" / "Echo Burning.m4b"
         touch(str(self.published), b"the converted book I already have")
         touch(str(self.lib / OLD / "01.mp3"), b"source")

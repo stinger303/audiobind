@@ -7,6 +7,7 @@ whole replacement lifecycle.
 """
 
 import unittest
+from unittest import mock
 
 from audiobind import web
 
@@ -21,6 +22,13 @@ ASIN = "B005EHN61O"
 
 
 class RedownloadTests(LiveServerCase):
+    def setUp(self):
+        super().setUp()
+        # 2026-12-17-ux-8: Re-download is offered only where a watcher can fetch the copy
+        watching = mock.patch.object(web.watcher_mod, "configured", return_value=True)
+        watching.start()
+        self.addCleanup(watching.stop)
+
     def book(self, status="review", asin=ASIN, note="", path="Child/Echo Burning"):
         return UnitState(
             path=path, status=status, title="Echo Burning", author="Lee Child",
@@ -94,6 +102,13 @@ if __name__ == "__main__":
 
 class RedownloadButtonTests(LiveServerCase):
     """The button says what it will do, and is not offered for a book it cannot replace."""
+
+    def setUp(self):
+        super().setUp()
+        # 2026-12-17-ux-8: Re-download is offered only where a watcher can fetch the copy
+        watching = mock.patch.object(web.watcher_mod, "configured", return_value=True)
+        watching.start()
+        self.addCleanup(watching.stop)
 
     def page(self, asin=ASIN):
         self.state.save(UnitState(path="Child/Echo Burning", status="review", title="Echo Burning",

@@ -11235,8 +11235,22 @@ def render_detail(state, unit) -> str:
     match_attr = f' title="{_attr(match_title)}"' if match_title else ""
     # Re-download queues a replacement job and deletes nothing (P3-replace). A book with no ASIN has
     # nothing to search for, so the button says why instead of queuing a search it cannot run.
+    # 2026-12-17-ux-8: a library-only install (no watcher) has nobody to fetch the copy and no
+    # Wishlist to manage the job from, so the button is off and the window says what to set up.
     _asin = (unit.asin or "").strip()
-    if valid_asin(_asin):
+    redownload_hint = ""
+    if not watcher_mod.configured():
+        redownload_button = (
+            '<button type="button" class="btn ab-bw-redl" disabled '
+            'title="Re-download asks your tracker for a fresh copy, so downloading has to be set up '
+            'first in Settings &rsaquo; Watcher.">Re-download</button>'
+        )
+        redownload_hint = (
+            '<p class="ab-hint ab-bw-redl-hint">Re-download asks your tracker for a fresh copy, '
+            "so it needs downloading set up first: "
+            '<a href="/settings?tab=watcher">Settings &rsaquo; Watcher</a>.</p>'
+        )
+    elif valid_asin(_asin):
         redownload_button = (
             '<button type="button" class="btn ab-bw-redl" '
             'title="Ask the tracker for a fresh copy. Nothing is deleted: this copy is kept until the '
@@ -11282,6 +11296,7 @@ def render_detail(state, unit) -> str:
         f'data-delete-preflight="{DELETE_PREFLIGHT_ROUTE}" data-on-click="unitDelete(this)" '
         f'data-path="{_attr(unit.path)}" data-title="{_attr(unit.title or unit.path)}"'
         f"{delete_source_attr}>{delete_label}</button></div>"
+        + redownload_hint
     )
     head = (
         '<header class="ab-bw-head">'
@@ -14213,6 +14228,20 @@ class Handler(BaseHTTPRequestHandler):
             state = self.state
             if state is None:
                 self._send(500, b'{"error":"Audiobind is still starting up. Wait a moment, then reload the page."}', "application/json")
+                return
+            # 2026-12-17-ux-8: without a configured watcher nothing would ever fetch the copy, and the
+            # Wishlist where the job is managed is not shown, so the request is refused, not queued.
+            if not watcher_mod.configured():
+                self._send(
+                    409,
+                    json.dumps({
+                        "error": "Re-download asks your tracker for a fresh copy, but downloading is not "
+                                 "set up, so nothing was queued. Set it up in Settings > Watcher, then "
+                                 "try again. Your current copy is untouched.",
+                        "settings": "/settings?tab=watcher",
+                    }).encode(),
+                    "application/json",
+                )
                 return
             # An older client deleted the book first and then called this, so the row can be gone: the
             # ASIN and title travel with the request for exactly that reason.
