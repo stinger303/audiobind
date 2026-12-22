@@ -52,7 +52,7 @@ class RedownloadNotQueuedTests(unittest.TestCase):
 
     def run_harness(self, answer) -> dict:
         import re
-        m = re.search(r"^const AB_DOWN = '([^']*)';", web.SCRIPT, re.M)
+        m = re.search(r"^const AB_DOWN = '([^']*)';", web.NAV_SCRIPT, re.M)  # ux-7: shared by every page
         parts = ["const AB_DOWN = %r;" % (m.group(1) if m else 'down'),
                  function_source(web.SCRIPT, "abJson"), function_source(web.SCRIPT, "abUnitAction")]
         with tempfile.TemporaryDirectory() as tmp:

@@ -1635,6 +1635,14 @@ function abShowFlash() {
 }
 document.addEventListener('DOMContentLoaded', abShowFlash);
 
+// The daemon being unreachable is the one failure almost every button shares, so it is a
+// single sentence that ends with the next step. A toast that says only what broke leaves the
+// operator reloading an app that is genuinely down.
+// ux-7: it lived in the Library script only, so a failed Want / Retry / Remove on the Series and
+// Discover pages threw a ReferenceError inside its .catch - the button stayed disabled and no
+// toast explained why. Every page loads NAV_SCRIPT, so the sentence is declared here, once.
+const AB_DOWN = 'Could not reach the daemon. Check the Audiobind container is running, then reload this page.';
+
 // A session that ends while a page is open makes every API call answer 401 "Your session has ended. Sign in again to continue.".
 // Most buttons would toast that bare phrase (a few already redirect); one wrapper sends them all to the
 // sign-in page instead, so the next step is on screen rather than a status line to decode.
@@ -2141,10 +2149,7 @@ window.addEventListener('keydown', function(e) {
   if (e.key === 'Escape' && modal && !modal.hidden) abModalCancel();
 });
 
-// The daemon being unreachable is the one failure almost every button shares, so it is a
-// single sentence that ends with the next step. A toast that says only what broke leaves the
-// operator reloading an app that is genuinely down.
-const AB_DOWN = 'Could not reach the daemon. Check the Audiobind container is running, then reload this page.';
+// AB_DOWN, the shared connection-failure sentence, lives in NAV_SCRIPT (ux-7).
 // F14: a refusal with no JSON body (503 at the connection cap, a Host refusal, a body timeout) comes
 // from a running server, so it must not read as AB_DOWN - that sent the owner off to restart the
 // container mid-encode. Every action that toasts AB_DOWN on a network failure reads its answer here.
