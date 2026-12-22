@@ -470,6 +470,16 @@ class State:
         ):
             if name not in existing:
                 self.connection.execute(f"ALTER TABLE units ADD COLUMN {name} {ddl}")
+        # Older download pins could leave a bare review row if the process died before the audit
+        # outcome was recorded. These rows have no audit evidence and can safely be tried again.
+        if {"status", "pin_source", "asin_override", "confidence", "asin",
+            "note", "output", "detail"} <= existing:
+            self.connection.execute(
+                "UPDATE units SET status='interrupted' WHERE status='review' AND pin_source=? "
+                "AND asin_override != '' AND confidence IS NULL AND asin IS NULL AND note IS NULL "
+                "AND output IS NULL AND detail=''",
+                (PIN_SOURCE_DOWNLOAD,),
+            )
         # 0.18: the watcher's bookkeeping on each wishlist row
         existing = {row[1] for row in self.connection.execute("PRAGMA table_info(wishlist)")}
         for name, ddl in (
@@ -1178,7 +1188,8 @@ class State:
         count over: the operator has asked for it to be tried afresh.
 
         ``source`` says who is pinning: "" the operator, PIN_SOURCE_DOWNLOAD the app itself (the
-        book it fetched for the wishlist). An operator's pin always overwrites the marker."""
+        book it fetched for the wishlist). A new automatic pin stays retryable until the audit
+        records its outcome. An operator's pin always overwrites the marker."""
         with self._lock:
             self.connection.execute(
                 "INSERT INTO units "
@@ -1186,7 +1197,8 @@ class State:
                 "VALUES (?,?,?,?,?,0,?) "
                 "ON CONFLICT(path) DO UPDATE SET asin_override = excluded.asin_override, pin_failures = 0, "
                 "pin_source = excluded.pin_source, updated_at = excluded.updated_at",
-                (path, "review", asin, time.time(), key_source(path), source),
+                (path, "interrupted" if source == PIN_SOURCE_DOWNLOAD else "review",
+                 asin, time.time(), key_source(path), source),
             )
 
     @staticmethod

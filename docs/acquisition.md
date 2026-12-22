@@ -184,6 +184,8 @@ cycle with no restart):
    and carries the book's note; the row's state does not change. A downloaded book whose files are
    another edition than the one fetched is re-pinned to the one edition of the same title and author
    that fits the files, or held with the editions listed (see *Using*, "Discover and the wishlist").
+   If the app stops after pinning a new download but before recording the audit or conversion,
+   the next ordinary scan retries the book with its saved pin.
 2. Up to `WATCH_MAX_PER_CYCLE` **wanted** books - never-checked first, oldest first, then the
    least recently checked - are searched on the tracker's JSON search endpoint. Before any
    search, if `WATCH_MAX_INCOMPLETE` (default 10) torrents in your qBittorrent category are still

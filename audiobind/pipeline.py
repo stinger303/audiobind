@@ -1762,8 +1762,8 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         return audit
     resolved = audit.match.edition_resolved.get("asin", "")
     if (claimed or resolved) and not dismissed():
-        # written only now the files have been read: a pin on a row nothing else recorded would sit as
-        # a bare "review" the scan never looks at again. AB-EDITION-RESOLVE: a download pin the files
+        # written only now the files have been read; a newly inserted download pin is retryable
+        # until an audit outcome is recorded. AB-EDITION-RESOLVE: a download pin the files
         # contradicted, moved to the one edition of its work they fit, is written as that edition -
         # still the app's pin, so it keeps the download pin's guards and is never shown as the owner's
         state.set_asin_override(unit.state_key, resolved or claimed, source=PIN_SOURCE_DOWNLOAD)

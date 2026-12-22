@@ -21,7 +21,7 @@ from audiobind.catalog import Product
 from audiobind.clients.base import ClientError
 from audiobind.clients.qbittorrent import QbitClient
 from audiobind.probe import Probe
-from audiobind.state import State
+from audiobind.state import State, UnitState
 
 try:
     from test_ingest_pipeline import PipelineCase
@@ -126,6 +126,27 @@ class TestClaimPinsTheUnit(ProvenanceCase):
         self.scan_with(FakeClient({H1: place()}))
         self.assertEqual(self.state.get_pin_source(KEY), "download")
         self.assertEqual(json.loads(self.row().detail)["match"]["pin_source"], "download")
+
+    def test_a_crash_after_pinning_before_publication_is_retried_on_the_next_scan(self):
+        self.add_torrent(FOLDER)
+        self.want()
+        client = FakeClient({H1: place()})
+        with mock.patch.object(self, "fake_encode", side_effect=SystemExit("interrupted encode")):
+            with self.assertRaises(SystemExit):
+                self.scan_with(client)
+
+        self.assertEqual(self.state.pending_publications(), [])
+        self.assertEqual(self.state.get_asin_override(KEY), ASIN)
+        self.assertEqual(self.state.get_pin_source(KEY), "download")
+        self.assertEqual(self.row().status, "interrupted")
+        self.state.close()
+        self.state = State(self.root / "state")
+
+        summary = self.scan_with(client)
+        self.assertEqual(summary["converted"], 1)
+        self.assertEqual(self.row().status, "converted")
+        self.assertEqual(self.row().asin, ASIN)
+        self.assertEqual(self.search_calls, [])
 
     def test_a_pinned_unit_with_a_matching_runtime_is_publishable_despite_a_poor_title(self):
         # the folder says nothing like the book; searched, it is a LOW/NONE review today
@@ -513,6 +534,22 @@ class TestStorage(unittest.TestCase):
         self.state.set_asin_override("ingest:X", OTHER)
         self.assertEqual((self.state.get_asin_override("ingest:X"), self.state.get_pin_source("ingest:X")),
                          (OTHER, ""))
+
+    def test_legacy_unaudited_download_pin_is_reopened_without_reopening_reviews(self):
+        self.state.set_asin_override("ingest:unfinished", ASIN, source="download")
+        # The old pin insert created a bare review row with no audit evidence.
+        self.state.connection.execute("UPDATE units SET status='review' WHERE path='ingest:unfinished'")
+        self.state.save(UnitState(path="ingest:reviewed", status="review", confidence="LOW"))
+        self.state.set_asin_override("ingest:reviewed", ASIN, source="download")
+        self.state.set_asin_override("ingest:owner", ASIN)
+
+        self.state.close()
+        self.state = State(Path(self.tmp.name))
+        self.addCleanup(self.state.close)
+        statuses = dict(self.state.connection.execute("SELECT path,status FROM units"))
+        self.assertEqual(statuses, {
+            "ingest:unfinished": "interrupted", "ingest:reviewed": "review", "ingest:owner": "review",
+        })
 
     def test_unlocking_the_asin_clears_the_marker_with_the_pin(self):
         self.state.set_asin_override("ingest:X", ASIN, source="download")

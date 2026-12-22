@@ -1,3 +1,156 @@
+# FIXES — pass/wq-2026-12-22-core-3
+
+## 2026-12-22-core-3 — HIGH BUG — Crash during a newly pinned download leaves it permanently skipped
+
+- Target — `/opt/data/wt-wq-2026-12-22-core-3`, branch `pass/wq-2026-12-22-core-3`, base `0078b58`.
+- Source — `review-2026-12-22-core-cb3584f.md`.
+- Code commit — `9ee697d`. The report-only amendment records the gate evidence in the same finding commit.
+
+### What changed
+
+`State.set_asin_override()` creates a new automatic download pin with the existing retryable
+`interrupted` status. The pin and status are written in the same SQLite statement. The normal audit
+and publication paths record their actual outcome after the work finishes. Startup also recovers
+legacy pin-only review rows that have no audit evidence, ASIN match, note, or output.
+The migration runs only when the existing schema contains the columns that identify such a row. Previously
+recorded reviews and operator-created review pins keep their existing status. The acquisition
+notes describe the retry behavior.
+
+### Regression evidence
+
+Two new cases in `tests.test_provenance` exercise the crash boundary and legacy recovery. The crash
+case raises `SystemExit` at the encode seam after the download pin is committed, checks that no
+publication is pending, reopens the SQLite manifest, and runs an ordinary scan that must publish the
+saved ASIN without searching. The migration case supplies a legacy bare review row and checks that
+it becomes retryable while an audited review and a new operator pin remain in review.
+
+Before the fix, both cases failed (exit 1). The original failure also reproduced with the next
+scan reporting zero conversions instead of one. After adding the status assertion and legacy case,
+the actual output included:
+
+```
+AssertionError: 'review' != 'interrupted'
+- review
++ interrupted
+AssertionError: {'ing[13 chars]d': 'review', 'ingest:reviewed': 'review', 'in[17 chars]iew'} != {'ing[13 chars]d': 'interrupted', 'ingest:reviewed': 'review'[22 chars]iew'}
+----------------------------------------------------------------------
+Ran 2 tests in 0.068s
+
+FAILED (failures=2)
+```
+
+`python3 -m unittest tests.test_provenance tests.test_state tests.test_prefetch -q` after the fix (exit 0):
+
+```
+----------------------------------------------------------------------
+Ran 70 tests in 2.241s
+
+OK
+```
+
+The initial full-suite run detected a compatibility error in the new migration when opening
+minimal pre-provenance schemas (the alternates and rollback-journal fixtures). Actual output:
+
+```
+sqlite3.OperationalError: no such column: output
+----------------------------------------------------------------------
+Ran 4700 tests in 1048.928s
+
+FAILED (errors=3)
+```
+
+The migration now checks for all of its historical columns before running. The two affected
+modules plus the original focused suite passed after the correction, using
+`python3 -m unittest tests.test_provenance tests.test_state tests.test_prefetch tests.test_alternates tests.test_state_safety -q`:
+
+```
+----------------------------------------------------------------------
+Ran 86 tests in 2.295s
+
+OK
+```
+
+### Gate
+
+Environment — Python 3.14.9, FFmpeg/FFprobe 9.0.1, Node 26.15.1, Ruff 0.17.4. Ruff was absent
+from PATH, so the existing binary at `/home/hermes/.hermes/home/.local/bin/ruff` was used.
+Raw logs and exit codes are in `/tmp/wq-2026-12-22-core-3-gate/`.
+
+`python3 -m unittest discover -s tests -q` (exit 0):
+
+```
+----------------------------------------------------------------------
+Ran 4700 tests in 1047.082s
+
+OK
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py` (exit 0, 249 checks):
+
+The first invocation used a custom temporary ingest path and failed two assertions that expect the
+verifier's default `/ingest` string. The default paths were absent on this host. The corrected
+invocation used the verifier's throwaway database and default paths, as did the final gate rerun.
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .` (exit 0):
+
+```
+All checks passed!
+```
+
+`ruff check . --statistics` (exit 1, pre-existing lint baseline):
+
+```
+1048	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  20	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1142 errors.
+[*] 58 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Comparison by path, rule, diagnostic message, and source line against base `0078b58`:
+
+```
+Baseline: 1142 After: 1142
+New diagnostics: 0 Removed diagnostics: 0
+Invalid-syntax: 0
+New E501: 0
+```
+
+`python3 -m tests.matchbench` (exit 0, offline frozen corpus):
+
+```
+MATCH BENCH  audiobind 0.26.15  ·  corpus 123 real rows + 55 adversarial cases  ·  frozen catalog 349 responses (323 used, 0 missing)
+A corpus admitted   123 graded (110 labelled, 13 out of scope), 0 skipped, 0 bench error(s), 0 unlabelled   admission problems: 0
+L label evidence    corroborated 91  consistent 15  contradicted 0  unverifiable 2  n/a 15   failures: 0
+  adversarial       45/55 meet the spec; known gaps 10 (still failing: 10); wrong@HIGH 1; would_convert_wrong 1 (held a wrong pick 0)
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+```
+
+### Needs decision
+
+None.
+
+---
+
 # FIXES — pass/wq-2026-12-22-core-2
 
 ## 2026-12-22-core-2 — HIGH BUG — Unsatisfied snatch accounting loses torrents after conversion
