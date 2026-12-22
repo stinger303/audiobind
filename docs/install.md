@@ -248,7 +248,8 @@ have up to 20.
 | **read** | every `GET` under `/api/`: the library, state, series, wishlist, watcher status, search |
 | **write** | everything `read` does, plus the actions that change the library, the controls (pause, resume, scan, sort, dry run) and the settings, including the wishlist, series and the connection tests |
 
-Neither scope can change the account, make or revoke credentials, or reach anything else the
+Neither scope can change the account, list, make or revoke credentials, read the Settings → Account
+panel (`/api/settings-panel?tab=account`: your username and the credential list), or reach anything else the
 signed-in owner does: those answer **403** with a JSON `error`, and so does a `read` credential on any
 `POST`. A route Audiobind has not classified is refused to credentials too. A wrong or revoked
 credential gets **401**. Only the interactive session (and the deprecated password Bearer) is the

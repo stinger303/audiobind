@@ -10920,14 +10920,24 @@ ROUTE_SCOPES = {
 }
 #: GET paths that are not plain reads
 GET_OWNER_ONLY = ("/api/credentials", "/api/account")
+#: 2026-12-19-web-9: Settings panels (GET SETTINGS_PANEL_ROUTE?tab=) that show the owner's account (the
+#: username and the credential inventory), so no API credential gets them
+SETTINGS_OWNER_TABS = ("account",)
 
 
 def route_scope(method: str, path: str) -> str:
-    """The scope a request needs: "read", "write" or OWNER."""
-    clean = path.partition("?")[0].rstrip("/")
+    """The scope a request needs: "read", "write" or OWNER. ``path`` is the request target, query included:
+    the Settings panel route's scope depends on its ?tab=."""
+    clean, _, query = path.partition("?")
+    clean = clean.rstrip("/")
     if method in ("GET", "HEAD"):
         if any(clean == p or clean.startswith(p + "/") for p in GET_OWNER_ONLY):
             return auth_mod.OWNER
+        if clean == SETTINGS_PANEL_ROUTE:
+            # the tab exactly as the handler reads it (first value, render_settings_panel's normalising)
+            tab = parse_qs(query, keep_blank_values=True).get("tab", [""])[0]
+            if str(tab).strip().lower() in SETTINGS_OWNER_TABS:
+                return auth_mod.OWNER
         return "read"
     if clean.startswith("/api/unit/"):
         clean = "/api/unit"
@@ -13583,7 +13593,7 @@ class Handler(BaseHTTPRequestHandler):
                 return 401
             auth_mod.LIMITER.reset(ip)
             auth_mod.API_KEY_PROOFS.add(secret, row.id)
-        needed = route_scope(self.command, path)
+        needed = route_scope(self.command, self.path)  # the full target: some scopes depend on the query
         if not auth_mod.scope_allows(row.scope, needed):
             self._scope_error = (
                 "This credential can only read. Use a write credential, or sign in, to change anything."

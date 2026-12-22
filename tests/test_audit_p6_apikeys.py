@@ -177,6 +177,26 @@ class ScopeTests(ApiKeyCase):
         self.request("/logout", {}, headers=bearer(token), raw=True)
         self.assertEqual(self.request("/api/state")[0], 200)  # the owner's session is still good
 
+    def test_no_credential_gets_the_account_settings_panel(self):
+        """2026-12-19-web-9: the Account panel names the owner and lists the credentials; it is the owner's
+        alone, however the tab is spelt. The other panels stay plain reads."""
+        username = self.state.get_credentials().username
+        for scope in ("read", "write"):
+            token = self.make(scope, scope)
+            for target in ("/api/settings-panel?tab=account", "/api/settings-panel/?tab=account",
+                           "/api/settings-panel?tab=%20Account%20", "/api/settings-panel?tab=ACCOUNT",
+                           "/api/settings-panel?tab=account&tab=library"):
+                status, body = self.request(target, headers=bearer(token), raw=True)
+                self.assertEqual(status, 403, (scope, target))
+                self.assertNotIn(username.encode(), body, (scope, target))
+                self.assertNotIn(b'class="ab-key', body, (scope, target))
+            status, body = self.request("/api/settings-panel?tab=library", headers=bearer(token), raw=True)
+            self.assertEqual(status, 200, scope)
+        status, body = self.request("/api/settings-panel?tab=account", raw=True)  # the owner's session
+        self.assertEqual(status, 200)
+        self.assertIn(username.encode(), body)
+        self.assertIn(b'class="ab-key', body)  # the markers the refusals were checked for are real
+
     def test_write_may_mutate_library_control_and_settings(self):
         token = self.make("w", "write")
         status, _ = self.request("/api/control", {"action": "pause"}, headers=bearer(token))
@@ -251,6 +271,11 @@ class RouteTableTests(unittest.TestCase):
         self.assertEqual(web.route_scope("POST", "/api/control/"), "write")
         self.assertEqual(web.route_scope("POST", "/api/account"), auth_mod.OWNER)
         self.assertEqual(web.route_scope("POST", "/api/never-heard-of-it"), auth_mod.OWNER)
+        # 2026-12-19-web-9: the Settings fragment's scope follows its ?tab=
+        self.assertEqual(web.route_scope("GET", "/api/settings-panel?tab=account"), auth_mod.OWNER)
+        self.assertEqual(web.route_scope("HEAD", "/api/settings-panel/?tab=Account"), auth_mod.OWNER)
+        self.assertEqual(web.route_scope("GET", "/api/settings-panel?tab=library"), "read")
+        self.assertEqual(web.route_scope("GET", "/api/settings-panel"), "read")
 
     def test_no_account_credential_or_auth_route_is_below_owner(self):
         for path, scope in web.ROUTE_SCOPES.items():
