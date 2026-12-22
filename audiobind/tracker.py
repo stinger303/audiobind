@@ -554,6 +554,35 @@ def wrong_product(row: dict, name: str, narrators: list[str] | None = None) -> s
     return ""
 
 
+_ONE_POSITION_RE = re.compile(r"(?:(?:book|vol(?:ume)?|part|no)\.?\s*|#\s*)?\d{1,3}(?:\.\d+)?", re.I)
+
+
+def _one_position(sequence: str) -> set[str]:
+    """A structured sequence that names exactly one position ("2", "02", "Book 2", "#2.5"), canonical,
+    else none: a range, a list ("1, 2") or words are not read, so they can never conflict."""
+    sequence = (sequence or "").strip()
+    return _sequence_positions(sequence) if _ONE_POSITION_RE.fullmatch(sequence) else set()
+
+
+def series_conflict(row: dict, torrent: Torrent) -> str:
+    """Why the torrent's structured ``series`` field says it is another volume of the row's series,
+    else "". Only an entry for the SAME series counts (a book can be #3 of one series and #1 of
+    another), both sides must name exactly one position, and none of the torrent's entries for that
+    series may agree. Anything unread - no series, no sequence, a range - is no conflict."""
+    name = str(row.get("series") or "")
+    wanted = _one_position(str(row.get("sequence") or ""))
+    if not name or not wanted:
+        return ""
+    found: set[str] = set()
+    for series, seq in torrent.series:
+        if sim(name, series) >= TITLE_MATCH:
+            found |= _one_position(seq)
+    if not found or found & wanted:
+        return ""
+    books = " / ".join(f"Book {n}" for n in sorted(found, key=float))
+    return f"its series field lists {books} of {name!r} and the wishlist wants Book {next(iter(wanted))}"
+
+
 def series_exact(row: dict, torrent: Torrent) -> bool:
     name, seq = str(row.get("series") or ""), norm(str(row.get("sequence") or ""))
     if not name or not seq:
@@ -674,7 +703,8 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
     A candidate must be an audio torrent you have not snatched, whose title scores at least
     TITLE_MATCH and - when the row names authors - credits one of them, and that is not another
     product (``wrong_product``: a summary, box set, abridgment or adaptation the row does not name,
-    or another series volume - rejected outright, with the reason). A runtime the tracker states is
+    or another series volume by its name or its series field, ``series_conflict`` - rejected
+    outright, with the reason). A runtime the tracker states is
     weighed on EVERY candidate, however well its title scores: outside ``max_runtime_delta`` of the
     row's is another edition (an abridged reading is typically half the length) and is rejected.
     Among those: files present first, then the exact series/sequence, then a name that says
@@ -735,7 +765,7 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
             if best_miss[0] < score < TITLE_MATCH:
                 best_miss = (score, torrent.name)
             continue
-        wrong = wrong_product(row, torrent.name, torrent.narrators)
+        wrong = wrong_product(row, torrent.name, torrent.narrators) or series_conflict(row, torrent)
         if wrong:
             # a confident title score on another product is a wrong book, never a near miss
             rejected.append(f"#{torrent.tid} {torrent.name!r} rejected: {wrong}")

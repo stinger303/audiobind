@@ -153,6 +153,37 @@ class TestSelectCandidate(unittest.TestCase):
         self.assertEqual(pick.tid, "2")
         self.assertIn("series match", why)
 
+    def test_a_contradictory_series_field_is_rejected_not_just_ranked(self):
+        # 2026-12-20-core-10: the name matches, the author matches, only the series field tells
+        wrong = tracker.Torrent(tid="7", name="The Way of Kings", authors=["Brandon Sanderson"], numfiles=40,
+                                filetype="mp3", series=[("The Stormlight Archive", "2")], raw={})
+        row = {"title": "The Way of Kings", "authors": ["Brandon Sanderson"],
+               "series": "The Stormlight Archive", "sequence": "1"}
+        pick, why = tracker.select_candidate(row, [wrong])
+        self.assertIsNone(pick)
+        self.assertIn("rejected", why)
+        self.assertIn("Book 2", why)
+        pick, _ = tracker.select_candidate(row, [wrong], adopt_snatched=True)
+        self.assertIsNone(pick)
+
+    def test_series_field_only_vetoes_within_the_same_series_and_one_position(self):
+        row = {"title": "The Way of Kings", "authors": ["Brandon Sanderson"],
+               "series": "The Stormlight Archive", "sequence": "01"}
+
+        def t(*series):
+            return tracker.Torrent(tid="7", name="The Way of Kings", authors=["Brandon Sanderson"],
+                                   numfiles=40, filetype="mp3", series=list(series), raw={})
+
+        for ok in (t(("Cosmere", "12")),                                     # another series
+                   t(("The Stormlight Archive", "Book 1")),                  # agrees
+                   t(("The Stormlight Archive", "1"), ("Stormlight Archive", "2")),  # one entry agrees
+                   t(("The Stormlight Archive", "1-3")),                     # a range is not read
+                   t(("The Stormlight Archive", "1, 2")),                    # nor a list
+                   t(("The Stormlight Archive", ""))):                       # nor nothing
+            self.assertEqual(tracker.select_candidate(row, [ok])[0].tid, "7", ok.series)
+        no_seq = dict(row, sequence="")
+        self.assertEqual(tracker.select_candidate(no_seq, [t(("The Stormlight Archive", "2"))])[0].tid, "7")
+
     def test_dune_never_takes_dune_messiah(self):
         t = tracker.Torrent(tid="9", name="Dune Messiah", authors=["Frank Herbert"], numfiles=1, filetype="m4b")
         self.assertIsNone(tracker.select_candidate({"title": "Dune", "authors": ["Frank Herbert"]}, [t])[0])
