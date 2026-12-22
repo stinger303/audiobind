@@ -1,4 +1,102 @@
-# FIXES — pass/wq-2026-12-17-ux-7
+# FIXES — pass/wq-2026-12-17-ux-8
+
+## 2026-12-17-ux-8 — MED — Re-download can queue a request that the operator cannot access
+
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-8`, branch `pass/wq-2026-12-17-ux-8`, base `a43f4cf`.
+- **Source** review-2026-12-17-ux-b3ac05d.md. The brief cites `web.py` 11048-11055, but at base those lines are the
+  `conv_error` block. The Re-download code is the `redownload_button` build in `render_detail` (about 11236) and the
+  `action == "redownload"` branch of `/api/unit` (about 14206).
+  - The button was enabled whenever the book had a valid ASIN, and the server queued a wishlist row on that test alone.
+  - The Wishlist rail tab and the watcher are shown only when `watcher_mod.configured()` is true.
+  - So a library-only install queued a job that nothing would ever fetch, and there was no Wishlist to manage it from.
+- **Status** Fixed in commit `e337878`. FIXES.md is in a separate commit.
+
+### Changes
+
+- `audiobind/web.py`, book window: with no configured watcher (the same check that hides the Wishlist tab), Re-download
+  is rendered **disabled** and its title names the prerequisite. A hint under the actions row reads "Re-download asks
+  your tracker for a fresh copy, so it needs downloading set up first: Settings › Watcher" and links to
+  `/settings?tab=watcher`. That tab is always rendered, so the link is never dead.
+  - With a watcher configured, the button keeps its existing behaviour, including the existing no-ASIN disabled state.
+- `audiobind/web.py`, `/api/unit` `redownload`: before any lookup or write, a request made without a configured
+  watcher gets **409** and nothing is queued. The error reads: "…downloading is not set up, so nothing was queued.
+  Set it up in Settings > Watcher, then try again. Your current copy is untouched." The response also carries
+  `"settings": "/settings?tab=watcher"`.
+  - This also covers a stale page and the older client path that sends the ASIN in the payload.
+  - The existing JS shows `error` in a toast and re-enables the button.
+- `docs/using.md`: the book-window section now describes Re-download: it deletes nothing, the job goes on the
+  Wishlist, and it needs a configured watcher, with a link to Settings > Watcher.
+- `tests/test_redownload_needs_watcher.py` (new, 5 tests). With no watcher:
+  - the request is refused with the Settings pointer, no wishlist row is written and the book is unchanged;
+  - the payload-ASIN path is refused too;
+  - the window shows the disabled button and the hint links to `/settings?tab=watcher`.
+
+  The other 2 tests are controls with a watcher: the button is live with no hint, and the request still queues.
+- Existing tests that exercise a working Re-download now say they assume a watcher. Each test's `setUp` patches
+  `web.watcher_mod.configured` to `True`, and the patch is undone in cleanup. Before this fix those tests were
+  silently relying on a library-only install accepting the request. Affected classes:
+  - `RedownloadTests` and `RedownloadButtonTests` in `tests/test_redownload.py`
+  - `ReplacementCase` in `tests/test_audit_p3.py`
+  - `RedownloadConfirmationTests` in `tests/test_audit_p1.py`
+  - `DetailCase` in `tests/test_audit_p7_detail.py`
+
+  The assertions are unchanged.
+
+### Regression evidence
+
+The new module, run against `audiobind/web.py` at HEAD (base). The file was swapped in and restored by `/tmp/ux8_before.py`:
+
+```text
+FAIL: test_a_request_carrying_its_own_asin_is_refused_too
+FAIL: test_the_book_window_explains_the_prerequisite_and_links_to_settings
+FAIL: test_the_request_is_refused_and_nothing_is_queued
+Ran 5 tests in 2.596s
+FAILED (failures=3)
+restored: True
+```
+
+With the fix, the new module plus every module that touches re-download:
+
+```text
+$ python3 -m unittest tests.test_redownload_needs_watcher tests.test_redownload tests.test_audit_p3 \
+    tests.test_audit_p1 tests.test_audit_p7_detail tests.test_redownload_not_queued tests.test_manual_outcome \
+    tests.test_adopt_snatched tests.test_watcher_uncertain_handoff tests.test_advice_names_real_buttons
+Ran 166 tests in 48.685s
+OK
+```
+
+### Gate (run on `e337878`)
+
+```text
+$ python3 -m unittest discover -s tests -q      # via /tmp/ux8_gate.py suite (log /tmp/ux8_suite.log)
+Ran 4634 tests in 1030.543s
+OK
+
+$ python3 docs/verify-page.py
+OSError: [Errno 98] Address already in use      # 8099 held by another worktree; rerun on a free port via runpy
+$ python3 /tmp/ux8_gate.py verify                # sets VERIFY_PORT in-process, then runs docs/verify-page.py
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD   # ruff 0.17.4; `ruff` is not on PATH
+working tree: 1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.  (no invalid-syntax)
+base HEAD:    1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.
+```
+
+Every ruff rule has the same count as the base, with zero invalid-syntax. The suite count is the ux-7 count (4629)
+plus the 5 new tests.
+
+`tests.matchbench` was not run because matching, tiering and unit selection are untouched.
+
+### Needs decision
+
+- **What "set up" means.** The gate is `watcher_mod.configured()`, meaning every tracker setting is filled in. That is
+  the same check that decides whether the Wishlist tab and the watcher bar appear, so a queued job always has a visible
+  place to be managed. A watcher that is configured but **disabled** (for example, no qBittorrent address yet) or
+  **paused** still accepts the request. The Wishlist's watcher bar already shows that state and links to Settings.
+  The owner should decide whether Re-download should also refuse in those states. I did not guess.
+- **The rest of the brief.** Nothing else in it is open.
 
 ## 2026-12-17-ux-7 — MED — Discover and Series actions become stuck after connection failures
 
