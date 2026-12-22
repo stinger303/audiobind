@@ -161,9 +161,10 @@ The numbers come from one read-only qBittorrent request per cycle plus a ledger 
 watcher spent; the tracker is never asked. The site's own wedge count is not read, so the reserve is
 enforced against the ledger: the watcher stops spending once the last 24 hours reach the daily cap minus
 the reserve. **If qBittorrent cannot be read, no credit is spent that cycle** (books that are already
-free still go through, and a torrent that is already free never touches the budget). A refused book
-stays wanted with the reason in its note. A torrent qBittorrent no longer has counts as satisfied. A
-dry run says what it would have spent and never writes the ledger.
+free still go through, and a torrent that is already free never touches the budget). This includes a
+successful HTTP response whose JSON is not a torrent list. A refused book stays wanted with the
+reason in its note. A torrent qBittorrent no longer has counts as satisfied. A dry run says what it
+would have spent and never writes the ledger.
 
 With the settings in place, a background thread works through the wishlist every
 `WATCH_INTERVAL_MIN` minutes (the interval and the books-per-cycle cap are editable in

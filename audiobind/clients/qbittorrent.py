@@ -191,7 +191,9 @@ class QbitClient(DownloadClient):
             data = json.loads(answer.decode("utf-8", "replace"))
         except ValueError:
             raise QbitError("qBittorrent answered the torrent list with something unreadable", kind=ERROR) from None
-        return data if isinstance(data, list) else []
+        if not isinstance(data, list):
+            raise QbitError("qBittorrent answered its torrent list with something unexpected", kind=ERROR)
+        return data
 
     def incomplete(self, category: str, done: float) -> int:
         """Read-only: how many torrents in ``category`` are below progress ``done``, in ONE request."""

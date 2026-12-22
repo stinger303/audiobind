@@ -310,3 +310,15 @@ class TestLargeAnswer(QbitCase):
         with self.assertRaises(qbit.QbitError) as ctx:
             self.client().snatch_state("mam-audiobooks")
         self.assertIn("answered the torrent list with something unreadable", str(ctx.exception))
+
+    def test_a_json_error_object_is_not_an_empty_torrent_list(self):
+        self.serve(b'{"error": "torrent list unavailable"}')
+        client = self.client()
+        for method, args in ((client.snatch_state, ("mam-audiobooks",)),
+                             (client.incomplete, ("mam-audiobooks", 0.999)),
+                             (client.progress, (["a" * 40],)),
+                             (client.places, (["a" * 40],))):
+            with self.subTest(method=method.__name__):
+                with self.assertRaises(qbit.QbitError) as ctx:
+                    method(*args)
+                self.assertEqual(ctx.exception.kind, "error")

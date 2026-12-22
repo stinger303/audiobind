@@ -1,3 +1,107 @@
+# FIXES — pass/wq-2026-12-20-core-13
+
+## 2026-12-20-core-13 — MED BUG — Malformed download-client responses defeat fail-closed budget checks
+
+- Target — `/opt/data/wt-wq-2026-12-20-core-13`, branch `pass/wq-2026-12-20-core-13`, base `4a2a6d4`.
+- Source — `review-2026-12-20-core-47cd859.md`.
+
+### What changed
+
+`QbitClient._info()` previously returned an empty list for any successfully decoded non-list JSON
+response. This made an HTTP 200 error object appear to the watcher as a successful read with zero
+torrents. `_info()` now raises `QbitError` (a `ClientError`, kind `error`) for any non-list JSON.
+The existing watcher `_budget()` error handler marks the budget unknown and blocks freeleech
+credit spending. A valid empty list is still a successful read.
+
+- `tests/test_qbit.py` exercises `snatch_state`, `incomplete`, `progress` and `places` against a
+  local fake HTTP 200 JSON error response, requiring `QbitError` for each.
+- `tests/test_watcher_budget.py` passes the same malformed response through the actual client
+  and `_budget()`, requiring an unknown budget and denied credit spending.
+- `docs/acquisition.md` documents the malformed-response case in the account budget section.
+
+### Regression proof
+
+Before the fix, the two new tests failed on all four client methods and the watcher budget:
+
+```text
+AssertionError: QbitError not raised
+AssertionError: False is not true
+----------------------------------------------------------------------
+Ran 2 tests in 0.537s
+
+FAILED (failures=5)
+```
+
+After the fix, `python3 -m unittest -q tests.test_qbit tests.test_watcher_budget tests.test_client_conformance`
+exited 0:
+
+```text
+wishlist watcher: could not read snatch state from qBittorrent (qBittorrent answered its torrent list with something unexpected) - no freeleech credit will be spent this cycle
+----------------------------------------------------------------------
+Ran 71 tests in 12.012s
+
+OK
+```
+
+### Gate
+
+Run after the fix commit `ff2a5c7`; the final amendment adds this report only. Raw gate logs
+are in `/tmp/audiobind-core-13.NUeBi4/`.
+
+`python3 -m unittest discover -s tests -q` (backgrounded, exit 0):
+
+```text
+----------------------------------------------------------------------
+Ran 4689 tests in 1044.424s
+
+OK
+```
+
+`python3 docs/verify-page.py` initially exited 1 with `OSError: [Errno 98] Address already in use`.
+The throwaway UI check was rerun with `VERIFY_PORT=46705` and exited 0:
+
+```text
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check .` (ruff 0.17.4, existing binary added to PATH) exited 1 on pre-existing lint findings:
+
+```text
+Found 1142 errors.
+[*] 58 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+`python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=4a2a6d4` gave identical rule counts for
+the fix and the base, including zero `invalid-syntax` findings. The statistics for both revisions:
+
+```text
+1048 E501  line-too-long
+  26 I001  unsorted-imports
+  20 F401  unused-import
+  16 B905  zip-without-explicit-strict
+  15 UP031 printf-string-formatting
+   4 F541  f-string-missing-placeholders
+   2 UP032 f-string
+   2 B023  function-uses-loop-variable
+   2 W292  missing-newline-at-end-of-file
+   2 UP037 quoted-annotation
+   2 F811  redefined-while-unused
+   2 B007  unused-loop-control-variable
+   1 E741  ambiguous-variable-name
+Found 1142 errors.
+```
+
+The repository lint gate passes with no new findings. Matching, tiering and unit selection are
+unaffected, so `tests.matchbench` is outside the required checks for this fix.
+
+### Needs decision
+
+None.
+
+---
+
 # FIXES — pass/wq-2026-12-20-core-11
 
 ## 2026-12-20-core-11 — MED BUG — Scan requests can be lost while the daemon consumes them

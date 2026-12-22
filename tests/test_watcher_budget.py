@@ -163,6 +163,16 @@ class TestWedgeBudget(BudgetCase):
         self.assertEqual(self.row("B000000002")["status"], "downloading")
         self.assertEqual(self.ledger(), 0)
 
+    def test_malformed_qbit_torrent_list_blocks_credits(self):
+        client = qbit.QbitClient("http://qbit.example", "admin", "pw")
+        client.logged_in = True
+        with mock.patch.object(watcher, "make_client", return_value=client), \
+                mock.patch.object(client, "_get", return_value=(200, b'{"error": "unavailable"}')), \
+                mock.patch.object(client, "logout"):
+            budget = self.w._budget(self.state, {})
+        self.assertTrue(budget.unknown)
+        self.assertFalse(budget.may_spend()[0])
+
     def test_dry_run_never_writes_the_ledger(self):
         self.set_budget(wedge_per_cycle=1)
         self.want("B000000001", title="Project Hail Mary")
