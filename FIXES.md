@@ -1,4 +1,107 @@
-# FIXES — pass/wq-2026-12-22-core-3
+# FIXES — pass/wq-2026-12-20-core-14
+
+## 2026-12-20-core-14 — MED RELIABILITY — Missing torrents remain marked as downloading indefinitely
+
+- Target — `/opt/data/wt-wq-2026-12-20-core-14`, branch `pass/wq-2026-12-20-core-14`, base `0dc98e7`.
+- Source — `review-2026-12-20-core-47cd859.md`.
+- Code commit — `3430a97` (this report is amended into the same finding commit).
+
+### What changed
+
+`Watcher._mark_downloaded()` (`audiobind/watcher.py`) only acted when `progress.get(digest)` gave a value
+at or above `DONE_PROGRESS`. A hash the client did not list returned `None` and was skipped every cycle, so
+the row stayed **downloading** with no note. The brief cites lines 1369-1395, but earlier commits on this
+branch moved the code. It is now in `_mark_downloaded` and `_mark_missing`.
+
+The new `Watcher._mark_missing()` runs after a **successful** client read:
+
+- The first read that does not list a `downloading` row's hash only records when that happened
+  (`self._missing_seen`). It writes one info log line and leaves the row unchanged. A client that is
+  still loading its torrents after a restart can answer with a short list.
+- If the next successful read still does not list the hash, the row moves `downloading -> error`. This
+  move already exists in `WISHLIST_TRANSITIONS`, so the state machine is unchanged. The move uses
+  `expect=downloading`, sets `checked=True`, and adds the new `MISSING_NOTE`, for example: "torrent <hash>
+  is no longer in qBittorrent (checked <t1> and <t2>) - removed from the client? Retry searches again".
+  The row is an ordinary error row, so Retry works.
+- A read that lists the torrent again forgets the first miss. So does a row that leaves `downloading`
+  or gets a new hash.
+- A failed read (`ClientError`) returns before this code, as before, so it never counts.
+- The cycle summary gets a `missing` count.
+
+Docs: `docs/acquisition.md` (step 4) and `docs/using.md` (wishlist states) describe the new outcome.
+
+### Regression evidence
+
+New file `tests/test_watcher_missing_torrent.py`, 6 cases:
+
+- two misses lead to error, with the hash in the note, `checked_at` set, and Retry back to wanted
+- a torrent listed again resets the count
+- failed reads never mark anything
+- only the missing row of two moves
+- a row that moved on is forgotten
+- a finished torrent still becomes downloaded
+
+Before the fix (HEAD's `watcher.py` in a throwaway copy, `/tmp/core14_prefix_check.py`):
+
+```
+BEFORE FIX exit 1
+Ran 6 tests in 0.072s
+FAILED (errors=6)
+```
+
+Most of these are TypeErrors: the old `_mark_downloaded` has no `summary` parameter. The behaviour
+assertions (row still `downloading`) are covered by the same cases after the fix. After the fix, the
+targeted files `tests.test_watcher_missing_torrent tests.test_wishlist_held tests.test_scan_on_arrival`
+gave `Ran 58 tests ... OK`.
+
+### Gate (run on commit `3430a97`)
+
+`python3 -m unittest discover -s tests -q` (background, exit 0). Tail of the output:
+
+```
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4706 tests in 1035.416s
+
+OK
+```
+
+`python3 docs/verify-page.py`: the default port 8099 was held by another worktree (`OSError: [Errno 98]
+Address already in use`). I reran it in-process with `VERIFY_PORT=8143` (`/tmp/core14_verify_page.py`):
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics`: ruff is not on PATH. I ran
+`/home/hermes/.hermes/home/.local/bin/ruff` (0.17.4) via `briefs/tools/ruff_stats_s5.py`. The working
+tree and base `0dc98e7` are identical: `Found 1142 errors.`, 1048 E501, 26 I001, 20 F401, 16 B905,
+15 UP031, 4 F541, and 0 invalid-syntax. The first draft added one E501. I wrapped that line before
+this run. Every added line is 110 characters or fewer (`/tmp/core14_long_lines.py` prints nothing).
+
+The matchbench was not run: this change does not touch matching, tiering or unit selection.
+
+### Needs decision
+
+1. **Auto-retry of a missing torrent.** A row marked missing is an ordinary `error` row. After
+   `AUTO_RETRY_S` (24 h), `_auto_retry` puts it back to `wanted` and searches again. If the tracker
+   still offers the same, already-snatched torrent, `_adopt` returns `RE_ADD` and it is
+   **downloaded again**, with the same freeleech decision and credit budget. That is automatic
+   recovery for a torrent the client lost. It can also download again a torrent the owner removed on
+   purpose. If removal should mean "stop", one option is to park these rows for owner review (the
+   existing `handoff_review` flag), so only an explicit Retry moves them. I did not choose for you.
+2. **Progress-only clients.** Deluge, Transmission and rTorrent leave out of `progress()` a torrent
+   whose progress field cannot be parsed. Such a torrent looks missing, and after two cycles it would
+   be marked error. qBittorrent uses `places()`, which defaults to 0.0, so it is not affected. A fix
+   would need each client to report which hashes it has as well as their progress. That is outside
+   this finding.
+3. **Restart.** The first-miss record is kept in memory only. After a daemon restart, a missing torrent
+   needs two more cycles before its row moves. This errs toward the safe side, so I left it.
+
+Not done in this pass, per the brief: no version bump, tag, push, merge, docker build, or deploy.
 
 ## 2026-12-22-core-3 — HIGH BUG — Crash during a newly pinned download leaves it permanently skipped
 

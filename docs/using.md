@@ -346,7 +346,9 @@ on the Wishlist tab is the wishlist size.
 ![The Wishlist tab: each wanted book with its state, the last check and Retry / Remove](screenshot-wishlist.png)
 
 A wishlist row moves through these states: **wanted** → **downloading** (sent to qBittorrent) →
-**downloaded** (the torrent finished; the book is waiting to be converted). The moment a row turns
+**downloaded** (the torrent finished; the book is waiting to be converted). A **downloading** row whose
+torrent is no longer in qBittorrent on two watcher cycles in a row turns **error**, with a note saying
+the torrent is gone from the client. The moment a row turns
 **downloaded** the watcher asks for the next scan pass, so the book is picked up within moments rather
 than at the next interval (a pass already running is followed by exactly one more; a watcher dry run or
 a paused watcher asks for nothing). The row is **removed**

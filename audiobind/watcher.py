@@ -97,6 +97,9 @@ DONE_PROGRESS = 1.0
 #: down its ordinary path. Never a summary key: _one turns it into "sent" (or the path's own outcome).
 RE_ADD = "re_add"
 DOWNLOADED_NOTE = "downloaded - waiting for the converted book"
+#: 2026-12-20-core-14: the note on a ``downloading`` row whose torrent the download client no longer has
+MISSING_NOTE = ("torrent {digest} is no longer in {client} (checked {first} and {now}) - removed from the "
+                "client? Retry searches again")
 #: unit statuses that mean the book is in the library: converted here, or found already
 #: published ("ready" with an output file - a dry-run "ready" has none)
 PUBLISHED = ("converted", "ready")
@@ -1008,6 +1011,10 @@ class Watcher:
         self._author_asked: dict[str, float] = {}
         #: the same for the runtime confirmation (``_confirm_hours``)
         self._hours_asked: dict[str, float] = {}
+        #: 2026-12-20-core-14: (ASIN, hash) -> when a successful client read first did not list a
+        #: ``downloading`` row's torrent. The second such read in a row moves it to "error"; one read
+        #: that lists it again (or a row that moved on) forgets it.
+        self._missing_seen: dict[tuple[str, str], float] = {}
         #: set by the daemon only: a settings save that completes the configuration may start the
         #: timed loop (the web page never restarts the daemon, and tests never start a thread this way)
         self.autostart = False
@@ -1230,7 +1237,7 @@ class Watcher:
         # (which protects tracker requests) has no say. A VPN that is down is exactly when someone
         # is looking at the page and wants finished torrents to read "downloaded".
         try:
-            summary["downloaded"] = self._mark_downloaded(state, summary["watcher_dry_run"])
+            summary["downloaded"] = self._mark_downloaded(state, summary["watcher_dry_run"], summary)
         except Exception:  # noqa: BLE001 - a progress check must never end the cycle
             log.exception("wishlist watcher: download progress check failed")
         verdict, reason, observed = self._egress_guard(state, route)
@@ -1438,7 +1445,7 @@ class Watcher:
         except Exception:  # noqa: BLE001 - a scan request must never end the watcher cycle
             log.exception("wishlist watcher: could not request a scan for %s", asin)
 
-    def _mark_downloaded(self, state, dry_run: bool = False) -> int:
+    def _mark_downloaded(self, state, dry_run: bool = False, summary: dict | None = None) -> int:
         """After the search phase: ``downloading`` rows whose torrent is finished become
         ``downloaded``. Read-only against qBittorrent; one request for the whole batch. A
         qBittorrent failure is logged once and every row is left as it is.
@@ -1449,6 +1456,7 @@ class Watcher:
         rows = [r for r in state.wishlist_all()
                 if r["status"] == WISHLIST_DOWNLOADING and (r.get("torrent_hash") or "").strip()]
         if not rows:
+            self._missing_seen.clear()
             return 0
         client = make_client()
         try:
@@ -1460,6 +1468,9 @@ class Watcher:
         finally:
             client.logout()
         moved = 0
+        missing = self._mark_missing(state, rows, progress)
+        if summary is not None:
+            summary["missing"] = missing
         for row in rows:
             digest = row["torrent_hash"].strip().lower()
             done = progress.get(digest)
@@ -1473,6 +1484,36 @@ class Watcher:
                 log.info("wishlist watcher: %s (%s) finished downloading", row["asin"], row["title"])
                 if not dry_run:
                     self._ask_for_scan(row["asin"], row["title"])
+        return moved
+
+    def _mark_missing(self, state, rows: list[dict], progress: dict[str, float]) -> int:
+        """2026-12-20-core-14: ``downloading`` rows whose torrent a SUCCESSFUL client read did not list.
+        One such read only remembers it (a client still loading its torrents after a restart answers
+        with a short list); the next successful read that still does not list it moves the row to
+        "error" with MISSING_NOTE - an ordinary error row, so Retry (or the auto-retry) searches again.
+        A failed read never gets here. Returns how many rows moved."""
+        now = time.time()
+        live = {(r["asin"], r["torrent_hash"].strip().lower()) for r in rows}
+        for key in [k for k in self._missing_seen if k not in live]:
+            del self._missing_seen[key]  # the row moved on, or now carries another hash
+        moved = 0
+        for asin, digest in sorted(live):
+            if digest in progress:
+                self._missing_seen.pop((asin, digest), None)
+                continue
+            first = self._missing_seen.get((asin, digest))
+            if first is None:
+                self._missing_seen[(asin, digest)] = now
+                log.info("wishlist watcher: %s - torrent %s not listed by %s; checked again next cycle",
+                         asin, digest, client_label())
+                continue
+            note = MISSING_NOTE.format(digest=digest, client=client_label(), first=_stamp(first),
+                                       now=_stamp(now))
+            if state.wishlist_set_status(asin, WISHLIST_ERROR, expect=WISHLIST_DOWNLOADING, note=note,
+                                         checked=True):
+                moved += 1
+                log.warning("wishlist watcher: %s - %s", asin, note)
+            self._missing_seen.pop((asin, digest), None)
         return moved
 
     def _egress_guard(self, state, route: TrackerRoute | None = None) -> tuple[str, str, str]:

@@ -242,7 +242,10 @@ cycle with no restart):
    torrent finishes in qBittorrent, and its row is removed once Audiobind has converted it and the
    book is in your library. The flip to **downloaded** also asks the scan loop for the next pass (the
    same request as **Scan for new books**; it coalesces, and it is not made in a watcher dry run), so the
-   book does not wait out `SCAN_INTERVAL_MIN`.
+   book does not wait out `SCAN_INTERVAL_MIN`. A **downloading** book whose torrent qBittorrent no
+   longer lists (removed from the client) on two cycles in a row becomes **error**, and its note names
+   the torrent hash and both checks; **Retry** searches for it again. A cycle that cannot reach
+   qBittorrent changes nothing.
 5. The only match is one your account **already snatched**: its `.torrent` is read for the info hash
    and qBittorrent is asked about it. Still in qBittorrent (complete, downloading or paused): the row
    follows that torrent and nothing is added. **No longer in qBittorrent** (reset, pruned, replaced):
