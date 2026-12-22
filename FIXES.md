@@ -1,3 +1,127 @@
+# FIXES — pass/wq-2026-12-19-web-7
+
+## 2026-12-19-web-7 — MED BUG — Partial source deletion reports an incorrect number of removed files
+
+- **Target**: `/opt/data/wt-wq-2026-12-19-web-7`, branch `pass/wq-2026-12-19-web-7`, base `2714a09`.
+- **Source**: review-2026-12-19-web-5c9f92d.md. The cited block (web.py 14444-14469 at `5c9f92d`) is
+  byte-identical at HEAD, where it sits at `audiobind/web.py:14843-14871`.
+- **Commit**: `45e5342` (regression tests only; **no code change**). This FIXES.md entry is the second commit.
+
+### Verdict: does not reproduce at HEAD
+
+The finding says `remaining = {f for f in trashed_before if os.path.lexists(f)}` checks the original
+paths, which were renamed away. If that were true, survivors under their hidden names would count as
+removed. The code does not do that:
+
+- `trashed_before` is built from `source_staged` (web.py:14844).
+- `source_staged = staged_entries(source_trash, lib_root, current)` (web.py:14716).
+- `staged_entries()` (web.py:12775) keys every entry by its **hidden staging path**:
+  `(trash / path.relative_to(target)).relative_to(root)`.
+- So `remaining` already counts survivors under their temporary names, and it is measured **before**
+  `put_back()` moves them home. That is the order the expected behaviour asks for.
+
+Observed at HEAD with a probe: a 3-target unit (`Foo Part 1..3`, 2 files each) where the second
+target's removal fails gives this response:
+
+```
+STATUS 500 {'error': 'the source was only partly deleted (2 of 6 files removed) before a file system
+error (EACCES; details in the Audiobind log). ...', 'source_partial': True}
+TREE .../library/Author ['Bar', 'Foo Part 2', 'Foo Part 3'] []
+TREE .../library/Author/Foo Part 2 [] ['01.mp3', '02.mp3']
+TREE .../library/Author/Foo Part 3 [] ['01.mp3', '02.mp3']
+```
+
+The count is right, both survivors are back under their own names, and no `.audiobind-delete-*` name
+is left behind.
+
+### What changed
+
+There is no production change. Two regression tests in `tests/test_delete_errors.py` pin the
+behaviour. They wrap the real `remove_trashed` and make call N raise EACCES, so they need no chmod
+and also run as root:
+
+- `test_partial_count_is_taken_from_the_staged_names` checks the following:
+  - exactly `(2 of 6 files removed)`;
+  - one target gone and two restored, each with both files;
+  - no hidden staging names left;
+  - the row is kept and the output is untouched.
+- `test_a_failure_before_any_removal_is_kept_not_partial`: a failure on the first target is a 200
+  `source_kept`, not `source_partial`, and all three targets come back whole.
+
+### Fails-before / passes-after (mutation proof)
+
+The code is already right, so a "before" state for these tests has to be made by re-introducing the
+bug. `/tmp/web7_mutate.py` applies each mutant to `web.py` in turn, runs `tests.test_delete_errors`,
+and restores the file (`restored: True`):
+
+```
+== mutant A: count after put_back: exit 1
+FAIL: test_a_failure_before_any_removal_is_kept_not_partial ... AssertionError: 500 != 200
+FAIL: test_partial_count_is_taken_from_the_staged_names ...
+AssertionError: '(2 of 6 files removed)' not found in 'the source was only partly deleted (6 of 6 files removed) ...'
+FAIL: test_permission_denied_is_reported_separately_from_read_only ... AssertionError: 500 != 200
+FAIL: test_read_only_mount_says_read_only ... AssertionError: 500 != 200
+Ran 6 tests  FAILED (failures=4)
+== mutant B: count original names: exit 1
+(same four failures, same "6 of 6 files removed")
+restored: True
+```
+
+Mutant A produces exactly the symptom the review predicted ("every file was removed"). The new tests
+catch it, and so do two existing tests, so the old suite would also have gone red on it. At HEAD all
+6 tests in `tests.test_delete_errors` pass:
+
+```
+Ran 6 tests in 3.176s
+OK
+```
+
+### Gate (run on `45e5342`)
+
+`python3 -m unittest discover -s tests -q` (backgrounded, exit 0):
+
+```
+Ran 4678 tests in 1028.648s
+OK
+```
+
+`python3 docs/verify-page.py`: 8099 was held by another worktree (`OSError: [Errno 98] Address
+already in use`), so the script was re-run through runpy with `VERIFY_PORT=53349` (`/tmp/web7_verify.py`).
+Last line:
+
+```
+FAILURES: none
+```
+
+`ruff check .`: `ruff` is not on PATH here. `python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=2714a09`
+ran ruff 0.17.4 on HEAD and on a `git archive` of the base. The statistics are identical, with
+**0 invalid-syntax** and no new E501:
+
+```
+=== HEAD working tree                 === base 2714a09
+1048 E501  line-too-long              1048 E501
+  26 I001  unsorted-imports             26 I001
+  20 F401  unused-import                20 F401
+  16 B905  zip-without-explicit-strict  16 B905
+  15 UP031 printf-string-formatting     15 UP031
+   4 F541  f-string-missing-placeholders 4 F541
+   2 UP032 / B023 / W292 / UP037 / F811 / B007, 1 E741 (same on both)
+Found 1142 errors.                    Found 1142 errors.
+```
+
+`python3 -m tests.matchbench` was not run. Nothing in matching, tiering or unit selection changed.
+
+### For the owner (not changed, no decision guessed)
+
+- **The finding is a false positive at HEAD.** The cited code is identical at the reviewed revision
+  `5c9f92d`, so the review misread `staged_entries()` rather than finding something fixed since.
+- **Adjacent edge case, outside this finding.** When `put_back()` cannot return a survivor (something
+  new has appeared at its original name), its return value is dropped at web.py:14859. The file stays
+  under its hidden name, and its journal entry is kept for startup recovery. The response still says
+  "Nothing else was touched" (partial case) or "source kept" (zero-removed case). Neither answer
+  mentions a file now parked under a hidden name. Changing that wording or status is a product call,
+  so it is left as is.
+
 # FIXES — pass/wq-2026-12-19-web-5
 
 ## 2026-12-19-web-5 — MED BUG — Concurrent metadata edits can erase corrections or resurrect deleted rows
