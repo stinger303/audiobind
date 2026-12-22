@@ -1,4 +1,83 @@
-# FIXES — pass/wq-2026-12-19-web-7
+# FIXES — pass/wq-2026-12-19-web-9
+
+## 2026-12-19-web-9 — MED SECURITY — Read-scoped API credentials can access owner account information
+
+- **Target**: `/opt/data/wt-wq-2026-12-19-web-9`, branch `pass/wq-2026-12-19-web-9`, base `6504197`.
+- **Source**: review-2026-12-19-web-5c9f92d.md. The cited lines resolve at HEAD: `GET_OWNER_ONLY` and
+  `route_scope()`, the `/api/settings-panel` branch of `do_GET`, and `_account_tab()`.
+- **Commit**: `10b4e41` (fix, tests and doc). This FIXES.md entry is the second commit.
+
+### Root cause
+
+`GET /api/settings-panel?tab=account` returns `_account_tab()`: `render_account_section()` (the
+owner's username) plus `render_api_keys_section()` (every credential's label, id, scope, created and
+last-used time). `route_scope()` returned `"read"` for every GET outside
+`GET_OWNER_ONLY = ("/api/credentials", "/api/account")`. Its scope could never depend on `?tab=`,
+because `_api_key_status()` was given the path after `do_GET` had already removed the query. So a
+`read` (or `write`) credential got the panel the owner-only `/api/credentials` GET refuses.
+
+### What changed
+
+- `audiobind/web.py`
+  - New `SETTINGS_OWNER_TABS = ("account",)`.
+  - For `GET`/`HEAD` on `SETTINGS_PANEL_ROUTE`, `route_scope()` now reads `?tab=` exactly as the
+    handler does: the first value from `parse_qs`, stripped and lower-cased, as in
+    `render_settings_panel`. It returns `OWNER` for those tabs, so `Account`, ` account `, a
+    trailing `/`, or `tab=account&tab=library` cannot slip past.
+  - `_api_key_status()` now passes `self.path`, the full request target, to `route_scope()`. That
+    function already split off the query itself.
+  - Other panels are still plain reads. The owner's session and the legacy password Bearer are
+    unchanged: they never go through `route_scope`.
+- `tests/test_audit_p6_apikeys.py`
+  - `ScopeTests.test_no_credential_gets_the_account_settings_panel`: `read` and `write` credentials
+    get 403 on five spellings of the account tab. The body carries neither the username nor any
+    `class="ab-key` row. `tab=library` stays 200. The owner session gets 200, and its body includes
+    both markers, so the negative checks test something real.
+  - `RouteTableTests.test_the_table_only_uses_known_scopes`: four new `route_scope` assertions for
+    the panel route.
+  - **Fails before, passes after**: with the `web.py` change stashed, both tests FAIL
+    (`Ran 30 tests ... FAILED (failures=2)`). With it applied, `Ran 30 tests ... OK`.
+- `docs/install.md` (API credentials): neither scope can list credentials or read the Settings →
+  Account panel.
+
+### Gate
+
+`python3 -m unittest discover -s tests -q` at `10b4e41`, as a background task with exit code 0. Last lines:
+
+```
+----------------------------------------------------------------------
+Ran 4679 tests in 1086.748s
+
+OK
+```
+
+`python3 docs/verify-page.py`. It was run in-process on a free `VERIFY_PORT` because 8099 may be held
+by another worktree. Last lines:
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check .`: `ruff` is not on PATH, so this used `briefs/tools/ruff_stats_s5.py --base=6504197`
+(ruff 0.17.4). HEAD and base are **identical**: 1142 findings, 1048 E501, 26 I001, 20 F401,
+16 B905, 15 UP031, 4 F541, and 2 or fewer each of UP032, B023, W292, UP037, F811, B007 and E741.
+There are **0 invalid-syntax** findings and nothing new.
+
+`python3 -m tests.matchbench`: not run. Matching, tiering and unit selection are untouched.
+
+### Needs decision
+
+None for this finding. One related point for the owner:
+
+- The `install.md` scope table still says `read` covers "every `GET` under `/api/`". The paragraph
+  under it now lists the exceptions, so the table was left alone (minimal change).
+
+---
+
+<!-- earlier pass: FIXES — pass/wq-2026-12-19-web-7 -->
 
 ## 2026-12-19-web-7 — MED BUG — Partial source deletion reports an incorrect number of removed files
 
