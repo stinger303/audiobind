@@ -1,3 +1,97 @@
+# FIXES — pass/wq-2026-12-22-core-10
+
+## 2026-12-22-core-10 — MED BUG — Resume can be overwritten by an earlier Stop operation
+
+- Target: `/opt/data/wt-wq-2026-12-22-core-10`, branch `pass/wq-2026-12-22-core-10`, base `16c828d`.
+  Fix commit: `b9d1038`.
+- Source: `review-2026-12-22-core-cb3584f.md`. The cited lines (`control.py` 88-92, `pipeline.py` 1660-1663)
+  resolve at the base.
+
+### Root cause
+
+The pipeline's `except Stopped` handler ended with an unconditional `CONTROL.pause()`. Suppose a Resume
+(`change_paused(False)`, which saves `paused=False` and runs `_paused.clear()`) arrived after the encoder
+raised `Stopped` but before that handler ran. The old Stop then paused the daemon again, while the saved
+setting said "resumed". `Control.stop()`, used by the SIGTERM path, had the same shape: it called
+`pause()` after the slow ffmpeg termination, so it could also land on top of a Resume made meanwhile.
+
+### What changed
+
+- `audiobind/control.py`:
+  - Every Stop and every Resume now bumps a mode generation (`_mode_gen`) under `_mode_lock`.
+  - A Stop records its own generation in `_stop_gen`, and `Stopped.__init__` captures it as
+    `exc.generation`. It is the generation of the Stop being answered, not the current one. So a Resume
+    that lands between the `stop_requested` check and the `raise` is still recognised as newer.
+  - The new `hold_after_stop(generation)` re-applies the hold only while that Stop is still the latest
+    mode change. Otherwise it does nothing and returns False.
+  - `change_stop()` and `stop()` share `_begin_stop()`, which sets the stop flag and the hold together.
+    `stop()` now does this under the lock, before terminating ffmpeg, instead of pausing afterwards.
+- `audiobind/pipeline.py`: the `Stopped` handler calls `CONTROL.hold_after_stop(exc.generation)` instead of
+  `CONTROL.pause()`. The `interrupted` row and the retry-next-scan behaviour are unchanged.
+- `tests/test_core10_stop_generation.py` (6 tests):
+  - Private `Control`: a Resume after the Stop wins over the late hold. Without a Resume, the hold is still
+    applied. A Resume made while `stop()` terminates ffmpeg is not paused over. `Stopped` carries the
+    latest Stop's generation.
+  - Real `process_unit` handler, on the `test_d1_data_safety.PublishCase` harness: Stop arrives during the
+    audit, then Resume lands right after the `interrupted` row is recorded (after the raise, before the
+    hold). The daemon must stay unpaused with `paused=False` saved. With no Resume, the handler still holds.
+
+### Regression evidence
+
+The new test file was run against a `git archive` of the base (`/tmp/core10_base_check.py`):
+
+```
+FAIL: test_a_resume_after_stop_is_observed_keeps_the_daemon_running (...ResumeBeforeTheStopHandlerTests...)
+AssertionError: True is not false : the obsolete Stop handler paused over the newer Resume
+FAIL: test_a_resume_while_stop_terminates_ffmpeg_is_not_paused_over (...StopGenerationControlTests...)
+AssertionError: True is not false : stop() re-paused after a Resume made during termination
+ERROR x3: AttributeError: 'Control' object has no attribute 'stop_generation'   (new API, expected)
+Ran 6 tests in 0.068s
+FAILED (failures=2, errors=3)
+```
+
+With the fix, run together with the related stop/control suites (`test_d1_data_safety`,
+`test_audit_p2_controls`, `test_encode_correctness`, `test_fix_b3_ffmpeg_signal`): `Ran 65 tests in 8.234s` / `OK`.
+
+### Gate (run after commit `b9d1038`)
+
+`python3 -m unittest discover -s tests -q`:
+
+```
+Ran 4716 tests in 1124.292s
+
+OK
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py`. The env var was set in-process via runpy
+(`/tmp/core10_verify_page.py`):
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .`: `ruff` was not on PATH. It was run via `/tmp/core10_ruff_gate.py`,
+which calls `~/.local/bin/ruff` 0.17.4:
+
+```
+All checks passed!
+```
+
+Full `ruff check . --statistics`, worktree vs base `HEAD` (`briefs/tools/ruff_stats_s5.py`), with identical
+counts on both sides: 1048 E501, 26 I001, 20 F401, 16 B905, 4 F541, no invalid-syntax, `Found 1142 errors.`
+
+Matchbench was not run: no matching, tiering or unit-selection code changed.
+
+### Needs decision
+
+None. One side effect: if a Stop ends a conversion after a later Resume, the book is still recorded as
+`interrupted` (it really was stopped) and is retried on the next scan, which the Resume already requested.
+
+---
+
 # FIXES — pass/wq-2026-12-20-core-7
 
 ## 2026-12-20-core-7 — MED BUG — Same-codec files with incompatible audio parameters bypass normalization
