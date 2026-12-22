@@ -1601,19 +1601,21 @@ class Watcher:
         freeleech decision, budget gate and handoff). A .torrent with no readable hash stays a miss."""
         asin = row["asin"]
         label = client_label()
-        if dry_run:
+        try:
+            if dry_run or CONTROL.watcher_dry_run:
+                raise tracker.TrackerDownloadPreview("tracker download preview is enabled")
+            current = state.wishlist_get(asin)
+            if not current or current["status"] != WISHLIST_WANTED:
+                return "skipped"  # removed or changed by a click while this cycle ran
+            qb = self._qbit(holder)
+            digest = qbit.info_hash(client.download(pick.tid, False, lambda: CONTROL.watcher_dry_run))
+        except tracker.TrackerDownloadPreview:
             state.wishlist_record_check(
                 asin, f"dry run ({when}): would adopt the torrent already in {label}, or download "
                       f"#{pick.tid} again if {label} no longer has it - {why}", miss=False)
             log.info("wishlist watcher [dry run]: %s (%s) - would adopt an already-snatched torrent, or "
                      "re-download it if %s no longer has it: %s", asin, row["title"], label, why)
             return "would_adopt"
-        current = state.wishlist_get(asin)
-        if not current or current["status"] != WISHLIST_WANTED:
-            return "skipped"  # removed or changed by a click while this cycle ran
-        qb = self._qbit(holder)
-        try:
-            digest = qbit.info_hash(client.download(pick.tid, False))
         except tracker.TrackerRouteChanged:
             raise
         except tracker.TrackerError as exc:
@@ -1763,7 +1765,8 @@ class Watcher:
         decision = f"{why}; {credit_why}"
         # only a torrent that would cost a credit consults the budget; one that is already free never does
         allowed, refusal = (budget or Budget()).may_spend() if use_credit else (True, "")
-        if dry_run:
+
+        def would_send() -> str:
             if not allowed:
                 state.wishlist_record_check(asin, f"dry run ({when}): would NOT spend a credit - {refusal}", miss=False)
                 log.info("wishlist watcher [dry run]: %s (%s) - would not spend a credit: %s", asin, title, refusal)
@@ -1772,6 +1775,9 @@ class Watcher:
             log.info("wishlist watcher [dry run]: %s (%s) - would download %s%s", asin, title, decision,
                      " (would spend 1 wedge)" if use_credit else "")
             return "would_send"
+
+        if dry_run or CONTROL.watcher_dry_run:
+            return would_send()
         if not allowed:
             state.wishlist_record_check(asin, f"not downloaded ({when}): {refusal}", miss=False)
             log.info("wishlist watcher: %s (%s) - no credit spent: %s", asin, title, refusal)
@@ -1788,7 +1794,10 @@ class Watcher:
         log.info("wishlist watcher: %s (%s) - downloading %s", asin, title, decision)
         sent_before = getattr(client, "requests", None)
         try:
-            torrent = client.download(pick.tid, use_credit)
+            torrent = client.download(pick.tid, use_credit, lambda: CONTROL.watcher_dry_run)
+        except tracker.TrackerDownloadPreview:
+            state.settle_tracker_handoff(asin, None)
+            return would_send()
         except tracker.TrackerRouteChanged:
             state.settle_tracker_handoff(asin, None)
             raise

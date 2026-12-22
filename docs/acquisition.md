@@ -259,6 +259,9 @@ is skipped and the book's note says so; with Yes it is an ordinary candidate.
 The watcher has its own **Preview tracker downloads** switch (Settings > Watcher, or `WATCH_DRY_RUN`), separate from the
 library preview on the main page: it searches and notes what it *would* download, and downloads
 nothing. Clicking the switch saves the change immediately and confirms whether tracker download preview is on or off.
+Turning preview on during a cycle prevents further tracker downloads, including downloads waiting for
+the tracker's request spacing. A download already in progress can finish. A cycle started in preview
+stays in preview until it ends.
 Settings > **Watcher** shows its status (last and next cycle, last error, backoff),
 **Download wishlist** and **Pause watcher** (kept across restarts); these, and **Preview tracker downloads**, appear once the tracker settings are complete. The **Download wishlist** button also sits in the top bar of Discover books and the Wishlist, where it posts the same one-cycle action. It stays busy while the cycle runs,
 shows the result (including refusals or errors), and refreshes the Wishlist's statuses and notes when the

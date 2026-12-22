@@ -3416,3 +3416,106 @@ The match bench was not required because matching, tiering and unit selection di
 ### Needs decision
 
 None.
+
+---
+
+## 2026-12-20-core-12 — Enabling watcher preview mid-cycle does not prevent subsequent downloads
+
+**Fixed.** The watcher reads the effective preview switch after each search, before both the ordinary
+tracker download and the already-snatched torrent lookup. The tracker client checks the switch again
+after the rate limiter waits, before counting or sending the download request. If preview is enabled
+while a handoff is pending, the watcher closes the unsent handoff and records the normal preview
+outcome without spending a credit or marking the row as an error. Cycles started in preview stay in
+preview until they finish. `docs/acquisition.md` describes the switch's effect during a cycle.
+
+### Regression evidence
+
+Three new cases in `tests.test_watcher.TestDryRun` enable preview after the first of two downloads,
+while the tracker rate limiter waits, and after a search for an already-snatched torrent. They check
+the request count, preview result, wishlist state and, for normal downloads, the credit ledger and
+pending handoffs. The tests use fake tracker transports and a fake download client.
+
+`python3 -m unittest tests.test_watcher.TestDryRun -q` before the fix (exit 1), with these assertion failures:
+
+```
+AssertionError: Tuples differ: (2, 0) != (1, 1)
+AssertionError: Tuples differ: (0, 0) != (0, 1)
+AssertionError: Tuples differ: (1, 0, '') != (0, 1, '')
+----------------------------------------------------------------------
+Ran 5 tests in 0.103s
+
+FAILED (failures=3)
+```
+
+After the fix (exit 0):
+
+```
+----------------------------------------------------------------------
+Ran 5 tests in 0.089s
+
+OK
+```
+
+### Gate
+
+Target `pass/wq-2026-12-20-core-12` in `/opt/data/wt-wq-2026-12-20-core-12`. Gate run after code
+commit `35587e6`; the report-only amendment records its evidence in the same finding commit.
+
+`python3 -m unittest discover -s tests -q` (exit 0)
+
+```
+----------------------------------------------------------------------
+Ran 4687 tests in 1084.818s
+
+OK
+```
+
+The full suite's embedded match benchmark also reported `GATE: PASS`, with 0 decision changes,
+0 regressions and 0 new wrong picks. A separate match bench run was unnecessary because matching,
+tiering and unit selection did not change.
+
+`python3 docs/verify-page.py` initially exited 1 with `OSError: [Errno 98] Address already in use`
+on port 8099. The verifier was then run against a throwaway server using `VERIFY_PORT=33355` (exit 0).
+249 `ok` lines. Final output follows.
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check .` (Ruff 0.17.4, exit 1 for the existing baseline). Actual `ruff check . --statistics` output:
+
+```
+1048	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  20	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1142 errors.
+[*] 58 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Comparison of diagnostics by path, rule, message and source line against base `cae6e43`:
+
+```
+Baseline: 1142 After: 1142
+New diagnostics: 0 Removed diagnostics: 0
+Invalid-syntax: 0
+New E501: 0
+```
+
+All gates meet the repository's defined criteria. Raw gate logs are in `/tmp/wq-core-12-gate/`.
+
+### Needs decision
+
+None.

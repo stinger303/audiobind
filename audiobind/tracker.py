@@ -25,6 +25,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -1079,6 +1080,10 @@ class TrackerRouteChanged(TrackerError):
     """The settings changed after the route was checked."""
 
 
+class TrackerDownloadPreview(TrackerError):
+    """Download preview is enabled; no request was sent."""
+
+
 route_check = ContextVar("tracker_route_check", default=None)
 
 
@@ -1214,7 +1219,8 @@ class TrackerClient:
             headers["User-Agent"] = self._user_agent
         return {**headers, **(extra or {})}
 
-    def _request(self, method: str, url: str, data: bytes | None = None, extra: dict | None = None) -> bytes:
+    def _request(self, method: str, url: str, data: bytes | None = None, extra: dict | None = None,
+                 preview: Callable[[], bool] | None = None) -> bytes:
         if not self._session or not self._cookie_name:
             raise TrackerError("the tracker session is not set (TRACKER_COOKIE_NAME / TRACKER_SESSION)")
         if not authorized_url(url, self.endpoints):
@@ -1231,6 +1237,8 @@ class TrackerClient:
                 except TrackerRouteChanged:
                     self.limiter.done()
                     raise
+            if preview is not None and preview():
+                raise TrackerDownloadPreview("tracker download preview is enabled")
             self.requests += 1
             try:
                 status, headers, body = self.transport(method, url, data, self._headers(extra), self.TIMEOUT)
@@ -1319,10 +1327,13 @@ class TrackerClient:
         self._note(ok=True)
         return parse_search(payload)
 
-    def download(self, tid, use_freeleech: bool) -> bytes:
-        """The .torrent bytes. ``use_freeleech`` comes from freeleech_decision()."""
+    def download(self, tid, use_freeleech: bool, preview: Callable[[], bool] | None = None) -> bytes:
+        """The .torrent bytes. ``use_freeleech`` comes from freeleech_decision().
+
+        Check the optional live preview switch after waiting for the rate limiter.
+        """
         url = download_url(self.endpoints, tid, use_freeleech)
-        body = self._request("GET", url, extra={"Accept": "application/x-bittorrent"})
+        body = self._request("GET", url, extra={"Accept": "application/x-bittorrent"}, preview=preview)
         if not looks_like_torrent(body):
             raise self._bad_answer("the tracker's download did not return a .torrent")
         self.backoff.ok()

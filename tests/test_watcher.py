@@ -443,6 +443,68 @@ class TestDryRun(WatcherCase):
         self.assertEqual(len(self.transport.calls), 1)
         self.assertEqual(self.row()["status"], "wanted")
 
+    def test_enabling_preview_after_a_download_previews_the_next_book(self):
+        self.want()
+        self.want("B000000002", title="Artemis")
+        client = self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, TORRENT),
+                                   answer(entry(1002, "Artemis", free=True)), (200, {}, TORRENT))
+        download = client.download
+
+        def enable_preview(*args):
+            result = download(*args)
+            CONTROL.set_watcher_dry_run(True)
+            return result
+
+        with mock.patch.object(client, "download", side_effect=enable_preview):
+            summary = self.cycle()
+
+        self.assertEqual((summary["sent"], summary["would_send"]), (1, 1))
+        self.assertEqual(len(self.transport.calls), 3)
+        self.assertEqual(self.row()["status"], "downloading")
+        second = self.row("B000000002")
+        self.assertEqual(second["status"], "wanted")
+        self.assertIn("would download #1002", second["note"])
+        self.assertEqual(self.state.wedges_spent_since(0), 1)
+
+    def test_enabling_preview_while_waiting_for_a_download(self):
+        self.want()
+        client = self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, TORRENT))
+        wait = client.limiter.wait
+
+        def enable_preview():
+            wait()
+            if client.requests == 1:  # search finished, download about to leave
+                CONTROL.set_watcher_dry_run(True)
+
+        with mock.patch.object(client.limiter, "wait", side_effect=enable_preview):
+            summary = self.cycle()
+
+        self.assertEqual((summary["sent"], summary["would_send"], summary["error"]), (0, 1, ""))
+        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(self.row()["status"], "wanted")
+        self.assertIn("would download #1001", self.row()["note"])
+        self.assertEqual(self.state.tracker_handoffs(), {})
+        self.assertEqual(self.state.wedges_spent_since(0), 0)
+
+    def test_enabling_preview_after_search_prevents_adoption_download(self):
+        self.want()
+        client = self.fake_tracker(answer(entry(1001, "Project Hail Mary", snatched=1)),
+                                   (200, {}, TORRENT))
+        search = client.search
+
+        def enable_preview(*args):
+            result = search(*args)
+            CONTROL.set_watcher_dry_run(True)
+            return result
+
+        with mock.patch.object(client, "search", side_effect=enable_preview):
+            summary = self.cycle()
+
+        self.assertEqual((summary["adopted"], summary["would_adopt"]), (0, 1))
+        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(self.row()["status"], "wanted")
+        self.assertIn("would adopt", self.row()["note"])
+
 
 class TestLibraryMatch(WatcherCase):
     def convert(self, path, title, author, asin="", status="converted", output="/output/x.m4b"):
