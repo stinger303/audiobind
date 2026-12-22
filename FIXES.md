@@ -1,3 +1,130 @@
+# FIXES — pass/wq-2026-12-20-core-6
+
+## 2026-12-20-core-6 — MED BUG — A crash during ingest conversion can permanently strand the book in review
+
+- Target — `/opt/data/wt-wq-2026-12-20-core-6`, branch `pass/wq-2026-12-20-core-6`, base `2d59ddc`.
+- Source — `review-2026-12-20-core-47cd859.md`.
+
+### What changed
+
+The root cause was already fixed at the base of this branch, by `0dc98e7`
+(**2026-12-22-core-3**, "keep unfinished download pins retryable"). That finding is a duplicate of this one.
+The review was written against `47cd859`. The cited lines (`pipeline.py` 1725-1731, `state.py` 1162-1168)
+are the code that `0dc98e7` changed, and that code has since moved to `pipeline.py` ~1764-1769 and
+`state.py` ~1185-1202:
+
+- At `47cd859`, `State.set_asin_override(..., source=PIN_SOURCE_DOWNLOAD)` inserts a new row with status
+  `review`. `review` is in `prefetch.DECIDED`, so `daemon` skips the row on every ordinary scan if the
+  process dies before the audit records an outcome.
+- At HEAD, the same INSERT writes status `interrupted` for a download pin. That status is not in
+  `DECIDED`, so the next scan retries the unit. An operator's pin keeps `review`. Startup also reopens
+  legacy pin-only `review` rows that carry no audit evidence. `pipeline.py` and `state.py` are not changed
+  again here.
+
+I checked the remaining cases with the INSERT ... ON CONFLICT path:
+
+- A row that already exists keeps its status, which is the existing outcome (for example `interrupted`,
+  or a dry-run `ready`).
+- No other status filter in `daemon` or `pipeline` skips `interrupted`.
+
+This commit is therefore **test plus report only**. It adds
+`TestStorage.test_a_new_download_pin_row_is_not_skipped_by_an_ordinary_scan` (`tests/test_provenance.py`). It
+pins the exact contract the finding cites (`prefetch.py` lines 31-32): a row created by a new download
+pin is not `already_decided`, and an operator's pin on an unseen path still is. The end-to-end crash test
+from core-3 (`test_a_crash_after_pinning_before_publication_is_retried_on_the_next_scan`) already covers
+the pipeline path. It raises `SystemExit` at the encode seam, reopens the DB and checks that the next scan converts.
+
+### Regression evidence
+
+`/tmp/core6_before_check.py` copies the worktree and swaps in `state.py` from `47cd859` (pre-fix). It then
+runs the new test against that copy and against the worktree:
+
+```
+=== BEFORE (state.py @47cd859): exit 1
+    self.assertFalse(prefetch.already_decided(self.state.get("ingest:new")))
+AssertionError: True is not false
+Ran 1 test in 0.014s
+FAILED (failures=1)
+=== AFTER (worktree): exit 0
+Ran 1 test in 0.013s
+OK
+```
+
+`python3 -m unittest tests.test_provenance tests.test_state tests.test_prefetch -q` (exit 0):
+
+```
+Ran 71 tests in 2.213s
+
+OK
+```
+
+### Gate
+
+Environment: Python 3.14.9 and Ruff 0.17.4. Ruff is not on PATH, so `/home/hermes/.hermes/home/.local/bin/ruff`
+was used. The runner is `/tmp/core6_gate.py` and the raw logs are in `/tmp/core6-gate/`. The gate ran on the
+tree that this commit contains. The commit adds only this report on top of that tree.
+
+`python3 -m unittest discover -s tests -q` (exit 0):
+
+```
+watcher test (session) failed: RuntimeError
+watcher test (tracker) failed: RuntimeError
+watcher test (qbit) failed: ValueError
+watcher test (ip) failed: OSError
+watcher test (session) failed: TrackerAuthError
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4707 tests in 1038.166s
+
+OK
+```
+
+The `watcher test ... failed` lines are warnings from tests that deliberately make the connection test fail.
+They are not test failures.
+
+`VERIFY_PORT=18106 python3 docs/verify-page.py` (exit 0):
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+After `FAILURES: none`, the run also logged `watcher test (tracker) failed: AssertionError`. That warning comes
+from the verifier's own `_no_tracker_client` stub (`docs/verify-page.py:713`), which refuses to build a
+tracker client.
+
+`ruff check --select E9,F63,F7,F82 .` (exit 0): `All checks passed!`
+
+`ruff check . --statistics` (exit 1, pre-existing baseline): `Found 1142 errors.` These are the same
+1142 that were recorded for core-3 and core-14. Comparison by path, rule, message and source line
+against base `2d59ddc`:
+
+```
+Baseline(HEAD 2d59ddc): 1142 After: 1142
+New diagnostics: 0 Removed diagnostics: 0
+Invalid-syntax: 0
+New E501: 0
+```
+
+`python3 -m tests.matchbench` (exit 0, offline frozen corpus). The change touches no matching code, and the
+bench was run anyway:
+
+```
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+```
+
+### Needs decision
+
+None for the code. One note for the owner's triage: this finding duplicates **2026-12-22-core-3**, which
+landed at `0dc98e7`. The work queue may close both together.
+
+---
+
 # FIXES — pass/wq-2026-12-20-core-14
 
 ## 2026-12-20-core-14 — MED RELIABILITY — Missing torrents remain marked as downloading indefinitely

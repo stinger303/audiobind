@@ -535,6 +535,15 @@ class TestStorage(unittest.TestCase):
         self.assertEqual((self.state.get_asin_override("ingest:X"), self.state.get_pin_source("ingest:X")),
                          (OTHER, ""))
 
+    def test_a_new_download_pin_row_is_not_skipped_by_an_ordinary_scan(self):
+        # 2026-12-20-core-6: the pin is committed before conversion; if the process dies there the
+        # row it inserted is all that is left, and a normal scan must still pick the unit up again
+        self.state.set_asin_override("ingest:new", ASIN, source="download")
+        self.assertFalse(prefetch.already_decided(self.state.get("ingest:new")))
+        # an operator's pin on an unseen path keeps the review row it always made
+        self.state.set_asin_override("ingest:owner", ASIN)
+        self.assertTrue(prefetch.already_decided(self.state.get("ingest:owner")))
+
     def test_legacy_unaudited_download_pin_is_reopened_without_reopening_reviews(self):
         self.state.set_asin_override("ingest:unfinished", ASIN, source="download")
         # The old pin insert created a bare review row with no audit evidence.
