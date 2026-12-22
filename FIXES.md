@@ -1,3 +1,102 @@
+# FIXES — pass/wq-2026-12-19-web-13
+
+## 2026-12-19-web-13 — MED PERF — Manual actions traverse the entire library before queue admission
+
+- **Target** `/opt/data/wt-wq-2026-12-19-web-13`, branch `pass/wq-2026-12-19-web-13`, base `95bba81`.
+- **Source** review-2026-12-19-web-5c9f92d.md.
+- **Status** Fixed in `1a49506`, and the gate passes on that commit.
+
+### Root cause
+
+`units.find_unit()` ran `discover_units()` over the whole library root, which calls `os.walk` and
+reads audio in every folder, and then kept the one unit with the matching `rel_path`. `web._prepare_manual()` calls it
+(through `ingest.find_any_unit()`) on the HTTP request thread for every Retry, Re-check, Choose
+edition, Convert anyway or Replace. That runs before `MANUAL_QUEUE.admit()`, so a request the full
+waiting list then refused with 429 had still walked the whole library. `ingest.find_ingest_unit()`
+did the same over the watch folder.
+
+### Changes
+
+- `audiobind/units.py`: `find_unit()` now locates the unit directly. `group()` only groups a
+  folder with its siblings, so the unit for `rel` depends on just two things: the folders under
+  its own parent, and whether that parent has audio of its own. The key names a source path P.
+  A single folder's parent is P's parent, and a grouped unit's parent is P. The new
+  `_scoped_leaves()` lists only those two folders. It reaches them one step at a time by matching
+  names in the parent's listing, the way `os.walk` does, so hidden, ignored, symlinked or
+  unreadable steps still find nothing. The caller keeps only units whose parent was read in
+  full, then names them with the unchanged `_name_units()`. The new
+  `find_ingest_unit_under()` does the same for the watch-folder layout.
+- `audiobind/ingest.py`: `find_ingest_unit()` uses `find_ingest_unit_under()`.
+- The scan (`discover_units` / `discover_ingest_units`), grouping, naming and the web handler
+  are unchanged. Every caller of `find_unit` gets the faster lookup, including
+  `pipeline.find_source_alias()`.
+
+### Regression tests
+
+`tests/test_web13_scoped_find.py` (10 tests):
+
+- Equivalence: for every unit the full walk finds, `find_unit()` returns an identical
+  `BookUnit` (`==`). The test library covers single folders, unshared CD sets, a shared parent
+  with its own audio, two part sets in one parent, `Vol` books, an uneven "part" pair, loose root
+  files grouped with a part folder at the root, literal `#` keys (`././`), `ingest:`-looking names
+  (`./`), a hash name with buckets, hidden, ignored and symlinked folders, a root holding only CD
+  folders (keyed on the root's name), and trailing-slash and relative roots. The watch folder
+  gets the same equivalence check.
+- Keys the walk never produces find nothing either way: `..`, absolute paths, symlinks, hidden,
+  ignored, members of a group, `A//B`, a trailing `/`, `.`, `""`.
+- Perf: `find_unit("Author/Book")` reads at most 3 folders and none of the 30 other books, and
+  `units.discover` is never called.
+- HTTP: with capacity 0 and the one slot taken, the 429-refused Retry calls `units.discover`
+  zero times and reads no folder under the other 20-book author. An admitted Retry still starts
+  the right unit.
+
+Before the fix (HEAD `95bba81` from `git archive`, plus a full-walk stand-in for the new
+`find_ingest_unit_under` name so the module imports):
+
+```text
+FAIL: test_a_refused_action_reads_only_its_own_book (tests.test_web13_scoped_find.ManualActionDoesNotWalkTheLibraryTests.test_a_refused_action_reads_only_its_own_book)
+AssertionError: Lists differ: ['/home/hermes/.hermes/cache/scratch/tmpyljpgx8v/library'] != []
+FAIL: test_find_unit_reads_no_other_author (tests.test_web13_scoped_find.ScopedFindReadsOneCornerTests.test_find_unit_reads_no_other_author)
+AssertionError: walked the library
+Ran 10 tests in 2.525s
+FAILED (failures=2)
+```
+
+The 8 equivalence tests pass on both trees, as they must: on the old code, the lookup simply is the full walk.
+
+Timing on a synthetic local-disk library of 2,000 books (200 authors × 10), one lookup:
+`full walk 928.9 ms, scoped 5.80 ms, same unit: True`. On the NAS mount the walk costs more.
+
+### Gate (on `1a49506`)
+
+```text
+$ python3 -m unittest discover -s tests -q
+Ran 4670 tests in 1031.941s
+OK
+
+$ python3 docs/verify-page.py      # port 8099 was held by another worktree; run via runpy with VERIFY_PORT=8213
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check . --statistics        # via briefs/tools/ruff_stats_s5.py --base=HEAD (ruff off PATH)
+worktree: 1048 E501 ... Found 1142 errors.  invalid-syntax: 0
+base:     1048 E501 ... Found 1142 errors.  invalid-syntax: 0   (identical, no new findings)
+```
+
+`python3 -m tests.matchbench` was not run. Matching, tiering and the scan's unit selection are
+unchanged. Only the single-key lookup changed, the equivalence tests pin it to the old answer,
+and the bench never calls `units.group()` anyway.
+
+### Needs decision
+
+None. One edge case worth knowing: the old lookup and the new one both read the disk at request
+time, so a folder that changes during the request can give a different answer. That was already
+true and is unchanged.
+
+---
+
 # FIXES — pass/wq-2026-12-19-web-12
 
 ## 2026-12-19-web-12 — MED — Library search results remain stale indefinitely
