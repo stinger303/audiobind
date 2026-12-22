@@ -202,6 +202,8 @@ def test_client(state, extra_details=()) -> dict:
     server's LAN address is not the way in). The answer says which address answered; when it was the loopback one
     it is saved as the qBittorrent URL, because that is the address Audiobind can actually reach.
 
+    Whether it signed in is stored (``watcher.record_client_outcome``) for the guide's end state.
+
     ``{"ok", "message", "chain", "details", "rule", "answered", "retried", "saved_url"}``. Never a setting's
     value other than the two addresses: the messages are built from results, and a password is not among them.
     ``extra_details`` are appended to a successful answer (the folder the ingest reads, and the one-folder
@@ -255,6 +257,8 @@ def test_client(state, extra_details=()) -> dict:
                                      "qBittorrent is running, that the WebUI is switched on, and that this is the "
                                      "address you open its WebUI with.")
                 answer["details"] = [f"At {first}: {report['message']}.", f"At {alt}: {second['message']}."]
+    # the end of the guide shows this result, not only that the boxes are filled (2026-12-17-ux-9)
+    watcher.record_client_outcome(state, answer["ok"])
     if answer["ok"]:
         answer["details"] += list(extra_details)
     return answer

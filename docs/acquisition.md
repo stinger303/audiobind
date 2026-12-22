@@ -78,7 +78,13 @@ restart.
    parameter, freeleech parameter, User-Agent and VIP keep their values; the Watcher tab has them.
 
 **Continue** on step 4 opens **Done**. This screen shows what is set up and what happens next.
-If anything is missing, it links to the step where you can fix it.
+If anything is missing, it links to the step where you can fix it. The tracker and download-client lines
+also say what their last connection test showed: passed (with when), failed (a rejected session cookie, or
+a client sign-in that did not work), or not run since the settings were saved. Each failed or missing test
+links back to the step whose **Save and test** repeats it. The screen sends nothing itself; it reads the
+stored results (Settings > Watcher's **Test** for the download client counts too). **What happens now**
+appears only once both tests have passed; until then the screen says **Not confirmed yet**. Changing the
+client's address, sign-in or type forgets its old test result.
 
 | Variable | Default | Meaning |
 |---|---|---|

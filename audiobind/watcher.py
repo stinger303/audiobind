@@ -108,6 +108,9 @@ META_BACKOFF = "watcher_backoff"
 META_EGRESS = "watcher_egress"
 #: the last real tracker request's outcome (AB-AUTH-3): {"at", "ok", "rejected"}. Not the egress record.
 META_SESSION = "watcher_session"
+#: the last download-client connection test's outcome (2026-12-17-ux-9): {"at", "ok"}. Forgotten when a
+#: client connection setting changes, so it always speaks for the client that is saved now.
+META_CLIENT_TEST = "watcher_client_test"
 #: the allowed-IP updater's record: last change (when, old, new) and the drift already reported
 META_IPUPDATE = "watcher_ipupdate"
 
@@ -537,6 +540,55 @@ def session_state(state) -> str:
     if rec.get("rejected"):
         return "rejected"
     return "signed_in" if rec.get("ok") else "unknown"
+
+
+def session_checked_at(state) -> float | None:
+    """When the stored session outcome was recorded (None: there is none)."""
+    rec = state.get_meta(META_SESSION) or {}
+    try:
+        return float(rec["at"]) if isinstance(rec, dict) and rec.get("at") is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+#: the settings a download-client connection test speaks for: which client, its address and its sign-in
+CLIENT_CONNECTION_SETTINGS = (
+    "download_client", "qbit_url", "qbit_user", "qbit_pass", "deluge_url", "deluge_pass", "transmission_url",
+    "transmission_user", "transmission_pass", "rtorrent_url", "rtorrent_user", "rtorrent_pass",
+)
+
+
+def record_client_outcome(state, ok: bool) -> None:
+    """Store whether the download-client connection test signed in, and when - nothing else
+    (2026-12-17-ux-9)."""
+    state.set_meta(META_CLIENT_TEST, {"at": time.time(), "ok": bool(ok)})
+
+
+def client_test_state(state) -> tuple[str, float | None]:
+    """(``passed`` | ``failed`` | ``unknown``, when), from the stored client test outcome alone - no
+    request."""
+    rec = state.get_meta(META_CLIENT_TEST) or {}
+    if not isinstance(rec, dict) or "ok" not in rec:
+        return "unknown", None
+    try:
+        at = float(rec["at"]) if rec.get("at") is not None else None
+    except (TypeError, ValueError):
+        at = None
+    return ("passed" if rec["ok"] is True else "failed"), at
+
+
+def client_effective_values() -> dict[str, str]:
+    """The effective value of every client connection setting right now, as text (unset = ``""``)."""
+    return {name: str(value or "") for name, value in effective_values(CLIENT_CONNECTION_SETTINGS).items()}
+
+
+def client_settings_changed(state, before: dict) -> None:
+    """A save or reset touched a client connection setting: forget the stored test outcome when an effective
+    value changed (``before`` is ``client_effective_values()`` from ahead of the write). It described the old
+    client, address or sign-in; the next test records a new one."""
+    after = client_effective_values()
+    if any(str(before.get(name) or "") != str(after.get(name) or "") for name in CLIENT_CONNECTION_SETTINGS):
+        state.set_meta(META_CLIENT_TEST, None)
 
 
 def probe_tracker(state, query: str = "") -> tuple[bool, str]:

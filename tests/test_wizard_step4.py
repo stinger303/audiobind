@@ -13,13 +13,17 @@ import urllib.request
 from unittest import mock
 
 from audiobind import config, egress, tracker, watcher, web, wizard
+from audiobind.clients import base
 from audiobind.config import CONFIG, SETTING_KEYS
+from audiobind.qbit import QbitError
 
 try:
     from live import seed_account
+    from test_wizard_step2 import LAN, FakeQbit, checked
     from test_wizard_step3 import OTHER, SEEN, Step3Case
 except ImportError:
     from tests.live import seed_account
+    from tests.test_wizard_step2 import LAN, FakeQbit, checked
     from tests.test_wizard_step3 import OTHER, SEEN, Step3Case
 
 COOKIE = "SESSION-VALUE-never-shown-4711"
@@ -338,11 +342,24 @@ class TestNoSiteName(Step4Case):
 
 
 class TestTheEnd(Step4Case):
-    def complete(self):
+    def filled_in(self):
+        """Every box filled, the watch folder mounted and the address found: no connection test run yet."""
         self.configure()
         self.save({"qbit_url": "http://192.168.1.10:8080", "qbit_user": "reader", "qbit_pass": "pw-123456"})
         self.mount_ingest()
         self.check_again([SEEN])
+
+    def client_test(self, answer):
+        """Step 2's Test against a client that answers ``answer`` (the check() dict, or an exception)."""
+        with mock.patch.object(watcher, "make_qbit", FakeQbit({LAN: answer}).factory):
+            status, body = self.post(wizard.API, {"action": "test"})
+        return status, json.loads(body)
+
+    def complete(self):
+        """Saved, and both connection tests passed."""
+        self.filled_in()
+        self.assertEqual(self.client_test(checked())[0], 200)
+        self.assertEqual(self.ask(FakeTracker())[0], 200)
 
     def done(self):
         return self.get(wizard.PATH + "?step=done")[1]
@@ -374,6 +391,72 @@ class TestTheEnd(Step4Case):
         self.assertNotIn(COOKIE, page)
         self.assertNotIn("pw-123456", page)
         self.assertTrue(wizard.read(self.state)["dismissed"], "finished: the Library card does not come back")
+
+    def test_the_lines_say_the_connection_tests_passed(self):
+        # 2026-12-17-ux-9: saved boxes are not a working connection; the passed tests are shown too
+        self.complete()
+        text = self.text(self.done())
+        self.assertRegex(text, r"Connection test: your tracker answered a search \(checked \d{4}-\d\d-\d\d ")
+        self.assertRegex(text, r"Connection test: signed in \(checked \d{4}-\d\d-\d\d ")
+        self.assertNotIn("Not confirmed yet", text)
+
+    def test_a_rejected_session_is_not_done_and_links_to_the_test(self):
+        # 2026-12-17-ux-9: a failed tracker test must not end in "Audiobind searches your tracker"
+        self.filled_in()
+        self.assertEqual(self.client_test(checked())[0], 200)
+        status, _answer, _raw = self.ask(FakeTracker((401, b"denied")))
+        self.assertEqual(status, 502)
+        self.assertEqual(watcher.session_state(self.state), "rejected")
+        page = self.done()
+        text = self.text(page)
+        self.assertNotIn("What happens now", text)
+        self.assertNotRegex(text, r"Every \d+ minutes, Audiobind searches your tracker")
+        self.assertIn("Not confirmed yet.", text)
+        self.assertIn("Connection test failed: your tracker turned the session cookie away.", text)
+        self.assertIn(f'<a href="{wizard.PATH}?step=4">test again in step 4</a>', page)
+        self.assertIn('class="ab-bad"', page)
+
+    def test_a_failed_client_test_is_not_done_and_links_to_the_test(self):
+        self.filled_in()
+        self.assertEqual(self.ask(FakeTracker())[0], 200)
+        status, _answer = self.client_test(QbitError("qBittorrent rejected the login", kind=base.AUTH))
+        self.assertEqual(status, 502)
+        page = self.done()
+        text = self.text(page)
+        self.assertNotIn("What happens now", text)
+        self.assertIn("Not confirmed yet.", text)
+        self.assertIn("Connection test failed: Audiobind could not sign in to qBittorrent.", text)
+        self.assertIn(f'<a href="{wizard.PATH}?step=2">Test again in step 2</a>', page)
+
+    def test_untested_connections_are_named_with_their_steps(self):
+        self.filled_in()
+        page = self.done()
+        text = self.text(page)
+        self.assertNotIn("What happens now", text)
+        self.assertIn("Not confirmed yet.", text)
+        self.assertIn("Connection test: no search has succeeded with these settings yet.", text)
+        self.assertIn("Connection test: not run since these settings were saved.", text)
+        self.assertIn(f'<a href="{wizard.PATH}?step=4">Test it in step 4</a>', page)
+        self.assertIn(f'<a href="{wizard.PATH}?step=2">Test it in step 2</a>', page)
+
+    def test_a_changed_sign_in_forgets_the_passed_client_test(self):
+        self.complete()
+        self.save({"qbit_pass": "pw-123456"})  # the same value: still the client that was tested
+        self.assertEqual(watcher.client_test_state(self.state)[0], "passed")
+        self.save({"qbit_pass": "another-pw-7"})
+        self.assertEqual(watcher.client_test_state(self.state), ("unknown", None))
+        text = self.text(self.done())
+        self.assertIn("Not confirmed yet.", text)
+        self.assertNotIn("What happens now", text)
+
+    def test_the_settings_pages_client_test_counts_too(self):
+        self.filled_in()
+        self.assertEqual(self.ask(FakeTracker())[0], 200)
+        client = mock.Mock(**{"check.return_value": checked()})
+        with mock.patch.object(watcher, "make_client", return_value=client):
+            status, _body = self.post("/api/watcher/test-qbit", {})
+        self.assertEqual(status, 200)
+        self.assertIn("What happens now", self.text(self.done()))
 
     def test_a_mismatched_address_keeps_it_almost_done(self):
         self.complete()

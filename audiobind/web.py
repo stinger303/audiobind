@@ -9830,7 +9830,11 @@ def _wizard_step4(state, filled: str = "", site: str = "") -> str:
 
 def _wizard_done(state) -> str:
     """The end state after step 4: what is now set up, each line with a glyph and words, and what Audiobind
-    does next. Anything still missing is named with the step that fixes it, and the heading says so."""
+    does next. Anything still missing is named with the step that fixes it, and the heading says so.
+
+    Saved boxes are not a working connection (2026-12-17-ux-9): the tracker and download-client lines also
+    say what their last connection test showed - the stored outcomes, nothing is sent from here - with a link
+    to the step that repeats it, and "What happens now" is promised only once both tests have passed."""
     missing = wizard_mod.tracker_missing()
     if missing:  # the watcher's own reason names the tracker first; the address is what can be said here
         client_ready = bool(watcher_mod.client_url().strip())
@@ -9841,13 +9845,35 @@ def _wizard_done(state) -> str:
         lines.append(_wizard_check(False, f"Your tracker: still missing {_html(', '.join(missing))}. "
                                           f'<a href="{wizard_mod.PATH}?step=4">Step 4</a> has the boxes.'))
     else:
-        lines.append(_wizard_check(True, "Your tracker: the address, session cookie and search settings are "
-                                         "saved."))
+        saved = "Your tracker: the address, session cookie and search settings are saved."
+        session, step4 = watcher_mod.session_state(state), f'<a href="{wizard_mod.PATH}?step=4">'
+        if session == "signed_in":
+            at = watcher_mod.session_checked_at(state)
+            when = f" (checked {_html(watcher_mod._stamp(at))})" if at is not None else ""
+            lines.append(_wizard_check(True, f"{saved} Connection test: your tracker answered a "
+                                             f"search{when}."))
+        elif session == "rejected":
+            lines.append(_wizard_check(False, f"{saved} Connection test failed: your tracker turned the "
+                                              "session cookie away. Paste a fresh one and "
+                                              f"{step4}test again in step 4</a>."))
+        else:
+            lines.append(_wizard_check(None, f"{saved} Connection test: no search has succeeded with these "
+                                             f"settings yet. {step4}Test it in step 4</a>."))
     label, category = watcher_mod.client_label(), watcher_mod.qbit_category()
+    client_test, client_at = watcher_mod.client_test_state(state)
     if client_ready:
-        lines.append(_wizard_check(True, f"Download client: {_html(label)} at "
-                                         f"<code>{_html(watcher_mod.client_url())}</code>, category "
-                                         f"<code>{_html(category)}</code>."))
+        step2 = f'<a href="{wizard_mod.PATH}?step=2">'
+        saved = (f"Download client: {_html(label)} at <code>{_html(watcher_mod.client_url())}</code>, "
+                 f"category <code>{_html(category)}</code>.")
+        if client_test == "passed":
+            when = f" (checked {_html(watcher_mod._stamp(client_at))})" if client_at is not None else ""
+            lines.append(_wizard_check(True, f"{saved} Connection test: signed in{when}."))
+        elif client_test == "failed":
+            lines.append(_wizard_check(False, f"{saved} Connection test failed: Audiobind could not sign in "
+                                              f"to {_html(label)}. {step2}Test again in step 2</a>."))
+        else:
+            lines.append(_wizard_check(None, f"{saved} Connection test: not run since these settings were "
+                                             f"saved. {step2}Test it in step 2</a>."))
     else:
         lines.append(_wizard_check(False, f"Download client: {_html(label)}'s address or sign-in is not "
                                           f'finished. <a href="{wizard_mod.PATH}?step=2">Step 2</a> has it.'))
@@ -9883,9 +9909,14 @@ def _wizard_done(state) -> str:
             None, "Tracker download preview is on. Each round reports what it would add."
         ))
     ready = not missing and client_ready and st["ok"] and view["verdict"] not in ("mismatch", "home")
-    if ready:
-        if not wizard_mod.read(state)["dismissed"]:
-            state.set_meta(wizard_mod.META_DISMISSED, True)  # finished: the Library card has nothing to ask
+    verified = watcher_mod.session_state(state) == "signed_in" and client_test == "passed"
+    if ready and not wizard_mod.read(state)["dismissed"]:
+        state.set_meta(wizard_mod.META_DISMISSED, True)  # finished: the Library card has nothing to ask
+    if ready and not verified:
+        nxt = ('<div class="ab-hintbox" id="ab-wiz-next-steps" role="status"><b>Not confirmed yet.</b> '
+               "Everything is saved, but a connection test above has not passed, so searches or downloads "
+               "may fail. Repeat the test from the link on its line.</div>")
+    elif ready:
         interval, per_round = watcher_mod.watch_interval_min(), watcher_mod.watch_max_per_cycle()
         nxt = (
             '<div class="ab-hintbox" id="ab-wiz-next-steps"><b>What happens now</b><ol class="ab-wiz-next">'
@@ -15024,6 +15055,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             set_effective(self.state)
             tracker_before = watcher_mod.tracker_effective_values()
+            client_before = watcher_mod.client_effective_values()
             # 2026-12-20-core-2: the session's origin binding is stored in the same transaction
             reset = {key: None for key in reset_keys}
             self.state.set_meta_many({**{f"setting_{key}": None for key in reset_keys},
@@ -15036,6 +15068,7 @@ class Handler(BaseHTTPRequestHandler):
             # (AB-AUTH-6)
             if any(key in watcher_mod.TRACKER_CLIENT_SETTINGS for key in reset_keys):
                 self._tracker_settings_saved(tracker_before)
+            watcher_mod.client_settings_changed(self.state, client_before)  # 2026-12-17-ux-9
             watcher_mod.WATCHER.settings_changed(self.state)
             custom = [key for key in SETTING_KEYS if is_custom(SETTING_MAP[key])]
             self._send(200, json.dumps({"ok": True, "custom": custom}).encode(), "application/json")
@@ -15135,6 +15168,7 @@ class Handler(BaseHTTPRequestHandler):
 
         set_effective(self.state)
         tracker_before = watcher_mod.tracker_effective_values()
+        client_before = watcher_mod.client_effective_values()
         # one transaction: a reader never sees the new tracker address paired with the old session
         self.state.set_meta_many({**{f"setting_{key}": value for key, value in validated.items()},
                                   **session_binding_write(validated)})  # 2026-12-20-core-2
@@ -15146,6 +15180,8 @@ class Handler(BaseHTTPRequestHandler):
         # a save that touches the tracker may have fixed what the backoff was waiting on (AB-AUTH-4)
         if any(key in watcher_mod.TRACKER_CLIENT_SETTINGS for key in validated):
             self._tracker_settings_saved(tracker_before)
+        # a stored client test result describes the client saved then, not a new address or sign-in
+        watcher_mod.client_settings_changed(self.state, client_before)  # 2026-12-17-ux-9
         # in the daemon, a save that completes the watcher's configuration starts it (no restart)
         watcher_mod.WATCHER.settings_changed(self.state)
         # every setting with a saved override, not just the ones in this request: the page
@@ -15368,7 +15404,8 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_watcher_test_inner(self, target: str) -> None:
         """POST /api/watcher/test-qbit | test-tracker | check-ip: one test with the saved values.
         200 {"ok": true, "message": "..."} or 502 {"ok": false, "message": why}. The result is only
-        answered, never stored. test-qbit adds "chain", "details" and "rule" (the folder check);
+        answered, never stored (test-qbit stores only whether it signed in, for the guide's end).
+        test-qbit adds "chain", "details" and "rule" (the folder check);
         test-tracker takes an optional {"query": "<title>"}; check-ip adds "ip" and "guard" and never
         contacts the tracker. No answer carries a setting's value: the messages are built from results."""
         payload = self._read_json()
@@ -15376,6 +15413,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if target == "qbit":
             answer = watcher_mod.probe_qbit_report()
+            watcher_mod.record_client_outcome(self.state, answer["ok"])  # the guide's end shows it
         elif target == "ip":
             answer = watcher_mod.check_ip()
         elif target == "session":
