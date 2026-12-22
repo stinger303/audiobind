@@ -351,8 +351,9 @@ def run() -> None:
             paused_tick(state)
             continue
 
-        force = CONTROL.scan_force  # a Re-check all click re-audits decided books
-        CONTROL.clear_scan()  # anything clicked during a scan triggers another
+        # a Re-check all click re-audits decided books; anything clicked during a scan triggers another.
+        # 2026-12-20-core-11: one atomic consume, so a click between the two steps is never erased
+        force = CONTROL.consume_scan()
         try:
             scan_once(state, force=force)
         except Exception:  # noqa: BLE001 - never let the loop die

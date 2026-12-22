@@ -1,6 +1,11 @@
+import pathlib
+import tempfile
+import threading
 import unittest
+from unittest import mock
 
 from audiobind.control import Control, scan_label, unit_display_name
+from audiobind.state import State
 
 
 class TestControl(unittest.TestCase):
@@ -173,6 +178,89 @@ class TestScanProgress(unittest.TestCase):
         self.assertFalse(self.c.scan_force)  # consumed by the first read
         self.c.request_scan()  # a plain Scan now never sets it
         self.assertFalse(self.c.scan_force)
+
+
+class _RacingEvent(threading.Event):
+    """2026-12-20-core-11: an Event whose first clear() lands a Re-match all from another thread right then -
+    the window between the daemon reading the force flag and clearing the request."""
+
+    def __init__(self, control):
+        super().__init__()
+        self.control = control
+        self.racer = None
+
+    def clear(self):
+        if self.racer is None:
+            self.racer = threading.Thread(target=self.control.request_scan, kwargs={"force": True})
+            self.racer.start()
+            self.racer.join(0.3)  # the request finishes now, or is held off until the consume ends
+        super().clear()
+
+
+class TestScanConsumeRace(unittest.TestCase):
+    """2026-12-20-core-11: a request racing the daemon's consume is never erased."""
+
+    def assert_not_lost(self, c, consumed_force):
+        c._scan.racer.join(5)
+        self.assertFalse(c._scan.racer.is_alive())
+        # either the pass that just started carries the Re-match all, or one more pass is pending with it
+        if consumed_force:
+            return
+        self.assertTrue(c.scan_requested(), "the Re-match all request was erased by the consume")
+        self.assertTrue(c.scan_force, "the pending pass must still re-audit decided books")
+
+    def test_consume_scan_keeps_a_request_that_lands_mid_consume(self):
+        c = Control()
+        c._scan = _RacingEvent(c)
+        c.request_scan()
+        self.assert_not_lost(c, c.consume_scan())
+
+    def test_consume_scan_returns_and_resets_the_force_flag(self):
+        c = Control()
+        c.request_scan(force=True)
+        self.assertTrue(c.consume_scan())
+        self.assertFalse(c.scan_requested())
+        c.request_scan()
+        self.assertFalse(c.consume_scan(), "a plain request never forces")
+        self.assertFalse(c.consume_scan(), "nothing pending reads as a plain pass")
+
+    def test_daemon_loop_does_not_lose_a_request_that_lands_mid_consume(self):
+        from audiobind import daemon
+
+        class ScanReached(BaseException):
+            pass
+
+        c = Control()
+        c._scan = _RacingEvent(c)
+        c.request_scan()
+        seen = []
+
+        def scan_once(state, force=False):
+            seen.append(force)
+            raise ScanReached
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = State(pathlib.Path(tmp))
+            try:
+                with mock.patch.object(daemon, "CONTROL", c), \
+                        mock.patch.object(daemon, "State", return_value=state), \
+                        mock.patch.object(daemon.CONFIG, "ensure_dirs"), \
+                        mock.patch.object(daemon.CONFIG, "web_enabled", False), \
+                        mock.patch.object(daemon, "install_sigterm"), \
+                        mock.patch.object(daemon.encode, "reclaim_stale_attempts", return_value=[]), \
+                        mock.patch.object(daemon, "restore_controls"), \
+                        mock.patch.object(daemon, "set_effective"), \
+                        mock.patch.object(daemon.ingest, "check_at_start"), \
+                        mock.patch.object(daemon.queue_reconcile, "reconcile"), \
+                        mock.patch.object(daemon.watcher_mod.WATCHER, "start"), \
+                        mock.patch.object(daemon.watcher_mod.WATCHER, "autostart", False), \
+                        mock.patch.object(daemon, "scan_once", side_effect=scan_once), \
+                        self.assertRaises(ScanReached):
+                    daemon.run()
+            finally:
+                state.close()
+        self.assertEqual(len(seen), 1)
+        self.assert_not_lost(c, seen[0])
 
 
 if __name__ == "__main__":

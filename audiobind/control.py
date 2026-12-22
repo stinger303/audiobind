@@ -355,9 +355,9 @@ class Control:
         Requests coalesce: the flag is one Event, so any number of requests before the daemon reads it
         (or during a pass) are exactly one more pass. A plain request never cancels a pending ``force``,
         so a finished download cannot downgrade the owner's deliberate Re-match all."""
-        self._scan.set()
-        with self._lock:
+        with self._lock:  # 2026-12-20-core-11: flag and event move together, see consume_scan
             self._scan_force = self._scan_force or bool(force)
+            self._scan.set()
 
     def scan_requested(self) -> bool:
         return self._scan.is_set()
@@ -366,6 +366,18 @@ class Control:
     def scan_force(self) -> bool:
         """One-shot: the next pass re-audits decided books, then the flag resets."""
         with self._lock:
+            force = self._scan_force
+            self._scan_force = False
+            return force
+
+    def consume_scan(self) -> bool:
+        """Take the pending request for the pass about to start: clear it, return and reset its force flag.
+
+        2026-12-20-core-11: one lock covers both, as in ``request_scan``, so a request is either wholly in
+        this pass or wholly pending for the next. Reading ``scan_force`` and then ``clear_scan`` separately
+        let a Re-match all landing in between be erased until the next scheduled scan."""
+        with self._lock:
+            self._scan.clear()
             force = self._scan_force
             self._scan_force = False
             return force
