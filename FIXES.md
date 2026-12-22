@@ -1,55 +1,1448 @@
-# FIXES — pass/wq-2026-12-20-core-4
+# FIXES — pass/wq-2026-12-17-ux-9
 
-## 2026-12-20-core-4 — HIGH — The daily freeleech cap can be exceeded within one cycle
+## 2026-12-17-ux-9 — MED — Setup completion overlooks unsuccessful connection tests
 
-- **Status** Fixed. The required gate passed (output below).
-- **Target** `/opt/data/wt-wq-2026-12-20-core-4`, branch `pass/wq-2026-12-20-core-4`, base `46c9c64`.
-- **Commit** `9069c9a 2026-12-20-core-4: count each credit spent this cycle toward the daily cap and reserve`. The gate ran on that commit. This report is a separate follow-up commit.
-- **Root cause** `Watcher._budget()` (`audiobind/watcher.py:1319`) reads `spent_day` from the ledger once per cycle. When a credit was consumed, the handoff (`watcher.py:1725-1726`) incremented only `budget.spent_cycle`. So `Budget.may_spend()` (`watcher.py:928-933`) compared the per-day cap and the reserve floor against the count from the start of the cycle. A cycle with `wedge_per_cycle` set to 0 (no limit) or above 1 could spend past `wedge_per_day` or into `wedge_reserve`.
-- **What changed** That handoff now increments `budget.spent_day` alongside `budget.spent_cycle`. It is one line in the same place: after `prepare_tracker_add` writes the ledger intent, the same point where the cycle counter already moved. No other code changed. Any `TrackerError`, `TrackerRouteChanged` or `_QbitDown` from a download ends the cycle loop (`watcher.py:1197-1207`), so no later row in the same cycle can act on a credit that was spent but not counted.
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-9`, branch `pass/wq-2026-12-17-ux-9`, base `cb0dc23`.
+- **Source** review-2026-12-17-ux-b3ac05d.md. The brief cites `web.py` 9650-9701, but at base those lines are the
+  step-4 preset box. The completion screen is `_wizard_done` (about 9831). The `watcher.py` 141-160 citation
+  (`disabled_reason`) matches: it checks only that fields are filled in.
+  - `_wizard_done` decided "ready" from four things: the tracker boxes are filled, the client address and sign-in
+    are filled, the watch folder works, and the address verdict is not mismatch/home. When all four held it said
+    "What happens now: Every N minutes, Audiobind searches your tracker".
+  - It never looked at a test result. A rejected session cookie (401) or a client sign-in that failed still
+    produced the finished screen.
+- **Status** Fixed in commit `edd1e08`. FIXES.md is in a separate commit.
 
-### Fails before, passes after
+### Changes
 
-The new tests are in `tests/test_watcher_budget.py` `TestWedgeBudget`.
+- `audiobind/watcher.py`: a stored download-client test outcome, like the existing tracker session outcome.
+  - `META_CLIENT_TEST` (`watcher_client_test`, value `{"at", "ok"}`), with `record_client_outcome` and
+    `client_test_state` (`passed` / `failed` / `unknown`). Only the outcome and the time are stored: no setting
+    value and no fingerprint of a password.
+  - `CLIENT_CONNECTION_SETTINGS`, `client_effective_values`, and `client_settings_changed`. The last one forgets
+    the outcome when the **effective** value of the client type, address or sign-in changes. This mirrors
+    `tracker_settings_changed`.
+  - `session_checked_at` returns when the stored session outcome was recorded.
+- `audiobind/wizard.py` `test_client` (the guide's step-2 Test) records whether it signed in. It records after the
+  loopback retry, so it describes the address that was actually saved.
+- `audiobind/web.py`:
+  - Settings > Watcher's **Test qBittorrent** (`/api/watcher/test-qbit`) records the outcome too. Its docstring
+    says so.
+  - `/api/settings` save and `reset_keys` take `client_effective_values()` before the write and call
+    `client_settings_changed` after it.
+  - `_wizard_done`. The tracker line keeps the saved-boxes sentence and adds what the stored session verdict says:
+    - signed in: "your tracker answered a search (checked …)";
+    - rejected: an ✗ line "Connection test failed: your tracker turned the session cookie away", linking to
+      step 4 to test again;
+    - unknown: a note "no search has succeeded with these settings yet", linking to step 4.
 
-- `test_per_day_cap_holds_within_one_cycle`: `wedge_per_day=2`, no per-cycle cap, 1 credit already in the ledger, and 2 wanted rows that each need a credit. The test expects 1 sent and 1 skipped, with the note "2 freeleech credits spent in the last 24 hours" and a ledger of 2.
-- `test_reserve_holds_within_one_cycle`: `wedge_reserve=1`, `wedge_per_day=3`, no per-cycle cap, 1 credit already spent, and 2 wanted rows. The test expects 1 sent and 1 skipped, with the note "keeping 1 freeleech credit in reserve".
+    The client line does the same from the stored client test: passed, failed (✗, linking to step 2), or "not
+    run since these settings were saved" (a note, linking to step 2).
+  - **What happens now** appears only when the configuration is complete **and** both tests passed. If it is
+    complete but a test has not passed, the screen shows **Not confirmed yet**: "Everything is saved, but a
+    connection test above has not passed, so searches or downloads may fail. Repeat the test from the link on
+    its line." An incomplete configuration still gets the existing **Not fetching yet**.
+  - Drawing the screen still sends nothing. It reads the stored outcomes only.
+  - The Library card dismissal is unchanged: it is still set when the configuration is complete. The card is
+    hidden whenever a tracker is configured anyway.
+- `docs/acquisition.md`: the **Done** paragraph describes the connection-test lines, the links, **Not confirmed
+  yet**, and that a client settings change forgets the old result.
+- `tests/test_wizard_step4.py`, `TestTheEnd`. `complete()` now runs both tests passing: a fake qBittorrent for
+  step 2 and a fake tracker for step 4. The old body is now `filled_in()`. Six new tests:
+  - `test_the_lines_say_the_connection_tests_passed`
+  - `test_a_rejected_session_is_not_done_and_links_to_the_test`: a 401 means no "What happens now", no "Every N
+    minutes…", an ✗ line and the step-4 link.
+  - `test_a_failed_client_test_is_not_done_and_links_to_the_test`: an auth failure means the step-2 link.
+  - `test_untested_connections_are_named_with_their_steps`
+  - `test_a_changed_sign_in_forgets_the_passed_client_test`: saving the same password keeps the result; a new
+    password forgets it.
+  - `test_the_settings_pages_client_test_counts_too`
 
-Before the fix (`python3 -m unittest tests.test_watcher_budget -q`), both cases sent two credits:
+### Regression evidence
 
+I put the new tests on the pre-fix source with a temporary WIP commit of the source changes. Then
+`git checkout HEAD~1 -- audiobind` and a run of the step-4 module, then `git checkout HEAD -- audiobind` and
+`git reset --soft HEAD~1`:
+
+```text
+ERROR: test_a_changed_sign_in_forgets_the_passed_client_test
+FAIL: test_a_failed_client_test_is_not_done_and_links_to_the_test
+FAIL: test_a_rejected_session_is_not_done_and_links_to_the_test
+FAIL: test_the_lines_say_the_connection_tests_passed
+FAIL: test_untested_connections_are_named_with_their_steps
+Ran 38 tests in 19.885s
+FAILED (failures=4, errors=1)
 ```
-AssertionError: Tuples differ: (2, 0) != (1, 1)
-...
-Ran 23 tests in 0.419s
 
-FAILED (failures=2)
+`test_the_settings_pages_client_test_counts_too` passes before the fix: the old screen needed no test at all. It
+guards the new record path.
+
+With the fix, the guide modules:
+
+```text
+$ python3 -m unittest tests.test_wizard_step4 tests.test_wizard_step2 tests.test_wizard_step3 \
+    tests.test_first_run_polish -q
+Ran 121 tests in 46.333s
+OK
 ```
 
-After the fix (`python3 -m unittest tests.test_watcher_budget tests.test_watcher tests.test_p2_04_cover_budget -q`):
+### Gate (run on `edd1e08`)
 
+```text
+$ python3 -m unittest discover -s tests -q        # run_in_background
+Ran 4640 tests in 1054.794s
+OK
+
+$ python3 docs/verify-page.py
+OSError: [Errno 98] Address already in use        # 8099 held by another worktree; rerun on a free port
+$ python3 -c "import os, runpy, sys; os.environ['VERIFY_PORT']='8193'; sys.argv=['docs/verify-page.py']; \
+    runpy.run_path('docs/verify-page.py', run_name='__main__')"
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD   # ruff 0.17.4; `ruff` is not on PATH
+working tree: 1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.  (no invalid-syntax)
+base HEAD:    1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.
 ```
-Ran 66 tests in 2.121s
+
+Every ruff rule has the same count as the base, with zero invalid-syntax. The suite count is the ux-8 count (4634)
+plus the 6 new tests.
+
+`tests.matchbench` was not run because matching, tiering and unit selection are untouched.
+
+### Needs decision
+
+- **Does an untested connection block "done"?** "Unknown" covers two cases: never tested, and a test that failed
+  without saying anything about the session (404 search path, 5xx, a non-JSON answer). The tracker client records
+  those as "no evidence", so the two cannot be told apart. I chose the safe reading. Both count as **not
+  confirmed**: a note line with a link to the test, and no "What happens now". The watcher itself is not gated: a
+  configured watcher still runs whether or not a test passed. The screen's wording says "may fail", not "fetches
+  nothing". The owner should decide whether the watcher should also wait for a passed test. I did not change
+  that.
+- **Client results from real cycles.** Only the two explicit tests record the client outcome. A cycle that fails to
+  hand a torrent to the client does not change it. Recording cycle failures is a wider change to watcher
+  behaviour, so I left it for the owner.
+
+## 2026-12-17-ux-8 — MED — Re-download can queue a request that the operator cannot access
+
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-8`, branch `pass/wq-2026-12-17-ux-8`, base `a43f4cf`.
+- **Source** review-2026-12-17-ux-b3ac05d.md. The brief cites `web.py` 11048-11055, but at base those lines are the
+  `conv_error` block. The Re-download code is the `redownload_button` build in `render_detail` (about 11236) and the
+  `action == "redownload"` branch of `/api/unit` (about 14206).
+  - The button was enabled whenever the book had a valid ASIN, and the server queued a wishlist row on that test alone.
+  - The Wishlist rail tab and the watcher are shown only when `watcher_mod.configured()` is true.
+  - So a library-only install queued a job that nothing would ever fetch, and there was no Wishlist to manage it from.
+- **Status** Fixed in commit `e337878`. FIXES.md is in a separate commit.
+
+### Changes
+
+- `audiobind/web.py`, book window: with no configured watcher (the same check that hides the Wishlist tab), Re-download
+  is rendered **disabled** and its title names the prerequisite. A hint under the actions row reads "Re-download asks
+  your tracker for a fresh copy, so it needs downloading set up first: Settings › Watcher" and links to
+  `/settings?tab=watcher`. That tab is always rendered, so the link is never dead.
+  - With a watcher configured, the button keeps its existing behaviour, including the existing no-ASIN disabled state.
+- `audiobind/web.py`, `/api/unit` `redownload`: before any lookup or write, a request made without a configured
+  watcher gets **409** and nothing is queued. The error reads: "…downloading is not set up, so nothing was queued.
+  Set it up in Settings > Watcher, then try again. Your current copy is untouched." The response also carries
+  `"settings": "/settings?tab=watcher"`.
+  - This also covers a stale page and the older client path that sends the ASIN in the payload.
+  - The existing JS shows `error` in a toast and re-enables the button.
+- `docs/using.md`: the book-window section now describes Re-download: it deletes nothing, the job goes on the
+  Wishlist, and it needs a configured watcher, with a link to Settings > Watcher.
+- `tests/test_redownload_needs_watcher.py` (new, 5 tests). With no watcher:
+  - the request is refused with the Settings pointer, no wishlist row is written and the book is unchanged;
+  - the payload-ASIN path is refused too;
+  - the window shows the disabled button and the hint links to `/settings?tab=watcher`.
+
+  The other 2 tests are controls with a watcher: the button is live with no hint, and the request still queues.
+- Existing tests that exercise a working Re-download now say they assume a watcher. Each test's `setUp` patches
+  `web.watcher_mod.configured` to `True`, and the patch is undone in cleanup. Before this fix those tests were
+  silently relying on a library-only install accepting the request. Affected classes:
+  - `RedownloadTests` and `RedownloadButtonTests` in `tests/test_redownload.py`
+  - `ReplacementCase` in `tests/test_audit_p3.py`
+  - `RedownloadConfirmationTests` in `tests/test_audit_p1.py`
+  - `DetailCase` in `tests/test_audit_p7_detail.py`
+
+  The assertions are unchanged.
+
+### Regression evidence
+
+The new module, run against `audiobind/web.py` at HEAD (base). The file was swapped in and restored by `/tmp/ux8_before.py`:
+
+```text
+FAIL: test_a_request_carrying_its_own_asin_is_refused_too
+FAIL: test_the_book_window_explains_the_prerequisite_and_links_to_settings
+FAIL: test_the_request_is_refused_and_nothing_is_queued
+Ran 5 tests in 2.596s
+FAILED (failures=3)
+restored: True
+```
+
+With the fix, the new module plus every module that touches re-download:
+
+```text
+$ python3 -m unittest tests.test_redownload_needs_watcher tests.test_redownload tests.test_audit_p3 \
+    tests.test_audit_p1 tests.test_audit_p7_detail tests.test_redownload_not_queued tests.test_manual_outcome \
+    tests.test_adopt_snatched tests.test_watcher_uncertain_handoff tests.test_advice_names_real_buttons
+Ran 166 tests in 48.685s
+OK
+```
+
+### Gate (run on `e337878`)
+
+```text
+$ python3 -m unittest discover -s tests -q      # via /tmp/ux8_gate.py suite (log /tmp/ux8_suite.log)
+Ran 4634 tests in 1030.543s
+OK
+
+$ python3 docs/verify-page.py
+OSError: [Errno 98] Address already in use      # 8099 held by another worktree; rerun on a free port via runpy
+$ python3 /tmp/ux8_gate.py verify                # sets VERIFY_PORT in-process, then runs docs/verify-page.py
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD   # ruff 0.17.4; `ruff` is not on PATH
+working tree: 1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.  (no invalid-syntax)
+base HEAD:    1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.
+```
+
+Every ruff rule has the same count as the base, with zero invalid-syntax. The suite count is the ux-7 count (4629)
+plus the 5 new tests.
+
+`tests.matchbench` was not run because matching, tiering and unit selection are untouched.
+
+### Needs decision
+
+- **What "set up" means.** The gate is `watcher_mod.configured()`, meaning every tracker setting is filled in. That is
+  the same check that decides whether the Wishlist tab and the watcher bar appear, so a queued job always has a visible
+  place to be managed. A watcher that is configured but **disabled** (for example, no qBittorrent address yet) or
+  **paused** still accepts the request. The Wishlist's watcher bar already shows that state and links to Settings.
+  The owner should decide whether Re-download should also refuse in those states. I did not guess.
+- **The rest of the brief.** Nothing else in it is open.
+
+## 2026-12-17-ux-7 — MED — Discover and Series actions become stuck after connection failures
+
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-7`, branch `pass/wq-2026-12-17-ux-7`, base `a3beb22`.
+- **Source** review-2026-12-17-ux-b3ac05d.md (the brief cites `web.py` 2114; at base the declaration was at 2147).
+  `const AB_DOWN` was declared only in the Library page script (`SCRIPT`). `SERIES_SCRIPT` (`abSeriesMark`,
+  `abSeriesWant`, `abSeriesWantAll`) and `DISCOVER_SCRIPT` (`abWant`, the wishlist remove, `abRetry`, `abRequeue`
+  and others) call `abToast(AB_DOWN)` in their `.catch`. Those pages load `nav` and their own asset, not `library`, so
+  a dropped connection threw `ReferenceError: AB_DOWN is not defined` inside the handler. The button stayed disabled
+  on "adding…" and no toast appeared.
+- **Status** Fixed in commit `b160d2f`. FIXES.md is in a separate commit.
+
+### Changes
+
+- `audiobind/web.py`: the `AB_DOWN` declaration and its comment moved unchanged from `SCRIPT` into `NAV_SCRIPT`, which
+  every page loads first (`<script src="{nav_src}">` comes before `{page_src}`). It is declared once. A second
+  top-level `const` in a page script would be a redeclaration SyntaxError that kills the whole page script.
+- `tests/test_redownload_not_queued.py`: the harness reads the AB_DOWN text from `web.NAV_SCRIPT` instead of
+  `web.SCRIPT`. Without this, its fallback `'down'` would fail `test_an_unreachable_daemon_names_a_step_that_still_exists`.
+- `tests/test_shared_down_message.py` (new, 4 tests):
+  - It loads the served `nav` + `series` and `nav` + `discover` assets into a node `vm` with a `fetch` that rejects.
+  - It calls `abSeriesWant`, `abSeriesWantAll`, `abSeriesMark`, `abWant`, `abRetry` and `abRequeue`.
+  - For each one it asserts: no unhandled rejection, the toast starts "Could not reach the daemon.", and the button
+    is enabled again with its label restored.
+  - Static checks: AB_DOWN is declared once in `NAV_SCRIPT` and in no other JS asset, and every page whose asset uses
+    it loads nav before the page script.
+
+### Regression evidence
+
+The new test, run on a `git archive HEAD` copy of the base with only the test file added (`/tmp/ux7_before.py`):
+
+```text
+test_discover_wishlist_actions ... FAIL
+test_series_wishlist_actions ... FAIL
+test_declared_in_nav_only ... FAIL
+test_every_page_that_uses_it_loads_nav ... ok
+AssertionError: Lists differ: ['AB_DOWN is not defined'] != []
+Ran 4 tests in 0.046s
+FAILED (failures=3)
+```
+
+With the fix:
+
+```text
+$ python3 -m unittest tests.test_shared_down_message tests.test_redownload_not_queued tests.test_error_remedies
+Ran 13 tests in 0.663s
+OK
+```
+
+### Gate (run on `b160d2f`)
+
+```text
+$ python3 -m unittest discover -s tests -q
+Ran 4629 tests in 1001.436s
+OK
+
+$ python3 docs/verify-page.py
+OSError: [Errno 98] Address already in use      # 8099 held by another worktree; rerun on a free port via runpy
+$ python3 /tmp/ux7_verify.py                     # sets VERIFY_PORT in-process, then runs docs/verify-page.py
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD   # ruff 0.17.4; `ruff` is not on PATH
+working tree: 1048 E501 ... Found 1143 errors.   (no invalid-syntax)
+base a3beb22: 1048 E501 ... Found 1143 errors.
+```
+
+Every ruff rule has the same count as the base. The moved `AB_DOWN` line is 111 characters, the same pre-existing
+E501 in its new place. The two long lines in the new test were wrapped before the commit.
+
+`tests.matchbench` was not run: matching, tiering and unit selection are untouched.
+
+### Needs decision
+
+Nothing for this finding. A side note: `SERIES_SCRIPT` and `DISCOVER_SCRIPT` each still define their own `abToast`
+(5 s, with no long-text extension). The Library one is in `SCRIPT`. That is outside this finding and was left as it is.
+
+## 2026-12-17-ux-14 — MED — Book-detail documentation directs operators to the wrong tab
+
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-14`, branch `pass/wq-2026-12-17-ux-14`, base `69f9cc3`.
+- **Source** review-2026-12-17-ux-b3ac05d.md. At base, `docs/using.md` 73-75 listed only the **Overview**,
+  **Files** and **History** tabs, and 490-491 said that a review-queue book's runtime comparison and Audible match
+  are on the Overview tab, adding "Choose another edition or edit overrides there". `audiobind/web.py` renders four
+  tabs (`tabs = (("overview", …), ("match", …), ("files", …), ("history", …))`, line 11294). The `match`
+  panel holds the evidence, the runtime comparison, the ASIN row, the other editions with **Use this edition**,
+  and the Metadata editor (`ab-edit`, built at 11108). A book in `review`/`held` opens on Match.
+- **Status** Fixed in one commit: the doc, the test and this report. No code change was needed because the UI was
+  right and the guide was wrong.
+
+### Changes
+
+- `docs/using.md`, book window paragraph: lists all four tabs with what each holds. **Match** is named as the place
+  to decide the edition and set the Metadata overrides. It also says which tab a book opens on (Match for
+  Review/Held, marked red; Overview otherwise).
+- `docs/using.md`, review-queue paragraph: a waiting book opens on **Match** (match, runtime comparison, other
+  editions), and edition and override changes are made there. A failed conversion's error is on **Overview**, where
+  `conv_error` renders.
+- `tests/test_book_tabs_doc.py` (new, 6 tests) renders a Review book window and reads its tab strip and panels.
+  It asserts:
+  - the guide names every rendered tab;
+  - the edition, ASIN and override controls are in the Match panel and not in Overview;
+  - the guide's Match item carries the edition and override guidance, and its Overview item does not mention editions;
+  - the open-on-Match rule is documented;
+  - the review-queue advice names Match before "Choose another edition".
+
+### Regression evidence
+
+The new tests, run against `docs/using.md` at base (file swapped in and restored by `/tmp/ux14_before.py`):
+
+```text
+FAIL: test_the_guide_names_the_tab_a_waiting_book_opens_on
+FAIL: test_the_review_queue_advice_points_at_match
+Ran 6 tests in 0.022s
+FAILED (failures=6, errors=1)
+restored: True
+```
+
+(The failure count includes subtests. The `names_every_rendered_tab` and `sends_edition_decisions_to_match`
+tests also failed or errored at base.) With the fix:
+
+```text
+$ python3 -m unittest tests.test_book_tabs_doc -v
+Ran 6 tests in 0.015s
+OK
+```
+
+### Gate (run on the finding commit's tree)
+
+```text
+$ python3 -m unittest discover -s tests -q
+Ran 4625 tests in 1010.191s
+OK
+
+$ python3 docs/verify-page.py
+OSError: [Errno 98] Address already in use      # 8099 held by another worktree; rerun on 8214 via runpy
+$ python3 -c "...os.environ['VERIFY_PORT'] = '8214'...runpy.run_path('docs/verify-page.py', run_name='__main__')"
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check . --statistics   (via python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD; ruff 0.17.4)
+worktree (incl. new test): 1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.
+base HEAD 69f9cc3:         1048 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, ... Found 1143 errors.
+invalid-syntax: 0 in both. No new findings.
+```
+
+`ruff` is not on PATH in this sandbox, so the runner script found the binary itself. The match bench was not run
+because the change touches no matching, tiering or unit selection.
+
+### Needs decision
+
+None.
+
+---
+
+# FIXES — pass/wq-2026-12-17-ux-11
+
+## 2026-12-17-ux-11 — MED — Download wishlist provides no completion or failure feedback
+
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-11`, branch `pass/wq-2026-12-17-ux-11`, base `e41165a`.
+- **Source** review-2026-12-17-ux-b3ac05d.md. At this pass's base, `abCycle` accepted the watcher POST, showed
+  a background-download toast and unconditionally reset the button eight seconds later.
+- **Status** Fixed. The code and tests in `1238a7d` passed the gate below. This report is folded into the same
+  finding commit. The report amendment changes only `FIXES.md`.
+
+### Changes
+
+- `audiobind/web.py` keeps Download wishlist busy while `/api/watcher` reports a running cycle. A failed status
+  poll shows that status is unavailable and tries the read again. A page opened mid-cycle also follows its status.
+  The completion feedback uses the stored cycle's search, handoff, miss, refusal, error, preview, and budget
+  outcomes. The Wishlist refreshes its server-rendered rows, counts, notes, and actions, preserving the outcome
+  toast and scroll position. It waits for open row editors, confirmations, or pending row actions before refreshing.
+  The last cycle's result remains above the Wishlist.
+- `audiobind/watcher.py` reserves the cycle before accepting the request so the first status poll can see that
+  it is busy even before the worker runs. It records early skips and unexpected failures before releasing the
+  reservation. Previously these could leave an unrelated previous cycle's summary on screen.
+- `docs/acquisition.md` describes the feedback and refresh.
+
+### Regression evidence
+
+The new Node-based browser-script test checks a running cycle, a second busy poll, a tracker refusal, a deferred
+refresh while editing, and preservation of the result through the refresh. The watcher tests check that an accepted
+cycle is busy before its thread runs, that another cycle cannot obtain its reservation, and that early skips or
+unexpected failures replace the previous result. Page and HTTP tests check the escaped persistent summary and
+the real watcher status endpoint's counts after a mocked tracker search.
+
+The three initial regression tests ran against the base before the fix:
+
+```text
+FAIL: test_button_waits_for_cycle_and_refreshes_wishlist_with_outcome
+      AssertionError: False is not true (the button reset while the cycle was still running)
+FAIL: test_accepted_cycle_is_busy_before_the_worker_runs
+      AssertionError: False is not true
+ERROR: test_manual_cycle_failure_replaces_previous_result
+       KeyError: 'trigger'
+Ran 3 tests in 0.067s
+FAILED (failures=2, errors=1)
+```
+
+Focused checks with the implementation:
+
+```text
+$ python3 -m unittest tests.test_download_wishlist_button tests.test_watcher tests.test_watcher_web -q
+----------------------------------------------------------------------
+Ran 74 tests in 6.330s
+
+OK
+
+$ python3 -m unittest tests.test_download_wishlist_button -q
+----------------------------------------------------------------------
+Ran 10 tests in 0.147s
 
 OK
 ```
 
-### Gate (run on `9069c9a`)
+The second focused run includes the final edit-refresh guard and test changes.
+
+### Gate (code commit `1238a7d`, Python 3.14.9)
+
+**1. Full unit suite.** The first run of `python3 -m unittest discover -s tests -q` on the final code commit
+exited 139 (`Segmentation fault`), immediately after the API-credential tests. Earlier findings in this file
+record an intermittent crash at the same point. Two earlier runs on superseded code commits were intentionally
+interrupted when the refresh guard and test formatting were amended. The final code commit was therefore run
+again with `PYTHONFAULTHANDLER=1 python3 -m unittest discover -s tests -q`, in a background process, exit 0.
+The diagnostic run completed the entire suite:
+
+```text
+----------------------------------------------------------------------
+Ran 4619 tests in 1004.335s
+
+OK
+```
+
+Logs: `/tmp/ux11-gate-unittest.log` (native crash), `/tmp/ux11-gate-unittest-faulthandler.log` (successful run).
+
+**2. Page verification.** The initial default-port attempt failed with `OSError: [Errno 98] Address already in use`.
+The final run used `VERIFY_PORT=39203` with the script's throwaway state directory, exit 0, 249 `ok` checks.
+Actual tail from `/tmp/ux11-gate-verify-page.log`:
+
+```text
+       /assets/wizard.419e347e7625e315.js  12898 bytes, 3503 gzip
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+**3. Ruff.** `ruff check .` (0.17.4, existing executable `/home/hermes/.hermes/home/.local/bin/ruff`)
+exited 1 for the existing lint baseline. Actual `ruff check . --statistics` output:
+
+```text
+1048	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1143 errors.
+[*] 59 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+JSON diagnostics were compared against a temporary `git archive` of `e41165a` by file, rule, message and
+source text for E501. The output of the comparison:
+
+```text
+Base diagnostics: 1144
+Current diagnostics: 1143
+Added: 0
+Removed: 1
+Current invalid-syntax: 0
+```
+
+The removed E501 was the existing watcher worker-construction line. The lint gate meets the baseline requirement.
+Logs: `/tmp/ux11-gate-ruff.log`, `/tmp/ux11-gate-ruff-statistics.log`, `/tmp/ux11-gate-ruff-baseline.log`.
+
+**4. Match bench.** Matching, tiering, and unit selection are unchanged. The match gate is inapplicable.
+
+### Needs decision
+
+None for this finding. The intermittent native test-run crash is recorded above, and the diagnostic full suite
+passed. The fix and gate used local throwaway data and mocked tracker responses.
+
+---
+
+# FIXES — pass/wq-2026-12-17-ux-10
+
+## 2026-12-17-ux-10 — MED — Library polling can permanently miss a completed state change
+
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-10`, branch `pass/wq-2026-12-17-ux-10`, base `11ef964`,
+  fix commit `c63525e`.
+- **Status** Fixed. The regression tests and the full gate passed. One point on the review's wording is
+  under Needs decision; no owner action is needed for the fix itself.
+- **Source** review-2026-12-17-ux-b3ac05d.md. The cited lines (2852-2860) are `abBusy()` at both
+  `b3ac05d` and HEAD. The poll code is `abWatchState()`, line 3095 at base.
+- **What HEAD actually did.** The review's literal evidence, "`lastCounts = sig` executes even when
+  `abBusy()` prevents the reload", is **not** what HEAD does after the first poll. `lastCounts` is
+  assigned only once, on the first answer. After that it never moves, so a change seen while a book
+  window is open stays "moved" on every poll, and the page reloads as soon as the window closes. A node
+  harness run of that exact scenario at base (converting, then done while busy, then the window closes)
+  reloaded. The new test `test_a_conversion_that_ends_behind_the_book_window_reloads_when_it_closes`
+  pins that behaviour and passes both before and after the fix.
+  The real permanent miss is that one assignment: **the first poll adopts whatever the server says as the
+  baseline, without comparing it to what the page was rendered from.** A change that lands between
+  render and the first poll is recorded as "already observed", and the page keeps showing the old status
+  until something else changes. That window is wide in practice. `abPollStart` does not poll while the
+  tab is hidden, so a library tab opened in the background, or left hidden over a reload, takes its
+  baseline only when it is next shown. It is also hit when the book window opens itself on load
+  (`?book=`, `data-reopen`) and a conversion ends before the first poll.
+- **Change** (the expected behaviour: keep the pending revision until the page has actually refreshed)
+  - `audiobind/web.py` `render()`: reads `rev = _page_revision(state)` before the rows (the same order
+    `render_series` uses, so a write during render errs towards a reload) and sends it as `AB_REV` in the
+    `ab-data` JSON block. The value is the same string `/api/state` returns as `rev`.
+  - `audiobind/web.py` `abWatchState()`: on the first answer, if `window.AB_REV` is set and `d.rev`
+    differs from it, the page is behind. `lastCounts` becomes `''`, which never equals a signature, so
+    every later poll counts the change as moved (and `tick()` stays `active`) until the page really
+    reloads. A matching first answer is still the baseline, as before. Pages without `AB_REV` behave as
+    before. No new global was added, so the existing harnesses that copy the function source still work.
+- **Tests**
+  - `tests/test_audit_p7_poll.py`, 4 new tests:
+    `test_a_change_before_the_first_poll_is_not_swallowed_as_the_baseline` (page built at r1, first poll
+    sees r2 while a book window is open: no reload while open, reload once closed, polls stay `active`),
+    `test_a_first_poll_matching_the_page_is_the_baseline` (no spurious reload),
+    `test_a_conversion_that_ends_behind_the_book_window_reloads_when_it_closes` (the review's scenario),
+    and `test_the_library_page_carries_the_revision_it_was_built_from` (`AB_REV` equals
+    `snapshot()["rev"]`).
+  - The `TICK` harness here and the `HARNESS` in `tests/test_one_state_poll.py` gain `const window = {};`.
+  - `tests/test_audit_p5_csp.py`: the pinned `ab-data` key list now includes `AB_REV`.
+
+### Regression evidence
+
+`python3 -m unittest tests.test_audit_p7_poll tests.test_one_state_poll` with HEAD's `audiobind/web.py`
+put back temporarily and the new tests kept (script `/tmp/ux10/before_after.py`, which restores the
+fixed file afterwards):
+
+```text
+=== BEFORE (HEAD web.py) ===
+ERROR: test_the_library_page_carries_the_revision_it_was_built_from (tests.test_audit_p7_poll.TickTests...)
+FAIL: test_a_change_before_the_first_poll_is_not_swallowed_as_the_baseline (tests.test_audit_p7_poll.TickTests...)
+Ran 22 tests in 0.418s
+FAILED (failures=1, errors=1)
+=== AFTER (fixed web.py) ===
+Ran 22 tests in 0.417s
+OK
+```
+
+The book-window scenario test and the baseline test pass both before and after, as they should.
+
+### Gate (commit `c63525e`)
+
+`python3 -m unittest discover -s tests -q` (run through `/tmp/ux10/gate.py suite`, backgrounded):
+
+```text
+--- suite: exit 0 in 1021s
+watcher test (session) failed: TrackerAuthError
+.../tempfile.py:538: ResourceWarning: Implicitly cleaning up <HTTPError 404: 'Not Found'>
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4615 tests in 1019.632s
+
+OK
+```
+
+(4611 at the previous pass, plus the 4 new poll tests. The three stderr lines are log output from
+existing watcher tests, not failures.)
+
+`python3 docs/verify-page.py`. Port 8099 was held by another worktree (`OSError: [Errno 98] Address
+already in use` on the first attempt), so it ran in-process via runpy on a free port
+(`/tmp/ux10/verify.py`):
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics` (ruff 0.17.4 through `/opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD~1`,
+because `ruff` is not on PATH here). The worktree and the base `11ef964` are identical:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+  ...
+Found 1144 errors.          (base 11ef964: Found 1144 errors.; invalid-syntax: 0 in both)
+```
+
+`python3 -m tests.matchbench` was not run. The change touches only the library page's status poll, not
+matching, tiering or unit selection. No browser check was run: there is no browser in this sandbox. The
+page script was exercised in node harnesses.
+
+### Needs decision
+
+- **The review's stated mechanism does not match HEAD.** HEAD never re-assigns `lastCounts` after the
+  first poll, so the "busy window swallows the change" path the review describes did not reproduce. The
+  fix targets the first-poll baseline, which is the place where an unseen change really is marked as
+  observed. The review's own scenario is now pinned by a test. If the reviewer had a different
+  reproduction in mind (for example a browser where the reload itself is refused), it should be filed
+  with steps.
+- **Side effect, by design.** A page whose first poll finds the server already moved on now reloads
+  once on that first poll (when nothing is busy and no scan is running). Before, it reloaded only on
+  the next change. In a library that changes every few seconds this adds no extra reloads, because each
+  change already caused one.
+
+# FIXES — pass/wq-2026-12-17-support-9
+
+## 2026-12-17-support-9 — MED — Preflight accepts overlapping library and output directories
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-9`, branch `pass/wq-2026-12-17-support-9`, base `b6e3c36`,
+  fix commit `dcd9346`.
+- **Status** Fixed. The regression tests and the full gate passed. Items left for the owner are under
+  Needs decision.
+- **Source** review-2026-12-17-support-b3ac05d.md. Confirmed at HEAD in `Config.preflight()`
+  (`audiobind/config.py`, line 667 at base, not 651-654 as the brief says; the code matches):
+  `if self.library_root.resolve() == self.output_root.resolve():` was the only overlap check. So
+  `OUTPUT_ROOT=/library/converted` passed, and every scan of `LIBRARY_ROOT` could pick up published books
+  as new sources.
+- **Change**
+  - `audiobind/config.py`: preflight resolves both roots once and keeps the equality check and its
+    message. It then refuses `output.is_relative_to(library)` or `library.is_relative_to(output)` with
+    `LIBRARY_ROOT (<lib>) and OUTPUT_ROOT (<out>) must not be nested inside one another`. This runs
+    before `ensure_dirs()` and the write probe, so a refused layout creates no directories and writes
+    nothing. `is_relative_to` compares whole path components, so a sibling such as `/data/library-out`
+    next to `/data/library` is still accepted. The check applies in both directions because the brief
+    asks to reject "ancestor relationships". With the library inside the output folder, publishing
+    writes `Author/Title` folders into the tree that holds the sources.
+  - `docs/configuration.md`: the `OUTPUT_ROOT` row now says the two roots must be separate and not
+    nested, and that symlinks are followed.
+- **Regression** `tests/test_config_preflight.py`, 4 new tests:
+  `test_output_inside_library_is_rejected_before_writing`, `test_output_symlinked_into_library_is_rejected`,
+  `test_library_inside_output_is_rejected_before_writing` (each also asserts that no state/work
+  directory was created and nothing was written), and `test_sibling_with_shared_name_prefix_is_accepted`.
+
+### Regression evidence
+
+With the fix applied, `python3 -m unittest tests.test_config_preflight -v`:
+
+```text
+test_library_inside_output_is_rejected_before_writing ... ok
+test_output_inside_library_is_rejected_before_writing ... ok
+test_output_symlinked_into_library_is_rejected ... ok
+test_same_resolved_root_is_rejected_before_writing ... ok
+test_sibling_with_shared_name_prefix_is_accepted ... ok
+...
+Ran 9 tests in 0.025s
+
+OK
+```
+
+With `audiobind/config.py` reverted and the tests kept (named stash, applied back by SHA and dropped):
+
+```text
+Ran 9 tests in 0.029s
+
+FAILED (failures=3)
+```
+
+The three nesting tests fail. The sibling test passes both before and after, as it should.
+
+### Gate (commit `dcd9346`)
+
+`python3 -m unittest discover -s tests -q`:
+
+```text
+----------------------------------------------------------------------
+Ran 4611 tests in 1017.131s
+
+OK
+
+[exited with code 0]
+```
+
+(4607 at the previous pass, plus the 4 new preflight tests.)
+
+`python3 docs/verify-page.py`. Port 8099 was held by another worktree (`OSError: [Errno 98] Address
+already in use`), so it ran in-process via runpy with `VERIFY_PORT=8139`:
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics` (ruff 0.17.4 through `/opt/data/briefs/tools/ruff_stats_s5.py --base=b6e3c36`,
+because `ruff` is not on PATH here). The worktree and the base are identical:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+  ...
+Found 1144 errors.          (base b6e3c36: Found 1144 errors.; invalid-syntax: 0 in both)
+```
+
+`python3 -m tests.matchbench` was not run. The change touches only startup root validation, not
+matching, tiering or unit selection.
+
+### Needs decision
+
+- **Existing nested installs will now refuse to start.** An install already running with
+  `OUTPUT_ROOT` inside `LIBRARY_ROOT` (or the reverse) fails at startup with the new message instead
+  of carrying on. That is what the finding asks for, but it is a behaviour change for upgraders, so
+  the owner may want a CHANGELOG line at release.
+- **Nesting that only exists on the host is not detectable here.** In Docker, `/library` and `/output`
+  are separate bind mounts. If the host folders are nested (for example `/mnt/user/books` →
+  `/library` and `/mnt/user/books/m4b` → `/output`), both paths look unrelated inside the container
+  and preflight accepts them. Catching that would take a device/inode walk of the library, or a scan-time
+  skip for any folder whose `(st_dev, st_ino)` equals the output root's. The owner should decide
+  whether that is wanted. It was not added here.
+- **`OUTPUT_FALLBACK_ROOTS` is not checked** for overlap with `LIBRARY_ROOT`. It was outside this
+  finding, and it is only read, never written.
+
+# FIXES — pass/wq-2026-12-17-support-8
+
+## 2026-12-17-support-8 — MED — Distinct non-Latin book titles collapse into the same multipart group
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-8`, branch `pass/wq-2026-12-17-support-8`, base `4ea2d39`,
+  fix commit `34bada8`.
+- **Status** Fixed. The regression tests and the repository gate passed. One item is left for the
+  owner (see Needs decision).
+- **Source** review-2026-12-17-support-b3ac05d.md. Confirmed at HEAD: `util._NORM_NON_ALNUM_RE =
+  re.compile(r"[^a-z0-9]+")`, and `units.group_key()` / `units._part_base()` both fold with `norm()`.
+  So `Война Part 1` and `Мир Part 2` each got key `""`, which fell back to `g:<parent>`, and evidence
+  `base:`. They landed in one bucket, their ordinals 1 and 2 differ, and they merged into one book.
+- **Change**
+  - `audiobind/util.py`: moved the shared NFKD / accent / `&` / `_` / apostrophe folding into `_fold()`.
+    `norm()` produces exactly the same output as before. New `norm_letters()` does the same folding
+    but splits on `[\W_]+`, so letters and digits of every script are kept.
+  - `audiobind/units.py`: `group_key()` and `_part_base()` now fold with `norm_letters`, through
+    `_group_key(name, fold)` and a `fold` parameter. Matching still uses `norm()` and is unchanged.
+  - Key stability: for an all-ASCII name, `norm_letters(x) == norm(x)`, so no existing ASCII key
+    changes. A shared bucket's key changes only when its name has letters with no ASCII decomposition
+    (Cyrillic, CJK, `ø`, `ß`, …). In that case its pre-fix key forms (prior bucket key, prior old key,
+    prior base) are added to `legacy_keys`. `daemon.skip_legacy_keys()` then reports any old state row
+    under the old key as "legacy key ownership needs review" instead of silently converting a
+    duplicate. The bucket-key formula moved unchanged into `_bucket_keys()` so it can be applied to
+    both the old and new forms.
+  - Accents still fold as `norm()` folds them, so `й` becomes `и` and the key for `Война` reads `воина`.
+  - No doc describes the grouping fold, so no doc changed.
+- **Regression** `tests/test_unit_grouping.py::NonLatinTitlesTests` (6 tests): Cyrillic
+  `Война Part 1` / `Мир Part 2` stay two books; CJK `三体 Disc 1` / `球状闪电 Disc 2` stay two books; a
+  Cyrillic `Война Part 1/2` set still groups; two Cyrillic sets in one parent key apart and carry
+  `Автор#parts` as a legacy key; `Søren` keeps `Author#s ren` as a legacy key while ASCII `Other`
+  keeps exactly `("Author#other",)`; `norm_letters == norm` on ASCII samples.
+
+### Regression evidence
+
+Before the code change (the `audiobind/` edits set aside, tests kept), `python3 -m unittest tests.test_unit_grouping`:
+
+```text
+ERROR: test_grouping_fold_matches_norm_on_ascii (...NonLatinTitlesTests...)   # norm_letters did not exist
+FAIL: test_a_latin_letter_without_ascii_decomposition_keeps_its_old_key_as_legacy (...)
+FAIL: test_distinct_cjk_titles_with_disc_markers_stay_two_books (...)
+FAIL: test_distinct_cyrillic_titles_with_part_markers_stay_two_books (...)
+FAIL: test_two_cyrillic_part_sets_share_a_parent_apart (...)
+Ran 34 tests in 0.191s
+FAILED (failures=4, errors=1)
+```
+
+After the fix, `python3 -m unittest tests.test_unit_grouping tests.test_units tests.test_shared_parent`:
+
+```text
+Ran 76 tests in 2.399s
+
+OK
+```
+
+### Gate (content of `34bada8`)
+
+`python3 -m unittest discover -s tests -q`:
+
+```text
+----------------------------------------------------------------------
+Ran 4607 tests in 1011.538s
+
+OK
+
+[exited with code 0]
+```
+
+`python3 docs/verify-page.py`. Port 8099 was held by another worktree (`OSError: [Errno 98] Address
+already in use`), so it ran in-process via runpy with `VERIFY_PORT=8127`:
+
+```text
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+(The `watcher test (tracker) failed: AssertionError` line in its output is server logging from the
+deliberate fail-closed check. That check reports `ok`, and the same line appears in earlier passes.)
+
+`ruff check . --statistics` (ruff 0.17.4 through `/opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD`;
+`ruff` is not on PATH here). The worktree and base `4ea2d39` are identical:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  ...
+Found 1144 errors.          (base: Found 1144 errors.; invalid-syntax: 0 in both)
+```
+
+`python3 -m tests.matchbench` and `python3 -m tests.matchbench check` (grouping changed). The bench does
+not call `units.group()`, so this shows only that matching did not move:
+
+```text
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+GATE: PASS
+```
+
+### Needs decision
+
+- **Re-keyed non-Latin shared buckets.** A live library with existing state for a non-Latin multipart
+  bucket in a shared parent (old key `parts`) or a Latin name with `ø`/`ß`/`æ` (old key e.g. `s ren`)
+  will show the new unit as "legacy key ownership needs review" on the next scan. That is the safe
+  default, chosen so nothing converts twice. The owner decides whether to re-adopt those rows. A
+  folder that was wrongly merged *without* a shared parent was keyed by the parent path. Its old
+  merged row is not linked to the two new units: they are processed as new books, and the old
+  merged row (and any merged output it produced) remains for the owner to review and remove.
+- **Matching still uses the Latin-only `norm()`.** Non-Latin titles still score 0 similarity in
+  `matching.py`. Changing that moves matches, so it needs the `docs/match-testing.md` programme and is
+  outside this finding.
+
+## 2026-12-17-support-7 — MED — Multipart books can be merged in reverse disc order
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-7`, branch `pass/wq-2026-12-17-support-7`, base `cf17140`,
+  fix commit `c1cc3ae`.
+- **Status** Fixed. The regression and repository gates passed.
+- **Source** review-2026-12-17-support-b3ac05d.md. The cited sort was present in `audiobind/units.py`
+  `group()`: `members.sort(key=lambda m: natkey(os.path.basename(m["path"])))`.
+- **Change** Members of a marked part bucket (evidence `base:`) now sort by the ordinal parsed with
+  `_part_marker()`, so `Disc 1`, `CD 2`, `Part 3` merge in that order whatever the marker words sort to.
+  `_is_part_set()` already guarantees every member carries a marker and the ordinals differ, so the key
+  is total. Single-member (`alone:`) buckets keep the natkey sort. The check uses the evidence prefix,
+  not `base`: a folder named only `Disc 1` has an empty base and would otherwise skip the fix.
+  `BookUnit.files` follows part order, so the merged audio order follows too. No doc describes part
+  ordering, so no doc changed.
+- **Regression** `tests/test_unit_grouping.py::GenuinePartsTests`:
+  `test_mixed_marker_words_merge_in_ordinal_order` (folders `Disc 1` / `CD 2` / `Part 3`, checks part
+  names and `unit.files`) and `test_mixed_marker_loose_files_merge_in_ordinal_order` (loose
+  `Book Disc 1.mp3` / `Book CD 2.mp3` at the root).
+
+### Regression evidence
+
+Before the code change, `python3 -m unittest tests.test_unit_grouping -k mixed_marker`:
+
+```text
+AssertionError: Lists differ: ['CD 2', 'Disc 1', 'Part 3'] != ['Disc 1', 'CD 2', 'Part 3']
+Ran 2 tests in 0.011s
+FAILED (failures=2)
+```
+
+After the fix, `python3 -m unittest tests.test_unit_grouping`:
+
+```text
+Ran 28 tests in 0.199s
+
+OK
+```
+
+### Gate (head `c1cc3ae`, runner `/opt/data/briefs/tools/s7_gate.py`)
+
+`python3 -m unittest discover -s tests -q`:
+
+```text
+----------------------------------------------------------------------
+Ran 4601 tests in 1031.261s
+
+OK
+
+exit 0 (1033s) head=c1cc3ae543af6972c2ca8631aaef39525f5924eb
+```
+
+`python3 docs/verify-page.py` (VERIFY_PORT=8197):
+
+```text
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+exit 0 (2s) head=c1cc3ae543af6972c2ca8631aaef39525f5924eb
+```
+
+`python3 -m tests.matchbench` and `python3 -m tests.matchbench check` (grouping changed; the plain bench
+never calls `units.group()`), both:
+
+```text
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+```
+
+`ruff check .` (ruff 0.17.4, not on PATH; `briefs/tools/ruff_stats_s5.py --base=cf17140`): HEAD and base
+are identical, 1144 findings — 1049 E501, 26 I001, 21 F401, 16 B905, 15 UP031, 4 F541, 2 each UP032,
+B023, W292, UP037, F811, B007, 1 E741. Zero `invalid-syntax`; no new E501.
+
+### Needs decision
+
+None. Note for the owner: units already converted from a mixed-marker set (for example `Disc 1` beside
+`CD 2`) before this fix may hold reversed audio; this pass does not re-scan or re-convert them.
+
+## 2026-12-17-support-13 — MED — ID3 chapter tables omit chapters beyond 255
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-13`, branch `pass/wq-2026-12-17-support-13`, base `cefcee1`.
+- **Status** Fixed. The regression and repository gates passed.
+- **Source** review-2026-12-17-support-b3ac05d.md. The cited truncation was present in `audiobind/id3.py`.
+- **Change** `chapter_frames()` now groups consecutive child IDs into ordered nested CTOC frames with flags
+  `0x01`, each with at most 255 children. Each level repeats this grouping until the single ordered
+  top-level `toc` (`0x03`) can reference the remaining IDs. All CHAP IDs remain in chapter order.
+  A flat CTOC is emitted for up to 255 chapters, with the same encoding as before. The development
+  correctness notes now document this requirement.
+- **Regression** `tests/test_output_format.py::CtocCapTests` now follows the full CTOC tree and checks
+  frame sizes, unique element IDs, flags, child counts, exact ordered chapter IDs and reachability of
+  every table. It covers 256 and 300 actual chapters and 10 chapters with a patched limit of 3 to
+  exercise more than two table levels. The existing single-chapter and 255-chapter cases remain.
+
+### Regression evidence
+
+Before the code change, `python3 -m unittest tests.test_output_format.CtocCapTests -v`:
+
+```text
+FAIL: test_300_chapters_write_a_well_formed_ctoc (tests.test_output_format.CtocCapTests.test_300_chapters_write_a_well_formed_ctoc) (chapters=256)
+FAIL: test_300_chapters_write_a_well_formed_ctoc (tests.test_output_format.CtocCapTests.test_300_chapters_write_a_well_formed_ctoc) (chapters=300)
+FAIL: test_nested_tables_can_span_multiple_levels (tests.test_output_format.CtocCapTests.test_nested_tables_can_span_multiple_levels)
+Ran 3 tests in 0.004s
+FAILED (failures=3)
+```
+
+After the fix, `python3 -m unittest tests.test_output_format -v` (exit 0):
+
+```text
+----------------------------------------------------------------------
+Ran 38 tests in 2.932s
+
+OK
+```
+
+A separate real-file round trip used FFmpeg to create a disposable 3-second MP3, wrote 300 chapters
+through `id3.write_chapters()`, verified chapter titles with ffprobe, and expanded the generated CTOC:
+
+```text
+write_chapters mode: appended
+ffprobe chapter count: 300
+ffprobe last chapter: Chapter 300
+Ordered CTOC chapter count: 300
+Ordered CTOC last chapter: ch300
+```
+
+### Post-commit gate
+
+The code commit tested was `418282c25ef61d227753ab237b815480d63f4788`. This report is included in
+that finding's final amended commit. The gate used Python 3.14.9, FFmpeg/FFprobe 7.0.2-static,
+Node.js 26.15.1 and Ruff 0.17.8. The required tools were already available outside PATH, so
+those directories were added to PATH for the gate. Complete logs are in `/tmp/audiobind-support-13/`.
+
+#### `python3 -m unittest discover -s tests -q` (exit 0)
+
+```text
+----------------------------------------------------------------------
+Ran 4599 tests in 1059.063s
+
+OK
+```
+
+The full log has zero lines beginning with `FAIL:` or `ERROR:`.
+
+#### `python3 docs/verify-page.py` (exit 0)
+
+Ran on the script's supported `VERIFY_PORT=55957` using a disposable database. It reported 249 `ok` checks:
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `ruff check .` (exit 1, existing lint baseline)
+
+Actual `ruff check . --statistics` output:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1144 errors.
+[*] 59 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Before/after JSON diagnostics were compared by filename, rule and message. E501 findings were also
+compared by their source line text against the parent commit. The comparison reported:
+
+```text
+Added lint findings: 0
+Removed lint findings: 0
+invalid-syntax: 0
+E501 baseline: 1049
+E501 current: 1049
+Added E501 source lines: 0
+Removed E501 source lines: 0
+```
+
+This satisfies the repository lint gate. Matching, tiering and unit selection are unaffected, so
+`tests.matchbench` was outside the required gate for this finding.
+
+### Needs decision
+
+None.
+
+---
+
+# FIXES — pass/wq-2026-12-17-support-12
+
+## 2026-12-17-support-12 — MED — Probe accepts media without an audio stream as readable
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-12`, branch `pass/wq-2026-12-17-support-12`, base `d40d15d`.
+- **Fix commit** `1c76f82 2026-12-17-support-12: require an audio stream before probe reports a duration`.
+- **Status** Fixed. Every gate passed. Nothing was pushed, tagged, deployed or version-bumped.
+- **Root cause** `probe.probe()` set `duration=_audio_duration(audio) or float(fmt.get("duration") or 0)`.
+  When ffprobe listed no audio stream, `audio` was `{}`, so the container duration was used. As a result, a
+  video-only file, or a file with no streams at all, came back with a positive duration and `Probe.ok` True.
+  `pipeline.audit_unit` then counted it as readable and added it to `hours`, which matching uses, and
+  `encode._probe_sources` treated it as measured.
+- **Change** In `audiobind/probe.py`, the duration is now 0.0 when `_first_audio_stream` finds no stream with
+  `codec_type == "audio"`. The container duration is still the fallback when an audio stream exists but has no
+  length of its own (CORE-01d). Callers did not need changes, because a 0 duration already means unmeasured:
+  `audit_unit` counts the file in `audit.unreadable`. The output check in `encode.py:1098` probes our own
+  m4b/mp3, which always has audio, and it already requires an AAC/MP3 stream separately.
+- **Tests**
+  - New: `tests/test_probe_audio_stream.py::CoverFirstProbeTests.test_a_video_only_file_is_not_readable_audio`
+    (faked ffprobe: video only, video plus cover, no streams).
+  - New: `tests/test_probe_audio_stream.py::RealVideoOnlyProbeTests.test_a_real_video_only_file_is_not_measured`
+    (a real 2 s mpeg4 video-only file made with ffmpeg).
+  - New: `tests/test_duration_like_for_like.py::ProbeDurationTests.test_the_container_only_counts_when_there_is_an_audio_stream`.
+  - Updated: `test_no_audio_stream_leaves_the_audio_fields_empty` now expects duration 0.0 and `ok` False, where
+    it used to expect 12.0, the old behaviour.
+  - Moved: the `[{"codec_name": "mp3"}]` case (a stream with no `codec_type`) was a subtest of
+    `test_no_stream_duration_falls_back_to_the_container`. It is now in the new container-only test and expects
+    0.0. When asked for `codec_type`, ffprobe always reports it, so an untyped stream is no proof of audio.
+
+### Regression evidence
+
+The new and updated tests were run with the fix to `probe.py` temporarily reversed (`git apply -R`) and then
+restored:
+
+```text
+$ python3 -m unittest tests.test_probe_audio_stream tests.test_duration_like_for_like
+FAIL: test_a_video_only_file_is_not_readable_audio (...) (streams=[{'codec_type': 'video', 'codec_name': 'h264', 'duration': '3600.0'}])
+FAIL: test_a_video_only_file_is_not_readable_audio (...) (streams=[{... 'h264' ...}, {'codec_type': 'video', 'codec_name': 'mjpeg'}])
+FAIL: test_a_video_only_file_is_not_readable_audio (...) (streams=[])
+FAIL: test_no_audio_stream_leaves_the_audio_fields_empty (...)
+FAIL: test_a_real_video_only_file_is_not_measured (...)
+FAIL: test_the_container_only_counts_when_there_is_an_audio_stream (...) (streams=[{'codec_name': 'mp3'}])
+FAIL: test_the_container_only_counts_when_there_is_an_audio_stream (...) (streams=[{'codec_type': 'video', 'codec_name': 'h264'}])
+FAIL: test_the_container_only_counts_when_there_is_an_audio_stream (...) (streams=[])
+Ran 15 tests in 0.800s
+FAILED (failures=8)
+```
+
+With the fix:
+
+```text
+$ python3 -m unittest tests.test_probe_audio_stream tests.test_duration_like_for_like tests.test_duration_probe_timeout tests.test_ffmpeg_hardening
+----------------------------------------------------------------------
+Ran 38 tests in 0.876s
+
+OK
+```
+
+### Post-commit gate on `1c76f82`
+
+`python3 -m unittest discover -s tests -q` (exit 0, `grep -cE '^(FAIL|ERROR):'` = 0):
+
+```text
+----------------------------------------------------------------------
+Ran 4598 tests in 1028.491s
+
+OK
+```
+
+`python3 docs/verify-page.py`. Port 8099 was in use by another worktree (`OSError: [Errno 98] Address already in
+use`), so it ran in-process through runpy with `VERIFY_PORT=8312`:
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics`. ruff is not on PATH in the sandbox, so this used
+`/opt/data/briefs/tools/ruff_stats_s5.py --base=d40d15d` (ruff 0.17.4). Branch and base give the same result,
+with zero `invalid-syntax`:
+
+```text
+=== HEAD working tree            === base d40d15d
+1049  E501 line-too-long         1049  E501
+  26  I001                         26  I001
+  21  F401                         21  F401
+  16  B905                         16  B905
+  15  UP031                        15  UP031
+   4  F541                          4  F541
+   2  UP032 / B023 / W292 / UP037 / F811 / B007 (each, both trees)
+   1  E741                          1  E741
+Found 1144 errors.               Found 1144 errors.
+```
+
+`python3 -m tests.matchbench`. A video-only file's runtime used to feed `audit.hours`, so the bench was run
+even though no matching code changed. Note that the bench replays recorded fixtures and does not probe real
+files, so it cannot exercise this path directly:
+
+```text
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+```
+
+### Needs decision
+
+- None required for this finding. For the owner's information: a folder whose only "media" is video now shows
+  up as unreadable files (`audit.unreadable`) with 0 h, where before it had a runtime and could reach matching.
+  No status, wording or UI was changed for this case. If the owner wants video-only files named explicitly in
+  the notes, for example "no audio stream", that would be a separate change.
+
+
+## 2026-12-17-support-11 — IPv4-mapped IPv6 addresses can bypass the home-IP guard
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-11`, branch `pass/wq-2026-12-17-support-11`, base `eb0fc34`.
+- **Fix commit** `a32fadc 2026-12-17-support-11: canonicalize IPv4-mapped IPv6 in the home-IP guard`.
+- **Status** Fixed. Every gate passed. Nothing was pushed, tagged, deployed or version-bumped.
+- **Root cause** `egress._same` compared `ipaddress.ip_address(a) == ipaddress.ip_address(b)`, and `ipupdate._ip`
+  canonicalised with `str(ipaddress.ip_address(...))`. Neither one unwraps an IPv4-mapped address, so
+  `::ffff:192.0.2.1` compared unequal to `192.0.2.1`. The result was that `egress.judge` said `ok` for the home
+  connection, and `ipupdate.decide` could offer the home address as the allowed IP.
+- **Change** Added `egress.canonical_ip(text)`. It returns the canonical spelling, or `""` when the text is not an
+  address, and it reduces an IPv4-mapped IPv6 address to the IPv4 address inside it. `egress._same`,
+  `egress._valid` (the probe answer) and `ipupdate._ip` all use it, so both modules canonicalise the same way.
+  `ipupdate` now imports `egress` instead of `ipaddress`, and there is no import cycle. The non-address
+  fallback is unchanged: `_same` still compares the raw text.
+- **Tests** `tests/test_ipupdate.py::TestDecide.test_ipv4_mapped_home_ip_still_refuses`,
+  `tests/test_vpn_guard.py::TestEgressModule.test_judge_ipv4_mapped_home_ip_is_the_same_host`,
+  `tests/test_vpn_guard.py::TestEgressModule.test_probe_reports_an_ipv4_mapped_answer_as_ipv4`.
+
+### Regression evidence
+
+The new tests were run against the original `egress.py`/`ipupdate.py`, with the source temporarily set aside and then restored:
+
+```text
+$ python3 -m unittest tests.test_ipupdate.TestDecide tests.test_vpn_guard.TestEgressModule
+----------------------------------------------------------------------
+Ran 19 tests in 0.002s
+
+FAILED (failures=3)
+```
+
+With the fix:
+
+```text
+$ python3 -m unittest tests.test_ipupdate tests.test_vpn_guard
+----------------------------------------------------------------------
+Ran 123 tests in 9.298s
+
+OK
+```
+
+### Post-commit gate on `a32fadc`
+
+`python3 -m unittest discover -s tests -q` (exit 0):
+
+```text
+----------------------------------------------------------------------
+Ran 4595 tests in 1015.459s
+
+OK
+```
+
+`python3 docs/verify-page.py`. Port 8099 was in use by another worktree, so it ran in-process through runpy
+with `VERIFY_PORT=8131`:
+
+```text
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics`. ruff is not on PATH in the sandbox, so this used
+`/opt/data/briefs/tools/ruff_stats_s5.py --base=eb0fc34` (ruff 0.17.4). Branch and base give the same result,
+with zero `invalid-syntax`:
+
+```text
+=== HEAD working tree            === base eb0fc34
+1049  E501 line-too-long         1049  E501
+  26  I001                         26  I001
+  21  F401                         21  F401
+  16  B905                         16  B905
+  15  UP031                        15  UP031
+   4  F541                          4  F541
+   2  UP032 / B023 / W292 / UP037 / F811 / B007 (each, both trees)
+   1  E741                          1  E741
+Found 1144 errors.               Found 1144 errors.
+```
+
+The matchbench was not run because no matching, tiering or unit-selection code changed.
+
+### Needs decision
+
+- None required for this finding. Out of scope and not changed: the other spellings that can embed an IPv4
+  address are NAT64 `64:ff9b::/96`, 6to4 `2002::/16` and deprecated IPv4-compatible `::a.b.c.d`. They are still
+  treated as distinct addresses. The config loader (`config.py` around lines 82 and 971) also still saves a
+  mapped home IP in its mapped spelling. That is now harmless because every comparison canonicalises, but the
+  owner may want the setting normalised when it is saved.
+
+
+## 2026-12-17-support-10 — Multipart title guessing removes distinguishing volume numbers
+
+- **Target** `/opt/data/wt-wq-2026-12-17-support-10`, branch `pass/wq-2026-12-17-support-10`, base `12dc3f5`.
+- **Fix commit** `13dcd7c 2026-12-17-support-10: preserve volume numbers in multipart title guesses`.
+- **Status** Fixed. All required gates passed under the repository’s baseline rules.
+- **Change** Shared multipart names now remove the span returned by `_part_marker`, using the same marker as the grouping logic. Library and ingest title guesses preserve `Saga Vol 1` and `Saga Vol 2` independently. The regression also covers an earlier numbered part phrase, a word containing `part`, and a CamelCase marker. Updated the multipart documentation in `docs/using.md`.
+
+### Regression evidence
+
+Two targeted tests against the original implementation failed as expected (exit 1):
+
+```text
+FAIL: test_volumes_each_in_parts_stay_apart (tests.test_unit_grouping.CompatibilityNotSizeTests.test_volumes_each_in_parts_stay_apart) (discover='discover_units')
+AssertionError: Lists differ: ['Saga', 'Saga'] != ['Saga Vol 1', 'Saga Vol 2']
+- ['Saga', 'Saga']
++ ['Saga Vol 1', 'Saga Vol 2']
+FAIL: test_volumes_each_in_parts_stay_apart (tests.test_unit_grouping.CompatibilityNotSizeTests.test_volumes_each_in_parts_stay_apart) (discover='discover_ingest_units')
+AssertionError: Lists differ: ['Saga', 'Saga'] != ['Saga Vol 1', 'Saga Vol 2']
+- ['Saga', 'Saga']
++ ['Saga Vol 1', 'Saga Vol 2']
+FAIL: test_shared_bucket_name_removes_only_the_matched_marker (tests.test_unit_grouping.CompatibilityNotSizeTests.test_shared_bucket_name_removes_only_the_matched_marker)
+AssertionError: Items in the first set but not the second:
+'The De ment'
+'The Department Part 3'
+Ran 2 tests in 0.019s
+FAILED (failures=3)
+```
+
+After the fix, `python3 -m unittest tests.test_unit_grouping tests.test_shared_parent -q` exited 0:
+
+```text
+----------------------------------------------------------------------
+Ran 39 tests in 2.360s
+
+OK
+```
+
+### Post-commit gate on `13dcd7c`
 
 #### `python3 -m unittest discover -s tests -q`
 
-Exit 0. The suite ran on Python 3.14.9 as a background task. The count is 4582 from the previous pass plus the 2 new tests. Actual tail of the output:
+Exit 0. Actual final output:
 
-```
-wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+```text
 ----------------------------------------------------------------------
-Ran 4584 tests in 1016.618s
+Ran 4592 tests in 1000.629s
 
 OK
 ```
 
 #### `python3 docs/verify-page.py`
 
-Port 8099 was held by another process (`OSError: [Errno 98] Address already in use`). The same script ran in-process through `runpy` with `VERIFY_PORT=8143`, and the code under test was unchanged. The log recorded 249 `ok` checks. Actual final output:
+Exit 0. Used an available loopback port (`VERIFY_PORT=40615`) with the script's throwaway database.
+
+```text
+       /assets/wizard.419e347e7625e315.js  12898 bytes, 3503 gzip
+  ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+#### `python3 -m tests.matchbench`
+
+Exit 0. Frozen catalog, 123 corpus rows and 55 adversarial cases.
+
+```text
+MATCH BENCH  audiobind 0.26.15  ·  corpus 123 real rows + 55 adversarial cases  ·  frozen catalog 349 responses (323 used, 0 missing)
+A corpus admitted   123 graded (110 labelled, 13 out of scope), 0 skipped, 0 bench error(s), 0 unlabelled   admission problems: 0
+L label evidence    corroborated 91  consistent 15  contradicted 0  unverifiable 2  n/a 15   failures: 0
+D grade safety      wrong@HIGH 0 (known defects 2)   wrong@MEDIUM 0   wrong@LOW/COLL 5   right@HIGH 58   right@MEDIUM 3   right but LOW 38
+E explanation       0 violation(s) on the corpus, 0 on adversarial
+F decision          would_convert_wrong 0   would_hold_wrong 0   held a wrong pick 0   unverified writes 0   runtime unknown 0   (if AUTO_CONVERT=medium: wrong writes 0)
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+```
+
+#### `ruff check .`
+
+Ruff 0.17.8, exit 1 due to existing findings. Actual `ruff check . --statistics` output:
+
+```text
+1049	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  21	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1144 errors.
+[*] 59 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Compared the pre-fix and post-commit JSON diagnostics by file, code, message and source line:
+
+```text
+Added diagnostic/source-line fingerprints: 0
+Removed diagnostic/source-line fingerprints: 0
+invalid-syntax: 0
+E501: 1049
+```
+
+The repository's syntax and cosmetic-baseline gate passes. All 1,144 findings were present at the base commit.
+
+Full command output is saved under `/tmp/audiobind-support-10/` (`regression-before.log`, `regression-after.log`, `unit.log`, `verify.log`, `matchbench.log`, `ruff.log`, and the before/after Ruff JSON reports).
+
+### Needs decision
+
+None.
+
+The fix is one commit. This gate report is the only working-tree modification and is kept local as generated evidence.
+
+---
+
+# FIXES — pass/wq-2026-12-20-core-5
+
+## 2026-12-20-core-5 — HIGH — Uncertain tracker handoffs are automatically retried without accounting for possible credit loss
+
+- **Status** Fixed. The required gate passed.
+- **Target** `/opt/data/wt-wq-2026-12-20-core-5`, branch `pass/wq-2026-12-20-core-5`, base `46c9c64`.
+- **Commit** `ee2701b 2026-12-20-core-5: count uncertain credit spends and hold ambiguous handoffs for explicit Retry`. The gate ran on that commit, and this report is committed separately.
+- **Root cause** Suppose a credit download failed after the request had left the process, for example through a timeout, an error answer or a body that was not a torrent. `settle_tracker_handoff` then wrote nothing to `credit_spends` because the intent had no `spent_at` yet. It also parked the row as a plain `error`, and `wishlist_parked_before` handed that row to auto-retry after 24 h, which could spend a second credit. A handoff interrupted by a crash and reconciled at startup had the same gap.
+- **What changed**
+  - `state.py`
+    - Added the column `wishlist.handoff_review` (additive migration, `INTEGER NOT NULL DEFAULT 0`).
+    - `settle_tracker_handoff(..., uncertain=True)` handles a handoff that asked for a credit but has no recorded spend. It records that credit in the `credit_spends` ledger with the current timestamp and sets `handoff_review = 1`.
+    - `wishlist_parked_before` skips rows that have `handoff_review = 1`.
+    - Retry (`wishlist_retry`), re-download (`wishlist_redownload`), re-queue and any `wishlist_set_status(..., "wanted")` clear the flag. Clearing the flag is the explicit resolution.
+    - The migration flags existing `error` rows whose note is the old uncertain-handoff text ("a freeleech credit may have been spent" / "needs owner review before retrying"). The ledger is not back-filled for those rows because their spend time is unknown.
+  - `watcher.py`
+    - A failed download counts as uncertain only when it used a credit **and** the request was sent, meaning `TrackerClient.requests` increased. A credit download refused before sending spends nothing. A failed download that asked for no credit also spends nothing, and both remain eligible for auto-retry. The row note now states which case applies.
+    - `_reconcile_handoffs` settles every unresolved handoff as uncertain. A crash during a credit download is now counted as spent; before this fix it counted 0.
+    - Sometimes the download client refuses an add, and the presence check itself then fails, so it is unknown whether the torrent is there. That case is now held for review too. Its credit was already recorded.
+  - `docs/acquisition.md` replaces the sentence "Auto-retry does not exempt such a row" with the new rule.
+
+### Regression tests
+
+New module `tests/test_watcher_uncertain_handoff.py` (9 cases), plus one changed assertion. In `tests/test_watcher.py`, `test_restart_holds_unknown_tracker_download_for_review` previously expected 0 credits counted after a crash during a credit download. It now expects 1, which is the intended conservative behaviour.
+
+Before the fix (source files stashed, new tests run against `46c9c64` code):
+
+```
+ERROR: test_explicit_retry_resolves_the_hold
+ERROR: test_redownload_resolves_the_hold
+ERROR: test_add_with_an_unconfirmable_client_is_held
+ERROR: test_rows_parked_by_an_uncertain_handoff_before_the_column_are_held
+FAIL: test_a_request_that_never_left_spends_nothing_and_may_be_auto_retried
+FAIL: test_an_error_answer_to_a_credit_request_is_held_too
+FAIL: test_timeout_after_a_credit_request_is_counted_and_never_auto_retried
+FAIL: test_crash_during_a_credit_download_is_counted_and_held
+Ran 9 tests in 0.157s
+FAILED (failures=4, errors=4)
+```
+
+`test_a_failed_download_that_asked_for_no_credit_is_still_auto_retried` is a guard against over-holding, so it passes both before and after. After the fix, all 9 pass. The related modules (`test_watcher`, `test_watcher_auto_retry`, `test_watcher_budget`, `test_adopt_snatched`, `test_d1_data_safety` and the new one) gave `Ran 154 tests in 7.626s` / `OK`.
+
+### Gate (commit `ee2701b`)
+
+#### `python3 -m unittest discover -s tests -q`
+
+Exit 0. Actual tail:
+
+```
+----------------------------------------------------------------------
+Ran 4591 tests in 1008.067s
+
+OK
+```
+
+#### `python3 docs/verify-page.py`
+
+Port 8099 was held by another worktree on the first attempt (`OSError: [Errno 98] Address already in use`, before any check ran). The rerun used `VERIFY_PORT=8197`, set in-process through `runpy`. Actual final output:
 
 ```
   ok   asset wizard.419e347e7625e315.js: 200, immutable year cache, Vary, type
@@ -60,7 +1453,7 @@ FAILURES: none
 
 #### `ruff check .`
 
-Ruff is not on PATH in this sandbox. Ruff 0.17.4 ran through `/opt/data/briefs/tools/ruff_stats_s5.py --base=46c9c64`, which runs `ruff check . --statistics` on HEAD and on a `git archive` copy of the base. The two blocks are identical: 1144 findings, 1049 E501 (no new ones), and zero `invalid-syntax`. HEAD output:
+Ruff 0.17.4 (`/home/hermes/.hermes/home/.local/bin/ruff`) was run through `briefs/tools/ruff_stats_s5.py --base=46c9c64`. The first run on the commit showed +2 E501, caused by two SQL string lines in `state.py`. Those lines were split and folded into the same commit. Final `--statistics`, identical for HEAD and for base `46c9c64`:
 
 ```
 1049	E501 	[ ] line-too-long
@@ -77,14 +1470,16 @@ Ruff is not on PATH in this sandbox. Ruff 0.17.4 ran through `/opt/data/briefs/t
    2	B007 	[ ] unused-loop-control-variable
    1	E741 	[ ] ambiguous-variable-name
 Found 1144 errors.
-[*] 59 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
 ```
 
-Matching, tiering and unit selection were not touched, so the match bench is not part of the required gate for this finding.
+No findings were added and there are 0 invalid-syntax findings. Matching, tiering and unit selection were untouched, so the match bench is not required.
 
 ### Needs decision
 
-None for this finding. A related observation for the owner, **not changed** because it is outside this finding: `watch_max_unsatisfied` is also checked once per cycle, before any row runs (`_unsatisfied_hold`, `watcher.py:1188`). `Budget.unsatisfied` does not grow as torrents are sent within the cycle. A cycle with `watch_max_per_cycle` above 1 could therefore go past the unsatisfied-snatch limit by up to that many torrents. Should each sent torrent count toward the limit straight away? That is an owner decision.
+1. **Conservative counting of tracker error answers.** Any credit download that got a sent request and then failed is counted as one spent credit. That includes an HTTP 4xx/5xx answer from the tracker, not only a timeout. Counting this way can use up the daily wedge budget early when the tracker is unhealthy. The owner may know that the tracker never charges on an error status, and could then narrow the rule to "no answer / non-torrent 200". I did not guess at this.
+2. **Definite add failures.** Suppose the download client refuses the add and confirms the torrent is **not** present. The credit is certainly spent, and the note still says "Review the download client before retrying", but the row stays eligible for auto-retry. That case is not ambiguous, so I left it alone. The owner should decide whether it should also be held for an explicit Retry.
+3. **Legacy rows.** The migration only sets the hold on existing rows. It does not add ledger entries for their possible spends, because their spend time is unknown and they are most likely already outside the 24 h window.
+4. **No UI badge.** The hold is visible only through the row note. `handoff_review` is not exposed in `_wishlist_row` or the API.
 
 ---
 
