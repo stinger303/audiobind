@@ -23,7 +23,14 @@ from .config import CONFIG
 
 
 class Stopped(Exception):
-    """Raised when the operator aborts the conversion that is currently running."""
+    """Raised when the operator aborts the conversion that is currently running.
+
+    2026-12-22-core-10: it carries the generation of the Stop it answers, so the handler that
+    catches it can tell whether a Resume has happened since (see Control.hold_after_stop)."""
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self.generation = CONTROL.stop_generation
 
 
 #: at most one encode-progress heartbeat this often (each one is a small DB write)
@@ -48,6 +55,11 @@ class Control:
         self._scan = threading.Event()
         self._paused = threading.Event()
         self._stop = threading.Event()
+        #: 2026-12-22-core-10: bumped (under _mode_lock) by every Stop and every Resume;
+        #: _stop_gen is the value the latest Stop set. A Stopped handler re-applies the hold only
+        #: while the two still agree, so an old Stop cannot undo a newer Resume.
+        self._mode_gen = 0
+        self._stop_gen = 0
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
         #: None = use the DRY_RUN env default; True/False = the user chose in the web UI
@@ -87,6 +99,7 @@ class Control:
 
     def resume(self) -> None:
         with self._mode_lock:
+            self._mode_gen += 1
             self._paused.clear()
             self._stop.clear()
         self.request_scan()  # resuming should not wait for the next interval
@@ -115,8 +128,7 @@ class Control:
         the (slow) process termination happens after it is released."""
         with self._mode_lock:
             self._persist(state, "paused", True)
-            self._stop.set()
-            self._paused.set()
+            self._begin_stop()
             with self._lock:
                 proc = self._proc
         self._terminate(proc)
@@ -134,12 +146,38 @@ class Control:
 
     # ---------------------------------------------------------------- stop
     def stop(self) -> None:
-        """Abort the running conversion immediately, then hold."""
-        self._stop.set()
-        with self._lock:
-            proc = self._proc
+        """Abort the running conversion immediately, then hold.
+
+        2026-12-22-core-10: the hold is applied with the stop, under _mode_lock, before the slow
+        termination - not after it, where it could land on top of a Resume made meanwhile."""
+        with self._mode_lock:
+            self._begin_stop()
+            with self._lock:
+                proc = self._proc
         self._terminate(proc)
-        self.pause()
+
+    def _begin_stop(self) -> None:
+        """Set stop + hold as one new generation. Caller holds _mode_lock."""
+        self._mode_gen += 1
+        self._stop_gen = self._mode_gen
+        self._stop.set()
+        self._paused.set()
+
+    @property
+    def stop_generation(self) -> int:
+        """The generation of the latest Stop (captured by every Stopped raised)."""
+        with self._mode_lock:
+            return self._stop_gen
+
+    def hold_after_stop(self, generation: int | None) -> bool:
+        """Re-apply the hold for an interrupted conversion - but only while the Stop it answers is
+        still the latest mode change. A Resume (or a newer Stop) since then wins; returns whether
+        the hold was applied."""
+        with self._mode_lock:
+            if generation is not None and generation != self._mode_gen:
+                return False
+            self._paused.set()
+            return True
 
     @staticmethod
     def _terminate(proc) -> None:

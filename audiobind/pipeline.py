@@ -1657,10 +1657,11 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
                                   replace=replace)
             if result is None:  # dry run, already published, or removed while it waited
                 nothing_written()
-        except Stopped:
+        except Stopped as exc:
             log("  stopped by operator - partial file discarded, book will be retried")
             rec("interrupted", note="stopped by operator - retried next scan")
-            CONTROL.pause()
+            # 2026-12-22-core-10: a Resume made since this Stop wins - do not pause over it
+            CONTROL.hold_after_stop(getattr(exc, "generation", None))
         except encode.Unmeasured as exc:
             # C3: Audiobind declined to verify this book (B2) - nothing broke, so it is held, not
             # failed, and the next ordinary scan checks it again
