@@ -18,9 +18,11 @@ folder stays off, and the watch folder line in the sidebar (and one log line at 
 under Docker tab → Audiobind → Edit → Show more settings: "Ingest path" is the mount, "Ingest dir" is
 `INGEST_DIR` (set it to `/ingest`).
 
-The one rule: files must be complete before they land in the folder (move them in when
-finished, or use the downloader's "completed" folder), or the app may see a partial book.
-Wishlist acquisition (below) is optional; everything else works the same without it.
+Files must be complete before they land in the folder (move them in when finished, or use the
+downloader's "completed" folder). For wishlist torrents whose paths qBittorrent reports, Audiobind
+defers incomplete downloads until the client reports 100% completion, then discovers their files
+again. Known incomplete paths remain deferred if the client is unavailable. Wishlist acquisition
+(below) is optional.
 
 ## The wishlist watcher (private tracker)
 

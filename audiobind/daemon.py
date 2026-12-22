@@ -158,18 +158,27 @@ def scan_once(state: State, force: bool = False) -> dict:
     state.heartbeat()  # "last scan" should read fresh the moment a pass begins
     units = discover_units(CONFIG.library_root, CONFIG.ignore_globs)
     log.info("scan: %d unit(s) on disk", len(units))
+    # Read completion before listing files: a torrent that finishes during this request must be
+    # discovered with its final file set. Incomplete paths never enter the audit or prefetch loop.
+    claims = provenance.Claims(state)
+    root = ingest.ingest_root()
+    if root is not None and root.is_dir():
+        claims.load()
     # ingest units (empty when INGEST_DIR is unset) go through the very same loop below
     ingest_units = ingest.discover()
     prune_dismissals(state)
     # dismissed before anything reads them: never checked, prefetched or converted again
     ingest_units = skip_dismissed(state, ingest_units)
+    claims.units = ingest_units
     if ingest_units:
         log.info("watch folder: %d unit(s) in %s", len(ingest_units), ingest.ingest_root())
-        units = units + ingest_units
+        for unit in ingest_units:
+            if claims.deferred(unit):
+                log.info("[%s] download incomplete - waiting for completion", unit.state_key)
+            else:
+                units.append(unit)
     units = skip_legacy_keys(state, units)
     CONTROL.begin_scan(len(units))
-    # PROVENANCE: the wishlist's claim on ingest paths, read from qBittorrent at most once, on first use
-    claims = provenance.Claims(state, ingest_units)
     try:
         seen = converted = held = failed = 0
         for index, unit in enumerate(units):

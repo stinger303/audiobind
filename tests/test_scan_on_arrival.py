@@ -77,7 +77,8 @@ class TestWatcherAsksForAScan(ArrivalCase):
         self.asked.assert_not_called()
 
     def test_finishing_on_a_later_cycle_asks_then(self):
-        self.progress(0.99)
+        self.progress(0.9995)
+        self.assertEqual(self.row(ASIN)["status"], "downloading")
         self.asked.assert_not_called()
         self.progress(1.0)
         self.asked.assert_called_once_with()

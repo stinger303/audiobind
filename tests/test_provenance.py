@@ -161,6 +161,75 @@ class TestClaimPinsTheUnit(ProvenanceCase):
         self.want(status="downloading")
         self.scan_with(FakeClient({H1: place(progress=0.4)}))
         self.assertEqual(self.state.get_asin_override(KEY), "")
+        self.assertIsNone(self.row())
+        self.assertEqual(self.search_calls, [])
+
+    def test_incomplete_collection_defers_each_child_but_not_an_unrelated_folder(self):
+        self.add_torrent(FOLDER + "/Book A", files=("a.mp3",))
+        self.add_torrent(FOLDER + "/Book B", files=("b.mp3",))
+        self.add_torrent(FOLDER + " Extra", files=("c.mp3",))
+        self.want(status="downloading")
+        summary = self.scan_with(FakeClient({H1: place(progress=0.4)}))
+        self.assertEqual(summary["seen"], 1)
+        self.assertIsNone(self.row(KEY + "/Book A"))
+        self.assertIsNone(self.row(KEY + "/Book B"))
+        self.assertIsNotNone(self.row(KEY + " Extra"))
+
+    def test_incomplete_torrent_defers_parts_grouped_at_the_ingest_root(self):
+        self.add_torrent("Book Disc 1", files=("a.mp3",))
+        self.add_torrent("Book Disc 2", files=("b.mp3",))
+        self.want(status="downloading")
+        units = daemon.ingest.discover()
+        self.assertEqual(len(units), 1)
+        self.assertEqual(Path(units[0].path), self.ingest_root)
+        summary = self.scan_with(FakeClient({H1: place(folder="Book Disc 2", progress=0.4)}))
+        self.assertEqual(summary["seen"], 0)
+        self.assertIsNone(self.row(units[0].state_key))
+
+    def test_nearly_finished_torrent_waits_for_full_completion_and_all_files(self):
+        self.add_torrent(FOLDER, files=("01.mp3",))
+        self.want(status="downloading")
+        partial = FakeClient({H1: place(progress=0.9995)})
+        summary = self.scan_with(partial, files_hours=6.0)
+        self.assertEqual(summary["converted"], 0)
+        self.assertIsNone(self.row())
+        self.assertEqual(self.encode_calls, [])
+
+        # The final file appears while the client answers the completion query.
+        complete = FakeClient({H1: place()})
+        read_places = complete.places
+
+        def finish(hashes):
+            self.add_torrent(FOLDER, files=("02.mp3",))
+            return read_places(hashes)
+
+        with mock.patch.object(complete, "places", side_effect=finish):
+            summary = self.scan_with(complete)
+        self.assertEqual(summary["converted"], 1)
+        self.assertEqual(len(self.encode_calls), 1)
+        self.assertEqual(self.encode_calls[0]["unit"].n_files, 2)
+
+    def test_known_incomplete_path_stays_deferred_when_client_cannot_confirm_completion(self):
+        self.add_torrent(FOLDER)
+        self.want(status="downloading")
+        self.scan_with(FakeClient({H1: place(progress=0.4)}))
+        for client in (FakeClient(error=ClientError("unavailable")), FakeClient()):
+            self.scan_with(client)
+            self.assertIsNone(self.row())
+            self.assertEqual(self.encode_calls, [])
+        self.assertEqual(self.scan_with(FakeClient({H1: place()}))["converted"], 1)
+
+    def test_manual_force_and_owner_pin_cannot_convert_incomplete_torrent(self):
+        self.add_torrent(FOLDER)
+        self.want(status="downloading")
+        self.state.set_asin_override(KEY, ASIN)
+        unit = next(u for u in daemon.ingest.discover() if u.state_key == KEY)
+        with (
+            mock.patch.object(watcher, "make_client", return_value=FakeClient({H1: place(progress=0.5)})),
+            mock.patch.object(pipeline, "audit_unit", side_effect=AssertionError("partial download audited")),
+        ):
+            pipeline.process_unit(self.state, unit, force=True, manual=True)
+        self.assertEqual(self.encode_calls, [])
 
     def test_the_owner_pin_wins_and_is_never_marked_as_a_download(self):
         self.add_torrent(FOLDER)
@@ -231,7 +300,8 @@ class TestTheFilesContradictThePin(ProvenanceCase):
         unit = next(u for u in daemon.ingest.discover() if u.state_key == KEY)
         with mock.patch.object(catalog, "book", return_value={}), mock.patch.object(
                 catalog, "book_strict", return_value={}), mock.patch.object(
-                catalog, "search", side_effect=AssertionError("must not search")):
+                catalog, "search", side_effect=AssertionError("must not search")), mock.patch.object(
+                watcher, "make_client", return_value=FakeClient({H1: place()})):
             for _ in range(5):
                 pipeline.process_unit(self.state, unit, log=lambda *_: None, manual=True)
         self.assertEqual(self.state.get_asin_override(KEY), ASIN)

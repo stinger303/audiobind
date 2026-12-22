@@ -22,9 +22,9 @@ not apply when the claimed path holds more than one unit (one ASIN cannot be sev
 path claimed by two or more wishlist rows is a conflict: nothing is pinned, the unit is held with a
 note naming each candidate.
 
-qBittorrent being down, unconfigured or answering badly gives an empty map and one log line; nothing
-else changes, so ingest never waits on the tracker side. A unit with no claim behaves exactly as
-before.
+Incomplete torrents are remembered by hash and relative path until the client confirms completion.
+qBittorrent being down, unconfigured or answering badly gives an empty claim map and one log line;
+known incomplete paths stay deferred. A unit with no claim or known incomplete path behaves as before.
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ log = logging.getLogger("audiobind")
 
 #: wishlist states whose row has a torrent in qBittorrent that may already have written files
 CLAIMING_STATES = (WISHLIST_DOWNLOADING, WISHLIST_DOWNLOADED)
+INCOMPLETE_PREFIX = "ingest_incomplete:"
 
 
 @dataclass
@@ -87,18 +88,20 @@ def unit_rel(unit, root: str) -> str:
 
 
 class Claims:
-    """The claim map for one scan (or one manual re-check). Lazy: nothing is read until a unit asks,
-    and then once - a failure is remembered, so a scan logs it once, not once per unit.
+    """The claim map for one scan (or one manual re-check). Loaded once, before discovery in a scan
+    or on demand for a manual re-check - a failure is remembered and logged once.
 
     ``units``: this scan's ingest units, used to tell a claim over one book from a claim over several;
     left out, the ingest folder is listed (read-only) the first time a claim needs it."""
 
     def __init__(self, state, units=None):
         self.state = state
-        self._units = units
+        self.units = units
         self._loaded = False
         #: claimed relative path -> [{"asin", "title"}]
         self.by_path: dict[str, list[dict]] = {}
+        #: active wishlist torrent's meta key -> last known incomplete relative path
+        self.incomplete: dict[str, str] = {}
 
     # ------------------------------------------------------------------ building
     def load(self) -> None:
@@ -109,7 +112,7 @@ class Claims:
             self.by_path = self._read()
         except Exception as exc:  # noqa: BLE001 - whatever it is, ingest goes on without claims
             log.warning("provenance: could not read where wishlist downloads were saved (%s) - "
-                        "units are matched by name this scan", exc)
+                        "unclaimed, non-deferred units are matched by name this scan", exc)
             self.by_path = {}
 
     def _read(self) -> dict[str, list[dict]]:
@@ -117,6 +120,9 @@ class Claims:
                 if r["status"] in CLAIMING_STATES and (r.get("torrent_hash") or "").strip()]
         if not rows:
             return {}  # nothing was downloaded for the wishlist: no reason to ask qBittorrent anything
+        hashes = {r["torrent_hash"].strip().lower() for r in rows}
+        keys = {digest: INCOMPLETE_PREFIX + digest for digest in hashes}
+        self.incomplete = {k: v for k, v in self.state.get_meta_many(keys.values()).items() if v}
         if watcher.client_kind() != "qbittorrent" or not watcher.qbit_url().strip():
             log.info("provenance: no qBittorrent address set - wishlist downloads are matched by name only")
             return {}
@@ -129,20 +135,56 @@ class Claims:
             except Exception:  # noqa: BLE001 - best effort, as everywhere else
                 pass
         by_path: dict[str, list[dict]] = {}
+        updates = {}
         for row in rows:
-            place = places.get(row["torrent_hash"].strip().lower())
-            if not place or float(place.get("progress") or 0) < watcher.DONE_PROGRESS:
-                continue  # gone from qBittorrent, or still arriving: nothing it wrote is a book yet
+            digest = row["torrent_hash"].strip().lower()
+            place = places.get(digest)
+            if not place:
+                continue  # keep any earlier incomplete observation until completion is confirmed
             rel = _relative(place)
+            key = keys[digest]
+            if float(place.get("progress") or 0) != watcher.DONE_PROGRESS:
+                if rel and self.incomplete.get(key) != rel:
+                    self.incomplete[key] = updates[key] = rel
+                continue
+            if self.incomplete.pop(key, None):
+                updates[key] = None
             if rel:
                 by_path.setdefault(rel, []).append({"asin": row["asin"], "title": row["title"]})
+        if updates:
+            self.state.set_meta_many(updates)
         return by_path
 
     # ------------------------------------------------------------------ asking
     def _ingest_units(self):
-        if self._units is None:
-            self._units = ingest.discover()
-        return self._units
+        if self.units is None:
+            self.units = ingest.discover()
+        return self.units
+
+    def deferred(self, unit) -> bool:
+        """An incomplete torrent overlaps this unit, including a group of part folders."""
+        self.load()
+        return self._overlaps(unit, self.incomplete.values())
+
+    def completed(self, unit) -> bool:
+        """A torrent was confirmed complete in this unit's path."""
+        self.load()
+        return self._overlaps(unit, self.by_path)
+
+    @staticmethod
+    def _overlaps(unit, paths) -> bool:
+        root = ingest.configured_dir()
+        if not root or not paths:
+            return False
+        rel = unit_rel(unit, root)
+        if rel:
+            return any(rel == p or rel.startswith(p + "/") or p.startswith(rel + "/") for p in paths)
+        if os.path.abspath(unit.path) == os.path.abspath(root):
+            # Sibling part folders can be grouped at the ingest root itself. Compare the
+            # group's actual files so an incomplete torrent inside it is still deferred.
+            relatives = [os.path.relpath(f, root).replace(os.sep, "/") for f in unit.files]
+            return any(r == p or r.startswith(p + "/") for r in relatives for p in paths)
+        return False
 
     def for_unit(self, unit) -> Claim | None:
         """The claim on this unit's path, or None (unclaimed - nothing changes for it)."""

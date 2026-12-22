@@ -91,7 +91,7 @@ AUTHOR_REPAIR_MAX = 25
 #: the first timed cycle after a start with no cycle on record waits this long
 FIRST_CYCLE_DELAY = 120.0
 #: a torrent at or above this progress counts as finished
-DONE_PROGRESS = 0.999
+DONE_PROGRESS = 1.0
 #: WATCHER-RE-SNATCH: what _adopt answers when the account snatched the only match before but the
 #: download client no longer has it and the book is not in the library - _one then downloads it again
 #: down its ordinary path. Never a summary key: _one turns it into "sent" (or the path's own outcome).

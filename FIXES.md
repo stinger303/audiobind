@@ -1,3 +1,149 @@
+# FIXES — pass/wq-2026-12-22-core-1
+
+## 2026-12-22-core-1 — HIGH BUG — Ingest can permanently publish an incomplete download
+
+- Target — `/opt/data/wt-wq-2026-12-22-core-1`, branch `pass/wq-2026-12-22-core-1`, base `081aac7`.
+- Source — `review-2026-12-22-core-cb3584f.md`.
+- Status — Fixed. The gates ran on code commit `3f6b8a7`. The final amendment adds this report only.
+
+### What changed
+
+The watcher now requires 100% progress for completion. The daemon reads the wishlist torrents'
+qBittorrent placement and progress before discovering their files, and excludes units overlapping
+known incomplete paths from auditing, prefetching and conversion. This includes units inside a
+collection and sibling disc folders grouped at the watch-folder root. An incomplete path is
+remembered by active wishlist torrent hash through temporary client outages or missing responses.
+Once the client confirms completion, the next scan discovers the final file set and can use the
+usual provenance pin. The pipeline also defers manual actions, including Convert anyway and
+owner-pinned books. A manual action on a confirmed complete torrent re-discovers its unit before
+auditing. `docs/acquisition.md` describes the behavior and the completed-folder requirement for
+downloads whose paths are unknown to Audiobind.
+
+### Regression evidence
+
+The tests use disposable files, a fake download client and the existing fake catalogue and encode
+seams. The cases in `tests.test_provenance.TestClaimPinsTheUnit` cover an unfinished torrent, a
+99.95%-complete torrent whose runtime fits the edition, a last file appearing during the completion
+query, remembered incomplete paths after a client error or missing hash, manual force with an
+owner pin, child books of an incomplete collection, and disc folders grouped at the ingest root.
+The unrelated folder next to the incomplete collection is processed normally.
+`tests.test_scan_on_arrival.TestWatcherAsksForAScan` checks that a 99.95%-complete torrent stays
+downloading and requests a scan only when it reaches 100%.
+
+Before the fix, five regression cases failed, including the premature encode and watcher status
+transition. Actual output excerpts follow.
+
+```
+AssertionError: 1 != 0
+AssertionError: incomplete download audited
+AssertionError: 'downloaded' != 'downloading'
+----------------------------------------------------------------------
+Ran 5 tests in 0.248s
+
+FAILED (failures=5)
+```
+
+The initial implementation also failed the root-group overlap case. The first full-suite run was
+intentionally stopped (exit 143) after this additional case was identified, before amending the
+code and running the complete gate again. The focused root-group case failed as follows.
+
+```
+AssertionError: 1 != 0
+----------------------------------------------------------------------
+Ran 1 test in 0.048s
+
+FAILED (failures=1)
+```
+
+After the fix, `python3 -m unittest tests.test_provenance tests.test_scan_on_arrival
+tests.test_ingest_pipeline tests.test_ingest_single_file tests.test_watcher -q` (exit 0):
+
+```
+----------------------------------------------------------------------
+Ran 128 tests in 5.103s
+
+OK
+```
+
+### Gate
+
+Environment — Python 3.14.9, FFmpeg/FFprobe 9.0.1, Node 26.15.1, Ruff 0.17.8. Ruff was absent from
+PATH, so the existing disposable binary at `/tmp/audiobind-support-2.7swPh2/tools/bin/ruff` was used.
+Complete logs and exit codes are in `/tmp/wq-2026-12-22-core-1-gate/`.
+
+`python3 -m unittest discover -s tests -q` (exit 0, `full-suite.log`):
+
+```
+----------------------------------------------------------------------
+Ran 4694 tests in 1031.697s
+
+OK
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py` (exit 0, 249 `ok` checks on the throwaway server):
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .` (exit 0):
+
+```
+All checks passed!
+```
+
+`ruff check .` (exit 1 for the existing baseline). Actual `ruff check . --statistics` output:
+
+```
+1048	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  20	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[*] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+   1	F841 	[ ] unused-variable
+Found 1142 errors.
+[*] 58 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Comparison of baseline and final JSON diagnostics by file, rule, message and source line:
+
+```
+Baseline: 1142 After: 1142
+Added diagnostics: 0 Removed diagnostics: 0
+Invalid syntax: 0
+New E501: 0
+```
+
+`python3 -m tests.matchbench` (exit 0, required because scan eligibility changed):
+
+```
+MATCH BENCH  audiobind 0.26.15  ·  corpus 123 real rows + 55 adversarial cases  ·  frozen catalog 349 responses (323 used, 0 missing)
+  adversarial       45/55 meet the spec; known gaps 10 (still failing: 10); wrong@HIGH 1; would_convert_wrong 1 (held a wrong pick 0)
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+```
+
+### Needs decision
+
+None for the fix. Any previously published book suspected of having been incomplete needs owner
+review before replacement. The finding addresses active wishlist torrents with known qBittorrent
+paths. Other downloads still depend on a completed-folder workflow.
+
+---
+
 # FIXES — pass/wq-2026-12-20-core-13
 
 ## 2026-12-20-core-13 — MED BUG — Malformed download-client responses defeat fail-closed budget checks

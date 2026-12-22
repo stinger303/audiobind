@@ -1703,6 +1703,23 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         return Audit(unit=unit, action="dismissed")
     if state.publication_quarantine(unit.state_key):
         return Audit(unit=unit, action="quarantined")
+    if unit.source == SOURCE_INGEST:
+        fresh_claims = claims is None
+        if fresh_claims:
+            claims = provenance.Claims(state)
+        if claims.deferred(unit):
+            log("  download incomplete - waiting for completion")
+            return Audit(unit=unit, action="deferred")
+        if fresh_claims and claims.completed(unit):
+            # A manual action may have listed the files before the completion query.
+            fresh = ingest.find_ingest_unit(unit.state_key)
+            if fresh is None:
+                log("  watch folder unit changed - skipped until the next scan")
+                return Audit(unit=unit, action="deferred")
+            unit = fresh
+            if claims.deferred(unit):
+                log("  download incomplete - waiting for completion")
+                return Audit(unit=unit, action="deferred")
     started = time.time()
     unsafe = unsafe_path_reason(unit)
     if unsafe:
@@ -1718,7 +1735,7 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
     if unit.source == SOURCE_INGEST and not asin_override:
         # PROVENANCE: no pin yet - did the app itself download this folder? (an operator's pin, or one
         # already written from a download, is never looked behind)
-        claim = (claims if claims is not None else provenance.Claims(state)).for_unit(unit)
+        claim = claims.for_unit(unit)
         if claim and claim.conflict and not force:
             audit = Audit(unit=unit, action="hold")
             note = provenance.conflict_note(claim)
