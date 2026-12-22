@@ -1,4 +1,125 @@
-# FIXES — pass/wq-2026-12-19-web-4
+# FIXES — pass/wq-2026-12-19-web-5
+
+## 2026-12-19-web-5 — MED BUG — Concurrent metadata edits can erase corrections or resurrect deleted rows
+
+- **Target** `/opt/data/wt-wq-2026-12-19-web-5`, branch `pass/wq-2026-12-19-web-5`, base `ed3ebda`.
+- **Source** review-2026-12-19-web-5c9f92d.md.
+- **Fix commit** `c5d7ad4`. This FIXES.md entry is the second commit.
+
+### What was wrong
+
+At base, `set_meta` in `audiobind/web.py` ran as five separate steps, with no writer claim held:
+
+1. `state.get(rel)` existence check.
+2. `get_overrides()` to compute `before`.
+3. `set_overrides()`, an `INSERT … ON CONFLICT DO UPDATE` upsert.
+4. `lock_fields()` in its own transaction.
+5. `unlock_field()` once per removed field, each in its own transaction.
+
+Any other request could run between those steps, which caused two failures:
+
+- **Erased correction.** Save A clears the title while save B sets one. B can land after A's
+  upsert and before A's unlock. A's `unlock_field("title")` then drops B's new correction and
+  lock, but B has already been told "saved and locked".
+- **Resurrected row.** A delete between the check and the upsert means the upsert re-creates the
+  deleted book as a bare `review` row with the overrides on it.
+
+### What changed
+
+- `State.save_overrides(path, data, custom)` (state.py) does all of the following in one
+  `BEGIN IMMEDIATE` under `self._lock`:
+  - reads the stored corrections;
+  - **updates** the row (it never inserts it);
+  - locks the `custom` fields;
+  - unlocks each field that had a correction before and does not now.
+
+  It returns the locked set, or `None` when the row is missing, and the handler turns `None` into
+  the existing 404.
+- To share code with those steps, the bodies of `lock_fields()` and `unlock_field()` moved
+  unchanged into `_lock_fields_locked()` and `_unlock_field_locked()`. The public methods keep
+  their signatures and behaviour.
+- `set_meta` and `unlock` run under `state.unit_writer(rel)`, the same per-book claim used by
+  delete, convert and audit. While another request or run holds the book, they return a 409 with
+  `WriterBusy`'s message, the same shape as `dismiss_publication_quarantine`.
+- `set_overrides()` is unchanged. Tests still use it, and no app code calls it now.
+
+### Fails-before / passes-after
+
+The new tests are in `tests/test_overrides.py`, class `TestConcurrentMetadataSaves` (4 tests),
+and run against the real HTTP endpoint:
+
+- `test_an_overlapping_save_never_loses_its_correction_to_the_other_ones_unlock`: save B is fired
+  from inside save A, at the point where the old code had written `{}` and not yet unlocked.
+- `test_a_save_racing_a_delete_does_not_recreate_the_book`: the row is deleted after the handler
+  has read the form and before anything is written.
+- `test_save_overrides_locks_unlocks_and_refuses_a_missing_row`: tests the state method directly.
+- `test_a_save_while_another_run_holds_the_book_is_refused`: a save while the claim is held is a
+  409 and writes nothing.
+
+These four tests were run against the base `web.py`/`state.py`, swapped in temporarily and then
+restored:
+
+```
+FAIL: test_an_overlapping_save_never_loses_its_correction_to_the_other_ones_unlock
+AssertionError: Tuples differ: ({}, set()) != ({'title': 'From B'}, {'title'})
+FAIL: test_a_save_racing_a_delete_does_not_recreate_the_book
+AssertionError: 200 != 404 : {'ok': True, 'unit': 'Lewis/Moneyball', 'custom': ['title'], 'locked': ['title'], ...}
+FAIL: test_a_save_while_another_run_holds_the_book_is_refused
+AssertionError: 200 != 409 : {'ok': True, ...}
+ERROR: test_save_overrides_locks_unlocks_and_refuses_a_missing_row
+AttributeError: 'State' object has no attribute 'save_overrides'.
+Ran 4 tests in 2.083s
+FAILED (failures=3, errors=1)
+```
+
+The first failure is the reported bug: B got a 200 "saved and locked", and the book ends with no
+correction and no lock. With the fix, `python3 -m unittest tests.test_overrides -q` gives
+`Ran 31 tests in 2.725s` / `OK`.
+
+### Needs decision (owner)
+
+- **A metadata save or unlock is refused (409) while the book is converting.** The brief asks for
+  the per-unit writer claim, and that claim is held for a book's whole audit and convert
+  (`pipeline.py` `convert()` / `process_unit()`). So while an encode runs, Save on that book gets
+  "another run is working on this book" instead of being stored for the next conversion. At base
+  the edit was accepted during an encode, but the running encode had already read its overrides,
+  so that edit only took effect next time. The 409 does not lose any data: the editor shows the
+  error and keeps the typed values. If edits should be accepted during an encode, the
+  single-transaction `save_overrides()` already prevents both reported races without the claim,
+  and the `unit_writer` wrapper in `set_meta` / `unlock` can be dropped. That choice is the
+  owner's.
+
+### Gate
+
+Run on fix commit `c5d7ad4`.
+
+`python3 -m unittest discover -s tests -q` (tail):
+
+```
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4674 tests in 1040.858s
+
+OK
+```
+
+`python3 docs/verify-page.py`: port 8099 was held by another worktree, so it was run in-process
+with `VERIFY_PORT=18517` (runpy). Tail:
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check .`: ruff is not on PATH here, so it was run with
+`python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD` (ruff 0.17.4). Before commit, the
+worktree and the base archive gave identical statistics: `Found 1142 errors.`, 1048 E501, 26 I001,
+20 F401, 16 B905, 15 UP031, 4 F541, … and **0 invalid-syntax**. No new findings.
+
+`python3 -m tests.matchbench` was not run because matching, tiering and unit selection are
+untouched.
 
 ## 2026-12-19-web-4 — MED BUG — Overlapping library and output folders are presented as a conversion stop without enforcing one
 
