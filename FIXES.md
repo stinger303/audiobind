@@ -1,4 +1,75 @@
-# FIXES — pass/wq-2026-12-20-core-10
+# FIXES — pass/wq-2026-12-20-core-11
+
+## 2026-12-20-core-11 — MED BUG — Scan requests can be lost while the daemon consumes them
+
+- **Target**: `/opt/data/wt-wq-2026-12-20-core-11`, branch `pass/wq-2026-12-20-core-11`, base `cb3584f`.
+- **Source**: review-2026-12-20-core-47cd859.md. The cited lines resolve at the base:
+  `Control.request_scan` / `scan_force` / `clear_scan` (`audiobind/control.py`) and the daemon loop's
+  `force = CONTROL.scan_force` followed by `CONTROL.clear_scan()` (`audiobind/daemon.py`).
+- **Commit**: `8bc701f` (fix and tests). This FIXES.md entry is the second commit.
+
+### Root cause
+
+The daemon consumed a request in two separate steps. First it read and reset the force flag under
+`_lock`. Then it cleared the Event with no lock held. `request_scan` also set the Event outside the
+lock that guards the flag. So a Re-match all landing between the daemon's two steps had its Event
+cleared. The pass that was starting had already read `force=False`, so the request sat as a stale
+flag with nothing pending. It waited for the next scheduled scan, up to `SCAN_INTERVAL_MIN`.
+
+### What changed
+
+- `audiobind/control.py`
+  - New `Control.consume_scan() -> bool`. Under `_lock` it clears the Event and returns and resets
+    the force flag.
+  - `request_scan` now sets the force flag **and** the Event under the same `_lock`. A request is
+    either wholly in the starting pass or wholly pending for the next one.
+  - `scan_force` and `clear_scan` are unchanged. `paused_tick` and the tests still use them.
+- `audiobind/daemon.py`: the scan loop's two steps are replaced by `force = CONTROL.consume_scan()`.
+- `tests/test_control.py`: new `TestScanConsumeRace`. A `_RacingEvent` lands a
+  `request_scan(force=True)` from another thread inside the first `clear()`, which is exactly the
+  window.
+  - `test_daemon_loop_does_not_lose_a_request_that_lands_mid_consume` drives the real
+    `daemon.run()` loop to its first `scan_once`. It asserts that the Re-match all either reached
+    that pass or is still pending with force.
+  - `test_consume_scan_keeps_a_request_that_lands_mid_consume` checks the same thing at the
+    `Control` level.
+  - `test_consume_scan_returns_and_resets_the_force_flag` checks the one-shot semantics.
+  - **Fails before, passes after**: against the base code,
+    `Ran 29 tests ... FAILED (failures=1, errors=2)`. The daemon-loop test fails with
+    `the Re-match all request was erased by the consume`, and the other two error because
+    `consume_scan` does not exist. With the fix, `tests.test_control tests.test_scan_on_arrival`:
+    `Ran 54 tests ... OK`.
+
+### Gate
+
+Full suite at `8bc701f`, clean tree, exit 0:
+
+```
+----------------------------------------------------------------------
+Ran 4684 tests in 1225.027s
+
+OK
+```
+
+The first `docs/verify-page.py` run hit `OSError: [Errno 98] Address already in use` on 8099.
+Rerun at `8bc701f` with `VERIFY_PORT=8211` set in-process, last line:
+
+```
+FAILURES: none
+```
+
+ruff 0.17.4 (`/opt/data/briefs/tools/ruff_stats_s5.py --base=cb3584f`): `Found 1142 errors` at HEAD
+and at base, with identical per-rule counts (1048 E501, 26 I001, 20 F401, 16 B905, 15 UP031,
+4 F541, ...). There are **zero** `invalid-syntax` findings. The first draft added one E501, a
+docstring line, which was shortened and amended into `8bc701f` before the suite ran.
+
+`python3 -m tests.matchbench` was not run. No matching, tiering or unit selection changed.
+
+### Needs decision
+
+- None. A note: `paused_tick` still calls `clear_scan()` alone, so a click while paused does not
+  busy-loop. That loses nothing. The force flag stays set, and `resume()` requests a scan, so the
+  first pass after resuming consumes it.
 
 ## 2026-12-20-core-10 — MED BUG — Structured series-position conflicts do not prevent wrong-volume downloads
 
