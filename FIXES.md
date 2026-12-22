@@ -1,4 +1,82 @@
-# FIXES — pass/wq-2026-12-22-core-10
+# FIXES — pass/wq-2026-12-22-core-11
+
+## 2026-12-22-core-11 — MED BUG — Scan request consumption can lose an immediate forced scan
+
+- Target: `/opt/data/wt-wq-2026-12-22-core-11`, branch `pass/wq-2026-12-22-core-11`, base `0f22c19`.
+- Source: `review-2026-12-22-core-cb3584f.md`. Cited `audiobind/daemon.py` 354-355 and
+  `audiobind/control.py` 358-374.
+- **Outcome: already fixed at the base. No code change in this pass.** This commit is the FIXES.md
+  entry only.
+
+### Why there is no code change
+
+This is the same defect as **2026-12-20-core-11** ("Scan requests can be lost while the daemon consumes
+them"). That fix landed as `8bc701f` (code and tests) and `cae6e43` (FIXES.md). The review was cut
+at `cb3584f`, which does **not** contain `8bc701f`: `git log cb3584f..HEAD` lists both core-11 commits.
+The cited evidence exists only at the review's sha:
+
+```
+$ git show cb3584f:audiobind/daemon.py   (lines 354-355)
+        force = CONTROL.scan_force  # a Re-check all click re-audits decided books
+        CONTROL.clear_scan()  # anything clicked during a scan triggers another
+```
+
+At HEAD, `audiobind/daemon.py:365` reads `force = CONTROL.consume_scan()`. `Control.consume_scan()`
+(`audiobind/control.py:411`) clears the Event and reads and resets the force flag under `_lock`.
+`request_scan()` (`control.py:390`) sets both under the same `_lock`. This is exactly the expected
+behaviour in the brief. The brief says "verified against HEAD", but at HEAD the evidence text
+does not match.
+
+The remaining callers of `clear_scan()` were also checked. `paused_tick()` (`daemon.py:296`) clears
+only the Event. A forced request made while paused keeps its flag. `Control.resume()` (`control.py:105`)
+calls `request_scan()`, so the first pass after a resume consumes that flag. The other callers are test
+setup only. `scan_force` (the property) has no non-test caller.
+
+### Proof (fails on the old sequence, passes at HEAD)
+
+Existing tests: `tests/test_control.py::TestScanConsumeRace` (2 tests, added by `8bc701f`). Probe
+`/tmp/core11_2212_probe.py` (not committed) drives a forced `request_scan` into the gap between the
+two steps. It runs once with the old daemon sequence and once with `consume_scan()`:
+
+```
+$ python3 -I /tmp/core11_2212_probe.py
+old two-step (scan_force; clear_scan): took=False pending=False pending_force=True LOST=True
+consume_scan (HEAD):                   took=False pending=True pending_force=True LOST=False
+```
+
+The old line is the reported symptom: Event cleared, force flag stranded. At HEAD the request stays
+pending with its force flag.
+
+### Gate (run at `0f22c19`; this commit touches only FIXES.md)
+
+```
+$ python3 -m unittest discover -s tests -q
+...
+----------------------------------------------------------------------
+Ran 4716 tests in 1056.788s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py   (run in-process via runpy with VERIFY_PORT=18099)
+...
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .
+/bin/bash: line 1: ruff: command not found
+```
+
+**ruff was not run.** It is not on PATH or importable in this sandbox. The only binaries are under
+other passes' `/tmp` directories, and running them needs approval. Stand-in for E9 (syntax): compiling
+every tracked file gave `compiled 359 tracked .py files, syntax errors: 0`. F63/F7/F82 were not checked.
+No `.py` file changed in this pass, so the ruff result is the same as at the base.
+
+### Needs decision
+
+- Nothing about the fix itself. Owner: close this finding as a duplicate of 2026-12-20-core-11
+  (`8bc701f`). Also, the brief generator marked it "CONFIRMED at HEAD" from a review cut before that fix
+  landed. It is worth diffing review findings against HEAD before issuing briefs.
 
 ## 2026-12-22-core-10 — MED BUG — Resume can be overwritten by an earlier Stop operation
 
