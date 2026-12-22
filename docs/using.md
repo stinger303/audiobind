@@ -407,9 +407,10 @@ which has its own **Address seen** row. A Test updates the Session block when it
 pasted value that is not byte-identical to the one saved (a stray space counts) is a Test of a cookie the
 app is not using: its own line says *That cookie works, but it is not the one saved - press Save to use it*
 (or, if it failed, that it is not the one saved), and it records nothing, so the block cannot move because of
-it. Only a Test of the saved value - a blank field, or the same text - records a verdict. Saving anything else about the tracker, or the same value again,
-never erases a verdict; a different cookie (even one you just tested), a reset to the container value that
-changes it, or **Clear** does, and the block then reads *not checked yet* until the next real request or Test.
+it. Only a Test of the saved value - a blank field, or the same text - records a verdict. Saving the same value again, or a setting
+that is not the tracker's, never erases a verdict; a different cookie (even one you just tested), a new value in any
+other tracker field, a reset to the container value that changes it, a tracker preset that changes a field, or
+**Clear** does, and the block then reads *not checked yet* until the next real request or Test.
 
 ```bash
 curl -H "$AUTH" 'localhost:8080/api/discover/search?title=project+hail+mary&author=weir'

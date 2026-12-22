@@ -15495,9 +15495,13 @@ class Handler(BaseHTTPRequestHandler):
             # 2026-12-20-core-2: a preset that moves the tracker to another origin leaves the session bound to
             # the old one - it is withheld until a fresh cookie is pasted for the new site
             written = {key: preset.values[key] for key in keys}
+            tracker_before = watcher_mod.tracker_effective_values()
             self.state.set_meta_many({**{f"setting_{key}": value for key, value in written.items()},
                                       **session_binding_write(written)})
             set_effective(self.state)
+            # 2026-12-19-web-11: new endpoints get the same tracker-change handling as a Save - the backoff
+            # resets, and the session verdict goes when an effective value changed
+            self._tracker_settings_saved(tracker_before)
             watcher_mod.WATCHER.settings_changed(self.state)
         self._send(200, json.dumps({
             "ok": True, "label": preset.label,
