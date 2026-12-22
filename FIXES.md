@@ -1,4 +1,81 @@
-# FIXES — pass/wq-2026-12-17-ux-14
+# FIXES — pass/wq-2026-12-17-ux-7
+
+## 2026-12-17-ux-7 — MED — Discover and Series actions become stuck after connection failures
+
+- **Target** `/opt/data/wt-wq-2026-12-17-ux-7`, branch `pass/wq-2026-12-17-ux-7`, base `a3beb22`.
+- **Source** review-2026-12-17-ux-b3ac05d.md (the brief cites `web.py` 2114; at base the declaration was at 2147).
+  `const AB_DOWN` was declared only in the Library page script (`SCRIPT`). `SERIES_SCRIPT` (`abSeriesMark`,
+  `abSeriesWant`, `abSeriesWantAll`) and `DISCOVER_SCRIPT` (`abWant`, the wishlist remove, `abRetry`, `abRequeue`
+  and others) call `abToast(AB_DOWN)` in their `.catch`. Those pages load `nav` and their own asset, not `library`, so
+  a dropped connection threw `ReferenceError: AB_DOWN is not defined` inside the handler. The button stayed disabled
+  on "adding…" and no toast appeared.
+- **Status** Fixed in commit `b160d2f`. FIXES.md is in a separate commit.
+
+### Changes
+
+- `audiobind/web.py`: the `AB_DOWN` declaration and its comment moved unchanged from `SCRIPT` into `NAV_SCRIPT`, which
+  every page loads first (`<script src="{nav_src}">` comes before `{page_src}`). It is declared once. A second
+  top-level `const` in a page script would be a redeclaration SyntaxError that kills the whole page script.
+- `tests/test_redownload_not_queued.py`: the harness reads the AB_DOWN text from `web.NAV_SCRIPT` instead of
+  `web.SCRIPT`. Without this, its fallback `'down'` would fail `test_an_unreachable_daemon_names_a_step_that_still_exists`.
+- `tests/test_shared_down_message.py` (new, 4 tests):
+  - It loads the served `nav` + `series` and `nav` + `discover` assets into a node `vm` with a `fetch` that rejects.
+  - It calls `abSeriesWant`, `abSeriesWantAll`, `abSeriesMark`, `abWant`, `abRetry` and `abRequeue`.
+  - For each one it asserts: no unhandled rejection, the toast starts "Could not reach the daemon.", and the button
+    is enabled again with its label restored.
+  - Static checks: AB_DOWN is declared once in `NAV_SCRIPT` and in no other JS asset, and every page whose asset uses
+    it loads nav before the page script.
+
+### Regression evidence
+
+The new test, run on a `git archive HEAD` copy of the base with only the test file added (`/tmp/ux7_before.py`):
+
+```text
+test_discover_wishlist_actions ... FAIL
+test_series_wishlist_actions ... FAIL
+test_declared_in_nav_only ... FAIL
+test_every_page_that_uses_it_loads_nav ... ok
+AssertionError: Lists differ: ['AB_DOWN is not defined'] != []
+Ran 4 tests in 0.046s
+FAILED (failures=3)
+```
+
+With the fix:
+
+```text
+$ python3 -m unittest tests.test_shared_down_message tests.test_redownload_not_queued tests.test_error_remedies
+Ran 13 tests in 0.663s
+OK
+```
+
+### Gate (run on `b160d2f`)
+
+```text
+$ python3 -m unittest discover -s tests -q
+Ran 4629 tests in 1001.436s
+OK
+
+$ python3 docs/verify-page.py
+OSError: [Errno 98] Address already in use      # 8099 held by another worktree; rerun on a free port via runpy
+$ python3 /tmp/ux7_verify.py                     # sets VERIFY_PORT in-process, then runs docs/verify-page.py
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=HEAD   # ruff 0.17.4; `ruff` is not on PATH
+working tree: 1048 E501 ... Found 1143 errors.   (no invalid-syntax)
+base a3beb22: 1048 E501 ... Found 1143 errors.
+```
+
+Every ruff rule has the same count as the base. The moved `AB_DOWN` line is 111 characters, the same pre-existing
+E501 in its new place. The two long lines in the new test were wrapped before the commit.
+
+`tests.matchbench` was not run: matching, tiering and unit selection are untouched.
+
+### Needs decision
+
+Nothing for this finding. A side note: `SERIES_SCRIPT` and `DISCOVER_SCRIPT` each still define their own `abToast`
+(5 s, with no long-text extension). The Library one is in `SCRIPT`. That is outside this finding and was left as it is.
 
 ## 2026-12-17-ux-14 — MED — Book-detail documentation directs operators to the wrong tab
 
