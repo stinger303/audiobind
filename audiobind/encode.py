@@ -967,6 +967,22 @@ def encode(
         _release_parts(work_dir / "parts")
 
 
+def _join_mismatch(plan: ChapterPlan) -> str:
+    """Why the parts cannot go through the concat demuxer as they are, or "" when they can.
+
+    The demuxer opens one decoder with the first part's parameters for every part (CORE-01), so
+    parts sharing a codec name still break the join when their sample rate or channel count differs
+    (2026-12-20-core-7: a 22050 Hz WAV after a 44100 Hz one comes out short, an AAC one as a decode
+    error storm)."""
+    reasons = [
+        f"mixed {what} {sorted(figures)}"
+        for what, figures in (("codecs", plan.codecs), ("sample rates", plan.sample_rates),
+                              ("channels", plan.channels))
+        if len(figures or ()) > 1
+    ]
+    return ", ".join(reasons)
+
+
 def _encode(unit, match, book, work_dir, out_path, log, copy_audio, plan, fmt, publish, sequence):
     if CONTROL.stop_requested:
         raise Stopped("stopped by operator")
@@ -986,11 +1002,12 @@ def _encode(unit, match, book, work_dir, out_path, log, copy_audio, plan, fmt, p
     mp3 = fmt == "mp3"
     # AB-MONO-REENC: what a re-encode writes, min(source, cap) per axis (ignored by a copy)
     out_channels, out_rate = output_shape(plan.channels, plan.sample_rates, "mp3" if mp3 else "aac")
-    mixed = unit.n_files > 1 and len(plan.codecs or ()) > 1
+    mismatch = _join_mismatch(plan) if unit.n_files > 1 else ""
+    mixed = bool(mismatch)
     joined = list(unit.files)
     if mixed:
         # The concat demuxer uses the first part's decoder for every input (CORE-01).
-        log(f"  audio: mixed codecs {sorted(plan.codecs)} - decoding each file to PCM before joining")
+        log(f"  audio: {mismatch} - decoding each file to PCM before joining")
         check_pcm_space(total_duration, work_dir, out_channels, out_rate)
         _claim_parts(work_dir / "parts")
         joined = _normalise_parts(joined, work_dir, out_channels, out_rate, unit.resolve_media)

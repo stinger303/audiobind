@@ -1,4 +1,99 @@
-# FIXES — pass/wq-2026-12-20-core-6
+# FIXES — pass/wq-2026-12-20-core-7
+
+## 2026-12-20-core-7 — MED BUG — Same-codec files with incompatible audio parameters bypass normalization
+
+- Target — `/opt/data/wt-wq-2026-12-20-core-7`, branch `pass/wq-2026-12-20-core-7`, base `c606902`.
+- Source — `review-2026-12-20-core-47cd859.md`. The cited lines are unchanged at the base.
+
+### Root cause
+
+`_encode` decided on the decode-to-PCM join path (CORE-01) only from the codec set:
+`mixed = unit.n_files > 1 and len(plan.codecs or ()) > 1`. The concat demuxer opens **one** decoder with
+the first part's parameters for every part. Parts that share a codec name but differ in sample rate or
+channel count were therefore joined raw. `plan.channels` and `plan.sample_rates` were already probed,
+but nothing used them for this decision.
+
+I reproduced it on the base with real ffmpeg: two parts of 30 s and 20 s, the second at 22050 Hz instead of 44100 Hz.
+
+```
+pcm rate     {'pcm_s16le'} {'2'} {'22050', '44100'} -> FAIL ... files were dropped during the merge
+pcm channels {'pcm_s16le'} {'2', '1'} {'44100'}     -> ok 49.98458
+aac rate     {'aac'} {'2'} {'22050', '44100'}       -> FAIL ffmpeg could not decode 432 packets of the sources
+aac channels {'aac'} {'2', '1'} {'44100'}           -> ok 50.02322
+```
+
+The verification caught both rate cases, so nothing bad was published. But those books could never convert.
+The channel-only mismatch did not break on this ffmpeg build. It is still normalised, because the finding's
+expected behaviour covers it and the demuxer gives no guarantee for it.
+
+### What changed
+
+- `audiobind/encode.py`: a new `_join_mismatch(plan)` returns why the parts cannot be joined directly: mixed
+  codecs, mixed sample rates or mixed channels, from the plan's probed sets. Any one of those sends a
+  multi-file unit down the existing normalise path. The parts are decoded to PCM at
+  `output_shape(...)`, the lowest rate and channel count, then joined. The log line names the reason.
+  `normalise_command`, the PCM-space check and the parts cleanup are unchanged.
+- `tests/test_mixed_codec_concat.py`:
+  - `MixedCodecArgvTests.test_one_codec_with_mixed_shape_is_decoded_before_the_join` covers
+    pcm_s16le/aac × rate/channel mismatch, without ffmpeg.
+  - `test_one_codec_with_one_shape_is_still_a_single_run` checks that the fast path is untouched.
+  - `MixedShapeRealTests.test_same_codec_at_two_sample_rates_keeps_every_second` runs real ffmpeg on WAV and
+    AAC at 44100 + 22050 Hz and checks that the output holds all 50 s.
+
+### Regression evidence
+
+`python3 -m unittest tests.test_mixed_codec_concat` with `encode.py` from the parent commit, then restored:
+
+```
+ERROR: test_same_codec_at_two_sample_rates_keeps_every_second (...) (codec='pcm_s16le')
+ERROR: test_same_codec_at_two_sample_rates_keeps_every_second (...) (codec='aac')
+FAIL: test_one_codec_with_mixed_shape_is_decoded_before_the_join (...) (codec='pcm_s16le', channels={'2'}, rates={'22050', '44100'})
+FAIL: test_one_codec_with_mixed_shape_is_decoded_before_the_join (...) (codec='pcm_s16le', channels={'2', '1'}, rates={'44100'})
+FAIL: test_one_codec_with_mixed_shape_is_decoded_before_the_join (...) (codec='aac', channels={'2'}, rates={'22050', '44100'})
+FAIL: test_one_codec_with_mixed_shape_is_decoded_before_the_join (...) (codec='aac', channels={'2', '1'}, rates={'44100'})
+Ran 17 tests in 9.012s
+FAILED (failures=4, errors=2)
+```
+
+With the fix: `Ran 17 tests in 9.507s` / `OK`.
+
+### Gate (run after the commit)
+
+`python3 -m unittest discover -s tests -q` (exit 0):
+
+```
+Ran 4710 tests in 1047.506s
+
+OK
+```
+
+`python3 docs/verify-page.py`: the default port 8099 was held by the suite running at the same time
+(`OSError: [Errno 98] Address already in use`, before any check ran). I re-ran it in-process with
+`VERIFY_PORT=8197`:
+
+```
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check .`: `ruff` is not on PATH here. I ran it with `python3 -I /opt/data/briefs/tools/ruff_stats_s5.py
+--base=HEAD~1`, which uses ruff 0.17.4 and compares the worktree with the parent commit. The counts are
+identical: `Found 1142 errors`, 1048 E501, 26 I001, 20 F401, 16 B905, 4 F541, **0 invalid-syntax**. No new
+E501.
+
+`python3 -m tests.matchbench`: not run. Matching, tiering and unit selection are unchanged.
+
+### Needs decision
+
+- **AAC profile / bit depth.** Two AAC parts at the same rate and channel count but with different profiles
+  (LC beside HE-AAC) still share one decoder setup. So would other in-band parameters the probe does not
+  record. Catching them means probing and comparing more stream fields (`profile`, `sample_fmt`, extradata).
+  That widens the probe and the audit, which is beyond this finding. I did not reproduce it, so it is left
+  for the owner. PCM bit depth is already covered, because it is part of the codec name (`pcm_s16le` vs `pcm_s24le`).
+- A multi-file book with any rate or channel mismatch now needs PCM scratch space (`check_pcm_space`), the
+  same as a mixed-codec book. A book without enough space is refused with the existing message, which says
+  "join mixed codecs". The wording is slightly off for a rate mismatch, and I left it as it is.
 
 ## 2026-12-20-core-6 — MED BUG — A crash during ingest conversion can permanently strand the book in review
 

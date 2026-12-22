@@ -98,6 +98,26 @@ class MixedCodecRealTests(RealFfmpegCase):
 
 
 @unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg")
+class MixedShapeRealTests(RealFfmpegCase):
+    def test_same_codec_at_two_sample_rates_keeps_every_second(self):
+        """2026-12-20-core-7: a 22050 Hz part after a 44100 Hz one of the same codec came out short
+        (PCM) or as a decode error storm (AAC)."""
+        for codec, ext in (("pcm_s16le", "wav"), ("aac", "m4a")):
+            with self.subTest(codec=codec):
+                first, second = self.src / f"01-{codec}.{ext}", self.src / f"02-{codec}.{ext}"
+                for path, seconds, rate in ((first, 30, 44100), (second, 20, 22050)):
+                    subprocess.run(
+                        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=f=440:d={seconds}", "-ac", "2",
+                         "-ar", str(rate), "-c:a", codec, str(path)],
+                        check=True, timeout=120,
+                    )
+                result, _work, plan = self.run_encode(self.unit_of([first, second]))
+                self.assertEqual(plan.codecs, {codec})
+                self.assertAlmostEqual(plan.total, 50.0, delta=0.1)
+                self.assertAlmostEqual(audio_stream_seconds(result.path), 50.0, delta=0.5)
+
+
+@unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg")
 class SingleCodecFastPathTests(RealFfmpegCase):
     def test_all_mp3_unit_is_one_ffmpeg_run_over_the_original_files(self):
         """(b) the single-codec path is untouched: one ffmpeg, the sources themselves in the list,
@@ -240,7 +260,7 @@ class MixedCodecArgvTests(unittest.TestCase):
             return mock.Mock(duration=140.0)
         raise AssertionError(f"probed again: {path}")
 
-    def run_encode(self, codecs, fmt="m4b"):
+    def run_encode(self, codecs, fmt="m4b", channels=None, sample_rates=None):
         calls = []
 
         def popen(cmd, **kw):
@@ -251,6 +271,7 @@ class MixedCodecArgvTests(unittest.TestCase):
         plan = encode.ChapterPlan(
             chapters=[{"start": 0.0, "end": 120.0, "title": "1"}, {"start": 120.0, "end": 140.0, "title": "2"}],
             source="per-file (2 chapters)", durations={self.files[0]: 120.0, self.files[1]: 20.0}, codecs=codecs,
+            channels=channels, sample_rates=sample_rates,
         )
         with (
             mock.patch.object(encode.subprocess, "Popen", side_effect=popen),
@@ -285,6 +306,29 @@ class MixedCodecArgvTests(unittest.TestCase):
 
     def test_one_codec_is_a_single_run_over_the_sources(self):
         calls = self.run_encode({"mp3"})
+        self.assertEqual(len(calls), 1)
+        listed = (self.root / "work" / "concat.txt").read_text().splitlines()
+        self.assertEqual(listed, [f"file '{f}'" for f in self.files])
+
+    def test_one_codec_with_mixed_shape_is_decoded_before_the_join(self):
+        """2026-12-20-core-7: one codec name is not one decoder setup - a rate or channel mismatch
+        between parts is normalised like a codec mismatch."""
+        for codec in ("pcm_s16le", "aac"):
+            for channels, rates in (({"2"}, {"44100", "22050"}), ({"1", "2"}, {"44100"})):
+                with self.subTest(codec=codec, channels=channels, rates=rates):
+                    calls = self.run_encode({codec}, channels=channels, sample_rates=rates)
+                    self.assertEqual(len(calls), 3, calls)
+                    for call in calls[:2]:
+                        self.assertEqual(call[call.index("-c:a") + 1], "pcm_s16le")
+                    out_ch, out_rate = encode.output_shape(channels, rates)
+                    self.assertEqual(calls[0][calls[0].index("-ar") + 1], str(out_rate))
+                    self.assertEqual(calls[0][calls[0].index("-ac") + 1], str(out_ch))
+                    parts = self.root / "work" / "parts"
+                    listed = (self.root / "work" / "concat.txt").read_text().splitlines()
+                    self.assertEqual(listed, [f"file '{parts / '0001.wav'}'", f"file '{parts / '0002.wav'}'"])
+
+    def test_one_codec_with_one_shape_is_still_a_single_run(self):
+        calls = self.run_encode({"aac"}, channels={"2"}, sample_rates={"44100"})
         self.assertEqual(len(calls), 1)
         listed = (self.root / "work" / "concat.txt").read_text().splitlines()
         self.assertEqual(listed, [f"file '{f}'" for f in self.files])
