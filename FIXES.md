@@ -1,3 +1,89 @@
+# FIXES — pass/wq-2026-12-19-web-4
+
+## 2026-12-19-web-4 — MED BUG — Overlapping library and output folders are presented as a conversion stop without enforcing one
+
+- **Target** `/opt/data/wt-wq-2026-12-19-web-4`, branch `pass/wq-2026-12-19-web-4`, base `d46db35`.
+- **Source** review-2026-12-19-web-5c9f92d.md.
+- **Status** Already fixed at HEAD by `dcd9346` (2026-12-17-support-9), so this pass changes no code.
+  This FIXES.md entry is the only commit. The gate passes.
+
+### Finding vs HEAD
+
+The review quotes `if self.library_root.resolve() == self.output_root.resolve():`, the old
+equality-only check. At HEAD, `audiobind/config.py` `Config.preflight()` resolves both roots and
+then does three things:
+
+- refuses `library == output`;
+- refuses `output.is_relative_to(library) or library.is_relative_to(output)` with
+  "must not be nested inside one another";
+- only after both checks, runs `ensure_dirs()` and the write probe.
+
+`git merge-base --is-ancestor dcd9346 HEAD` confirms it. So a nested pair stops the process
+before any directory is made or any probe file is written. This is exactly the behaviour the
+finding asks for.
+
+How the Settings tile's claim ("so nothing is converted until they are apart") is now enforced:
+
+- `cli.main()` calls `CONFIG.preflight()` for every command except `version`, `health` and
+  `reset-password`, and exits 2 on failure.
+- The container runs `CMD ["daemon"]`, which goes through that path, so the daemon never starts
+  with nested roots.
+- `OUTPUT_ROOT` / `LIBRARY_ROOT` come only from the environment. They are not Settings overrides
+  in `_EFFECTIVE`, so they cannot become nested at runtime.
+- The Overview tile's `_inside()` test (`a == b or b in a.parents`) is the same relation as
+  `preflight()`'s `is_relative_to` in both directions.
+
+### Fails-before / passes-after proof
+
+`tests/test_config_preflight.py` (from `dcd9346`) covers:
+
+- output inside library;
+- output symlinked into library;
+- library inside output;
+- a sibling with a shared name prefix, which must be accepted.
+
+Each rejection test also asserts that nothing was created or written. I ran HEAD's test file
+against an archive of the code before the fix (`/tmp/web4_before.py`):
+
+```
+ref=dcd9346^
+FAIL: test_library_inside_output_is_rejected_before_writing
+FAIL: test_output_inside_library_is_rejected_before_writing
+FAIL: test_output_symlinked_into_library_is_rejected
+Ran 9 tests in 0.029s
+FAILED (failures=3)
+ref=HEAD
+Ran 9 tests in 0.023s
+OK
+```
+
+### Gate (on this branch, tree identical to `d46db35` apart from this file)
+
+- `python3 -m unittest discover -s tests -q`
+  ```
+  Ran 4670 tests in 1035.083s
+
+  OK
+  ```
+- `python3 docs/verify-page.py`, run through runpy with `VERIFY_PORT` set to a free port because
+  8099 was held by another worktree:
+  ```
+    ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+  FAILURES: none
+  ```
+- `ruff check .`: `ruff` is not on PATH here, so I ran ruff 0.17.4 through
+  `briefs/tools/ruff_stats_s5.py --base=HEAD`. The worktree and base are identical: 1142 findings,
+  1048 E501 (baseline 1132), 26 I001, 20 F401, 16 B905, 4 F541, **0 invalid-syntax**.
+- `tests.matchbench`: not required, because no change touches matching, tiering or unit selection.
+
+### Needs decision
+
+None. The brief's "verified against HEAD" note and its evidence quote predate `dcd9346`. The owner
+may want to close this finding as a duplicate of 2026-12-17-support-9.
+
+---
+
 # FIXES — pass/wq-2026-12-19-web-13
 
 ## 2026-12-19-web-13 — MED PERF — Manual actions traverse the entire library before queue admission
