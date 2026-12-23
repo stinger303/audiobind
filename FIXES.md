@@ -1,4 +1,91 @@
-# FIXES — pass/wq-2026-12-17-support-14
+# FIXES — pass/wq-2026-12-17-ux-15
+
+## 2026-12-17-ux-15 — LOW COPY — Internal matching vocabulary leaks into operator-facing wording
+
+Target `pass/wq-2026-12-17-ux-15` in `/opt/data/wt-wq-2026-12-17-ux-15`, base `302afed`.
+Source `review-2026-12-17-ux-b3ac05d.md`. The brief's line numbers had drifted. The cited strings
+are at `web.py` 5366/5374/5381/10868/10870/11281/11297/11322 and `advice.py` 308/455/465 at base.
+
+### What changed
+
+Choosing an Audible edition is now described as *choosing* or *keeping* it. "Locked" is left for
+metadata field locks only.
+
+| where | was | now |
+|---|---|---|
+| Use this edition button title (evidence rivals, Other editions seen) | Set this Audible entry as the book's ASIN (locks it), then re-check against it. | Choose this Audible entry as the book's edition, then re-check against it. |
+| evidence rivals hint (pinned / not pinned) | …sets … as this book's ASIN, locks it, and re-checks. | …chooses … as this book's edition, keeps it, and re-checks. |
+| Other editions seen hint | Using one sets it as this book's ASIN and locks it. | Using one chooses it as this book's edition, and every later scan keeps it. |
+| ASIN row hint | Setting it locks the match - every future scan… | Choosing it keeps the match - every future scan… |
+| History tab, ASIN you set | You pinned the ASIN. | You chose this edition. |
+| History tab, wishlist download | The ASIN was pinned by Audiobind when the wishlist downloaded this book. | Audiobind chose this edition when the wishlist downloaded this book. |
+| advice, catalogue unreachable | …the edition we downloaded is still pinned. | …the edition we downloaded is still the one kept for this book. |
+| advice, MEDIUM match (auto-convert off / waiting) | Want it locked in? Open Choose the exact Audible edition[ to keep your match]. | Want to keep this match? Open Choose the exact Audible edition. |
+
+The two "Want it locked in?" lines in `advice.py` were not cited. They are the same leak in the
+same flow, so they are included here. Nothing else was renamed or restructured. No doc quoted the
+changed copy (`docs/using.md` only names the **Use this edition** button), so no doc edit was needed.
+
+Commit: `9f08c18 2026-12-17-ux-15: editions are chosen or kept, not locked or pinned`
+
+### Regression evidence
+
+New test: `tests.test_queue_hygiene.TestVocabulary.test_choosing_an_edition_is_chosen_or_kept_never_locked_or_pinned`.
+It renders all three edition lists (pinned evidence rivals, unpinned evidence rivals, and plain
+Other editions seen), plus `book_history` for both ASIN sources and `advice.explain` for the
+unreachable case and both MEDIUM cases. It asserts that no lock or pin word appears outside the
+metadata chip, badge and editor phrases. The existing `test_locked_is_reserved_for_metadata_locks`
+allowlist no longer exempts "Setting it locks the match", "for the book (locks it)" or "Want it
+locked in?".
+
+With `audiobind/` checked out at `HEAD~1` and the new tests in place, exit 1:
+
+```
+FAIL: test_choosing_an_edition_is_chosen_or_kept_never_locked_or_pinned (tests.test_queue_hygiene.TestVocabulary...)
+AssertionError: Regex matched: 'locked' matches '(?i)\\b((un)?lock(ed|s|ing)?|pin(s|ned|ning)?)\\b' in ' Audiobind ...
+FAIL: test_locked_is_reserved_for_metadata_locks (tests.test_queue_hygiene.TestVocabulary...)
+AssertionError: Regex matched: 'locked' matches '(?i)\\b(un)?lock(ed|s|ing)?\\b' in ' Audiobind ...
+Ran 4 tests in 0.061s
+FAILED (failures=2)
+```
+
+With the fix: `Ran 4 tests in 0.049s` / `OK`.
+
+### Gate (on 9f08c18)
+
+`python3 -m unittest discover -s tests -q` (run via the Bash tool's run_in_background):
+
+```
+Ran 4768 tests in 1086.942s
+
+OK
+```
+
+`python3 docs/verify-page.py`: port 8099 was held by another worktree, so it was run through
+runpy with `VERIFY_PORT` set to a free port. Last line:
+
+```
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check . --statistics` (ruff 0.17.4, via `briefs/tools/ruff_stats_s5.py --base=302afed`):
+HEAD has 1046 E501 / 26 I001 / 20 F401 / 16 B905 / 15 UP031 / 4 F541 and 0 invalid-syntax. That
+is 1140 in total, against 1141 at base. The one fewer E501 is the shortened button title line.
+Every other code count is identical to base.
+
+Matchbench was not run. No matching, tiering or unit-selection code changed; the edits are copy only.
+
+### Needs decision
+
+- On the ASIN row, the chip that keeps a chosen edition still reads **Locked by you** /
+  **Unlocked**. A row whose only "lock" is a chosen ASIN also shows the metadata badge **locked**
+  ("Some of this book's metadata is locked by you"). That happens because the state stores a chosen
+  ASIN as an `asin` field lock (`lock_chip("asin", …)` and `abSetLockChip` in `web.py`). Renaming
+  those, e.g. to "Kept by you", or leaving the ASIN out of the badge, changes a shared control and
+  the badge rule rather than copy. The owner should decide whether the ASIN chip counts as a
+  metadata lock. It is unchanged in this pass.
 
 ## 2026-12-17-support-14 — LOW BUG — Audiobookshelf connection test reports success for invalid responses
 
