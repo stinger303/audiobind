@@ -17,6 +17,7 @@ import time
 import zlib
 from collections import Counter
 from contextlib import ExitStack
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
@@ -882,7 +883,8 @@ a.ab-series-name{display:block;text-decoration:none;cursor:pointer;border-radius
 a.ab-series-name:hover{color:var(--ab-accent-bright);text-decoration:underline}
 a.ab-series-name:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:2px}
 .ab-series-sub{color:var(--ab-text3);font-size:12.5px;margin-top:2px}
-.ab-series-count{display:flex;align-items:baseline;gap:8px;margin:10px 0 12px}
+.ab-series-coming{background:var(--ab-surface2);padding:2px 8px;border-radius:4px}
+.ab-series-count{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:10px 0 12px}
 .ab-series-count b{font-family:var(--ab-mono);font-size:20px;font-weight:600;color:var(--ab-text)}
 .ab-series-of{color:var(--ab-text4);font-size:13px}
 .ab-series-missing{color:var(--ab-amber);background:var(--ab-amber-soft);font-size:11.5px;font-weight:600;
@@ -5540,6 +5542,8 @@ def _series_tile(tile: dict) -> str:
         title = _attr(f"{word} #{n} {tile.get('title') or ''}".strip())
         return f'<div class="ab-series-tile ab-series-gap" title="{title}"><span class="ab-series-qn">{label}</span></div>'
     words = f"#{n} {tile.get('title') or ''}".strip()
+    if tile["kind"] == "coming":
+        words += " (coming soon)"
     if tile["kind"] == "marked":
         words += " (you marked this as yours)"
     src = _series_cover_src(tile)
@@ -5586,7 +5590,13 @@ def _series_source(view: dict) -> str:
     return text
 
 
+def _release_label(day: date) -> str:
+    return f"{day.day} {day:%b %Y}"
+
+
 def _series_card(view: dict) -> str:
+    coming = view.get("coming") or []
+    dates = ""
     slug = _attr(view["slug"])
     sub_bits = [_html(view["author"])] if view.get("author") else []
     if view["known"] and (view["unnumbered"] or view["between"] or view["other"]):
@@ -5597,10 +5607,16 @@ def _series_card(view: dict) -> str:
         uncertain = view.get("uncertain") or []
         if missing:
             badge = f'<span class="ab-series-missing">{missing} MISSING</span>'
-        elif uncertain:
-            badge = ""  # a slot the index doubts is not a finished series
+        elif uncertain or coming:
+            badge = ""
         else:
             badge = '<span class="ab-series-complete">COMPLETE</span>'
+        if coming:
+            badge += f'<span class="ab-series-dim ab-series-coming">{len(coming)} coming</span>'
+            labels = " &middot; ".join(
+                f'#{int(m["n"])} {_release_label(date.fromisoformat(m["release_date"]))}' for m in coming
+            )
+            dates = f'<div class="ab-series-foot ab-series-dim">Coming soon: {labels}</div>'
         count = f'<b>{view["have"]}</b><span class="ab-series-of">of {view["total"]} owned</span>{badge}'
         strip = (
             f'<div class="ab-series-src">{_series_source(view)}</div>'
@@ -5612,6 +5628,8 @@ def _series_card(view: dict) -> str:
                 f'<a class="ab-series-link" href="#ab-series-missing-{slug}">Show the {missing} missing &darr;</a>'
                 f'<span class="ab-series-dim">next gap: #{int(nxt.get("n") or 0)} {_html(nxt.get("title") or "")}</span>'
             )
+        elif coming:
+            foot = '<span class="ab-series-dim">nothing to chase yet</span>'
         elif uncertain:
             foot = ""
         else:
@@ -5621,11 +5639,12 @@ def _series_card(view: dict) -> str:
         strip = ""
         why = SERIES_UNKNOWN_WHY.get(view.get("source"), SERIES_UNKNOWN_WHY[series_mod.SOURCE_PENDING])
         foot = f'<span class="ab-series-dim">{why}</span>'
-    if view["known"] and view["missing"]:
+    if view["known"] and (view["missing"] or coming):
+        hint = f'Show the {len(view["missing"])} missing' if view["missing"] else "Show coming soon"
         # same target as the "Show the N missing" link: one anchor, one panel, no extra state
         name_html = (
             f'<a class="ab-series-name" href="#ab-series-missing-{slug}" '
-            f'title="Show the {len(view["missing"])} missing">{_html(view["name"])}</a>'
+            f'title="{hint}">{_html(view["name"])}</a>'
         )
     else:
         name_html = f'<div class="ab-series-name">{_html(view["name"])}</div>'
@@ -5649,15 +5668,18 @@ def _series_card(view: dict) -> str:
         f'<article class="ab-series-card" id="ab-series-{slug}" data-slug="{slug}">'
         f'{name_html}{sub}{control}'
         f'<div class="ab-series-count">{count}</div>{strip}'
-        f'<div class="ab-series-foot">{foot}</div>{checks}</article>'
+        f'<div class="ab-series-foot">{foot}</div>{dates}{checks}</article>'
     )
 
 
-def _series_row(entry: dict, seq_label: str, actions: bool = True, wanted: frozenset | set = frozenset()) -> str:
+def _series_row(entry: dict, seq_label: str, actions: bool = True,
+                wanted: frozenset | set = frozenset(), *, coming: bool = False) -> str:
     """One listing entry. ``actions`` (the missing list): I have this, and Want - or the
     "On your wishlist" marker when it is already there."""
     asin = str(entry.get("asin") or "")
     facts = []
+    if coming:
+        facts.append(_release_label(date.fromisoformat(entry["release_date"])))
     if _num(entry.get("hours")) > 0:
         facts.append(f"{_num(entry.get('hours')):.1f} hrs")
     facts.append(f"ASIN {_html(asin)}")
@@ -5669,7 +5691,7 @@ def _series_row(entry: dict, seq_label: str, actions: bool = True, wanted: froze
         buttons = ""
     else:
         pill = '<span class="ab-series-pill">Not in your library</span>'
-        if not actions or not watcher_mod.configured():
+        if coming or not actions or not watcher_mod.configured():
             want = ""
         elif asin in wanted:
             want = '<span class="ab-series-pill ab-series-wanted">On your wishlist</span>'
@@ -5722,7 +5744,8 @@ def _series_want_bar(view: dict, wanted: frozenset | set) -> str:
 
 def _series_panel(view: dict, wanted: frozenset | set = frozenset()) -> str:
     """'Missing from Jack Reacher — 13 books', with the hidden not-numbered entries below."""
-    if not view["known"] or not (view["missing"] or view["marked"]):
+    coming = view.get("coming") or []
+    if not view["known"] or not (view["missing"] or view["marked"] or coming):
         return ""
     slug = _attr(view["slug"])
     name = _html(view["name"])
@@ -5734,6 +5757,11 @@ def _series_panel(view: dict, wanted: frozenset | set = frozenset()) -> str:
     rows = _series_want_bar(view, wanted) + "".join(
         _series_row(m, str(int(m["n"])), wanted=wanted) for m in view["missing"]
     )
+
+    if coming:
+        rows += "<h4>Coming soon</h4>" + "".join(
+            _series_row(m, f'#{int(m["n"])}', coming=True) for m in coming
+        )
 
     kpis = []
     if missing:
@@ -5803,6 +5831,8 @@ def series_hook_html(view: dict | None) -> str:
         elif uncertain:
             need = _plural(uncertain, "slot needs", "slots need")
             sub = f"No book is certainly missing; {uncertain} {need} an edition check"
+        elif view.get("coming"):
+            sub = f'{len(view["coming"])} coming soon'
         else:
             sub = "You have every numbered book in this series &mdash; nothing to chase"
     else:
@@ -5810,8 +5840,8 @@ def series_hook_html(view: dict | None) -> str:
         sub = SERIES_UNKNOWN_WHY.get(
             view.get("source"), SERIES_UNKNOWN_WHY[series_mod.SOURCE_PENDING]
         )
-    owned_tiles = [t for t in view["tiles"] if t["kind"] not in ("gap", "uncertain")][:8]
-    gap_tiles = [t for t in view["tiles"] if t["kind"] in ("gap", "uncertain")][:5]
+    owned_tiles = [t for t in view["tiles"] if t["kind"] not in ("gap", "uncertain", "coming")][:8]
+    gap_tiles = [t for t in view["tiles"] if t["kind"] in ("gap", "uncertain", "coming")][:5]
     tiles = owned_tiles + gap_tiles
     strip = (
         '<div class="ab-series-strip">' + "".join(_series_tile(t) for t in tiles) + "</div>" if tiles else ""
@@ -6671,6 +6701,11 @@ def _disc_names(names) -> str:
     return _html(", ".join(str(n) for n in (names or []) if n))
 
 
+def _disc_upcoming_button(release: date) -> str:
+    label = _release_label(release)
+    return f'<button class="btn" disabled title="Not on sale until {label}">Coming soon</button>'
+
+
 def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
     """One catalog book: cover, title, who wrote and reads it, the facts, and what you can do."""
     asin = str(item.get("asin") or "")
@@ -6687,7 +6722,10 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
     if item.get("series"):
         seq = f" #{_html(str(item['sequence']))}" if item.get("sequence") else ""
         facts.append(_html(str(item["series"])) + seq)
-    if item.get("year"):
+    release = catalog.upcoming_release(item.get("release_date"))
+    if release:
+        facts.append(f"Releases {_release_label(release)}")
+    elif item.get("year"):
         facts.append(_html(str(item["year"])))
     facts.append(f"ASIN {_html(asin)}")
     src = "/cover?asin=" + quote(asin, safe="") if asin else ""
@@ -6697,6 +6735,8 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
         state_html = '<span class="ab-disc-pill ab-disc-have" title="A book in your library is this one (same ASIN, or same title and author).">In your library</span>'
     elif item.get("wishlisted") and watcher_mod.configured():
         state_html = '<span class="ab-disc-pill ab-disc-want">On your wishlist</span>'
+    elif release and watcher_mod.configured():
+        state_html = _disc_upcoming_button(release)
     elif watcher_mod.configured():
         state_html = (
             f'<button class="btn" '
@@ -6747,7 +6787,11 @@ def _disc_book_panel(item: dict, origin: str = "search") -> str:
         fact("Series", _html(str(item["series"])) + seq)
     if _num(item.get("hours")) > 0:
         fact("Length", f"{_num(item.get('hours')):.1f} hours")
-    fact("Released", _html(str(item.get("year") or "")))
+    release = catalog.upcoming_release(item.get("release_date"))
+    if release:
+        fact("Releases", _release_label(release))
+    else:
+        fact("Released", _html(str(item.get("year") or "")))
     fact("Publisher", _html(str(item.get("publisher") or "")))
     fact("Genres", _disc_names(item.get("genres")))
     fact("ASIN", _html(asin))
@@ -6766,6 +6810,8 @@ def _disc_book_panel(item: dict, origin: str = "search") -> str:
         action = '<span class="ab-disc-pill ab-disc-have">In your library</span>'
     elif item.get("wishlisted") and watcher_mod.configured():
         action = '<span class="ab-disc-pill ab-disc-want">On your wishlist</span>'
+    elif release and watcher_mod.configured():
+        action = _disc_upcoming_button(release)
     elif watcher_mod.configured():
         action = (
             f'<button class="btn primary" type="button" aria-label="Add to wishlist: {_attr(title)}" '

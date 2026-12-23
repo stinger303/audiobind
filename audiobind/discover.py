@@ -324,6 +324,7 @@ def product_dict(product) -> dict:
         "sequence": product.sequence,
         "hours": product.hours,
         "year": product.year,
+        "release_date": product.release_date,
         "language": product.language,
         "image": product.image,
         "genres": list(product.genres),
@@ -425,7 +426,8 @@ def series_order(rows: list[dict]) -> list[dict]:
 def series_missing(members: list[dict]) -> list[dict]:
     """The marked rows of a series bucket that are neither in the library nor already wanted: the K
     of "Add all K missing to wishlist"."""
-    return [r for r in members if not r.get("in_library") and not r.get("wishlisted")]
+    return [r for r in members if not r.get("in_library") and not r.get("wishlisted")
+            and not catalog.upcoming_release(r.get("release_date"))]
 
 
 #: one "Add all missing" click takes at most this many ASINs
@@ -456,6 +458,9 @@ def add_series(state, asins) -> tuple[dict | None, int, str]:
         record = state.catalog_seen(asin) if valid_asin(asin) else None
         if not record or not _text(record.get("title"), MAX_TITLE):
             out["unknown"].append(asin)
+            continue
+        if catalog.upcoming_release(record.get("release_date")):
+            out.setdefault("upcoming", []).append(asin)
             continue
         if asin in wanted:
             out["already"].append(asin)

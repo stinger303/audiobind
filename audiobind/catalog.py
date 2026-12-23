@@ -13,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import date
 
 from .config import effective_val
 from .http_redirect import CrossOriginRedirect, SameOriginRedirects
@@ -192,6 +193,17 @@ def cache_put(url: str, payload: dict) -> None:
         _cache[url] = (time.time(), payload)
 
 
+def upcoming_release(value: object) -> date | None:
+    """Only a full calendar date after today counts as unreleased."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return None
+    try:
+        release = date.fromisoformat(value)
+    except ValueError:
+        return None
+    return release if value > date.today().isoformat() else None
+
+
 @dataclass
 class Product:
     asin: str = ""
@@ -215,6 +227,7 @@ class Product:
     #: the catalogue's own genre names ("Science Fiction", "Space Opera", ...): names only, deduped, in
     #: the order given. Read from a ``genres`` list and from the ``category_ladders`` the search returns
     genres: list[str] = field(default_factory=list)
+    release_date: str = ""
 
     @staticmethod
     def from_audible(raw: dict) -> Product:
@@ -231,6 +244,7 @@ class Product:
             hours=round(float(raw.get("runtime_length_min") or 0) / 60, 2),
             language=raw.get("language", ""),
             year=(raw.get("release_date") or "")[:4],
+            release_date=str(raw.get("release_date") or ""),
             publisher=raw.get("publisher_name", ""),
             summary=summary,
             image=product_image(raw),

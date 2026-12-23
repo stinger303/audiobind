@@ -239,6 +239,9 @@ missing. **Copy Audible link** copies the book's Audible page address. Series li
 fetched in the background, at most once a day per series. `/api/series` returns the same
 data as JSON.
 
+Unreleased volumes appear under **Coming soon**. They don’t count as missing, and
+**Want all missing** skips them. If you still don’t own one on its release date, it becomes missing.
+
 **Covers.** Every cover tile on the Series page, and every row on Discover books and the Wishlist, sits on
 a placeholder (a neutral surface with a small book drawn on it), so a cover that is slow or missing is a
 quiet tile, never a hole in the page. The Series page starts loading its images about a screenful before
