@@ -68,6 +68,10 @@ class TestAutoRetry(AutoRetryCase):
         # status is covered at the query, below)
         for n, status in enumerate(("downloaded", "downloading", "wanted"), 1):
             self.park(f"B00000000{n}", status=status, age_h=100, note=f"was {status}")
+        # a trackable download (2026-12-22-core-15: one with no hash is held as an error instead)
+        with self.state._lock, self.state._txn():
+            self.state.connection.execute("UPDATE wishlist SET torrent_hash = ? WHERE asin = ?",
+                                          ("a" * 40, "B000000002"))
         self.cycle_without_search()
         for n, status in enumerate(("downloaded", "downloading", "wanted"), 1):
             row = self.row(f"B00000000{n}")

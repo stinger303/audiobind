@@ -100,6 +100,13 @@ DOWNLOADED_NOTE = "downloaded - waiting for the converted book"
 #: 2026-12-20-core-14: the note on a ``downloading`` row whose torrent the download client no longer has
 MISSING_NOTE = ("torrent {digest} is no longer in {client} (checked {first} and {now}) - removed from the "
                 "client? Retry searches again")
+#: 2026-12-22-core-15: a handoff the client took without any info hash (none in its answer, none
+#: readable from the .torrent) can never be followed, so it must not sit as ``downloading`` forever.
+#: Held for owner review - the torrent is most likely in the client, so auto-retry would fetch it (and
+#: maybe spend a credit) again. The book still resolves to "in library" when it lands.
+UNTRACKABLE_NOTE = ("{what} but no info hash is known for it, so its progress cannot be followed - check "
+                    "{client}; the row turns \"in library\" when the book arrives, or press Retry to search "
+                    "again (it may download the torrent again)")
 #: unit statuses that mean the book is in the library: converted here, or found already
 #: published ("ready" with an output file - a dry-run "ready" has none)
 PUBLISHED = ("converted", "ready")
@@ -1452,15 +1459,25 @@ class Watcher:
 
         Each row that moves asks for a scan once. Only the transition does: a torrent that is already
         complete on a later cycle is no longer ``downloading``, so it is not read again. A watcher dry
-        run moves rows exactly as before and asks for nothing."""
-        rows = [r for r in state.wishlist_all()
-                if r["status"] == WISHLIST_DOWNLOADING and (r.get("torrent_hash") or "").strip()]
+        run moves rows exactly as before and asks for nothing.
+
+        2026-12-22-core-15: a ``downloading`` row with no hash at all can never be followed; once the
+        client has answered (a login when no row has a hash) it becomes a review-held "error" with
+        UNTRACKABLE_NOTE instead of reading "downloading" forever. A client failure moves nothing."""
+        downloading = [r for r in state.wishlist_all() if r["status"] == WISHLIST_DOWNLOADING]
+        rows = [r for r in downloading if (r.get("torrent_hash") or "").strip()]
+        hashless = [r for r in downloading if not (r.get("torrent_hash") or "").strip()]
         if not rows:
             self._missing_seen.clear()
+        if not downloading:
             return 0
         client = make_client()
         try:
-            progress, names = _progress_and_names(client, [r["torrent_hash"] for r in rows])
+            if rows:
+                progress, names = _progress_and_names(client, [r["torrent_hash"] for r in rows])
+            else:
+                client.login()
+                progress, names = {}, {}
         except ClientError as exc:
             log.warning("wishlist watcher: could not read download progress from %s (%s) - rows left as they are",
                         client_label(), exc)
@@ -1468,6 +1485,9 @@ class Watcher:
         finally:
             client.logout()
         moved = 0
+        untrackable = self._mark_untrackable(state, hashless)
+        if summary is not None and hashless:
+            summary["untrackable"] = untrackable
         missing = self._mark_missing(state, rows, progress)
         if summary is not None:
             summary["missing"] = missing
@@ -1484,6 +1504,19 @@ class Watcher:
                 log.info("wishlist watcher: %s (%s) finished downloading", row["asin"], row["title"])
                 if not dry_run:
                     self._ask_for_scan(row["asin"], row["title"])
+        return moved
+
+    @staticmethod
+    def _mark_untrackable(state, rows: list[dict]) -> int:
+        """2026-12-22-core-15: ``downloading`` rows with no torrent hash -> "error", held for review."""
+        moved = 0
+        for row in rows:
+            what = f"tracker torrent #{row.get('tracker_tid') or '?'} was handed to {client_label()}"
+            note = UNTRACKABLE_NOTE.format(what=what, client=client_label())
+            if state.wishlist_set_status(row["asin"], WISHLIST_ERROR, expect=WISHLIST_DOWNLOADING, note=note,
+                                         checked=True, review=True):
+                moved += 1
+                log.warning("wishlist watcher: %s (%s) - %s", row["asin"], row["title"], note)
         return moved
 
     def _mark_missing(self, state, rows: list[dict], progress: dict[str, float]) -> int:
@@ -1889,6 +1922,16 @@ class Watcher:
                 )
                 holder["row_error"] = True
                 raise _QbitDown(f"{client_label()} did not take a torrent ({exc})") from None
+        if not (digest or intent["hash"]):
+            # 2026-12-22-core-15: taken, but untrackable. uncertain=True only holds the row for review
+            # here: a credit asked for is already on the ledger (spent_at), so nothing is counted twice.
+            note = UNTRACKABLE_NOTE.format(
+                what=f"sent tracker torrent #{pick.tid} to {client_label()} {when} ({decision})",
+                client=client_label())
+            state.settle_tracker_handoff(asin, WISHLIST_ERROR, note, uncertain=True)
+            holder["row_error"] = True
+            log.warning("wishlist watcher: %s (%s) - %s", asin, title, note)
+            return "sent"
         state.settle_tracker_handoff(
             asin, WISHLIST_DOWNLOADING, f"sent to {client_label()} {when}: {decision}",
             digest or intent["hash"],

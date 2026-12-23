@@ -1890,11 +1890,14 @@ class State:
         torrent_hash: str | None = None,
         checked: bool = False,
         download_name: str | None = None,
+        review: bool = False,
     ) -> bool:
         """Move one row to ``new`` - only along WISHLIST_TRANSITIONS, and when ``expect`` is
         given only if the row is still in that state (a row removed or changed by a click
         while the watcher worked on it is left alone). ``download_name`` (AB-WISHLIST-HELD) is
-        stored with the move, in the same transaction. True when the row moved."""
+        stored with the move, in the same transaction. ``review`` (2026-12-22-core-15) holds the
+        row for owner review: auto-retry never takes it, only an explicit Retry clears it. True when
+        the row moved."""
         if new not in WISHLIST_STATUSES:
             return False
         now = time.time()
@@ -1912,6 +1915,8 @@ class State:
             if new == WISHLIST_WANTED:
                 sets.append("misses = 0")
                 sets.append("handoff_review = 0")
+            elif review:
+                sets.append("handoff_review = 1")
             for column, value in (("note", note), ("tracker_tid", tracker_tid),
                                   ("torrent_hash", torrent_hash), ("download_name", download_name)):
                 if value is not None:

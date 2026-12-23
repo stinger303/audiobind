@@ -693,11 +693,15 @@ class TestDownloaded(WatcherCase):
         self.assertEqual(self.row()["status"], "downloading")
         self.assertEqual(self.row()["note"], "sent to qBittorrent")
 
-    def test_row_without_a_hash_and_a_vanished_torrent_are_untouched(self):
+    def test_row_without_a_hash_is_held_and_a_vanished_torrent_waits_a_second_read(self):
         self.downloading("B000000001", digest="")
         self.downloading("B000000002")
         self.run_cycle({})  # qBittorrent no longer has the torrent
-        self.assertEqual(self.row("B000000001")["status"], "downloading")
+        # 2026-12-22-core-15: a row with no hash can never be followed - it no longer reads
+        # "downloading" for ever but becomes an error held for review
+        self.assertEqual(self.row("B000000001")["status"], "error")
+        self.assertIn("no info hash is known", self.row("B000000001")["note"])
+        # 2026-12-20-core-14: one read that does not list a hash only remembers it
         self.assertEqual(self.row("B000000002")["status"], "downloading")
 
     def test_qbittorrent_error_leaves_rows_and_logs_once(self):
