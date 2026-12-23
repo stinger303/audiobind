@@ -176,6 +176,44 @@ class TestButtonTokenTests(unittest.TestCase):
         self.assertEqual(self.sent, [("http://other-host:13378/api/libraries", "Bearer typed-token")])
 
 
+class TestButtonResponseShapeTests(unittest.TestCase):
+    """2026-12-17-support-14: only a real library list is a working connection.
+
+    A reverse proxy answering HTTP 200 with its HTML login page used to read as "Connected".
+    """
+
+    def setUp(self):
+        self.saved = (config.CONFIG.abs_url, config.CONFIG.abs_token)
+        config.CONFIG.abs_url = "http://abs.local:13378"
+        config.CONFIG.abs_token = "saved-token"
+        config._EFFECTIVE.clear()
+
+    def tearDown(self):
+        config.CONFIG.abs_url, config.CONFIG.abs_token = self.saved
+        config._EFFECTIVE.clear()
+
+    def check_with(self, body: bytes):
+        with mock.patch.object(absscan._opener, "open", side_effect=lambda *a, **k: _Response(body)):
+            return absscan.check()
+
+    def test_an_answer_that_is_not_a_library_list_is_not_success(self):
+        for body in (b"<!doctype html><html><body>Sign in</body></html>", b"", b"null",
+                     b'{"error": "login"}', b'{"libraries": "nope"}', b'"ok"', b"42"):
+            works, message = self.check_with(body)
+            self.assertFalse(works, body)
+            self.assertIn("not with an Audiobookshelf library list", message, body)
+
+    def test_a_real_library_list_still_connects(self):
+        self.assertEqual(self.check_with(b'{"libraries": []}'),
+                         (True, "Connected, but this Audiobookshelf has no libraries to scan."))
+        self.assertEqual(self.check_with(b"[]"),
+                         (True, "Connected, but this Audiobookshelf has no libraries to scan."))
+        self.assertEqual(self.check_with(b'{"libraries": [{"id": "l1", "name": "Books"}]}'),
+                         (True, "Connected. Libraries: Books"))
+        self.assertEqual(self.check_with(b'[{"id": "l1", "name": "Books"}]'),
+                         (True, "Connected. Libraries: Books"))
+
+
 class AbsTestRouteTests(LiveServerCase):
     """F07: a body that was already refused is the end of the request - not a test call with the token."""
 

@@ -87,6 +87,13 @@ def _same_address(a: str, b: str) -> bool:
                                                                   two.path)
 
 
+def _library_list(found: object) -> list | None:
+    """The list from an ABS /api/libraries answer ({"libraries": [...]}, or a bare list), else None."""
+    if isinstance(found, dict):
+        found = found.get("libraries")
+    return found if isinstance(found, list) else None
+
+
 def check(url: str = "", token: str = "") -> tuple[bool, str]:
     """(works, message). Tests what was typed, or what is saved when a box is left blank."""
     saved_url, saved_token = _saved()
@@ -101,14 +108,19 @@ def check(url: str = "", token: str = "") -> tuple[bool, str]:
     if not base.lower().startswith(("http://", "https://")):
         return False, "The address must start with http:// or https:// ."
     try:
-        found = _call(f"{base}/api/libraries", secret) or {}
+        found = _call(f"{base}/api/libraries", secret)
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
             return False, "Audiobookshelf refused that token."
         return False, f"Audiobookshelf answered {exc.code}."
     except Exception:  # noqa: BLE001 - a failed test is a sentence, not a traceback
         return False, ("Could not reach " + base + ". " + VIA_HOST)
-    items = (found.get("libraries") if isinstance(found, dict) else found) or []
+    # 2026-12-17-support-14: _call turns an empty or non-JSON body into None, so a proxy's HTML
+    # login page (HTTP 200) used to read as "connected, no libraries". Only a library list counts.
+    items = _library_list(found)
+    if items is None:
+        return False, ("That address answered, but not with an Audiobookshelf library list. Check it "
+                       "points at Audiobookshelf itself, not a login page or proxy in front of it.")
     names = [str(item.get("name") or item.get("id") or "") for item in items if isinstance(item, dict)]
     if not names:
         return True, "Connected, but this Audiobookshelf has no libraries to scan."
