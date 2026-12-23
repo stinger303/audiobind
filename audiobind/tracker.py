@@ -1314,7 +1314,10 @@ class TrackerClient:
             ) from None
         if not isinstance(payload, dict):
             raise self._bad_answer("the tracker's search answered an unexpected JSON shape")
-        if _rows_key(payload) is None:
+        key = _rows_key(payload)
+        # 2026-12-22-core-14: '"data": null' (or any non-list) is no result list at all. It must not
+        # clear the backoff, note the session as good, or reach the watcher as an ordinary miss.
+        if key is None or not isinstance(payload[key], list):
             error = str(payload.get("error") or "")
             if error.lower().startswith(NO_RESULT_ERRORS):
                 self.backoff.ok()

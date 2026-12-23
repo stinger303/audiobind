@@ -280,6 +280,20 @@ class TestCycle(WatcherCase):
         self.assertTrue(self.state.wishlist_retry("B000000001"))
         self.assertEqual(self.row()["status"], "wanted")
 
+    def test_a_null_result_list_is_an_error_not_a_miss(self):
+        # 2026-12-22-core-14: repeated '"data": null' answers used to park a valid book as not found
+        self.want()
+        for _ in range(watcher.MISS_LIMIT + 1):
+            client = self.fake_tracker(*[(200, {}, b'{"data": null}')] * 2)  # two ladder rungs
+            summary = self.cycle()
+            row = self.row()
+            self.assertEqual((row["status"], row["misses"]), ("wanted", 0), row["note"])
+            self.assertIn("no data", summary["error"])
+            self.assertEqual(len(self.transport.calls), 1, "the first bad answer ends the cycle")
+            self.assertGreater(client.backoff.remaining(), 0)
+            self.w.reset_backoff(self.state)
+            self.assertNotIn("not found on the tracker", row["note"] or "")
+
     def test_no_results_at_all(self):
         self.want()
         self.fake_tracker(NOTHING, NOTHING)  # two ladder rungs

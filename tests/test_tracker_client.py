@@ -270,6 +270,23 @@ class TestBackoff(unittest.TestCase):
         self.assertEqual(mc.search("x"), [])
         self.assertEqual(mc.backoff.remaining(), 0)
 
+    def test_a_result_key_without_a_list_is_a_bad_answer_not_a_miss(self):
+        # 2026-12-22-core-14: '"data": null' used to clear the backoff, note the session as good and
+        # come back as [] - a miss the watcher counts towards parking the row
+        for body in (b'{"data": null}', b'{"data": {}}', b'{"results": "x"}', b'{"torrents": 0}'):
+            with self.subTest(body=body):
+                mc, _, _ = client((200, {}, body))
+                with self.assertRaises(tracker.TrackerError) as ctx:
+                    mc.search("x")
+                self.assertNotIsInstance(ctx.exception, tracker.TrackerQueryRefused)
+                self.assertGreater(mc.backoff.remaining(), 0)
+                self.assertFalse(mc.take_outcome()["ok"])
+
+    def test_a_null_list_beside_a_no_result_error_is_still_an_empty_result(self):
+        mc, _, _ = client((200, {}, b'{"data": null, "error": "Nothing returned, out of 0"}'))
+        self.assertEqual(mc.search("x"), [])
+        self.assertEqual(mc.backoff.remaining(), 0)
+
     def test_other_json_errors_back_off(self):
         mc, _, _ = client((200, {}, b'{"error": "You are not logged in"}'))
         with self.assertRaises(tracker.TrackerError):
