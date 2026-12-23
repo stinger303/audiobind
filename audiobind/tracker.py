@@ -519,11 +519,13 @@ def _sequence_positions(sequence: str) -> set[str]:
     return series_positions(sequence)[0] if sequence else set()
 
 
-def wrong_product(row: dict, name: str, narrators: list[str] | None = None) -> str:
+def wrong_product(row: dict, name: str, narrators: list[str] | None = None, tags: str = "") -> str:
     """Why a result whose title cleared TITLE_MATCH is still another product than the row wants,
     else "". title_score drops bracketed groups, so "[Summary]", "(Book 1)" or "(Box Set)" never
     weigh on it: they are read here from the result's ORIGINAL name, with the vocabulary matching
     uses (markers.edition_markers, matching.adaptation_label, matching.series_positions).
+    ``tags`` is the torrent's tag line: a poster often leaves the name plain and says "Abridged" or
+    "Summary" there, so its edition markers count as the result's own.
 
     - an edition marker (box set, abridged, summary/synopsis/study guide) or an adaptation marker
       (full cast, GraphicAudio, ...) on one side and not the other: another edition;
@@ -531,7 +533,7 @@ def wrong_product(row: dict, name: str, narrators: list[str] | None = None) -> s
       volume. Same rule as matching.position_conflict - one side explicit, no position in common.
     """
     titles = [str(row.get("title") or ""), str(row.get("search_title") or "")]
-    wanted, found = markers.edition_markers(*titles), markers.edition_markers(name)
+    wanted, found = markers.edition_markers(*titles), markers.edition_markers(name, tags)
     for marker in (markers.SCOPE, markers.ABRIDGED, markers.DERIVATIVE):
         if marker in found and marker not in wanted:
             return f"it is {markers.LABELS[marker]} and the wishlist title is not"
@@ -766,7 +768,8 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
             if best_miss[0] < score < TITLE_MATCH:
                 best_miss = (score, torrent.name)
             continue
-        wrong = wrong_product(row, torrent.name, torrent.narrators) or series_conflict(row, torrent)
+        wrong = (wrong_product(row, torrent.name, torrent.narrators, torrent.tags)
+                 or series_conflict(row, torrent))
         if wrong:
             # a confident title score on another product is a wrong book, never a near miss
             rejected.append(f"#{torrent.tid} {torrent.name!r} rejected: {wrong}")

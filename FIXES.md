@@ -1,3 +1,78 @@
+# FIXES — pass/wq-2026-12-22-core-13
+
+## 2026-12-22-core-13 — MED BUG — Tracker edition markers in tags are ignored during candidate selection
+
+- Target: `/opt/data/wt-wq-2026-12-22-core-13`, branch `pass/wq-2026-12-22-core-13`, base `9d204b5`.
+- Source: `review-2026-12-22-core-cb3584f.md`. Cited `audiobind/tracker.py:412` (`tags=` in
+  `parse_search`; it is line 413 at the base) and `markers.edition_markers(name)` in `wrong_product`.
+- This is not a duplicate. No commit in `cb3584f..9d204b5` touches tags in `tracker.py`, and at the base
+  the evidence still matched.
+
+### What changed
+
+- `audiobind/tracker.py` `wrong_product()` takes a new `tags: str = ""` argument. Edition markers are
+  now read from `markers.edition_markers(name, tags)` and no longer from the name alone.
+  `select_candidate()` passes `torrent.tags`. The tags therefore count as the result's own evidence for
+  SCOPE (box set / omnibus / Books 1-3), ABRIDGED and DERIVATIVE (summary / synopsis / study guide).
+  Both directions apply:
+  - A plain-named torrent tagged `Abridged` is now rejected for a plain row. Before, with no runtime on
+    either side, it passed at the strongest rank.
+  - A row that asks for the abridgment now accepts a torrent whose tags say `Abridged`. Before, it was
+    rejected as "not abridged".
+- "Unabridged" in tags is the ordinary reading and rejects nothing, because the existing
+  `_ABRIDGED_RE` excludes it.
+- Untouched: the adaptation check (`adaptation_label`, e.g. "Full Cast" / GraphicAudio), the series
+  checks, and the `says_unabridged` tie-break still read the name (and narrators) only. See "Needs
+  decision".
+
+### Test (fails before, passes after)
+
+`tests/test_tracker_tag_markers.py` adds 8 tests. The row in these tests has no runtime evidence, so
+only the markers can catch the edition. Against the base `tracker.py`, 6 of the 8 fail
+(`FAILED (failures=5, errors=1)`). The 2 that pass there are `parse_search` keeping the tags and an
+Unabridged tag rejecting nothing. With the fix: `Ran 8 tests ... OK`.
+
+The neighbouring tracker suites (`test_adopt_snatched`, `test_match_0306`, `test_search_ladder`,
+`test_runtime_unknown`, `test_search_author_alias`, `test_wishlist_search_title`, `test_tracker_vip`,
+`test_wishlist_unabridged`, `test_search_corroborated`, `test_tracker_client`, and the new file) gave
+`Ran 294 tests in 4.624s / OK`.
+
+### Gate (run on commit `3dd8777`)
+
+The gate ran on `3dd8777`. This entry was then amended into that commit so that the finding stays one
+commit. The amend adds only `FIXES.md`, and the code and tests are byte-identical to what the gate ran on.
+
+```
+$ python3 -m unittest discover -s tests -q
+----------------------------------------------------------------------
+Ran 4724 tests in 1063.307s
+
+OK
+[exited with code 0]
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py     (VERIFY_PORT set in-process via runpy)
+... (every check "ok")
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .
+```
+`ruff` is not on PATH in this sandbox. I ran it through `briefs/tools/ruff_stats_s5.py --base=HEAD`
+(ruff 0.17.4, the full rule set, `--statistics`). The worktree and the base were identical: 1142 findings,
+1048 E501, and no E9 / F63 / F7 / F82 or invalid-syntax rows. That is zero for the gate's selection
+and no new E501.
+
+`python3 -m tests.matchbench` (informational: this is the tracker pick, not catalogue matching) printed
+`GATE: PASS`, with baseline 0 decision changes and 0 regressions.
+
+### Needs decision
+
+- **Adaptation markers in tags.** A tag such as `Full Cast` or `GraphicAudio` on a plain-named torrent
+  still passes `wrong_product`. Extending `adaptation_label` to tags is the same kind of change, but tags
+  are free text, and that vocabulary ("dramatized", "full cast") is broader than the three edition
+  markers. I left it for the owner to decide.
+- **`says_unabridged` tie-break.** An `Unabridged` tag could also rank a release above a silent one. That
+  changes ordering between valid candidates, not safety, so I left it out.
+
 # FIXES — pass/wq-2026-12-22-core-11
 
 ## 2026-12-22-core-11 — MED BUG — Scan request consumption can lose an immediate forced scan
