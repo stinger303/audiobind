@@ -1,3 +1,133 @@
+# FIXES — pass/wq-2026-12-22-core-8
+
+## 2026-12-22-core-8 — MED BUG — M4B publication silently loses requested metadata tags
+
+- Target: `/opt/data/wt-wq-2026-12-22-core-8`, branch `pass/wq-2026-12-22-core-8`, base `1b277bb`.
+  Fix commit `c331b0c`.
+- Source: `review-2026-12-22-core-cb3584f.md`. It cites `audiobind/encode.py` 415-418. At the base,
+  `"publisher": book.get("publisherName")` and `"asin": book.get("asin")` sit at lines 424-425 of
+  `write_ffmetadata`. No earlier pass had fixed this.
+
+### Root cause
+
+The m4b's tags reach ffmpeg through the ffmetadata input. Without `+use_metadata_tags`, the mp4
+muxer writes only the keys it has an iTunes atom for. That flag is banned because it drops the
+cover. I reproduced the loss with this container's ffmpeg n9.0.1: title, album, artist,
+album_artist, composer, genre, date, grouping, comment and description survived, while
+**publisher, asin, narrator and series disappeared**. ffmpeg still exited 0. Output verification
+checked duration, chapters and cover but never tags, so the book was published without them.
+
+### What changed
+
+- New `audiobind/mp4tags.py` (stdlib only). `write_tags(path, tags)` adds the publisher and the ASIN
+  to `moov/udta/meta/ilst` as the freeform atoms `----:com.apple.iTunes:PUBLISHER` and
+  `----:com.apple.iTunes:ASIN`. ffprobe, which Audiobookshelf uses, reads them back as `PUBLISHER` and
+  `ASIN`. The publisher also goes into `©pub`, the atom Audible's own files use. This ffprobe build
+  does not read `©pub`, which I checked, so the freeform atom is the one verification relies on.
+  - Every other byte of `moov` is kept. Writing again replaces the earlier copy instead of adding a
+    second one. Missing `udta`, `meta` or `ilst` boxes are created.
+  - With `+faststart`, `moov` sits before `mdat`, so growing it moves the media data. Every
+    `stco`/`co64` chunk offset behind it is shifted by the same amount. A 32-bit `stco` that would
+    overflow is turned into a `co64`, and the size is recalculated until it settles.
+  - The rewrite goes to a temp file in the same directory: it is fsynced, then `os.replace`d. When
+    `moov` is the last box it is rewritten in place instead.
+  - A fragmented file, a file with no `moov` or more than one, or malformed boxes raise `Mp4Error`
+    (a `RuntimeError`) and the file is left untouched.
+- `audiobind/encode.py`: new `M4B_TAGS` and `tag_m4b(path, tags)`. `_encode` calls it for m4b right
+  after ffmpeg, where mp3 calls `id3.write_chapters`. All later checks (duration, chapters, cover)
+  therefore run on the final file. `tag_m4b` writes the atoms, then calls `probe_tags`. It raises
+  `output tags failed verification: <key> missing|differs` unless every `M4B_TAGS` key the book has a
+  value for is read back, and the written publisher and ASIN match exactly. Nothing is published
+  after a raise. Narrator and series are not in `M4B_TAGS` on purpose: composer and grouping carry
+  them.
+- `docs/development.md`, "Notes on correctness": new bullet on the muxer dropping tags and how they
+  are now written and checked. `docs/configuration.md` already said the ASIN is in the file's tags;
+  for m4b that was false until now.
+- Test harnesses that fake ffmpeg (`test_encode_correctness`, `test_mixed_codec_concat`,
+  `test_output_format`, `test_pcm_scratch`) write `b"audio"` rather than a real mp4. Their fake
+  `Popen` also catches ffprobe's `subprocess.run`. Each one now stubs `encode.tag_m4b` beside its
+  existing `probe`/`has_embedded_cover` stubs, 7 lines in total. Their real-ffmpeg paths are left
+  unstubbed.
+
+### Tests
+
+New `tests/test_m4b_tags.py` (9 tests):
+
+- `SyntheticMp4Tests` (6), on hand-built boxes:
+  - faststart chunk offsets still point at the same sample bytes after `moov` grows;
+  - an `stco` entry at `0xFFFFFFF0` becomes `co64` with exactly the new offset;
+  - when `moov` comes after `mdat`, no offset moves;
+  - writing twice keeps one copy of each atom;
+  - a file with no `moov` is refused and left untouched;
+  - with nothing to write, the file is not touched.
+- `RealEncodeTests` (3), a real `encode.encode` with ffmpeg, a cover and 2 chapters:
+  - the published m4b reads back `publisher=Pub & Sons; Ltd` and `asin=B0TESTASIN`, keeps 2 chapters
+    and the cover;
+  - the decoded PCM is byte-identical before and after the rewrite;
+  - an output whose atoms were not written (`write_tags` stubbed) raises
+    `publisher missing, asin missing` and nothing is published.
+
+The base `encode` path, simulated by stubbing `encode.tag_m4b` (runner
+`/tmp/wq-2026-12-22-core-8_prefix.py`):
+
+```
+FAIL: test_published_m4b_carries_publisher_and_asin
+AssertionError: None != 'Pub & Sons; Ltd'
+FAIL: test_an_output_whose_tags_did_not_land_is_never_published
+AssertionError: RuntimeError not raised
+Ran 2 tests in 0.810s
+FAILED (failures=2)
+```
+
+After the fix: `tests.test_m4b_tags` ran 9 tests, `OK`. The 13 encode modules (the 12 that drive
+`encode.encode`, plus the new one) ran 179 tests, `OK`. There is also a separate real-ffmpeg check
+(`/tmp/wq-2026-12-22-core-8_e2e.py`). It covers three cases: cover with faststart, no cover with
+faststart, and cover without faststart. Each one produced the publisher and ASIN, 2 chapters, the
+cover when one was given and identical PCM, and a second write replaced the first. It ended `ALL OK`.
+
+### Gate (on `c331b0c`)
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4754 tests in 1079.301s
+
+OK
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+```
+
+- Each of the three gate commands exited 0. They ran via `python3 -I /tmp/wq-2026-12-22-core-8_gate.py`,
+  which sets `VERIFY_PORT=18099` in-process and calls `~/.local/bin/ruff`, because `ruff` is not on PATH.
+- verify-page also prints `watcher test (tracker) failed: AssertionError` on stderr. This is the
+  pre-existing line that earlier entries below recorded (`web.py` logs it from a scenario that tests a
+  failing tracker).
+- Full `ruff check . --statistics`, comparing the tree with `HEAD~1` (`briefs/tools/ruff_stats_s5.py`,
+  ruff 0.17.4): `Found 1142 errors.` on both sides, 1048 E501 on both sides, and no invalid-syntax.
+  `ux9_e501_diff.py HEAD~1` reports no file whose count changed.
+- Not run: `tests.matchbench`. No matching, tiering or unit-selection code changed.
+
+### Needs decision (owner)
+
+- **Books already published.** Every m4b converted before this fix lacks the publisher and ASIN
+  atoms. This pass does not re-tag existing library files, which would be a write to published
+  output. The repair would be `mp4tags.write_tags(path, {"publisher": ..., "asin": ...})`, using each
+  book's stored match. Whether to add that as a maintenance action is the owner's call.
+- **Audiobookshelf reading the atoms was not checked live.** ffprobe reports them as `PUBLISHER` and
+  `ASIN`, and ABS reads tags through ffprobe. I did not test a live ABS scan, because browser and
+  live-instance checks are off limits here.
+- **Atom names.** `----:com.apple.iTunes:ASIN` and `:PUBLISHER`, plus `©pub`, are a convention, not a
+  standard. Other taggers use names such as `AUDIBLE_ASIN` or `LABEL`. If the owner wants a specific
+  one, change `mp4tags.ATOMS`.
+- **Out of scope, noted:** the mp3 output carries the publisher (TPUB) but no ASIN, because
+  `mp3_tags` has no ASIN mapping. This finding was about the m4b path, so I left mp3 as it was.
+
+---
+
 # FIXES — pass/wq-2026-12-22-core-7
 
 ## 2026-12-22-core-7 — MED BUG — A spent credit can be followed by an unattended retry
