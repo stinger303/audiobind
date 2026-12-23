@@ -481,8 +481,10 @@ since another tracker request could consume a second credit. Uncertain means the
 was interrupted, or failed after the request left Audiobind (a timeout, an error answer, a body that
 is not a torrent), or the download client refused the add and could not say whether it has the torrent.
 The credit it asked for is counted as spent in the wedge ledger, and auto-retry (below) never takes
-such a row: only Retry or re-queue puts it back. A credit download refused before any request was
-sent, and a failed download that asked for no credit, spend nothing and stay eligible for auto-retry.
+such a row: only Retry or re-queue puts it back. The same hold applies when the credit download
+succeeded and the download client then definitely refused the torrent: the credit is spent, so the row
+waits for Retry. A credit download refused before any request was sent, and a failed download or
+refused add that asked for no credit, spend nothing and stay eligible for auto-retry.
 
 ### Auto-retry
 

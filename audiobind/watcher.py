@@ -1917,7 +1917,7 @@ class Watcher:
                     f"Fetched tracker torrent #{pick.tid} ({credit_why}) but "
                     f"{client_label()} did not take it ({when}): {exc}. "
                     "Review the download client before retrying."
-                    + (" The book is not retried on its own." if present is None else ""),
+                    + (" The book is not retried on its own." if present is None or use_credit else ""),
                     uncertain=present is None,
                 )
                 holder["row_error"] = True

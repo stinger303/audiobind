@@ -134,6 +134,42 @@ class TestInterruptedHandoff(UncertainHandoffCase):
         self.assertEqual(self.review_flag(), 1)
 
 
+class TestRejectedAfterSpend(UncertainHandoffCase):
+    """2026-12-22-core-7: the tracker download succeeded with a credit, then the client definitively
+    refused the add. The credit was recorded but the row went back to "wanted" on the next auto-retry,
+    free to spend a second one."""
+
+    def test_a_definite_client_refusal_after_a_credit_download_is_held(self):
+        self.want()
+        self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, TORRENT))
+        self.cycle(fail_add=True)
+        row = self.row()
+        self.assertEqual(row["status"], "error")
+        self.assertIn("did not take it", row["note"])
+        self.assertIn("not retried on its own", row["note"])
+        self.assertEqual(self.state.wedges_spent_since(0), 1, "the spend is counted once")
+        self.assertEqual(self.review_flag(), 1)
+        self.age(hours=100)
+        self.assertEqual(self.state.wishlist_parked_before(time.time(), 10), [])
+        self.assertEqual(self.auto_retry_cycle()["auto_retried"], 0)
+        self.assertEqual(self.row()["status"], "error")
+        self.assertTrue(self.state.wishlist_retry("B000000001"), "an explicit Retry still works")
+        self.assertEqual((self.row()["status"], self.review_flag()), ("wanted", 0))
+
+    def test_a_client_refusal_of_a_free_torrent_is_still_auto_retried(self):
+        self.want()
+        self.fake_tracker(answer(entry(1001, "Project Hail Mary", free=True)), (200, {}, TORRENT))
+        self.cycle(fail_add=True)
+        row = self.row()
+        self.assertEqual(row["status"], "error")
+        self.assertNotIn("not retried on its own", row["note"])
+        self.assertEqual(self.state.wedges_spent_since(0), 0)
+        self.assertEqual(self.review_flag(), 0)
+        self.age()
+        self.assertEqual(self.auto_retry_cycle()["auto_retried"], 1)
+        self.assertEqual(self.row()["status"], "wanted")
+
+
 class TestMigration(unittest.TestCase):
     def test_rows_parked_by_an_uncertain_handoff_before_the_column_are_held(self):
         import pathlib

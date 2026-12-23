@@ -1865,6 +1865,9 @@ class State:
                     "INSERT INTO credit_spends (tracker_tid, spent_at) VALUES (?, ?)",
                     (intent["tid"], spent_at),
                 )
+            # 2026-12-22-core-7: a failed handoff whose credit is on the ledger is held for review as
+            # well - the credit is gone either way, and an unattended retry would spend another one.
+            review = bool(uncertain) or (status == WISHLIST_ERROR and bool(spent_at))
             if status == WISHLIST_DOWNLOADING:
                 # The client accepted it even if the wishlist row was removed during the handoff.
                 self._record_snatch_hash_locked(digest)
@@ -1875,7 +1878,7 @@ class State:
                     "updated_at = ?, checked_at = ?, wedge_spent = ?, wedge_at = ?, handoff_review = ? "
                     "WHERE asin = ? AND added_at = ? AND status = ?",
                     (status, note, intent["tid"], digest, now, now, bool(spent_at), spent_at,
-                     int(bool(uncertain)), asin, row["added_at"], WISHLIST_WANTED),
+                     int(review), asin, row["added_at"], WISHLIST_WANTED),
                 )
             self.connection.execute("DELETE FROM tracker_handoffs WHERE asin = ?", (asin,))
 
