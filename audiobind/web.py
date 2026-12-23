@@ -11599,7 +11599,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     }
     series = (series or "").strip()
     source = scope["source"] or ""
-    page = max(1, int(page))
+    # web-15: no page past the whole library's last - the selection is never larger, so the offset stays a
+    # row count SQLite can hold (?page=10**30 was a datatype mismatch); the selection's own last page is below
+    page = min(max(1, int(page)), max(1, -(-total // MAX_ROWS)))
     shown, units = state.library_page(**scope, series=series or None, sort=(sort_column, sort_dir),
                                       status_order=STATUS_ORDER, tier_order=TIER_ORDER, limit=MAX_ROWS,
                                       offset=(page - 1) * MAX_ROWS)

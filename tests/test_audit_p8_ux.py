@@ -297,6 +297,24 @@ class TheLibraryIsBrowsableBeyondTheFirstPage(LibraryPagingFixture):
         self.assertEqual(self.paths(self.render(page=99)), self.paths(self.render(page=4)))
         self.assertEqual([web._page_number(x) for x in ("abc", "-3", "0", "2", None, "")], [1, 1, 1, 2, 1, 1])
 
+    def test_a_page_number_too_large_for_sqlite_is_the_last_page_not_a_crash(self):
+        # 2026-12-19-web-15: (page - 1) * MAX_ROWS was handed to SQLite before the page was corrected;
+        # past 2**63 the OFFSET literal is a REAL and the request died with "datatype mismatch"
+        last = self.paths(self.render(page=4))
+        for raw in ("1" + "0" * 30, "9" * 4000):
+            with self.subTest(digits=len(raw)):
+                self.assertEqual(self.paths(self.render(page=web._page_number(raw))), last)
+        # a filtered selection (13 rows, 2 pages) still lands on its own last page, as page=99 does
+        self.assertEqual(self.paths(self.render(page=10**30, query="Book 0")),
+                         self.paths(self.render(page=99, query="Book 0")))
+        self.assertEqual(len(self.paths(self.render(page=10**30, query="Book 0"))), 3)
+
+    def test_library_page_keeps_limit_and_offset_inside_sqlites_integer_range(self):
+        shown, rows = self.state.library_page(limit=10**30, offset=10**30)
+        self.assertEqual((shown, rows), (36, []))
+        shown, rows = self.state.library_page(limit=10**30, offset=0, sort=("title", "asc"))
+        self.assertEqual(len(rows), 36)
+
     def test_one_page_has_no_pager(self):
         with mock.patch.object(web, "MAX_ROWS", 400):
             self.assertNotIn('class="ab-pager"', self.render())

@@ -903,7 +903,10 @@ class State:
         _library_scope and _library_order. Only the page's rows are built into UnitStates."""
         where, params = self._library_scope(status, statuses, exclude, terms, series, source)
         order, order_params = self._library_order(sort, status_order, tier_order)
-        page = "" if limit is None else f" LIMIT {int(limit)} OFFSET {max(0, int(offset))}"
+        # web-15: both inside SQLite's 64-bit integer range - a larger literal is a REAL, a datatype mismatch
+        most = 2 ** 63 - 1
+        take, skip = (0, 0) if limit is None else (min(int(limit), most), min(max(0, int(offset)), most))
+        page = "" if limit is None else f" LIMIT {take} OFFSET {skip}"
         with self._lock:
             total = self.connection.execute("SELECT COUNT(*) FROM units" + where, params).fetchone()[0]
             rows = self.connection.execute(
