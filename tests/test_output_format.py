@@ -336,6 +336,7 @@ class EncodeMp3Tests(unittest.TestCase):
             mock.patch.object(encode, "probe_chapters", return_value=[{}] * chapters_found),
             mock.patch.object(encode, "probe_streams", return_value=[{"codec_name": codec}]),
             mock.patch.object(encode, "has_embedded_cover", return_value=cover_found),
+            mock.patch.object(encode, "tag_m4b"),  # the fake ffmpeg writes no real mp4
         ):
             result = encode.encode(
                 self.unit, self.match, {"title": "T"}, self.work, out, log=lambda *_: None,

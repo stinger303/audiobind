@@ -71,6 +71,7 @@ class RealFfmpegCase(unittest.TestCase):
         ]
         if popen is not None:
             patches.append(mock.patch.object(encode.subprocess, "Popen", side_effect=popen))
+            patches.append(mock.patch.object(encode, "tag_m4b"))  # the fake ffmpeg writes no real mp4
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
@@ -194,6 +195,7 @@ class VerificationTests(unittest.TestCase):
             mock.patch.object(encode, "probe", return_value=mock.Mock(duration=output)),
             mock.patch.object(encode, "probe_chapters", return_value=[{}]),
             mock.patch.object(encode, "probe_streams", return_value=streams or [{"codec_name": "aac"}]),
+            mock.patch.object(encode, "tag_m4b"),  # the fake ffmpeg writes no real mp4
         ):
             return encode.encode(self.unit, self.match, {"title": "T"}, self.root / "work", self.root / "o.m4b",
                                  log=lambda *_: None, plan=plan, publish=False)
@@ -282,6 +284,7 @@ class MixedCodecArgvTests(unittest.TestCase):
             mock.patch.object(encode, "probe_chapters", return_value=[{}, {}]),
             mock.patch.object(encode, "probe_streams",
                               return_value=[{"codec_name": "mp3" if fmt == "mp3" else "aac", "duration": "140.0"}]),
+            mock.patch.object(encode, "tag_m4b"),  # the fake ffmpeg writes no real mp4
             mock.patch.object(encode.os.path, "getsize", return_value=1_000_000),
         ):
             encode.encode(self.unit, self.match, {"title": "T"}, self.root / "work", self.root / f"o.{fmt}",

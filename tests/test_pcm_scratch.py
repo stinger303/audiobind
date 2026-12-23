@@ -72,6 +72,7 @@ class MixedCase(unittest.TestCase):
             mock.patch.object(encode, "probe", return_value=mock.Mock(duration=total)),
             mock.patch.object(encode, "probe_chapters", return_value=[{}]),
             mock.patch.object(encode, "probe_streams", return_value=[{"codec_name": "aac", "duration": str(total)}]),
+            mock.patch.object(encode, "tag_m4b"),  # the fake ffmpeg writes no real mp4
             mock.patch.object(encode.os.path, "getsize", return_value=1_000_000),
         ):
             return encode.encode(self.unit, self.match, {"title": "T"}, self.work, self.root / "o.m4b",
@@ -116,6 +117,7 @@ class PreflightTests(MixedCase):
             mock.patch.object(encode, "probe", return_value=mock.Mock(duration=plan.total)),
             mock.patch.object(encode, "probe_chapters", return_value=[{}]),
             mock.patch.object(encode, "probe_streams", return_value=[{"codec_name": "aac"}]),
+            mock.patch.object(encode, "tag_m4b"),  # the fake ffmpeg writes no real mp4
             mock.patch.object(encode.os.path, "getsize", return_value=1_000_000),
         ):
             encode.encode(self.unit, self.match, {"title": "T"}, self.work, self.root / "o.m4b",

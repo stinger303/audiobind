@@ -34,6 +34,12 @@ until ownership is resolved.
 * **`+use_metadata_tags` must never be added to the ffmpeg command.** It makes the MP4 muxer drop
   the attached cover art while still exiting 0. `encode.py` verifies the output has a stream with
   `attached_pic=1` before publishing, precisely because of this.
+* **The plain MP4 muxer drops tags it has no atom for, and still exits 0.** Publisher and ASIN were
+  lost that way. `mp4tags.write_tags` adds them after the encode as the freeform atoms
+  `----:com.apple.iTunes:PUBLISHER` and `----:com.apple.iTunes:ASIN`, plus `©pub`, which ffprobe does
+  not read. Growing `moov` shifts every `stco`/`co64` chunk offset behind it. `encode.tag_m4b` then
+  refuses the output unless ffprobe reads back every tag in `M4B_TAGS` that the book has. Narrator
+  and series are carried as composer and grouping.
 * **Audnex chapters are camelCase** (`lengthMs`, `startOffsetMs`). Reading `length_ms` yields zero
   for every chapter and silently falls back to per-file chapters.
 * **Chapter timings are only trusted when they fit.** Audnex timings are scaled onto the real

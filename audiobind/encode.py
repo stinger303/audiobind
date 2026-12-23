@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import catalog, id3
+from . import catalog, id3, mp4tags
 from .config import CONFIG, effective_val
 from .control import CONTROL, Stopped
 from .probe import (
@@ -30,6 +30,7 @@ from .probe import (
     probe,
     probe_chapters,
     probe_streams,
+    probe_tags,
 )
 from .units import BookUnit, unsafe_path_reason
 
@@ -441,6 +442,28 @@ def write_ffmetadata(path: Path, book: dict, match, chapters: list[dict]) -> dic
         ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return tags
+
+
+#: 2026-12-22-core-8: the tag-dict keys an m4b must carry once published, and the key ffprobe
+#: (lower-cased by probe_tags) reads each one back under. narrator and series are not here: the
+#: mp4 muxer drops them by design and composer and grouping carry them
+M4B_TAGS = ("title", "album", "artist", "album_artist", "composer", "genre", "date", "grouping",
+            "comment", "description", *mp4tags.ATOMS)
+
+
+def tag_m4b(path: Path, tags: dict) -> None:
+    """Add the tags ffmpeg's mp4 muxer drops (``mp4tags.ATOMS``), then refuse the output
+    (RuntimeError) unless ffprobe reads back every M4B_TAGS tag the book has a value for.
+
+    2026-12-22-core-8: exit 0 is not proof the tags landed. Publisher and ASIN were silently
+    dropped by the muxer, and nothing checked them before publication."""
+    written = mp4tags.write_tags(path, tags)
+    found = probe_tags(path)
+    missing = [key for key in M4B_TAGS if _escape(str(tags.get(key) or "")) and not found.get(key)]
+    wrong = [key for key, value in written.items() if key not in missing and found.get(key) != value]
+    if missing or wrong:
+        detail = ", ".join([*(f"{key} missing" for key in missing), *(f"{key} differs" for key in wrong)])
+        raise RuntimeError(f"output tags failed verification: {detail}")
 
 
 def _metadata_map_args(has_cover: bool) -> list:
@@ -1132,6 +1155,8 @@ def _encode(unit, match, book, work_dir, out_path, log, copy_audio, plan, fmt, p
         # ffmpeg drops chapters for mp3, so they are written into its ID3 tag here
         how = id3.write_chapters(temp_out, chapters)
         log(f"  chapters: {len(chapters)} written as ID3 CHAP frames ({how})")
+    else:
+        tag_m4b(temp_out, tags)
     duration = float(probe(temp_out).duration)
     chapter_count = len(probe_chapters(temp_out))
     streams = probe_streams(temp_out)
