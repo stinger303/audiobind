@@ -1,3 +1,96 @@
+# FIXES — pass/wq-2026-12-22-core-7
+
+## 2026-12-22-core-7 — MED BUG — A spent credit can be followed by an unattended retry
+
+- Target: `/opt/data/wt-wq-2026-12-22-core-7`, branch `pass/wq-2026-12-22-core-7`, base `b5e7bb9`.
+  Fix commit `d13274c`.
+- Source: `review-2026-12-22-core-cb3584f.md`. Cited `audiobind/watcher.py` (`uncertain=present is None`
+  in the `qb.add_torrent` failure branch) and `audiobind/state.py` (`AND handoff_review = 0` in
+  `wishlist_parked_before`). Both were still present at the base; no earlier pass had fixed this.
+
+### Root cause
+
+When a credit-bearing `client.download` succeeds, `prepare_tracker_add` writes `spent_at` into the handoff
+intent. If the download client then definitely refuses the add (`present` is `False`), the watcher settles
+with `uncertain=False`. `settle_tracker_handoff` still writes the spend to `credit_spends` and sets
+`wedge_spent = 1`. But it set `handoff_review = int(bool(uncertain))`, which is 0. So
+`wishlist_parked_before` listed the row 24 h later, auto-retry moved it back to **wanted**, and the next
+cycle could buy the torrent again with a second credit.
+
+### What changed
+
+- `state.settle_tracker_handoff`: `handoff_review` is now `uncertain or (status == error and spent_at)`.
+  Any failed handoff whose credit is on the ledger waits for an explicit Retry or re-queue. The fix sits
+  in the shared settle step, so every caller of it is covered, not only this one branch. A settle to
+  **downloading** is unchanged. The ledger is unchanged too: the spend is still counted exactly once.
+- `watcher._one`: the refusal note now also says "The book is not retried on its own." when a credit was
+  used, so the note matches the hold.
+- `docs/acquisition.md` (handoff paragraph): documents the hold for a definite refusal after a credit
+  download. A refused add that asked for no credit stays eligible for auto-retry.
+
+### Tests
+
+`tests/test_watcher_uncertain_handoff.py`, new `TestRejectedAfterSpend`:
+
+- `test_a_definite_client_refusal_after_a_credit_download_is_held`: covers a credit download followed by
+  `fail_add`. It checks that the row is **error**, the note says "not retried on its own", one spend is
+  counted, `handoff_review = 1`, and the row is absent from `wishlist_parked_before` even 100 h later. An
+  auto-retry cycle moves 0 rows. An explicit Retry still clears the hold.
+- `test_a_client_refusal_of_a_free_torrent_is_still_auto_retried`: control case. No credit means no hold,
+  and auto-retry moves the row.
+
+Run against the base source (`audiobind/` set aside with a uniquely tagged `git stash push`, then
+restored with `git stash apply <sha>` and that entry dropped):
+
+```
+FAIL: test_a_definite_client_refusal_after_a_credit_download_is_held (tests.test_watcher_uncertain_handoff.TestRejectedAfterSpend...)
+Ran 2 tests in 0.037s
+FAILED (failures=1)
+```
+
+After the fix: `tests.test_watcher_uncertain_handoff` `Ran 11 tests`, `OK`. The four watcher modules
+(`test_watcher`, `_uncertain_handoff`, `_auto_retry`, `_untrackable_handoff`) ran 80 tests, `OK`.
+
+### Gate (on `d13274c`)
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4745 tests in 1083.173s
+
+OK
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+```
+
+- The full suite started on the first commit of this fix. The `docs/acquisition.md` paragraph was then
+  amended into the same commit, giving `d13274c`. The code under test is identical. The three modules
+  that read `acquisition.md` (`test_onboarding_copy`, `test_search_category`, `test_setup_checks`) were
+  re-run on the final tree: `Ran 167 tests`, `OK`.
+- Full `ruff check . --statistics`, worktree vs `HEAD~1` (`briefs/tools/ruff_stats_s5.py`, ruff 0.17.4):
+  identical counts on both sides. `Found 1142 errors.`: 1048 E501, 26 I001, 20 F401, 16 B905, 15 UP031,
+  4 F541, no invalid-syntax.
+- verify-page and ruff ran through `python3 -I` runners in /tmp (`wq-2026-12-22-core-7_verify_page.py`
+  sets `VERIFY_PORT=18099` in-process; `wq-2026-12-22-core-7_ruff_gate.py` calls `~/.local/bin/ruff`).
+  `ruff` is not on PATH here.
+- Not run: `tests.matchbench`. No matching, tiering or unit-selection code changed.
+
+### Needs decision (owner)
+
+- **Rows already parked before this fix.** A live DB may already hold an **error** row from this path
+  (note contains "did not take it", `wedge_spent = 1`, `handoff_review = 0`). Such a row stays eligible for
+  auto-retry, because the `handoff_review` backfill runs only when the column is first added. I did not
+  add a startup data migration that rewrites live rows. If wanted, a one-off
+  `UPDATE wishlist SET handoff_review = 1 WHERE status = 'error' AND wedge_spent = 1 AND handoff_review = 0
+  AND note LIKE '%did not take it%'` would hold them. Alternatively, check the Wishlist error rows by hand
+  before the next auto-retry window.
+
+---
+
 # FIXES — pass/wq-2026-12-22-core-6
 
 ## 2026-12-22-core-6 — MED SECURITY — Nested media playlists can bypass source-root containment
