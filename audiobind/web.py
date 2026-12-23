@@ -13437,7 +13437,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = gzip.compress(body, compresslevel=GZIP_LEVEL, mtime=0)
         self.send_response(code)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        if code != 304:  # a 304's Content-Length would have to be the 200's, so it sends none
+            self.send_header("Content-Length", str(len(body)))
         if gzipped:
             self.send_header("Content-Encoding", "gzip")
         if varies:
@@ -14218,6 +14219,25 @@ class Handler(BaseHTTPRequestHandler):
             # the placeholder shows; a download may be queued, so the browser must ask again next time
             self._send(404, b"no cover", "text/plain", {"Cache-Control": "no-store"})
             return
+        kind = "image/png" if found.suffix.lower() == ".png" else "image/jpeg"
+        cache = {"Cache-Control": "private, max-age=86400"}
+        if rel_path:
+            # 2026-12-19-web-14: a reconversion replaces a published cover in place, under the same
+            # /cover?path= URL, so the browser asks again every time; an unchanged file is a 304
+            try:
+                info = found.stat()
+            except OSError:
+                self._send(404, b"no cover", "text/plain", {"Cache-Control": "no-store"})
+                return
+            where = zlib.crc32(str(found).encode("utf-8", "surrogateescape"))
+            cache = {"Cache-Control": "private, no-cache",
+                     "ETag": f'"{where:x}-{info.st_mtime_ns:x}-{info.st_size:x}"'}
+            sent = getattr(self, "headers", None)
+            wanted = (sent.get("If-None-Match", "") if sent is not None else "") or ""
+            tags = {tag.strip().removeprefix("W/") for tag in wanted.split(",")}
+            if cache["ETag"] in tags or "*" in tags:
+                self._send(304, b"", kind, cache)
+                return
         try:
             with found.open("rb", buffering=0) as handle:
                 body = handle.read(catalog.MAX_BODY + 1)
@@ -14227,8 +14247,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(body) > catalog.MAX_BODY:
             self._send(413, b"cover too large", "text/plain")
             return
-        kind = "image/png" if found.suffix.lower() == ".png" else "image/jpeg"
-        self._send(200, body, kind, {"Cache-Control": "private, max-age=86400"})
+        self._send(200, body, kind, cache)
 
     def _handle_unit(self) -> None:
         payload = self._read_json()

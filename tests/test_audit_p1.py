@@ -219,7 +219,10 @@ class CachePolicyTests(RawServerCase):
                     self.assertEqual(status, 200)
                     self.assertTrue(body.startswith(b"\xff\xd8"))
                     cache = headers.get("cache-control", "")
-                    self.assertTrue(cache.startswith("private, max-age="), cache)
+                    # 2026-12-19-web-14: a published cover is replaced in place on reconversion, so it
+                    # is revalidated every time; a catalogue (ASIN) cover keeps its day cache
+                    wanted = "private, no-cache" if query.startswith("path=") else "private, max-age="
+                    self.assertTrue(cache.startswith(wanted), cache)
                     self.assertNotIn("public", cache)
 
     def test_p1_3_signed_out_answers_carry_the_policy_too(self):

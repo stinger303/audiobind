@@ -122,6 +122,12 @@ plain or not. A page keeps only its per-request data inline, as `<script type="a
 id="ab-data">` (see `_data_json`); the shared script turns each `AB_*` key into `window.AB_*`. A new page
 script or stylesheet needs a `_register_asset` line next to the others, after its constant is final.
 
+Covers are not assets. A catalogue cover (`/cover?asin=`) is `private, max-age=86400`, and its file
+belongs to that ASIN. A published cover (`/cover?path=`) is the `cover.jpg` beside the book. A
+reconversion replaces that file under the same URL, so the answer is `private, no-cache` with an `ETag`
+built from the resolved file's path, mtime (ns) and size. The browser asks again on every load, and an
+unchanged file gets a bodiless `304` with no `Content-Length`.
+
 ## Content-Security-Policy
 
 Every response carries `web.SECURITY_HEADERS_CSP`: `default-src 'self'; script-src 'self'; script-src-attr

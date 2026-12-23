@@ -170,6 +170,35 @@ class Http11LiveTests(LiveServerCase):
         self.assertEqual(headers["cache-control"], "private, max-age=86400")  # P1-3: never public
         self.assertEqual(body, cover.read_bytes())
 
+    def test_published_cover_revalidates_with_a_bodiless_304_on_a_kept_alive_connection(self):
+        """2026-12-19-web-14: /cover?path= must be asked again (a reconversion replaces the file under
+        the same URL); an unchanged cover is a 304 with no body and no Content-Length, and the
+        connection still frames the next answer."""
+        cover = self.root / "cover.jpg"
+        cover.write_bytes(b"\xff\xd8" + b"A" * 2000)
+        conn = http.client.HTTPConnection("127.0.0.1", CONFIG.web_port, timeout=10)
+        self.socks.append(conn)
+        with mock.patch.object(web, "resolve_cover", return_value=pathlib.Path(cover)):
+            conn.request("GET", "/cover?path=A%2FB", headers={"Cookie": self.cookie})
+            first = conn.getresponse()
+            self.assertEqual(first.status, 200)
+            self.assertEqual(first.read(), cover.read_bytes())
+            self.assertEqual(first.getheader("Cache-Control"), "private, no-cache")
+            tag = first.getheader("ETag")
+            self.assertTrue(tag)
+            conn.request("GET", "/cover?path=A%2FB", headers={"Cookie": self.cookie, "If-None-Match": tag})
+            again = conn.getresponse()
+            self.assertEqual(again.status, 304)
+            self.assertIsNone(again.getheader("Content-Length"))
+            self.assertEqual(again.getheader("ETag"), tag)
+            self.assertEqual(again.read(), b"")
+            cover.write_bytes(b"\xff\xd8" + b"B" * 3000)  # reconverted: the same URL, a new picture
+            conn.request("GET", "/cover?path=A%2FB", headers={"Cookie": self.cookie, "If-None-Match": tag})
+            changed = conn.getresponse()
+            self.assertEqual(changed.status, 200)
+            self.assertEqual(changed.read(), cover.read_bytes())
+            self.assertNotEqual(changed.getheader("ETag"), tag)
+
     def test_every_page_path_response_carries_content_length(self):
         sock = self.connect()
         for method, path, extra, code in (
