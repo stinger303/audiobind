@@ -1,4 +1,95 @@
-# FIXES — pass/wq-2026-12-19-web-14
+# FIXES — pass/wq-2026-12-19-web-15
+
+## 2026-12-19-web-15 — LOW BUG — An excessively large page number crashes the library request
+
+Target `pass/wq-2026-12-19-web-15` in `/opt/data/wt-wq-2026-12-19-web-15`, base `acaaf33`.
+Source `review-2026-12-19-web-5c9f92d.md`. The brief's line numbers had drifted. At base the code is
+in `web.render` at `web.py:11602-11611` (`page = max(1, int(page))`, then
+`offset=(page - 1) * MAX_ROWS` before the `page > pages` correction) and the SQL in
+`State.library_page` at `state.py:906`.
+
+### The problem, reproduced at base
+
+`_page_number` accepts any whole number, including a 4000-digit one, because Python's digit limit is
+4300. `render` multiplied it into the offset and passed it to `library_page`, which interpolated
+`OFFSET <n>` into the SQL. Past 2**63 − 1 SQLite reads that literal as a REAL, so the request died
+with `sqlite3.IntegrityError: datatype mismatch` before the past-the-end correction could run.
+`?page=99` was already fine, but `?page=1` followed by 30 zeros was not.
+
+### What changed
+
+- `web.render`: the page is capped at the **whole library's** last page (`total`, which is already
+  counted from `state.counts()`) **before** the first query. The selection is never larger than the
+  library, so the offset is always a real row count. The existing `page > pages` step then moves the
+  page to the selection's own last page, as it did before. This adds no query.
+- `State.library_page`: `LIMIT` and `OFFSET` are clamped to `2**63 - 1`, so no caller can build an
+  out-of-range literal. `render` is the only caller today.
+- No docs change. Behaviour for every page number that worked before is unchanged.
+
+Tests (in `tests/test_audit_p8_ux.py`, `TheLibraryIsBrowsableBeyondTheFirstPage`):
+- `test_a_page_number_too_large_for_sqlite_is_the_last_page_not_a_crash`: `?page=` with 31 and 4000
+  digits renders the same rows as the last page. A filtered selection (13 rows, 2 pages) at
+  `page=10**30` lands on its own last page, the same as `page=99`.
+- `test_library_page_keeps_limit_and_offset_inside_sqlites_integer_range`: `library_page` with
+  `limit=offset=10**30` gives `(36, [])`, and `limit=10**30, offset=0` gives all 36 rows.
+
+Before the fix (code change stashed, new tests kept):
+
+```
+ERROR: ...test_a_page_number_too_large_for_sqlite_is_the_last_page_not_a_crash (digits=31)
+sqlite3.IntegrityError: datatype mismatch
+ERROR: ...test_a_page_number_too_large_for_sqlite_is_the_last_page_not_a_crash (digits=4000)
+sqlite3.IntegrityError: datatype mismatch
+ERROR: ...test_a_page_number_too_large_for_sqlite_is_the_last_page_not_a_crash
+sqlite3.IntegrityError: datatype mismatch
+ERROR: ...test_library_page_keeps_limit_and_offset_inside_sqlites_integer_range
+sqlite3.IntegrityError: datatype mismatch
+Ran 58 tests in 0.694s
+FAILED (errors=4)
+```
+
+After: `Ran 58 tests in 0.695s` / `OK`.
+
+Commit: `95e5b2d 2026-12-19-web-15: clamp ?page= against the library before building the SQL offset`
+
+### Gate (on `95e5b2d`)
+
+`python3 -m unittest discover -s tests -q` (full suite, run as a background task):
+
+```
+----------------------------------------------------------------------
+Ran 4776 tests in 1079.050s
+
+OK
+
+exit=0
+```
+
+`python3 docs/verify-page.py`: port 8099 was held by another worktree, so this ran with
+`VERIFY_PORT=8157` set inside the runner process. The last lines were:
+
+```
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+exit=0
+```
+
+(Its `watcher test (tracker) failed: AssertionError` line is the server's log of the deliberate
+fail-closed probe. The check right after it reads `ok`.)
+
+`ruff check .`: `ruff` is not on PATH here, so this used `briefs/tools/ruff_stats_s5.py --base=HEAD`
+(ruff 0.17.4). The working tree matches base exactly: `Found 1140 errors.` on both, `E501` 1046 on
+both, and no `invalid-syntax` findings. A first draft added one E501 in `state.py`, which was split
+before the commit.
+
+`python3 -m tests.matchbench` was not run as a separate step. No matching, tiering or unit selection
+changed. The suite's own bench run is in the log: `F decision would_convert_wrong 0`.
+
+### Needs decision
+
+None.
 
 ## 2026-12-19-web-14 — LOW BUG — Reconverted books can display obsolete cover art for 24 hours
 
