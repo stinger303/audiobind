@@ -305,7 +305,7 @@ def _explain_base(
     if status == "interrupted" and provenance.is_unreachable_note(note):
         return (
             "The catalogue could not be reached, so this book's edition could not be looked up. "
-            "Nothing was changed and the edition we downloaded is still pinned.",
+            "Nothing was changed and the edition we downloaded is still the one kept for this book.",
             "Nothing to do - it is checked again on the next scan.",
         )
     if status == "interrupted":
@@ -451,8 +451,8 @@ def _explain_base(
             return (
                 "We found the Audible entry for this book and it matched, but "
                 "auto-convert is off - every conversion waits for your OK.",
-                "Cover and title below look right? Press Convert. Want it "
-                "locked in? Open Choose the exact Audible edition.",
+                "Cover and title below look right? Press Convert. Want to "
+                "keep this match? Open Choose the exact Audible edition.",
             )
         return (
             note
@@ -462,8 +462,8 @@ def _explain_base(
                 f"exactly. Auto-convert is set to {low_tier.capitalize()}, so anything less than a sure "
                 "match waits for your OK."
             ),
-            "Cover and title below look right? Press Convert. Want it locked in? "
-            "Open Choose the exact Audible edition to keep your match.",
+            "Cover and title below look right? Press Convert. Want to keep this "
+            "match? Open Choose the exact Audible edition.",
         )
 
     return (note or "We haven't looked at this book yet.", "Press Scan for new books and we'll take a look.")

@@ -612,15 +612,77 @@ class TestVocabulary(unittest.TestCase):
             "One click unlocks",
             "The lock lives with the book",
             "Some of this book's metadata is locked by you",
-            "Setting it locks the match",
-            "for the book (locks it)",
-            "Want it locked in?",
         )
         for phrase in allowed:
             text = text.replace(phrase, "")
         self.assertNotRegex(text, r"(?i)\b(un)?lock(ed|s|ing)?\b")
         self.assertIn(">Locked by you</button>", page)
         self.assertIn("Editing a field locks it automatically", page)
+
+    def test_choosing_an_edition_is_chosen_or_kept_never_locked_or_pinned(self):
+        """2026-12-17-ux-15: an edition is chosen or kept; "locked" is for metadata locks only."""
+        lock_or_pin = r"(?i)\b((un)?lock(ed|s|ing)?|pin(s|ned|ning)?)\b"
+        # the field chips and the metadata editor are about metadata locks, so they stay
+        chip_and_editor = (
+            "Locked by you", "Unlocked", "A rescan, re-check or re-rip will never overwrite this.",
+            "Click to unlock: the next re-check matches this book on its own.",
+            "Click to unlock and hand it back to the catalog.", "Edit and save it to lock it.",
+            "Editing a field locks it automatically", "One click unlocks", "The lock lives with the book",
+        )
+        match = {"asin": "B0FD4CV4BF", "title": "T", "title_sim": 1.0, "author_sim": 1.0, "score": 1.0,
+                 "pinned": True, "asin_pin_failed": "", "runtime_delta_pct": 0, "hours": 1.0}
+        rival = [{"asin": "B0OTHER001", "title": "Other", "authors": ["A"], "score": 0.5}]
+        page = render_with(
+            [
+                # evidence block, ASIN pinned by hand: "Other editions of this book" rivals
+                UnitState(path="A/1", status="review", confidence="HIGH", asin="B0FD4CV4BF", title="T",
+                          detail=json.dumps({"match": match, "source": {"hours": 1.0}}),
+                          alternates=json.dumps(rival)),
+                # evidence block, not pinned: "The other candidates" rivals
+                UnitState(path="A/2", status="review", confidence="MEDIUM", asin="B0FD4CV4BE", title="U",
+                          detail=json.dumps({"match": dict(match, asin="B0FD4CV4BE", pinned=False),
+                                             "source": {"hours": 1.0}}),
+                          alternates=json.dumps(rival)),
+                # no evidence: the plain "Other editions seen" list
+                UnitState(path="A/3", status="review", confidence="MEDIUM", asin="B0FD4CV4BD", title="V",
+                          alternates=json.dumps(rival)),
+            ],
+            pins={"A/1": "B0FD4CV4BF"},
+        )
+        self.assertIn("Other editions of this book", page)
+        self.assertIn("The other candidates", page)
+        self.assertIn("Other editions seen", page)
+        badge = '>locked</span>'  # the row's metadata-lock badge (hidden unless a lock exists)
+        text = re.sub(r"\s+", " ", visible_text(page.replace(badge, ">")))
+        for phrase in chip_and_editor + ("Some of this book's metadata is locked by you",):
+            text = text.replace(phrase, "")
+        self.assertNotRegex(text, lock_or_pin)
+        self.assertIn("Choosing it keeps the match", text)
+        self.assertIn("Choose this Audible entry as the book's edition", text)
+
+        # the book window's History tab, for an ASIN you chose and one the wishlist chose
+        unit = UnitState(path="A/1", status="review", title="T")
+        mine = " ".join(web.book_history(unit, {}, {"asin"}, "", time.time()))
+        theirs = " ".join(web.book_history(unit, {}, {"asin"}, web.PIN_SOURCE_DOWNLOAD, time.time()))
+        self.assertIn("You chose this edition.", mine)
+        self.assertIn("Audiobind chose this edition when the wishlist downloaded this book.", theirs)
+        for line in (mine, theirs):
+            self.assertNotRegex(line, lock_or_pin)
+
+        # the advice text: catalogue unreachable, and a match waiting for your OK
+        from audiobind import advice, provenance
+
+        advice_text = " ".join(
+            " ".join(advice.explain(status, conf, note, None, tier))
+            for status, conf, note, tier in (
+                ("interrupted", "", provenance.unreachable_catalogue_note("B0FD4CV4BF"), "high"),
+                ("review", "MEDIUM", "", "off"),
+                ("review", "MEDIUM", "", "high"),
+            )
+        )
+        self.assertIn("still the one kept for this book", advice_text)
+        self.assertIn("Want to keep this match?", advice_text)
+        self.assertNotRegex(advice_text, lock_or_pin)
 
 
 if __name__ == "__main__":

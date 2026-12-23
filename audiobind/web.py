@@ -5363,22 +5363,22 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
                 f'<b class="ab-evrt">{knockoff_badge(alt)}{_html(str(alt.get("title") or ""))}</b>'
                 f'<div class="ab-evwhy">{reason}</div></div>'
                 f'<span class="ab-evsc">{_num(alt.get("score")):.2f}</span>'
-                '<button title="Set this Audible entry as the book\'s ASIN (locks it), then re-check against it." '
+                '<button title="Choose this Audible entry as the book\'s edition, then re-check against it." '
                 f'data-on-click="abUseEdition(this)" data-asin="{alt_asin}">Use this edition</button></div>'
             )
         if pinned:
             rivals_html = (
                 '<h4 class="ab-evh2">Other editions of this book &mdash; and their length</h4>'
                 + "".join(rows)
-                + '<p class="ab-hint">Your files run the length shown above. Use this edition sets the '
-                "one that matches as this book's ASIN, locks it, and re-checks.</p>"
+                + '<p class="ab-hint">Your files run the length shown above. Use this edition chooses the '
+                "one that matches as this book's edition, keeps it, and re-checks.</p>"
             )
         else:
             rivals_html = (
                 '<h4 class="ab-evh2">The other candidates &mdash; and why they lost</h4>'
                 + "".join(rows)
                 + '<p class="ab-hint">Think a runner-up is the right book? Use this edition '
-                "sets it as this book's ASIN, locks it, and re-checks.</p>"
+                "chooses it as this book's edition, keeps it, and re-checks.</p>"
             )
 
     note = f'<p class="ab-hint">{_html(unit.note)}</p>' if unit.note else ""
@@ -10865,9 +10865,9 @@ def book_history(unit, data: dict, locked: set, pin_source: str, now: float) -> 
     if data.get("reopen"):
         items.append("Re-checked by hand and still waiting for your decision.")
     if pin_source == PIN_SOURCE_DOWNLOAD:
-        items.append("The ASIN was pinned by Audiobind when the wishlist downloaded this book.")
+        items.append("Audiobind chose this edition when the wishlist downloaded this book.")
     elif "asin" in locked:
-        items.append("You pinned the ASIN.")
+        items.append("You chose this edition.")
     other = sorted(f for f in locked if f != "asin")
     if other:
         items.append("Locked by you: " + _html(", ".join(other)) + ".")
@@ -11278,7 +11278,7 @@ def render_detail(state, unit) -> str:
                     '<span class="ab-edsub">{au} &middot; '
                     '<a class="ab-alink" href="https://www.audible.com/pd/{a}" '
                     'target="_blank" rel="noopener">{a}</a> &middot; {rt}</span></span>'
-                    '<button title="Set this Audible entry as the book\'s ASIN (locks it), then '
+                    '<button title="Choose this Audible entry as the book\'s edition, then '
                     're-check against it." data-on-click="abUseEdition(this)" data-asin="{a}">'
                     "Use this edition</button></div>"
                 ).format(
@@ -11294,7 +11294,7 @@ def render_detail(state, unit) -> str:
             + "".join(edition_rows)
             + '<p class="ab-hint">Audible entries the search also scored highly for '
             "this book - different narrations or editions of the same title. "
-            "Using one sets it as this book's ASIN and locks it.</p></div>"
+            "Using one chooses it as this book's edition, and every later scan keeps it.</p></div>"
         )
 
     asin_btn = (
@@ -11319,7 +11319,7 @@ def render_detail(state, unit) -> str:
         'data-on-keydown="abEnterClicks(event,this)">'.format(av=_attr(unit.asin or ""))
         + asin_btn
         + lock_chip("asin", "asin" in locked)
-        + '<span class="ab-pinhint">Setting it locks the match - every future '
+        + '<span class="ab-pinhint">Choosing it keeps the match - every future '
         "scan checks this book against this exact entry instead of guessing. "
         "Passes your confidence setting &rarr; converts automatically. Still "
         "too unsure &rarr; this panel re-opens with the reason.</span>" + "</div>"
