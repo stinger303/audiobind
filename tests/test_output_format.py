@@ -201,6 +201,7 @@ class SettingTests(LiveServerCase):
 # ---------------------------------------------------------------- the argv
 M4B_ARGV_GOLDEN = [
     "ffmpeg", "-y", "-hide_banner", "-loglevel", "warning", "-progress", "pipe:1", "-nostats",
+    "-format_whitelist", "concat,mp3,mov,aac,flac,ogg,wav,asf,matroska",
     "-protocol_whitelist", "file,pipe", "-f", "concat", "-safe", "0", "-i", "/w/concat.txt",
     "-protocol_whitelist", "file,pipe", "-i", "/w/cover.jpg",
     "-protocol_whitelist", "file,pipe", "-i", "/w/meta.txt", "-map", "0:a:0",

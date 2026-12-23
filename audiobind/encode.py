@@ -21,7 +21,16 @@ from pathlib import Path
 from . import catalog, id3
 from .config import CONFIG, effective_val
 from .control import CONTROL, Stopped
-from .probe import PROTOCOL_WHITELIST, ProbeTimeout, has_embedded_cover, probe, probe_chapters, probe_streams
+from .probe import (
+    MEDIA_DEMUXERS,
+    MEDIA_INPUT,
+    PROTOCOL_WHITELIST,
+    ProbeTimeout,
+    has_embedded_cover,
+    probe,
+    probe_chapters,
+    probe_streams,
+)
 from .units import BookUnit, unsafe_path_reason
 
 FFMPEG = "ffmpeg"
@@ -505,6 +514,12 @@ def mp3_tags(tags: dict, sequence: str = "") -> dict:
     return out
 
 
+#: 2026-12-22-core-6: follows every ``file`` line of the concat list. An entry inherits the list's
+#: own format whitelist, concat included; this drops concat again for the entry, so a source that
+#: is itself an ffconcat script cannot open further files (ffmpeg 5.0+ ``option`` directive).
+CONCAT_FILE_OPTION = f"option format_whitelist {MEDIA_DEMUXERS}"
+
+
 def build_command(
     fmt: str,
     concat_file,
@@ -538,6 +553,10 @@ def build_command(
         "-progress",
         "pipe:1",
         "-nostats",
+        # 2026-12-22-core-6: the list itself, then (inherited, narrowed per file by
+        # CONCAT_FILE_OPTION) only the audio demuxers - no entry may be a playlist of its own
+        "-format_whitelist",
+        f"concat,{MEDIA_DEMUXERS}",
         *PROTOCOL_WHITELIST,
         "-f",
         "concat",
@@ -674,7 +693,7 @@ def normalise_command(source, dest, channels: int | None = None, sample_rate: in
         "-loglevel",
         "warning",
         "-nostats",
-        *PROTOCOL_WHITELIST,
+        *MEDIA_INPUT,
         "-i",
         str(source),
         "-map",
@@ -1042,6 +1061,7 @@ def _encode(unit, match, book, work_dir, out_path, log, copy_audio, plan, fmt, p
     with concat_file.open("w", encoding="utf-8") as handle:
         for path in joined:
             handle.write("file '" + path.replace("'", "'\\''") + "'\n")
+            handle.write(CONCAT_FILE_OPTION + "\n")
 
     command = _nice_prefix() + build_command(
         fmt,

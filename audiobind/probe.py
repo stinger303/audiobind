@@ -29,6 +29,16 @@ class Probe:
 #: other protocols. An input option, so it goes before every ``-i`` / input path.
 PROTOCOL_WHITELIST = ["-protocol_whitelist", "file,pipe"]
 
+#: 2026-12-22-core-6: the demuxers a source file may be read with - the containers of
+#: units.AUDIO_EXT (mov is .m4b/.m4a/.mp4, ogg is .opus too, asf is .wma), plus matroska, which
+#: such a file may really be (it was always read, and FFmpeg's matroska opens no other file).
+#: The protocol whitelist still lets a playlist demuxer (hls, concat, ...) open any *local*
+#: file, and the source-root check only ever saw the file named, so a crafted "01.mp3" could
+#: pull audio from outside the library. With only these demuxers allowed it is refused instead.
+MEDIA_DEMUXERS = "mp3,mov,aac,flac,ogg,wav,asf,matroska"
+#: the input options for every library / ingest media file (and an output being verified)
+MEDIA_INPUT = [*PROTOCOL_WHITELIST, "-format_whitelist", MEDIA_DEMUXERS]
+
 
 def _first_audio_stream(streams: list) -> dict:
     """The first stream ffprobe calls audio; {} when there is none (a cover, a chapter track or a
@@ -62,7 +72,7 @@ def probe(path: str | Path, timeout: int = 60, raise_on_timeout: bool = False) -
         result = subprocess.run(
             [
                 "ffprobe",
-                *PROTOCOL_WHITELIST,
+                *MEDIA_INPUT,
                 "-v",
                 "error",
                 "-show_entries",
@@ -109,7 +119,7 @@ def probe_tags(path: str | Path, timeout: int = 30) -> dict[str, str]:
         result = subprocess.run(
             [
                 "ffprobe",
-                *PROTOCOL_WHITELIST,
+                *MEDIA_INPUT,
                 "-v",
                 "error",
                 "-show_entries",
@@ -162,7 +172,7 @@ def probe_chapters(path: str | Path, timeout: int = LIST_PROBE_TIMEOUT, raise_on
     file that answered "no chapters" from one that never answered."""
     try:
         result = subprocess.run(
-            ["ffprobe", *PROTOCOL_WHITELIST, "-v", "error", "-show_chapters", "-of", "json", str(path)],
+            ["ffprobe", *MEDIA_INPUT, "-v", "error", "-show_chapters", "-of", "json", str(path)],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -187,7 +197,7 @@ def probe_streams(path: str | Path, timeout: int = LIST_PROBE_TIMEOUT, raise_on_
         result = subprocess.run(
             [
                 "ffprobe",
-                *PROTOCOL_WHITELIST,
+                *MEDIA_INPUT,
                 "-v",
                 "error",
                 "-show_entries",

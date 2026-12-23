@@ -151,7 +151,17 @@ class CommandLineTests(unittest.TestCase):
         cmd, concat = self._command(False)
         self.assertEqual(cmd[cmd.index("-safe") + 1], "0")
         self.assertIn("file '/library/Author/Book/02 it'\\''s.mp3'", concat)
-        self.assertEqual(concat.count("\n"), 2)
+        self.assertEqual(concat.count("\n"), 4)
+
+    def test_concat_input_and_every_entry_are_format_whitelisted(self):
+        """2026-12-22-core-6: the list may be concat, each entry only an audio container."""
+        cmd, concat = self._command(False)
+        i = cmd.index("-i")
+        self.assertEqual(cmd[cmd.index("-format_whitelist") + 1], "concat," + probe.MEDIA_DEMUXERS)
+        self.assertLess(cmd.index("-format_whitelist"), i)
+        lines = concat.splitlines()
+        self.assertEqual(lines[1::2], [f"option format_whitelist {probe.MEDIA_DEMUXERS}"] * 2)
+        self.assertTrue(all(line.startswith("file '") for line in lines[::2]))
 
     def test_every_ffprobe_call_is_whitelisted(self):
         result = subprocess.CompletedProcess([], 0, stdout="{}", stderr="")
@@ -159,11 +169,18 @@ class CommandLineTests(unittest.TestCase):
             probe.probe("/x.mp3")
             probe.probe_chapters("/x.mp3")
             probe.probe_streams("/x.mp3")
-        self.assertEqual(run.call_count, 3)
+            probe.probe_tags("/x.mp3")
+        self.assertEqual(run.call_count, 4)
         for call in run.call_args_list:
             argv = call.args[0]
             self.assertEqual(argv[0], "ffprobe")
             self.assertEqual(argv[1:3], WL)
+            self.assertEqual(argv[3:5], ["-format_whitelist", probe.MEDIA_DEMUXERS])
+
+    def test_decode_to_pcm_is_format_whitelisted(self):
+        cmd = encode.normalise_command("/library/Author/Book/01.mp3", "/w/parts/0001.wav")
+        i = cmd.index("-i")
+        self.assertEqual(cmd[i - 4 : i], [*WL, "-format_whitelist", probe.MEDIA_DEMUXERS])
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
@@ -186,6 +203,88 @@ class RealFfmpegTests(unittest.TestCase):
             )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not on whitelist", result.stderr)
+
+
+def _tone(path, seconds, *extra):
+    return subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=d={seconds}", *extra, str(path)],
+        capture_output=True, timeout=60,
+    ).returncode == 0
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+class NestedPlaylistTests(unittest.TestCase):
+    """2026-12-22-core-6: a "01.mp3" that is really an ffconcat script reaches audio outside the
+    library through a symlinked folder; the source-root check only ever saw 01.mp3 itself."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = pathlib.Path(self.tmp.name)
+        self.book = base / "library" / "Author" / "Book"
+        self.book.mkdir(parents=True)
+        outside = base / "outside"
+        outside.mkdir()
+        self.assertTrue(_tone(outside / "secret.mp3", 30))
+        (self.book / "link").symlink_to(outside)
+        self.real = self.book / "01.mp3"
+        self.assertTrue(_tone(self.real, 2))
+        self.crafted = self.book / "02.mp3"
+        # the duration directive is what makes ffprobe report it as a measurable book
+        self.crafted.write_text("ffconcat version 1.0\nfile 'link/secret.mp3'\nduration 30\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_probe_refuses_a_playlist_named_like_audio(self):
+        self.assertAlmostEqual(probe.probe(self.real).duration, 2.0, delta=0.2)
+        self.assertEqual(probe.probe(self.crafted).duration, 0.0)
+        self.assertEqual(probe.probe_streams(self.crafted), [])
+
+    def test_decode_refuses_a_playlist_named_like_audio(self):
+        out = pathlib.Path(self.tmp.name) / "part.wav"
+        result = subprocess.run(encode.normalise_command(self.crafted, out), capture_output=True, text=True,
+                                timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not on whitelist", result.stderr)
+
+    def test_join_does_not_read_through_a_nested_playlist(self):
+        work = pathlib.Path(self.tmp.name) / "work"
+        work.mkdir()
+        unit = BookUnit(path=str(self.book), name="Book", parent=str(self.book.parent),
+                        parts=[Part("Book", [str(self.real), str(self.crafted)])], rel_path="Author/Book")
+        seen = {}
+
+        def capture(cmd, **kw):
+            seen["cmd"] = cmd
+            raise Captured
+
+        with mock.patch.object(encode.subprocess, "Popen", side_effect=capture), mock.patch.object(
+            encode.catalog, "download", return_value=False
+        ), mock.patch.object(encode.catalog, "cover_url", return_value=""), self.assertRaises(Captured):
+            encode.encode(unit, Match(), {"title": "T"}, work, work / "o.m4b", log=lambda *_: None,
+                          plan=ChapterPlan([], "x", {str(self.real): 2.0, str(self.crafted): 30.0}))
+        cmd = seen["cmd"]
+        start = cmd.index(encode.FFMPEG) + 1
+        end = cmd.index("-i") + 2  # the concat input exactly as encode built it
+        joined = work / "joined.wav"
+        subprocess.run([encode.FFMPEG, "-v", "error", *cmd[start:end], "-map", "0:a:0", str(joined)],
+                       capture_output=True, timeout=120)
+        self.assertLess(probe.probe(joined).duration, 10.0, "the join read audio from outside the library")
+
+    def test_every_supported_container_still_probes(self):
+        made = 0
+        for name, extra in (("a.mp3", ()), ("a.m4b", ("-c:a", "aac", "-f", "mp4")),
+                            ("a.m4a", ("-c:a", "aac")), ("a.mp4", ("-c:a", "aac")),
+                            ("a.aac", ("-c:a", "aac")), ("a.flac", ()),
+                            ("a.ogg", ("-c:a", "libvorbis")), ("a.opus", ("-c:a", "libopus")), ("a.wav", ()),
+                            ("a.wma", ("-c:a", "wmav2"))):
+            path = pathlib.Path(self.tmp.name) / name
+            if not _tone(path, 1, *extra):
+                continue  # this ffmpeg build lacks the encoder
+            made += 1
+            with self.subTest(name=name):
+                self.assertAlmostEqual(probe.probe(path).duration, 1.0, delta=0.15)
+        self.assertGreaterEqual(made, 6)
 
 
 if __name__ == "__main__":

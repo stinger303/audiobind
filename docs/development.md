@@ -76,6 +76,14 @@ The scan resolves source audio before each media reader uses it. The resolved pa
 stay within the unit's library or ingest root. Internal links work, and an escaping link
 puts the book in review.
 
+That check covers only the file it is given. ffmpeg and ffprobe therefore open source media
+with `-protocol_whitelist file,pipe` and with `-format_whitelist` limited to the audio
+containers in `probe.MEDIA_DEMUXERS`. Without the format whitelist, a playlist demuxer such as
+concat or HLS can open further local files. An `01.mp3` that is really a playlist is refused
+and reads as unmeasured. The join's concat list is the one playlist allowed. Each of its
+entries gets an `option format_whitelist` line that removes concat again, which needs
+ffmpeg 5.0 or later. A demuxer added to that list must not open secondary files.
+
 Catalogue responses are checked before caching and again when read from cache. A
 malformed product invalidates its response so matching cannot choose from an incomplete
 candidate list. During a scan the affected book goes to review with the field that failed
