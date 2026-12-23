@@ -265,6 +265,7 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
                 "runtime_min": int(round(minutes)),
                 "format_type": str(product.get("format_type") or ""),
                 "image": catalog.product_image(product),
+                "release_date": str(product.get("release_date") or ""),
             }
             if not item["asin"]:
                 continue
@@ -579,6 +580,7 @@ def compute(
         "total": None,
         "have": None,
         "missing": [],
+        "coming": [],
         "marked": [],
         "uncertain": [],
         "confirmed": [],
@@ -635,22 +637,24 @@ def compute(
 
     marked = {n for n, e in numbered.items() if e["asin"] in marks and n not in owned_by_number}
     # the index may veto a slot you do not hold: an uncertain slot is not "missing", so it is never wanted
+    open_slots = numbered.keys() - owned_by_number.keys() - marked
+    coming = {n for n in open_slots if catalog.upcoming_release(numbered[n].get("release_date"))}
+    released = open_slots - coming
     verdicts = {}
-    for n in sorted(numbered):
-        if n not in owned_by_number and n not in marked:
-            verdict = index_verdict(view["name"], n, numbered[n])
-            if verdict:
-                verdicts[n] = verdict
+    for n in sorted(released):
+        verdict = index_verdict(view["name"], n, numbered[n])
+        if verdict:
+            verdicts[n] = verdict
     uncertain = {n for n, v in verdicts.items() if v["verdict"] == VERDICT_UNCERTAIN}
-    missing = [n for n in sorted(numbered)
-               if n not in owned_by_number and n not in marked and n not in uncertain]
+    missing = sorted(released - uncertain)
     every = sorted(set(numbered) | set(owned_by_number))
 
     view["known"] = True
     view["total"] = len(every)
-    view["have"] = len(every) - len(missing) - len(uncertain)
+    view["have"] = len(every) - len(missing) - len(uncertain) - len(coming)
     view["owned"] = view["have"]  # entries you hold, the number "missing" is computed against - never rows
     view["missing"] = [{"n": n, **numbered[n]} for n in missing]
+    view["coming"] = [{"n": n, **numbered[n]} for n in sorted(coming)]
     view["marked"] = [{"n": n, **numbered[n]} for n in sorted(marked)]
     view["uncertain"] = [
         {"n": n, **numbered[n], "index_hours": round(verdicts[n]["index_min"] / 60, 1)}
@@ -673,9 +677,10 @@ def compute(
                     tile.update(short_copy=True, copy_hours=entry["hours"], full_hours=slot[0]["hours"])
                     break
             view["tiles"].append(tile)
-        elif n in marked:
+        elif n in marked or n in coming:
+            kind = "marked" if n in marked else "coming"
             view["tiles"].append(
-                {"n": n, "kind": "marked", "title": numbered[n]["title"], "path": "",
+                {"n": n, "kind": kind, "title": numbered[n]["title"], "path": "",
                  "asin": numbered[n]["asin"], "has_output": False}
             )
         elif n in uncertain:
@@ -793,7 +798,9 @@ def public(view: dict) -> dict:
             "source", "last_error")
     out = {k: view.get(k) for k in keep}
     out["tiles"] = [dict(tile) for tile in view["tiles"]]
-    out["missing"] = [{k: m.get(k) for k in ("n", "asin", "title", "hours")} for m in view["missing"]]
+    for group in ("missing", "coming"):
+        out[group] = [{k: m.get(k) for k in ("n", "asin", "title", "hours", "release_date")}
+                      for m in view.get(group, [])]
     out["marked"] = [{k: m.get(k) for k in ("n", "asin", "title")} for m in view["marked"]]
     out["uncertain"] = [{k: m.get(k) for k in ("n", "asin", "title", "hours", "index_hours")}
                         for m in view["uncertain"]]
