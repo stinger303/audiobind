@@ -8,6 +8,13 @@ Append-only log of choices that had an alternative and a reason. Newest first.
 
 ---
 
+## 2026-12-23 · An unreleased volume is "coming soon", not missing (AB-COMING-SOON)
+
+- **Decision:** a numbered slot that is unowned and unmarked and whose Audible `release_date` is a full `YYYY-MM-DD` strictly after today's local date is shown as *coming soon*: counted in its own group, excluded from missing, from Want all missing and from Discover "Add all missing". A mark still beats a date; a slot without a full date is treated as released (old cached listings keep today's behaviour). An explicit ASIN add is never blocked. Classification lives in `series.compute()` under the stored listing — no extra request.
+- **Why:** Audible's series listing returns pre-orders as ordinary numbered products with a placeholder runtime (captured 2026-12-23, keywords "Dungeon Crawler Carl": 5 products dated 2027-01-12 … 2027-08-17, each with a runtime; `series.pick_series` puts "The Chronicles of St Mary's" #15 there at 2027-08-17). Today such a slot is counted missing and can be put on the wishlist, where the watcher spends a search per cycle on a book that cannot exist yet.
+- **Rejected:** dropping future volumes from the listing (loses COMPLETE honesty and "what's next"); filtering inside `pick_series` (the split depends on today's date, a view fact, not a listing fact); refusing explicit ASIN adds (overreach against the owner's own click); building the calendar/notifications in the same pass (depends on this data, a later design).
+- **Known limit:** dates are US release dates compared against the local date, so the split can be one day early or late at the boundary. Time-zone correctness is not engineered around.
+
 ## 2026-12-08 · The owner chooses an edition per series (AB-EDITION-SELECT)
 
 - **Decision:** store the edition choice per series, with Unabridged as the default. Judge abridgement by runtime against the slot's own longest entry. The listing name and `format_type` do not establish whether a recording is cut down.
