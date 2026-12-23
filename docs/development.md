@@ -45,6 +45,9 @@ until ownership is resolved.
 * **Chapter timings are only trusted when they fit.** Audnex timings are scaled onto the real
   duration only if `local / catalog` is within 0.85-1.20; otherwise per-file chapters are used,
   because the catalog entry is for a different edition.
+* **Embedded chapter plans fill untagged files.** When at least two usable embedded markers
+  qualify the source plan, each file without usable markers gets a chapter spanning its measured
+  duration and named after the file. The threshold counts embedded markers only.
 * **MP3 chapter tables must cover every chapter.** Each ID3 CTOC has a one-byte child count.
   For more than 255 chapters, ordered nested CTOC frames keep every chapter reachable from the
   single ordered top-level table.

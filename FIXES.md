@@ -1,3 +1,125 @@
+# FIXES — pass/wq-2026-12-22-core-9
+
+## 2026-12-22-core-9 — MED BUG — Embedded chapter selection loses navigation for untagged parts
+
+Target `pass/wq-2026-12-22-core-9` in `/opt/data/wt-wq-2026-12-22-core-9`, base `cc3ed36`.
+Source `review-2026-12-22-core-cb3584f.md`, `audiobind/encode.py`, `_source_chapters`.
+
+### What changed
+
+The embedded plan could qualify with two chapter markers from a single file while skipping
+all chapter boundaries for the rest of the book. `_source_chapters` now adds a filename-based
+chapter over the measured duration of every file with no usable embedded markers. It preserves
+the tagged chapters and offsets in playback order. The two-marker eligibility threshold counts
+only actual embedded markers, preserving existing Audnex and per-file fallback selection.
+The correctness notes in `docs/development.md` describe this behavior.
+
+### Regression evidence
+
+`tests.test_chapters.TestSourceEmbedded` now checks a tagged file at each of the beginning,
+middle and end of a three-file book. One of the other files has no tags, and the other has a
+marker entirely past its measured end. Each case asserts the exact four chapter titles,
+starts and ends, spanning the full 900 seconds. A second test checks that zero or one valid
+embedded marker still allows Audnex or per-file chapters to win.
+
+`python3 -m unittest tests.test_chapters -v` before the fix (exit 1):
+
+```
+FAIL: test_embedded_plan_covers_files_without_usable_tags (tests.test_chapters.TestSourceEmbedded.test_embedded_plan_covers_files_without_usable_tags) (tagged='/src/a.mp3')
+FAIL: test_embedded_plan_covers_files_without_usable_tags (tests.test_chapters.TestSourceEmbedded.test_embedded_plan_covers_files_without_usable_tags) (tagged='/src/b.mp3')
+FAIL: test_embedded_plan_covers_files_without_usable_tags (tests.test_chapters.TestSourceEmbedded.test_embedded_plan_covers_files_without_usable_tags) (tagged='/src/c.mp3')
+----------------------------------------------------------------------
+Ran 8 tests in 0.003s
+
+FAILED (failures=3)
+```
+
+`python3 -m unittest tests.test_chapters tests.test_chapter_order tests.test_encode_correctness tests.test_source_probe_timeout tests.test_duration_probe_timeout -q`
+after the fix (exit 0):
+
+```
+----------------------------------------------------------------------
+Ran 55 tests in 2.019s
+
+OK
+```
+
+### Gate
+
+Gate run after commit `885f763`.
+
+`python3 -m unittest discover -s tests -q` (exit 0)
+
+```
+----------------------------------------------------------------------
+Ran 4756 tests in 1078.419s
+
+OK
+```
+
+The full suite also ran the match benchmark. Its output includes:
+
+```
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+GATE: PASS
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py` (exit 0, throwaway state, 249 checks):
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+The verifier also emitted the existing `watcher test (tracker) failed: AssertionError` line
+from its failing-tracker scenario.
+
+`ruff check --select E9,F63,F7,F82 .` (exit 0):
+
+```
+All checks passed!
+```
+
+`ruff check . --statistics` (Ruff 0.17.8, exit 1 for existing lint findings):
+
+```
+1048	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  20	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	UP032	[*] str-format
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1142 errors.
+[*] 58 fixable with `--fix` (22 unsafe fixes available with `--fix --unsafe-fixes`).
+```
+
+Comparison of full Ruff diagnostics with base `cc3ed36` by path, rule, message and source line:
+
+```
+Baseline: 1142 After: 1142
+New diagnostics: 0 Removed diagnostics: 0
+Invalid-syntax: 0
+New E501: 0
+```
+
+All required gates are green. Ruff was run using the existing executable in
+`/tmp/support4-lint/bin`. Raw logs are in `/tmp/wq-2026-12-22-core-9-gate/`.
+
+### Needs decision
+
+None for this fix. Previously published affected books would require owner-initiated reconversion.
+
+---
+
 # FIXES — pass/wq-2026-12-22-core-8
 
 ## 2026-12-22-core-8 — MED BUG — M4B publication silently loses requested metadata tags

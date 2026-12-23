@@ -1,6 +1,7 @@
 """Chapter tier selection in build_chapters: source-embedded, audnex, per-file."""
 
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from audiobind import encode
@@ -92,6 +93,46 @@ class TestSourceEmbedded(unittest.TestCase):
         self.assertIn("audnex", label)
         self.assertEqual(chapters[0]["title"], "Ch 1")
         self.assertEqual(chapters[0]["end"], 600.0)
+
+    def test_embedded_plan_covers_files_without_usable_tags(self):
+        files = ["/src/a.mp3", "/src/b.mp3", "/src/c.mp3"]
+        u = unit({"Book": files})
+        durations = dict.fromkeys(files, 300.0)
+        for tagged in files:
+            with self.subTest(tagged=tagged):
+                # One file has no tags; the other untagged file has only an unusable marker.
+                chapters_map = {path: [CH1, CH2] if path == tagged else [] for path in files}
+                invalid = next(path for path in files if path != tagged)
+                chapters_map[invalid] = [{"start_time": "300", "end_time": "400"}]
+                with patch.object(encode, "probe_chapters", fake_chapters(chapters_map)):
+                    chapters, label = encode.build_chapters([], 900.0, u, durations)
+                expected = []
+                for index, path in enumerate(files):
+                    start = index * 300.0
+                    if path == tagged:
+                        expected.extend([
+                            {"start": start, "end": start + 100.0, "title": "Chapter One"},
+                            {"start": start + 100.0, "end": start + 300.0, "title": "Chapter Two"},
+                        ])
+                    else:
+                        expected.append({"start": start, "end": start + 300.0, "title": Path(path).stem})
+                self.assertEqual(chapters, expected)
+                self.assertEqual(label, "source-embedded (4 chapters)")
+
+    def test_fallback_chapters_do_not_count_as_embedded_markers(self):
+        u = unit({"Book": ["/src/a.mp3", "/src/b.mp3"]})
+        durations = {path: 300.0 for path in u.files}
+        audnex = [{"lengthMs": 600000, "title": "Audible"}]
+        for tags in ([], [CH1]):
+            with self.subTest(tags=tags), patch.object(
+                encode, "probe_chapters", fake_chapters({"/src/a.mp3": tags})
+            ):
+                chapters, label = encode.build_chapters(audnex, 600.0, u, durations)
+                self.assertIn("audnex", label)
+                self.assertEqual(chapters, [{"start": 0.0, "end": 600.0, "title": "Audible"}])
+                chapters, label = encode.build_chapters([], 600.0, u, durations)
+                self.assertEqual(label, "per-file (2 chapters)")
+                self.assertEqual([c["title"] for c in chapters], ["a", "b"])
 
     def test_unprobeable_duration_rejects_source_chapters(self):
         u = unit({"Book": ["/src/book.m4b"]})

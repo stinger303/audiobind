@@ -238,7 +238,8 @@ def _source_chapters(unit: BookUnit, durations: dict[str, float] | None = None) 
     """Chapter markers embedded in the source files themselves.
 
     Offset-accumulated across parts so a multi-disc rip becomes one continuous
-    timeline; titles are preserved exactly as tagged.  Returns [] when the
+    timeline; titles are preserved exactly as tagged. Files with no usable markers
+    receive a per-file chapter spanning their duration. Returns [] when the
     sources carry no usable chapter metadata (fewer than two usable markers,
     or a file whose duration cannot be probed, since then the offsets
     cannot be trusted).
@@ -249,6 +250,7 @@ def _source_chapters(unit: BookUnit, durations: dict[str, float] | None = None) 
     """
     durations = _durations(unit, durations)
     chapters: list[dict] = []
+    embedded_count = 0
     cursor = 0.0
     # unit.files is the concat order (natural sort: Track 2 before Track 10); the
     # timeline must walk the files in exactly the order the audio is joined
@@ -264,6 +266,7 @@ def _source_chapters(unit: BookUnit, durations: dict[str, float] | None = None) 
                 "the book is not converted so it cannot lose chapters - check that the disk is healthy "
                 "and retry"
             ) from exc
+        before = embedded_count
         for item in found:
             try:
                 start = float(item.get("start_time") or 0)
@@ -276,8 +279,14 @@ def _source_chapters(unit: BookUnit, durations: dict[str, float] | None = None) 
                 continue
             title = ((item.get("tags") or {}).get("title") or f"Chapter {len(chapters) + 1}").strip()
             chapters.append({"start": placed_start, "end": placed_end, "title": title})
+            embedded_count += 1
+        if embedded_count == before:
+            start, end = round(cursor, 3), round(cursor + length, 3)
+            if not _empty(start, end):
+                title = os.path.splitext(os.path.basename(path))[0][:90]
+                chapters.append({"start": start, "end": end, "title": title})
         cursor += length
-    return chapters if len(chapters) >= 2 else []
+    return chapters if embedded_count >= 2 else []
 
 
 def _start_ms(chapter: dict) -> int | None:
@@ -341,7 +350,8 @@ def build_chapters(
     Three tiers, in priority order:
 
     1. ``source-embedded`` - chapter tags inside the source files themselves,
-       offset-accumulated across parts, titles preserved.  This is the
+       offset-accumulated across parts, titles preserved, with per-file chapters
+       for files without usable markers. This is the
        publisher's own data, so when it is present AND Audible chapter data is
        also available, it wins for single-part m4b/mp3 sources, where the tags
        are almost certainly the real thing.  Multi-part merges and other
