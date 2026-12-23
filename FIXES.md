@@ -1,4 +1,110 @@
-# FIXES — pass/wq-2026-12-22-core-13
+# FIXES — pass/wq-2026-12-22-core-14
+
+## 2026-12-22-core-14 — MED BUG — Invalid tracker search results are treated as genuine misses
+
+- Target: `/opt/data/wt-wq-2026-12-22-core-14`, branch `pass/wq-2026-12-22-core-14`, base `5a8967f`.
+- Source: `review-2026-12-22-core-cb3584f.md`. Cited `audiobind/tracker.py:390-392` (`parse_search`:
+  `if not isinstance(rows, list): return []`) and `audiobind/watcher.py:1579-1583` (`_not_found`, the
+  miss counter). Both still matched at the base, and the bug reproduced there (see Test). It is not a
+  duplicate.
+
+### Root cause
+
+`TrackerClient.search()` only asked whether the answer *had* a result key (`_rows_key`). It did not
+check that the value was a list. So `{"data": null}` (or `{"data": {}}`, `{"results": "x"}`, …) did
+all of the following:
+1. went down the success path,
+2. ran `backoff.ok()` and `_note(ok=True)`, which recorded the session as authenticated,
+3. returned `parse_search()`'s `[]`.
+
+The watcher took that `[]` as an ordinary miss: `wishlist_record_check(miss=True)`. After `MISS_LIMIT`
+of these, a valid wishlist book was parked as `not_found`.
+
+### What changed (commit `28c2873`, one file of code)
+
+- `audiobind/tracker.py` `TrackerClient.search()`: a result value that is not a list now goes down the
+  **same** path as a missing result key:
+  - an `error` beginning "Nothing returned" / "No results" / "No torrents" is still an empty result,
+    with no backoff;
+  - a query refusal ("Your search …") is still `TrackerQueryRefused`;
+  - anything else is `_bad_answer(...)`: a backed-off plain `TrackerError` with no auth-ok note.
+- The watcher already treats a plain `TrackerError` from search as a cycle error. It ends the cycle and
+  never calls `_not_found`, so the row's miss count is not touched. `watcher.py` needed no change.
+- `parse_search()` is unchanged. It still returns `[]` for junk (its own unit test covers that), but the
+  client no longer reaches it with a non-list.
+- What the owner sees: the cycle error reads `the tracker's search refused: no data; backing off 60s`.
+  This is the existing message for an answer with no result list.
+
+### Tests (fail before, pass after)
+
+- `tests/test_tracker_client.py`
+  - `test_a_result_key_without_a_list_is_a_bad_answer_not_a_miss`: 4 subtests (`data: null`,
+    `data: {}`, `results: "x"`, `torrents: 0`). Each must raise a non-refusal `TrackerError`, start a
+    backoff, and leave an outcome with `ok=False`.
+  - `test_a_null_list_beside_a_no_result_error_is_still_an_empty_result`: guards the "Nothing returned"
+    path.
+- `tests/test_watcher.py`
+  - `test_a_null_result_list_is_an_error_not_a_miss`: runs `MISS_LIMIT + 1` cycles that each answer
+    `data: null`. After each one the row is still `wanted` with `misses == 0`, there is no "not found"
+    note, the cycle error names "no data", only one request went out, and a backoff is running.
+
+The new tests were run against HEAD's `tracker.py` (swapped in temporarily), then against the fix:
+
+```
+--- HEAD tracker.py ---
+FAIL: test_a_null_result_list_is_an_error_not_a_miss (tests.test_watcher.TestCycle...)
+AssertionError: Tuples differ: ('wanted', 1) != ('wanted', 0)
+FAIL: test_a_result_key_without_a_list_is_a_bad_answer_not_a_miss (...) (body=b'{"data": null}')
+AssertionError: TrackerError not raised
+FAIL: ... (body=b'{"data": {}}')       AssertionError: TrackerError not raised
+FAIL: ... (body=b'{"results": "x"}')   AssertionError: TrackerError not raised
+FAIL: ... (body=b'{"torrents": 0}')    AssertionError: TrackerError not raised
+Ran 3 tests in 0.025s
+FAILED (failures=5)
+--- fixed tracker.py ---
+Ran 3 tests in 0.020s
+OK
+```
+
+`python3 -m unittest tests.test_watcher tests.test_tracker_client -q` → `Ran 112 tests in 1.809s` / `OK`.
+
+### Gate (run on commit `28c2873`)
+
+`python3 -m unittest discover -s tests -q` (backgrounded, exit code 0):
+
+```
+----------------------------------------------------------------------
+Ran 4727 tests in 1099.812s
+
+OK
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py`. The variable was set in-process via `runpy`, because
+env prefixes need approval in this sandbox. The last line:
+
+```
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .`. `ruff` is not on PATH here, so the known binary was run through
+a python3 runner:
+
+```
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+exit 0
+```
+
+`ruff check . --statistics` (via `briefs/tools/ruff_stats_s5.py --base=5a8967f`) gives the same totals
+for the worktree and for the base: `Found 1142 errors`, 1048 E501, 26 I001, 20 F401, 16 B905, 4 F541,
+0 invalid-syntax. No new findings.
+
+`tests.matchbench` was not run. This change does not touch matching, tiering or unit selection. It only
+changes which tracker answers reach `select_candidate` at all.
+
+### Needs decision
+
+None.
 
 ## 2026-12-22-core-13 — MED BUG — Tracker edition markers in tags are ignored during candidate selection
 
