@@ -1,3 +1,85 @@
+# FIXES — pass/wq-2026-12-17-support-14
+
+## 2026-12-17-support-14 — LOW BUG — Audiobookshelf connection test reports success for invalid responses
+
+Target `pass/wq-2026-12-17-support-14` in `/opt/data/wt-wq-2026-12-17-support-14`, base `8f22f4e`.
+Source `review-2026-12-17-support-b3ac05d.md`, `audiobind/absscan.py`, `check()`.
+
+### What changed
+
+`_call` turns an empty or non-JSON body into `None` (it has to, because the POST `/scan` calls may
+answer with plain text). `check()` then did `or {}`, so a reverse proxy serving its HTML login page
+with HTTP 200 read as "Connected, but this Audiobookshelf has no libraries to scan." A new helper,
+`_library_list`, accepts only `{"libraries": [...]}` or a bare list. Any other answer (HTML, an
+empty body, `null`, a JSON error object, `{"libraries": "..."}`, a scalar) now returns `False`
+with "That address answered, but not with an Audiobookshelf library list. Check it points at
+Audiobookshelf itself, not a login page or proxy in front of it." A real ABS with zero libraries
+still gets the existing "Connected, but ... no libraries" message. `_call`, `libraries()` and
+`request_scan()` are unchanged.
+
+Commit: `5055cca 2026-12-17-support-14: ABS connection test requires a real library list`
+
+### Regression evidence
+
+New `tests.test_abs_scan.TestButtonResponseShapeTests`: seven invalid bodies must fail, and four
+valid shapes (empty and non-empty, wrapped and bare) must keep their exact messages.
+
+Against the unfixed `absscan.py` (only the fix set aside, new test present), exit 1:
+
+```
+AssertionError: True is not false : b'<!doctype html><html><body>Sign in</body></html>'
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.002s
+
+FAILED (failures=1)
+```
+
+With the fix, `python3 -m unittest tests.test_abs_scan tests.test_audit_top5_abs_redirect
+tests.test_audit_top5_abs_scan_order tests.test_error_remedies -q`:
+
+```
+Ran 30 tests in 3.870s
+
+OK
+```
+
+### Gate (run at `5055cca`)
+
+`python3 -m unittest discover -s tests -q` (exit 0):
+
+```
+Ran 4767 tests in 1128.088s
+
+OK
+```
+
+`python3 docs/verify-page.py`: the default port 8099 was held by another process
+(`OSError: [Errno 98] Address already in use` before any check ran). I re-ran it in-process with
+`VERIFY_PORT=8214` via runpy. Last lines:
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check .`: `ruff` is not on PATH in this sandbox. I ran ruff 0.17.4 through
+`python3 -I /opt/data/briefs/tools/ruff_stats_s5.py --base=8f22f4e`. HEAD and base statistics are
+identical: 1141 findings, 1047 E501, 26 I001, 20 F401, 16 B905, 15 UP031, 4 F541, 2 UP032,
+2 B023, 2 W292, 2 UP037, 2 F811, 2 B007, 1 E741, and **0 invalid-syntax**. No new findings.
+
+`python3 -m tests.matchbench`: not run, because nothing touches matching, tiering or unit selection.
+
+### Needs decision
+
+- `request_scan()` (the post-publish scan) still reads a non-JSON `/api/libraries` answer as an
+  empty list through `libraries()` and returns "Audiobookshelf has no libraries to scan." That is
+  wrong for a proxy login page, but it never reports success and never fails a conversion. Making
+  it fail too means choosing a new user-facing reason, since its current fallback is "Could not
+  reach Audiobookshelf", which would also be wrong. I left it unchanged for the owner.
+
 # FIXES — pass/wq-2026-12-22-core-9
 
 ## 2026-12-22-core-9 — MED BUG — Embedded chapter selection loses navigation for untagged parts
