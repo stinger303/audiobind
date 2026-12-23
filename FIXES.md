@@ -1,4 +1,108 @@
-# FIXES — pass/wq-2026-12-17-ux-15
+# FIXES — pass/wq-2026-12-19-web-14
+
+## 2026-12-19-web-14 — LOW BUG — Reconverted books can display obsolete cover art for 24 hours
+
+Target `pass/wq-2026-12-19-web-14` in `/opt/data/wt-wq-2026-12-19-web-14`, base `9d4803b`.
+Source `review-2026-12-19-web-5c9f92d.md`. The brief's line numbers had drifted. At base the code is
+at `cover_src` `web.py:4932-4937` and the header at `_send_cover` `web.py:14231`. The same
+`/cover?path=` URL is also built by `_series_cover_src` at `web.py:5519-5524`.
+
+### What changed
+
+The fix uses the brief's second option, **require cache revalidation for published covers**. The change
+is in `Handler._send_cover`, the one place every `/cover?path=` answer comes from, so both URL builders
+are covered without touching either.
+
+- `/cover?path=` now answers `Cache-Control: private, no-cache` with an
+  `ETag: "<crc32 of resolved path>-<mtime_ns>-<size>"`. If `If-None-Match` matches (strong or `W/`,
+  comma list, or `*`), the answer is a bodiless `304` with the same `ETag`/`Cache-Control` and the
+  cover's image type. A reconversion that replaces `cover.jpg` changes mtime/size. A switch from the
+  ASIN fallback to a published cover changes the path. Either way the next load gets a 200 with the
+  new bytes.
+- `/cover?asin=` is unchanged at `private, max-age=86400`. That file is keyed by the ASIN, and a new
+  edition is a new ASIN, so it is a new URL.
+- `Handler._send` sends no `Content-Length` on a 304. RFC 9110 §8.6 allows only the 200's length
+  there, and `0` would be wrong. This is the only 304 the server sends.
+- `docs/development.md` "Web assets" has a paragraph on how covers are cached.
+
+Tests:
+- New `tests/test_web14_cover_revalidate.py` (5 cases): the header and ETag, a 304 on a match (also
+  `W/` in a list), a 200 with the new bytes and a new tag after an in-place replacement, a
+  same-size replacement 1 ns later still changing the tag, and the ASIN cover keeping its day cache.
+- `tests/test_perf_http11.py`: a new live keep-alive case. It gets a 200, then a 304 with no
+  `Content-Length` and an empty body, then after replacement a 200 on the **same** connection, which
+  proves the 304 doesn't break framing.
+- `tests/test_audit_p1.py::test_p1_3_a_cover_is_private_never_public`: its `path=` subtest asserted
+  `private, max-age=`, which is the behaviour this finding removes. It now expects `private, no-cache`
+  for `path=` and still `private, max-age=` for `asin=`. The test's subject (private, never `public`)
+  is unchanged.
+
+Before the fix, the new tests were run against `git archive 9d4803b` (unfixed `audiobind/`, new
+tests copied in):
+
+```
+FAIL: test_published_cover_must_be_revalidated
+ERROR: test_reconverted_cover_is_sent_again
+ERROR: test_same_size_same_second_replacement_still_changes_the_tag
+ERROR: test_unchanged_cover_answers_not_modified
+FAIL: test_published_cover_revalidates_with_a_bodiless_304_on_a_kept_alive_connection
+Ran 6 tests in 0.543s
+FAILED (failures=2, errors=3)
+```
+
+(The 6th case, the ASIN control, passes before and after.)
+
+Commit: `91ae32f 2026-12-19-web-14: published covers revalidate (no-cache + ETag, 304) instead of a 24 h copy`
+
+### Gate (on `91ae32f`)
+
+The first full run at this commit's pre-amend state was **red**: `Ran 4774 tests in 1080.796s`,
+`FAILED (failures=1)`. The failure was `test_audit_p1 ... test_p1_3_a_cover_is_private_never_public
+(query='path=Child/Echo%20Burning')`, with `AssertionError: False is not true : private, no-cache`,
+which is the pinned old header described above. After that test was updated and folded into the
+commit, the gate was rerun in full:
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4774 tests in 1081.585s
+
+OK
+```
+
+```
+$ python3 docs/verify-page.py        # via runpy with VERIFY_PORT on a free port; 8099 was held by another worktree
+...
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff` is not on PATH in this sandbox. `briefs/tools/ruff_stats_s5.py --base=9d4803b` (ruff 0.17.4)
+gives identical statistics for this tree and base, with no `invalid-syntax`:
+
+```
+=== HEAD working tree (/opt/data/wt-wq-2026-12-19-web-14)
+1046	E501 	[ ] line-too-long
+Found 1140 errors.
+=== base 9d4803b
+1046	E501 	[ ] line-too-long
+Found 1140 errors.
+```
+
+(The per-rule counts match line for line: 26 I001, 20 F401, 16 B905, 15 UP031, 4 F541, and so on.)
+
+Not run: `python3 -m tests.matchbench`. Matching, tiering and unit selection are untouched.
+
+### Left for the owner
+
+- Not a blocker. Revalidation means one conditional request per converted cover on each page load, a
+  small 304 each, where the day cache used to serve from memory. If that turns out to cost too much on
+  a large grid, a revision in the URL would bring the long cache back. That needs the series tile
+  (`series.py`) to carry a revision as well as `UnitState`. It is a design choice, not part of this fix.
+- The HTML spec lets one open document reuse an image it already decoded for the same URL. A tab that
+  stays open across a reconversion and only swaps rows in place may keep the old picture until reload.
+  Every new page load gets the new cover. This was not tested in a browser, because the sandbox has
+  none.
 
 ## 2026-12-17-ux-15 — LOW COPY — Internal matching vocabulary leaks into operator-facing wording
 
