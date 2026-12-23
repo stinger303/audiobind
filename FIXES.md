@@ -1,4 +1,107 @@
-# FIXES — pass/wq-2026-12-22-core-14
+# FIXES — pass/wq-2026-12-22-core-15
+
+## 2026-12-22-core-15 — MED RELIABILITY — Missing torrents remain indefinitely marked as downloading
+
+- Target: `/opt/data/wt-wq-2026-12-22-core-15`, branch `pass/wq-2026-12-22-core-15`, base `99f6183`.
+  Fix commit `d4756fe`.
+- Source: `review-2026-12-22-core-cb3584f.md`, cited `audiobind/watcher.py:1449-1452`
+  (`if done is not None and done >= DONE_PROGRESS`).
+- **Partly a duplicate.** The "torrent removed from the client" half was already fixed at the base by
+  `2d59ddc` (2026-12-20-core-14, `_mark_missing`). After two successful client reads that don't list
+  the hash, the row becomes `error`. The review's base `cb3584f` predates that commit.
+- **Still open at the base:** the "handoff with no usable hash" half. This pass fixes it.
+
+### Root cause
+
+`add_torrent` returns `""` when the client's answer has no hash and `info_hash()` can't read one from
+the `.torrent` either. That is documented in `clients/base.py`. `_one` then settled the handoff as
+`downloading` with `torrent_hash = ""`. `_mark_downloaded` only selects `downloading` rows that have a
+hash, so this row was never looked at again. It read `downloading` for ever, and neither the
+core-14 missing check nor the finished check could ever reach it.
+
+### What changed
+
+- `watcher._one`: when the client takes the torrent but no hash is known, the handoff now settles as
+  `error` with the new `UNTRACKABLE_NOTE`. The note names the tracker torrent, says its progress can't
+  be followed and points at the client. It also says the row turns "in library" when the book arrives,
+  or that Retry searches again (which may download it again). The handoff uses `uncertain=True`, so
+  the row is held for review (`handoff_review = 1`) and auto-retry never takes it. The torrent is most
+  likely still in the client, so an auto-retry would fetch it again and possibly spend a second
+  credit. The credit is counted once: `spent_at` was already on the intent, so the ledger isn't
+  charged twice (a test checks this). The cycle counts the row as `sent` and as one error.
+- `watcher._mark_downloaded`: rows already stored as `downloading` with no hash are now selected. The
+  new `_mark_untrackable` moves them to the same review-held `error`, but only after the client has
+  answered: the progress read when other rows have hashes, otherwise a `login()`. A client failure
+  moves nothing. `summary["untrackable"]` counts them.
+- `state.wishlist_set_status`: new keyword `review=False`, which sets `handoff_review = 1` with the
+  move. Moving to `wanted` still clears it, as before.
+- Docs: `docs/acquisition.md` and `docs/using.md` describe the new error state.
+- No change to `resolve_library`. It already moves `error` rows to `in_library` by ASIN or title when
+  the book lands, so a held row is not stranded.
+
+### Tests
+
+- New `tests/test_watcher_untrackable_handoff.py`, 10 tests:
+  - a hashless send through the real `run_cycle`: error, note, review flag, one ledger spend, no open
+    handoff;
+  - no auto-retry, but an explicit Retry clears the hold;
+  - a send that does have a hash still reads `downloading`;
+  - stored hashless rows move only once the client has answered, and a login failure or a failed
+    progress read moves nothing;
+  - hashless and tracked rows side by side;
+  - no `downloading` rows means no client call.
+- Run against an unfixed copy of the base (`git archive HEAD` before the fix, the new test file copied
+  in):
+  ```
+  ERROR: test_a_hashless_row_moves_once_the_client_answers
+  ERROR: test_hashless_and_tracked_rows_side_by_side
+  FAIL: test_a_send_with_no_hash_is_an_error_held_for_review
+  AssertionError: 'downloading' != 'error'
+  FAIL: test_it_is_never_auto_retried_but_retry_clears_it
+  AssertionError: False is not true
+  Ran 10 tests in 0.175s
+  FAILED (failures=2, errors=2)
+  ```
+  After the fix, all 10 pass.
+- Two existing tests encoded the old behaviour. The first full gate run went red on them
+  (`Ran 4737 tests`, `FAILED (failures=2)`), and both were updated in the fix commit:
+  - `test_watcher.TestDownloaded.test_row_without_a_hash_and_a_vanished_torrent_are_untouched`
+    asserted that a hashless row stays `downloading`, which is the bug itself. It is renamed
+    `..._is_held_and_a_vanished_torrent_waits_a_second_read` and now expects `error`. The vanished-hash
+    row still expects `downloading` after one read (core-14's two-read rule).
+  - `test_watcher_auto_retry.TestAutoRetry.test_rows_past_searching_never_move`: its `downloading`
+    fixture row happened to have no hash, so it now gets one. The test still checks only that
+    auto-retry leaves rows past searching alone.
+
+### Gate (on `d4756fe`)
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4737 tests in 1321.480s
+OK
+$ VERIFY_PORT=18099 python3 docs/verify-page.py      (exit 0)
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+FAILURES: none
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+```
+
+- verify-page also prints `watcher test (tracker) failed: AssertionError` on stderr. The same line
+  appears on the unfixed base copy, so it predates this pass and is not counted as a failure.
+- ruff stats for the whole tree match HEAD (1142 findings, no `invalid-syntax`). On the changed source
+  files there are 77 findings both before and after. The new test file is clean.
+- Not run: `tests.matchbench`. No matching, tiering or unit-selection code was touched.
+
+### Needs decision (owner)
+
+- A hashless send is held for review rather than auto-retried. The reason is that the torrent is
+  probably still in the client and an auto-retry may spend a credit again. If you'd rather it
+  auto-retry like core-14's missing-torrent errors, drop `uncertain=True` in `_one` and `review=True`
+  in `_mark_untrackable`.
+- Related, not changed: core-14's missing-torrent `error` rows *are* auto-retried after 24 h, and that
+  re-download can spend a freeleech credit. That was core-14's choice, so it's flagged here, not
+  altered.
 
 ## 2026-12-22-core-14 — MED BUG — Invalid tracker search results are treated as genuine misses
 
