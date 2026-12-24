@@ -1,3 +1,117 @@
+# FIXES — pass/wq-2026-12-23-matching-11
+
+## 2026-12-23-matching-11 — MED DATA — Interrupted index installation can invalidate rollback metadata
+
+Target `pass/wq-2026-12-23-matching-11` in `/opt/data/wt-wq-2026-12-23-matching-11`, base `590305f`,
+fix commit `e42e1ea`. Source `review-2026-12-23-matching-339f9b7.md`.
+
+The cited lines (`audiobind/catalog_index.py` 665-675, `_commit`) still held the unfixed code at base.
+`rollback()` (then lines 793-800) had the same pattern, so this fix covers it too.
+
+### The problem, at base
+
+`_commit` did four steps one after another: `tmp → meta.sqlite`, `gz → gz.prev`, `part → gz`, then
+`_write_current(meta)`. `rollback` did three: `tmp → meta.sqlite`, `prev → gz`, then the record.
+None of them were journaled. An interruption between steps left `current.json` naming one release
+while the files held another. Two of the failure paths, reproduced by the new tests:
+
+- **Stopped before the record was written** (live = three, gz = three, prev = two, record = "two,
+  prev one"): the next refresh sees "two ≠ three" and downloads three again. `_commit` then rotates
+  gz (three) into `.prev` and records prev = two. The real previous copy is gone, and `rollback()`
+  answers "the previous copy does not match its checksum" from then on.
+- **Rollback stopped after the moves**: one is live, but the record still says two with no
+  `skip_sha`. The next refresh of release two reports "already current" while the older index is
+  serving lookups.
+
+The `except` handlers in `refresh()` and `rollback()` also deleted `.part` and `.tmp`. If an `OSError`
+hit mid-swap, they could delete the files a half-done swap still needed.
+
+### What changed (`audiobind/catalog_index.py`)
+
+- New `_install(moves, record)`. It writes the whole plan to `index/install.json` (fsync'd, then an
+  atomic replace and a directory fsync) **before** the first rename: every move in order, plus the
+  record. `_apply()` makes the moves and notes `done` in the journal after each one. A move whose
+  source is already gone counts as made: only the first unnoted move can be in that state, and no
+  later step brings its source back. After the moves, `_apply()` writes `current.json`, fsyncs the
+  directory and deletes the journal.
+- `_commit` and the swap in `rollback` both go through `_install`. The order of moves is unchanged.
+- `refresh()` and `rollback()` call `_recover()` first, under `_REFRESH_LOCK`. It replays a pending
+  journal, and it runs before the leftover cleanup in `_refresh_locked`, so nothing it needs is
+  deleted. A journal that can't be parsed, or that names files outside the five known index files,
+  is **not acted on**. It is deleted and `current.json` is reset to `{}`. The next refresh then
+  downloads again, and nothing is vouched for as a rollback copy.
+- New `_discard_leftovers()`. The failure handlers use it so they keep `.part` and `.tmp` while a
+  journal still needs them.
+- `docs/configuration.md` ("Safe to fail" bullet): one sentence on the journal.
+
+### Tests (`tests/test_catalog_index.py`, 3 new in `TestRefresh`)
+
+- `test_an_installation_interrupted_at_any_step_is_finished_and_rollback_still_works`: installs
+  release one, then two, then interrupts the install of three. It sweeps every `os.replace` k = 1…N,
+  stopping before or after the rename, with a hard stop (a `BaseException` no handler catches) or an
+  `OSError`. It then "restarts" with `reset()` and runs a refresh. It asserts that the record's sha256
+  is the live `.gz`'s, the live file is that `.gz` unpacked, the recorded prev sha256 matches
+  `.prev`, and no journal, `.part` or `.tmp` is left. A rollback must then succeed and land on two.
+- `test_a_rollback_interrupted_at_any_step_is_finished_and_not_reported_current`: the same sweep
+  over `rollback()`, then a refresh of release two. The same consistency checks apply. If one is
+  live, `skip_sha` must be two. If the rollback never began, it must still succeed.
+- `test_an_unreadable_journal_is_dropped_with_the_record_and_never_guessed_at`: a journal naming
+  `../../etc/passwd` is refused and logged. The release is fetched again, `prev` is `None`, and
+  rollback fails cleanly.
+
+**Fails before, passes after.** I swapped base `catalog_index.py` in and ran `TestRefresh`:
+`Ran 21 tests … FAILED (failures=12, errors=1)`. The 12 failures are interruption points: refresh k=3
+(after) and k=4 (before), and rollback k=1/2 (after) and k=2/3 (before), each under both `_Crash`
+and `OSError`. The error is the journal test (`_journal_path` doesn't exist at base). With the fix,
+`python3 -m unittest tests.test_catalog_index` gives `Ran 80 tests in 11.639s` / `OK`.
+
+### Gate
+
+```
+$ python3 -m unittest discover -s tests -q           # on e42e1ea, backgrounded
+----------------------------------------------------------------------
+Ran 4835 tests in 1115.580s
+
+OK
+
+[exited with code 0]
+```
+
+```
+$ VERIFY_PORT=18099 python3 docs/verify-page.py      # VERIFY_PORT set in-process via runpy
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+```
+$ ruff check --select E9,F63,F7,F82 .                # via a python3 runner; ruff is off PATH
+All checks passed!
+$ ruff check audiobind/catalog_index.py tests/test_catalog_index.py
+All checks passed!
+$ ruff check . --statistics   (uncommitted fix vs git archive of base 590305f, identical)
+1046 E501, 26 I001, 20 F401, 16 B905, 15 UP031, 4 F541, 2 UP032, 2 B023, 2 W292, 2 UP037,
+2 F811, 2 B007, 1 E741 — Found 1140 errors (both trees)
+```
+
+`python3 -m tests.matchbench` was not run. This change touches no matching, tiering or unit
+selection, and `catalog_index` is evidence only: no grade, confidence or action reads it.
+
+### Needs decision
+
+- **Unreadable journal policy.** The fix clears the record and fetches the index again. It never
+  guesses at which file is which. The other option is to stop refreshing until the owner looks. I
+  chose re-fetching because the index is evidence only and a fresh download restores a known state.
+  The owner may prefer the stricter option.
+- **Not done, out of scope:** the data of `meta.sqlite.tmp` and `.part` is still not fsync'd before
+  they are renamed over the live names. A *power loss* (not a process stop) right after an install
+  could still leave a short file under the live name. A process kill or container stop, which is what
+  this finding covers, cannot. Adding that fsync is an `_unpack` / `_download` change, with the cost
+  of flushing ~2.8 GB during every install.
+
+---
+
 # FIXES — pass/wq-2026-12-23-matching-10
 
 ## 2026-12-23-matching-10 — MED DATA — Series cache refresh can commit partially
