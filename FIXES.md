@@ -1,4 +1,96 @@
-# FIXES — pass/wq-2026-12-23-matching-5
+# FIXES — pass/wq-2026-12-24-support-1
+
+## 2026-12-24-support-1 — HIGH BUG — Mistyped safety settings enable writes and automatic conversion
+
+Target `pass/wq-2026-12-24-support-1` in `/opt/data/wt-wq-2026-12-24-support-1`, base `8142d85`, fix
+commit `463fb96`. Source `review-2026-12-24-support-08b374b.md`. The cited lines resolve at base.
+`config.default_bool` returned `raw.strip().lower() in TRUTHY`, so any word outside
+`1/true/yes/on` read as **False**. `AUTO_CONVERT` was stored as typed, and both
+`Config.auto_tiers` and `effective_auto_tiers` map an unknown tier to `{"HIGH"}`.
+
+### The problem, reproduced at base
+
+- `DRY_RUN=treu` gave `dry_run=False`, so writes were on.
+- `WATCH_DRY_RUN=ture` gave `watch_dry_run=False`, so downloads were on.
+- `AUTO_CONVERT=of` gave `auto_convert="of"`, so `auto_tiers` was `{"HIGH"}` and HIGH matches
+  converted unseen.
+- `WEB_ENABLED`, `TRUSTED_PROXY` and `TRACKER_VIP`/`MAM_VIP` went through the same parser.
+
+### What changed
+
+- `config.default_bool(raw, default, name)`: empty means the default. `true/1/yes/on` gives True and
+  `false/0/no/off` gives False (the existing `_FALSY`). Case is ignored. Any other value raises
+  `RuntimeError("<NAME> is not valid: '<value>' - use true or false (also accepted: 1/0, yes/no, on/off)")`.
+  It is raised at load (`CONFIG = Config.from_env()`), the same way `DOWNLOAD_CLIENT`, `IP_UPDATER`
+  and `HARDCOVER_EVIDENCE` already stop the start. `TRACKER_VIP` passes the name it was read from,
+  so a typo in the deprecated `MAM_VIP` is reported as `MAM_VIP`.
+- `config._auto_convert`: `AUTO_CONVERT` must be `high`, `medium` or `off` (empty means `high`, case
+  ignored). Anything else raises `AUTO_CONVERT is not valid: '<value>' - use one of high, medium, off`.
+- `docs/configuration.md`: a note on the accepted true/false words, and the `AUTO_CONVERT` row now
+  says a typo is a startup error.
+- Not changed: every valid value parses exactly as before, and empty or unset still means the
+  default. Boolean values are not secrets, so the error echoes them (as `_ip_value` does).
+
+### Tests
+
+New file `tests/test_env_safety_values.py`, 7 tests, all through `Config.from_env()`:
+- A typo (`treu`, `ture`, `of`, `flase`, `2`, `enabled`, `y`) stops the start for all five
+  booleans. The message names the variable, quotes the value and lists the accepted words.
+- Every accepted word in every case, plus empty and blank, still parses for all five.
+- Unset keeps each default.
+- A `MAM_VIP` typo names `MAM_VIP`, and `MAM_VIP=yes` still works.
+- An `AUTO_CONVERT` typo (`of`, `hihg`, `med`, `none`, `false`, `all`) stops the start. `HIGH`,
+  `MEDIUM`, ` Off ` and empty parse to the right tiers.
+
+**Fails before, passes after.** The new file run against a `git archive` of base `8142d85` gave
+`Ran 7 tests ... FAILED (failures=43)`: every typo subtest, the `MAM_VIP` test, and the empty
+`AUTO_CONVERT` case, where base kept `""` instead of `high`. At `463fb96` it is `OK`. The related
+files (`test_tracker_vip`, `test_tracker_config`, `test_audit_fixes`, `test_host_allowlist` plus the
+new one) gave `Ran 96 tests ... OK`.
+
+### Gate (run on `463fb96`, via `/tmp/wq-2026-12-24-support-1_gate.py`)
+
+```
+=== python3 -m unittest discover -s tests -q
+Ran 4807 tests in 1090.189s
+
+OK
+exit 0  (1092 s)
+=== VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+exit 0
+=== ruff check --select E9,F63,F7,F82 .
+All checks passed!
+exit 0
+```
+
+verify-page also printed the usual `watcher test (tracker) failed: AssertionError` line on stderr.
+It is the server logging the verifier's deliberate failing probe, as earlier entries note.
+
+`ruff check . --statistics` gave identical output on HEAD and on a `git archive` of base `8142d85`
+(`briefs/tools/ruff_stats_s5.py --base=8142d85`): 1140 findings, including 1046 E501, 26 I001,
+20 F401, 16 B905 and 4 F541, with 0 invalid-syntax. No new findings.
+
+`tests.matchbench` was not run. This change does not touch matching, tiering or unit selection:
+the valid `AUTO_CONVERT` values map to the same tiers as before.
+
+### Needs decision (owner)
+
+- **An existing setup with a typo will now refuse to start.** A container running today with, say,
+  `DRY_RUN=ture` is running with writes on. After this change it stops at startup with the error
+  above. That is the expected behaviour in the finding, but release notes should say so. No
+  `CHANGELOG.md` entry or version bump was made in this pass.
+- **A saved Settings-page tier that is somehow unknown still falls back to HIGH.**
+  `effective_auto_tiers()` keeps `mapping.get(tier, {"HIGH"})` for a DB override. Saving already
+  checks the value against `SETTING_CHOICES`, so this needs a hand-edited or corrupt DB. The test
+  `test_audit_fixes.TestEffectiveAutoTiers.test_unknown_value_falls_back_to_high` pins that
+  fallback on purpose. Whether it should fail closed (no auto-convert) instead is your call, so it
+  is left unchanged.
+
+---
 
 ## 2026-12-23-matching-5 — HIGH MATCH — A candidate contradicted by Audnex can retain HIGH confidence
 
