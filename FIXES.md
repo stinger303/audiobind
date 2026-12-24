@@ -1,4 +1,119 @@
-# FIXES — pass/wq-2026-12-23-matching-4
+# FIXES — pass/wq-2026-12-23-matching-5
+
+## 2026-12-23-matching-5 — HIGH MATCH — A candidate contradicted by Audnex can retain HIGH confidence
+
+Target `pass/wq-2026-12-23-matching-5` in `/opt/data/wt-wq-2026-12-23-matching-5`, base `c3190a8`,
+fix commit `4575ed5`. Source `review-2026-12-23-matching-339f9b7.md`. The cited lines resolve at base:
+`_pick_and_margin` (`matching.py:1581-1598`) replaces a leader Audnex contradicts only
+`if backed: best = backed[0]`. With no corroborated rival the contradicted leader stays, and
+`grade()` never read `Match.corroborated`, so the margin alone decided the grade.
+
+### The problem, reproduced at base
+
+Folder `Moneyball` by Michael Lewis, two candidates: `Moneyball` (B0EXACT) and `Moneyballing`
+(B0NEAR), same author and runtime. The Audnex record for B0EXACT names `The Big Short` by `Someone
+Else`, and B0NEAR has no record. At `c3190a8`: pick B0EXACT, `corroborated=False`, margin 0.086,
+**HIGH**. With the default `AUTO_CONVERT=high` that converts unseen. The same happens when Audnex
+agrees on title and author but gives a runtime 90% shorter.
+
+### What changed
+
+- `matching.grade`: a match with `corroborated is False` is held at **LOW**. It sits beside the other
+  explicit-contradiction holds (series conflict, veto and the rest) and comes before the title-only
+  HIGH path, so no route to HIGH or MEDIUM skips it.
+- `Match.corroboration_note` and `matching.contradicted_note()`: when the final pick is
+  contradicted, the note names the ASIN and says Audnex disagrees on title, author or runtime. It ends
+  with `NOT_AUTO`. `pipeline.audit_unit` appends it to the audit notes, the same way as `series_conflict`.
+- Not changed: `_pick_and_margin` still lets a corroborated close rival take the leader's place.
+  An unknown answer (no record, lookup failed, `None`) still holds nothing. Audnex is still only asked
+  when a rival is within `CORROBORATION_WINDOW`, so a lone match is never looked up or demoted.
+- `tests/matchbench/bench.py`: `grade_with` mirrors the new hold, and `limiting_reasons` reports
+  it as `audnex`. `test_matchbench` checks that the mirror matches `grade()`.
+- `docs/using.md`: a paragraph on the Audnex tie-break and the new hold.
+
+### Tests
+
+In `tests/test_knockoffs.py::TestCorroboration`:
+- `test_a_leader_audnex_contradicts_is_held_when_no_rival_is_backed`: the reproduction above.
+  The pick stays B0EXACT, margin ≥ 0.05, the result is LOW with the ASIN in the note, and
+  `choose_action` gives `review`.
+- `test_a_runtime_contradiction_holds_the_leader_too`: Audnex 60 min against a 10 h catalog runtime
+  gives LOW.
+- `test_an_unknown_leader_keeps_its_grade`: with no records, `corroborated` is None, the result is
+  still HIGH, and the note is empty.
+- `test_grade_holds_a_contradicted_pick_at_low`: `grade()` direct. `None` and `True` give HIGH,
+  `False` gives LOW, and the title-only HIGH path is held too.
+
+Against an isolated `git archive` of `c3190a8` with the new test file:
+`Ran 11 tests … FAILED (failures=3, errors=1)`. The three HIGH→LOW cases fail, and the unknown-leader
+case errors only on the new attribute. After the fix, `tests.test_knockoffs`, `test_match_0306`,
+`test_matchbench` and `test_series_promotion` give `Ran 155 tests … OK`.
+
+### Match evidence
+
+- `python3 -m tests.matchbench`: `baseline 0 decision change(s), 0 regression(s), 0 score-only drift,
+  0 new wrong pick(s)`, `GATE: PASS`.
+- LibraForge frozen-pool replay: 3,612 rows from `/opt/data/briefs/l23/full-snap.json`, base `c3190a8`
+  against branch `4575ed5`, each from its own git-archive copy, offline, `--jobs 4`. Runner:
+  `/opt/data/briefs/tools/wq_2026_12_23_matching_5_lf.py`. Results:
+  `/opt/data/briefs/l23/wq-2026-12-23-matching-5/{base,branch}.json`. The snapshot holds 2,635 Audnex
+  `books` answers (2,135 real records, 500 empty), so the corroboration path is exercised
+  (`wq_2026_12_23_matching_5_snapkeys.py`).
+
+```
+| run | rows | C | E | W | N | X | published HIGH | W at HIGH | promoted | replay misses |
+| base | 3612 | 2914 | 429 | 91 | 178 | 0 | 2058 | 3 | 128 | 43 |
+| branch | 3612 | 2914 | 429 | 91 | 178 | 0 | 2058 | 3 | 128 | 43 |
+
+rows in both: 3612; decisions changed: 0; pools differing: 0
+=== rows whose grade / pick / action moved: 0
+```
+
+  No real row in the corpus is a contradicted leader without a backed rival, so the hold costs no
+  published HIGH there. The 3 W-at-HIGH rows are unchanged, so none of them is this shape. The snapshot dates
+  from base `6fccec3`. Both trees replay the same snapshot, so the comparison is fair, but it does not
+  measure current catalogue accuracy.
+
+### Gate (run on `4575ed5`, runner `/tmp/wq-2026-12-23-matching-5_gate.py`)
+
+```
+===== unittest discover -s tests -q  (exit 0, 1094s)
+----------------------------------------------------------------------
+Ran 4800 tests in 1092.414s
+
+OK
+
+===== VERIFY_PORT=18099 docs/verify-page.py  (exit 0, 2s)
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+===== ruff check --select E9,F63,F7,F82 .  (exit 0, 0s)
+All checks passed!
+===== ruff check . --statistics (HEAD)           ===== (base c3190a8)
+1046 E501, 26 I001, 20 F401, 16 B905, 15 UP031,  identical on both: Found 1140 errors.
+4 F541, 2 UP032, 2 B023, 2 W292, 2 UP037,
+2 F811, 2 B007, 1 E741 - 0 invalid-syntax
+===== python3 -m tests.matchbench  (exit 0, 1s)
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+GATE: PASS
+```
+
+The stderr noise in the suite run (watcher and qBittorrent messages, two `ResourceWarning`s) is
+printed by tests that exercise failure paths. It is not a failure: the run ends `OK`. I did not run
+the base suite to compare this noise.
+
+### Needs decision
+
+- **Contradiction outranks unknown.** This pass holds the contradicted leader at LOW and keeps it as
+  the suggestion. It does **not** promote a close rival Audnex could not check (None) into first place.
+  Doing that would let "could not check" beat "checked and wrong", which MATCHING-04 rules out today.
+  If the owner wants an unchecked close rival preferred over a contradicted leader, that is a ranking
+  change for them to decide.
+- **Runtime-only contradiction.** `corroborated()` returns False when Audnex differs from the catalog
+  runtime by more than 5% (`CORROBORATION_RUNTIME_TOLERANCE`). This pass holds that case too, because
+  it is explicit negative evidence. If the owner sees runtime-only disagreements as catalogue noise,
+  the tolerance is the knob to change. No corpus row moved either way.
 
 ## 2026-12-23-matching-4 — HIGH MATCH — Weak title numbers can suppress explicit volume contradictions
 
