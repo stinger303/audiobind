@@ -1,3 +1,107 @@
+# FIXES — pass/wq-2026-12-23-matching-12
+
+## 2026-12-23-matching-12 — MED DATA — Expired Discover records can outrank fresher series metadata
+
+Target `pass/wq-2026-12-23-matching-12` in `/opt/data/wt-wq-2026-12-23-matching-12`, base `224a160`,
+fix commit `05dd480`. Source `review-2026-12-23-matching-339f9b7.md`.
+
+The cited lines (`audiobind/discover.py` 81-87 `known_product`, `audiobind/state.py` 2131-2147
+`catalog_seen_put` / `catalog_seen`) still held the unfixed code at base.
+
+### The problem, at base
+
+- `State.catalog_seen()` returned a stored Discover result however old it was. The 90-day
+  `CATALOG_SEEN_TTL_SECONDS` was only enforced by the `DELETE` inside `catalog_seen_put`. If no new
+  search or recommendation ran, an expired row kept answering.
+- `discover.known_product()` took any `catalog_seen` row with a title before a stored series listing,
+  without comparing their ages. `wishlist_item()` then tagged the result `hours_source = HOURS_CATALOG`.
+  So an old runtime (or title or authors) could beat a newer series listing and be stored on the
+  wishlist as catalogue-confirmed.
+
+### What changed
+
+- `state.py`: new `catalog_seen_record(asin) -> (payload, seen_at) | None`. A row past its TTL reads as
+  absent, under the **same rule the prune applies**: `seen_at < now - TTL` and not on the wishlist.
+  A wishlisted row is kept, as the prune keeps it. `catalog_seen()` now goes through it, so every
+  reader (the book window, "Add all missing", `known_product`) gets the expiry too.
+- `discover.py`: `series_entry()` is now a thin wrapper over `_series_record()`, which also returns
+  when that listing was fetched: the view's `fetched_at`, or the cache record's for an alternative
+  edition. `known_product()` returns the **fresher** of the unexpired catalog record and the series
+  listing. A tie, or a listing with no timestamp, still goes to the catalog record, as before. When
+  only one source is known, the result is unchanged from base.
+- Not changed: `catalog_seen_image()`, which the cover proxy uses. It reads only the image URL, not
+  product metadata, and the prune still removes it on schedule. See "Needs decision".
+
+### Tests (`tests/test_wishlist.py`, 5 new in `TestWishlistItem`; `store_series` gains `fetched_at=`)
+
+- `test_an_expired_catalog_record_reads_as_absent`
+- `test_an_expired_catalog_record_falls_back_to_the_series_listing` (stale 3.0 h is not used; the
+  listing's 10.5 h and author are)
+- `test_a_series_listing_newer_than_the_catalog_record_wins`
+- `test_a_catalog_record_newer_than_the_series_listing_still_wins` (guard: no over-correction)
+- `test_a_wishlisted_record_past_its_ttl_is_kept_like_the_prune_keeps_it` (guard: prune parity)
+
+**Fails before, passes after.** I put base `audiobind/` back (`git checkout HEAD -- audiobind` with
+the fix held aside as a diff) and ran `python3 -m unittest tests.test_wishlist -q`:
+
+```
+FAIL: test_a_series_listing_newer_than_the_catalog_record_wins
+FAIL: test_an_expired_catalog_record_falls_back_to_the_series_listing
+FAIL: test_an_expired_catalog_record_reads_as_absent
+Ran 21 tests in 3.422s
+FAILED (failures=3)
+```
+
+The two guard tests pass on both. With the fix,
+`python3 -m unittest tests.test_wishlist tests.test_discover_genre tests.test_discover_series
+tests.test_runtime_unknown -q` gives `Ran 146 tests in 18.675s` / `OK`.
+
+### Gate (on `05dd480`)
+
+```
+$ python3 -m unittest discover -s tests -q           # backgrounded
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4840 tests in 1095.533s
+
+OK
+```
+
+```
+$ VERIFY_PORT=18099 python3 docs/verify-page.py      # VERIFY_PORT set in-process via runpy
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+```
+$ ruff check --select E9,F63,F7,F82 .                # via a python3 runner; ruff is off PATH
+All checks passed!
+exit 0
+$ ruff check . --statistics   (HEAD vs git archive of base 224a160, identical; briefs/tools/ruff_stats_s5.py)
+1046 E501, 26 I001, 20 F401, 16 B905, 15 UP031, 4 F541, 2 UP032, 2 B023, 2 W292, 2 UP037,
+2 F811, 2 B007, 1 E741 — Found 1140 errors (both trees)
+```
+
+`python3 -m tests.matchbench` was not run. This change touches wishlist metadata selection only:
+no matching, tiering or unit selection.
+
+### Needs decision
+
+- **Wishlisted rows past the TTL are still read.** I kept the prune's own rule, so a book already on
+  the wishlist keeps its Discover record and its cover. A re-add of a wishlisted ASIN changes nothing
+  anyway (`wishlist_add` is idempotent). If the owner wants expiry to apply to wishlisted rows too,
+  that also changes the prune and the cover-keep set, which is a wider change than this finding.
+- **`catalog_seen_image()` does not check the TTL on read.** An expired, unpruned row still lets the
+  cover proxy fetch that ASIN's art until the next Discover write prunes it. This is image only, not
+  metadata, so I left it alone. Applying the same predicate there is a one-line change if wanted.
+- **Already-stored wishlist rows are not re-checked.** Rows added from a stale record before this fix
+  keep their `HOURS_CATALOG` tag. The existing `confirm_hours` pass checks only rows whose runtime
+  source is unknown, so it never re-checks them. Whether to re-check older catalog-tagged rows against
+  Audnex is the owner's call.
+
+---
+
 # FIXES — pass/wq-2026-12-23-matching-11
 
 ## 2026-12-23-matching-11 — MED DATA — Interrupted index installation can invalidate rollback metadata
