@@ -79,8 +79,10 @@ class CoverFirstProbeTests(unittest.TestCase):
         self.check_aac(probe_with([AUDIO, COVER]))
 
 
-@unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg")
 class RealVideoOnlyProbeTests(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(HAVE_FFMPEG, "this test needs ffmpeg and ffprobe on PATH")
+
     def test_a_real_video_only_file_is_not_measured(self):
         # 2026-12-17-support-12, on disk: ffprobe reports a positive container duration for it
         with tempfile.TemporaryDirectory() as tmp:

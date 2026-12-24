@@ -212,12 +212,13 @@ def _tone(path, seconds, *extra):
     ).returncode == 0
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
 class NestedPlaylistTests(unittest.TestCase):
     """2026-12-22-core-6: a "01.mp3" that is really an ffconcat script reaches audio outside the
     library through a symlinked folder; the source-root check only ever saw 01.mp3 itself."""
 
     def setUp(self):
+        self.assertTrue(shutil.which("ffmpeg") and shutil.which("ffprobe"),
+                        "this test needs ffmpeg and ffprobe on PATH")
         self.tmp = tempfile.TemporaryDirectory()
         base = pathlib.Path(self.tmp.name)
         self.book = base / "library" / "Author" / "Book"

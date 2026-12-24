@@ -98,8 +98,11 @@ class MixedCodecRealTests(RealFfmpegCase):
                 self.assertAlmostEqual(audio_stream_seconds(result.path), 140.0, delta=0.5)
 
 
-@unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg")
 class MixedShapeRealTests(RealFfmpegCase):
+    def setUp(self):
+        super().setUp()
+        self.assertTrue(HAVE_FFMPEG, "this test needs ffmpeg and ffprobe on PATH")
+
     def test_same_codec_at_two_sample_rates_keeps_every_second(self):
         """2026-12-20-core-7: a 22050 Hz part after a 44100 Hz one of the same codec came out short
         (PCM) or as a decode error storm (AAC)."""
