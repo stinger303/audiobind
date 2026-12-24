@@ -1,4 +1,114 @@
-# FIXES — pass/wq-2026-12-23-matching-3
+# FIXES — pass/wq-2026-12-23-matching-4
+
+## 2026-12-23-matching-4 — HIGH MATCH — Weak title numbers can suppress explicit volume contradictions
+
+Target `pass/wq-2026-12-23-matching-4` in `/opt/data/wt-wq-2026-12-23-matching-4`, base `8859cca`,
+fix commit `91a4ba3`. Source `review-2026-12-23-matching-339f9b7.md`. The cited lines resolve at base:
+`position_conflict` (`matching.py:362-372`) merged each side's explicit and weak positions
+(`q, c = q_strong | q_weak, c_strong | c_weak`) before it tested for overlap.
+
+### The problem, reproduced at base
+
+Folder `Avery Writer/Book 2 - The Year 99` and one catalog candidate: `The Year 99`, sequence `3`,
+same author and runtime. The folder reads as explicit {2} plus weak {99}, and the catalog as explicit
+{3} plus weak {99}. The shared `99` makes the merged sets overlap, so there was no veto. At `8859cca`
+the new test fails with `('B0SYNY0003', 'HIGH') != ('B0SYNY0003', 'LOW')` and `'veto': ''`. With the
+default `AUTO_CONVERT=high`, Book 3 would have been converted unseen for a Book 2 folder.
+
+### What changed
+
+- `matching.position_conflict`: when **both** sides state a position explicitly, only the explicit
+  positions are compared. When only one side does, the old rule still applies (explicit plus weak on
+  both sides, no position in common). Weak evidence is used only where explicit evidence is missing,
+  and nothing new is vetoed when the catalog has no explicit position. The docstring says so.
+- No other code changed. The veto's existing consumers (ranking below non-vetoed candidates, no
+  corroboration into first place, LOW if it still wins) handle the new veto unchanged.
+
+### Tests
+
+`tests/test_match_m1b.py::TestMatching01SeriesPosition::test_a_shared_title_number_never_cancels_an_explicit_contradiction`:
+- `Book 2 - The Year 99` against `The Year 99` with sequence 3: LOW, and the veto names Book 3 and
+  Book 2 but not 99. This fails at base (HIGH, no veto).
+- `Book 3 - The Year 99` against the same product: no veto.
+- `Book 2 - The Year 99` against `The Year 99` with no sequence (only one side explicit): no veto, the
+  same as base.
+
+`python3 -m unittest tests.test_match_m1b -q`: base `Ran 9 tests … FAILED (failures=1)`, after
+`Ran 9 tests … OK`.
+
+### Match evidence
+
+- `python3 -m tests.matchbench` (123 real rows and 55 adversarial cases, frozen catalog, 0 missing):
+  `baseline 0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)` and
+  `GATE: PASS`. The trusted pick rate is unchanged at 32/40, and wrong@HIGH on the corpus is 0.
+- LibraForge frozen-pool replay: 3,612 rows, `/opt/data/briefs/l23/full-snap.json`, base `8859cca` and
+  branch `91a4ba3`, each run from its own git-archive copy, offline, `--jobs 4`. Runner:
+  `/opt/data/briefs/tools/wq_2026_12_23_matching_4_lf.py`. Results:
+  `/opt/data/briefs/l23/wq-2026-12-23-matching-4/{base,branch}.json`.
+
+```
+| run | rows | C | E | W | N | X | published HIGH | W at HIGH | promoted | replay misses |
+| base | 3612 | 2914 | 429 | 91 | 178 | 0 | 2058 | 3 | 128 | 43 |
+| branch | 3612 | 2914 | 429 | 91 | 178 | 0 | 2058 | 3 | 128 | 43 |
+
+rows in both: 3612; decisions changed: 0; pools differing: 0
+```
+
+  The 43 replay misses are the known count for this snapshot. The snapshot dates from base `6fccec3`.
+  Both trees replay the same snapshot, so the comparison is fair, but it is not current catalogue
+  accuracy.
+
+### Gate output (tree at `91a4ba3`, plus this FIXES.md)
+
+```
+$ python3 -m unittest discover -s tests -q
+----------------------------------------------------------------------
+Ran 4796 tests in 1151.256s
+
+OK
+(background task exit code 0; 4795 at the previous pass + the 1 new test)
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py      # VERIFY_PORT set in-process via runpy
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .                # ruff 0.17.4, ~/.local/bin/ruff via runner
+All checks passed!
+exit 0
+
+$ ruff check . --statistics                          # HEAD vs base 8859cca, identical
+1046 E501, 26 I001, 20 F401, 16 B905, 15 UP031, 4 F541, 2 UP032, 2 B023, 2 W292, 2 UP037, 2 F811,
+2 B007, 1 E741 - Found 1140 errors - both trees; no invalid-syntax
+
+$ python3 -m tests.matchbench
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+```
+
+Runners (outside the worktree, written for this pass): `/opt/data/briefs/tools/wq_2026_12_23_matching_4_gate.py`
+(`ruff` / `verify`) and `wq_2026_12_23_matching_4_lf.py` (the LibraForge replay).
+
+### Not run
+
+- random200 base-vs-branch replay. It has no committed snapshot and would need a new live run of about
+  50 minutes. The bench and the 3,612-row frozen pool both show 0 decision changes.
+
+### Needs decision
+
+- **Same defect in the acquisition path, not fixed here.** `tracker.wrong_product`
+  (`audiobind/tracker.py`, the `q, c = q_strong | q_weak, c_strong | c_weak` line) copies the old rule
+  for wishlist results, and its docstring says "Same rule as matching.position_conflict". Checked at
+  `91a4ba3`: for the row `{'title': 'The Year 99', 'sequence': '2'}`, `wrong_product(row, 'Book 3 -
+  The Year 99')` returns `''` (accepted). The shared 99 hides the explicit Book 3 against Book 2.
+  (`'The Year 99 Book 3'` is already rejected, because there the trailing 3 replaces the 99 as the
+  weak number.)
+  That docstring is now out of date. The finding cites only `matching.py`, and the tracker decides what
+  gets downloaded. Applying the same two-line change there is a separate finding for the owner to
+  approve.
 
 ## 2026-12-23-matching-3 — HIGH MATCH — Explicitly contradictory series membership can score HIGH
 
