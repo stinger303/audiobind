@@ -1,4 +1,118 @@
-# FIXES — pass/wq-2026-12-24-support-1
+# FIXES — pass/wq-2026-12-24-support-2
+
+## 2026-12-24-support-2 — HIGH BUG — One failed directory entry can silently omit an entire disc
+
+Target `pass/wq-2026-12-24-support-2` in `/opt/data/wt-wq-2026-12-24-support-2`, base `2ba136a`, fix
+commit `15ed246`. Source `review-2026-12-24-support-08b374b.md`. The cited lines
+(`audiobind/units.py` 129-137) resolve at base.
+
+### The problem, at base
+
+- `audio_files()` ran `e.is_file()` for every entry inside one `try` and answered
+  `except OSError: return []`. One failed stat emptied the folder's whole listing, and
+  `discover()` dropped it with `if not files: continue`.
+- `os.walk()` (no `onerror`) skipped a folder it could not open, with no error anywhere. The
+  scoped `_scoped_leaves()` used by `find_unit()` for manual actions did the same.
+- `_is_part_set()` only rejects duplicate ordinals. So `Disc 1` + `Disc 3` still grouped into one
+  multi-part unit with no Disc 2, and the pipeline converted it as complete.
+
+### What changed
+
+- `units.audio_listing(dir)` returns `(audio files, entries that failed)`. A failed stat costs only
+  that entry. The names are `None` when the folder itself cannot be listed.
+  `audio_files()` is a wrapper with the same signature (`drift.py` and tests use it).
+- `discover()` passes `onerror` to `os.walk`. It and `_scoped_leaves()` build leaves through one
+  shared `_listed_leaves()`. These become placeholder leaves (`"unreadable": True`, no files): a
+  folder that cannot be listed, a folder whose every entry failed, and each failed entry. A leaf
+  with some failed entries keeps its readable tracks and lists the failures under `"unread"`.
+- `group()` never makes a unit from a placeholder. It puts the placeholder in the bucket it would
+  have joined (same parent, key and part base, via the new `_bucket_id()`). That unit gets
+  `BookUnit.listing_error = "incomplete book: could not read <names>"`. Unrelated books in the same
+  parent are not touched, because a placeholder without a part marker joins no bucket.
+- `group()` sets `BookUnit.part_gap` on a part set whose ordinals skip a number or start above 1:
+  `"incomplete book: Disc 2 missing - found Disc 1, 3"`. A set starting at 0 or 1 with no gap is
+  unchanged. A huge ordinal is bounded: at most 4 missing numbers are collected.
+- `pipeline.process_unit` holds both right after the unsafe-name check, before any audit or
+  catalogue call. `listing_error` is held even with `force` (Convert), because the files are not
+  all there. `part_gap` is held unless the owner presses **Convert**.
+- `advice.py`: new short reason `incomplete_book` / **Disc or part missing** (otherwise the note
+  fell through to "Runtime differs"). It has a group sentence and two `explain()` branches
+  (unreadable: fix the share, then Check match; gap: add the part, or press Convert).
+- `docs/using.md` "Multipart books" describes both holds.
+
+### Tests
+
+New file `tests/test_support2_incomplete_listing.py`, 14 tests. `os.scandir` is patched to fail
+an open or a stat, because the sandbox runs as root and `chmod 000` would not fail:
+- An unreadable `Disc 2` marks the Disc 1 + Disc 3 unit, and `find_unit()` reports the same
+  `listing_error`. An unrelated `Other Book` in the same author folder is not marked.
+- One failed stat in Disc 2 keeps its other two tracks and names `Disc 2/02.mp3`.
+- A disc whose every entry fails, and a disc whose `is_dir()` fails (os.walk files it as a
+  non-directory), both mark the book.
+- An unreadable standalone folder is no unit and marks nothing.
+- Gap cases: middle disc, first part missing, contiguous from 0 and from 1 (no gap), a huge ordinal.
+- `process_unit`: `listing_error` is held for both `force=False` and `force=True`, and `audit_unit` is
+  never called. `part_gap` is held without force and reaches the audit with force.
+- Advice gives the key, the label and `explain()` copy naming Check match.
+
+Also updated: `test_advice_short_reason` CASES and `test_advice_names_real_buttons` `rendered_copy`
+(both cover every advice key and button name). `test_web13_scoped_find`'s `Recorder` now wraps
+`units.audio_listing`, which is where the folder reads now go, so its "no other folder read" check
+keeps its meaning.
+
+**Fails before, passes after.** The new file run against a `git archive` of base `2ba136a` gave
+`Ran 14 tests ... FAILED (failures=2, errors=13)` (both subtests of the advice test fail). At
+`15ed246` it is `Ran 14 tests ... OK`.
+
+### Gate (run on `15ed246`, via `/tmp/s2_2026-12-24-support-2_gate.py`)
+
+```
+=== suite: python3 -m unittest discover -s tests -q
+Ran 4821 tests in 1098.107s
+
+OK
+=== exit 0 in 1100s
+=== verify-page: VERIFY_PORT=18099 python3 docs/verify-page.py
+FAILURES: none
+=== exit 0 in 2s
+=== ruff gate: ruff check --select E9,F63,F7,F82 .
+All checks passed!
+=== exit 0 in 0s
+=== ruff stats: briefs/tools/ruff_stats_s5.py --base=2ba136a
+HEAD working tree: 1046 E501 ... Found 1140 errors.
+base 2ba136a:      1046 E501 ... Found 1140 errors.
+=== matchbench: python3 -m tests.matchbench
+  F decision          would_convert_wrong 0   would_hold_wrong 0   held a wrong pick 0   unverified writes 0
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+GATE: PASS
+=== exit 0 in 1s
+```
+
+The suite count went from 4807 to 4821, which is the 14 new tests. verify-page printed the usual
+`watcher test (tracker) failed: AssertionError` line on stderr, and the suite printed its usual
+`watcher test (...) failed` lines from deliberate failure tests. Both are recorded in earlier entries.
+Ruff: an earlier run on the pre-amend sha `41120b1` showed 1047 E501, one over base, from a new
+`test_advice_short_reason` case. I wrapped that line and amended it into the fix commit. The run
+above is on the amended sha and matches base for every rule. No `invalid-syntax` findings.
+Matchbench never calls `units.group()` (it scores matches, not grouping), so it shows matching is
+unchanged. It does not test this fix. The grouping behaviour is covered by the unit tests above.
+
+### Needs decision
+
+- **Part sets that start above 1** are held as a gap. A set split across parent folders (one
+  folder holding `CD 9`-`CD 16`) or a deliberately partial rip waits for **Convert**. I chose the
+  safe reading of "the sequence has a gap". If you would rather hold only interior gaps, the change
+  is one line in `units._part_gap` (`expected = ordinals[0]`).
+- **An unreadable-listing hold is not re-checked on its own.** `held` is a decided status, so after
+  the share is fixed the book stays held until **Check match** (the advice says so). To have each
+  scan re-check it, the hold needs a flag in its stored details, like the unmeasured hold has
+  (`prefetch.refused_unmeasured`). I did not add one.
+- **An unreadable folder with no part marker** (a whole standalone book) is not a unit and raises
+  no hold or log line, because it has no readable files to convert. It was invisible before too.
+  If you want it reported, the placeholder leaves from `discover()` are the place to log it.
+- Not changed: every readable library groups exactly as before. A readable part set with a gap
+  is now held, which is the one new outcome. A failed stat used to drop a folder; now it holds the
+  book instead. Nothing is written to the source.
 
 ## 2026-12-24-support-1 — HIGH BUG — Mistyped safety settings enable writes and automatic conversion
 
