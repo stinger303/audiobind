@@ -17,6 +17,11 @@ CASES = (
     ("review", "", "", None, "check_match", "Check the match"),
     ("held", "HIGH", "unsafe file name: a line break in 'x'", None, "unsafe_name", "Unsafe file name"),
     ("held", "", "no catalog match for 'Foo'", None, "no_catalog_match", "No catalog match"),
+    # 2026-12-24-support-2: an unreadable or missing disc, never "Runtime differs"
+    ("held", "HIGH", "incomplete book: could not read Disc 2", None, "incomplete_book",
+     "Disc or part missing"),
+    ("held", "HIGH", "incomplete book: Disc 2 missing - found Disc 1, 3", None, "incomplete_book",
+     "Disc or part missing"),
     ("held", "HIGH", "runtime 1.38h vs catalog 7.72h", None, "runtime_short", "Runtime 82% short"),
     ("held", "HIGH", "runtime 12.95h vs catalog 7.50h", None, "runtime_long", "Runtime 73% long"),
     (

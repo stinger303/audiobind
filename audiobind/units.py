@@ -51,6 +51,9 @@ def split_unit_key(key: str) -> tuple[str, str, str]:
 UNSAFE_PATH_CHARS = {"\n": "a line break", "\r": "a carriage return", "\x00": "a NUL byte"}
 #: the start of the note on a book held for an unsafe name (advice.py keys off it)
 UNSAFE_NOTE = "unsafe file name"
+#: 2026-12-24-support-2: the start of the note on a book held because a disc or part of it is
+#: unreadable or missing (advice.py keys off it)
+INCOMPLETE_NOTE = "incomplete book"
 
 
 def unsafe_path_reason(unit: BookUnit) -> str:
@@ -105,6 +108,11 @@ class BookUnit:
     asin_hint: str = ""
     #: possible old spellings, which require owner review if an old row still exists
     legacy_keys: tuple[str, ...] = ()
+    #: 2026-12-24-support-2: the hold note when one of this book's folders, or an entry in one,
+    #: could not be read - its files are then not all here. Never converted while set.
+    listing_error: str = ""
+    #: 2026-12-24-support-2: the hold note when the part ordinals have a gap ("Disc 1", "Disc 3")
+    part_gap: str = ""
 
     @property
     def state_key(self) -> str:
@@ -126,15 +134,62 @@ class BookUnit:
         return len(self.parts) > 1
 
 
-def audio_files(directory: str) -> list[str]:
+def audio_listing(directory: str) -> tuple[list[str], list[str] | None]:
+    """(audio files, names of entries that could not be read) of one folder.
+
+    2026-12-24-support-2: a failed stat costs only that entry, never the folder's other tracks,
+    and is reported so the book it belongs to can be held. The names are None when the folder
+    itself could not be listed.
+    """
+    found, failed = [], []
     try:
         with os.scandir(directory) as entries:
-            found = [
-                e.path for e in entries if e.is_file() and os.path.splitext(e.name)[1].lower() in AUDIO_EXT
-            ]
+            for e in entries:
+                try:
+                    if e.is_file() and os.path.splitext(e.name)[1].lower() in AUDIO_EXT:
+                        found.append(e.path)
+                except OSError:
+                    failed.append(e.name)
     except OSError:
-        return []
-    return sorted(found, key=lambda p: natkey(os.path.basename(p)))
+        return [], None
+    return sorted(found, key=lambda p: natkey(os.path.basename(p))), failed
+
+
+def audio_files(directory: str) -> list[str]:
+    return audio_listing(directory)[0]
+
+
+def _unreadable_leaf(path: str, parent: str) -> dict:
+    """A folder (or entry) that could not be read: no files, only a name that may be a book's part.
+
+    group() never makes a unit of one; it marks the unit whose part set it would have joined.
+    """
+    name = os.path.basename(path)
+    if os.path.splitext(name)[1].lower() in AUDIO_EXT:
+        name = os.path.splitext(name)[0]
+    return {"path": path, "name": name, "parent": parent, "files": [], "unreadable": True}
+
+
+def _listed_leaves(dirpath: str, parent: str, ignore: list[str], loose: bool = False) -> list[dict]:
+    """The leaves one folder contributes: itself when it holds audio, and an unreadable leaf for the
+    folder or for each entry in it that could not be read. ``loose`` lists its audio as loose files."""
+    files, failed = audio_listing(dirpath)
+    if failed is None:
+        return [] if loose else [_unreadable_leaf(dirpath, parent)]
+    leaves = [_unreadable_leaf(os.path.join(dirpath, name), dirpath) for name in failed
+              if not _skip(name, ignore)]
+    if loose:
+        return [{"path": path, "name": os.path.splitext(os.path.basename(path))[0], "parent": dirpath,
+                 "files": [path], "loose": True} for path in files] + leaves
+    if files:
+        leaf = {"path": dirpath, "name": os.path.basename(dirpath), "parent": parent, "files": files}
+        if failed:
+            leaf["unread"] = [os.path.join(os.path.basename(dirpath), name) for name in failed]
+        leaves.insert(0, leaf)
+    elif failed:
+        # every track it holds may be among the entries that failed: it may be a part of its own
+        leaves.insert(0, _unreadable_leaf(dirpath, parent))
+    return leaves
 
 
 def _skip(name: str, ignore: list[str]) -> bool:
@@ -165,34 +220,20 @@ def _group_key(name: str, fold: Callable[[str], str]) -> str:
 def discover(root: str | Path, ignore: list[str]) -> list[dict]:
     """Every directory that directly contains audio, plus loose audio files."""
     root = str(root)
-    leaves, loose = [], []
-    for dirpath, dirnames, _ in os.walk(root):
+    leaves, loose, unlisted = [], [], []
+
+    def walk_error(exc: OSError) -> None:
+        # 2026-12-24-support-2: a folder the walk could not enter is reported, never skipped silently
+        if exc.filename and os.path.abspath(exc.filename) != os.path.abspath(root):
+            unlisted.append(_unreadable_leaf(str(exc.filename), os.path.dirname(str(exc.filename))))
+
+    for dirpath, dirnames, _ in os.walk(root, onerror=walk_error):
         dirnames[:] = sorted(d for d in dirnames if not _skip(d, ignore))
-        files = audio_files(dirpath)
-        if not files:
-            continue
         if os.path.abspath(dirpath) == os.path.abspath(root):
-            loose.extend(files)
+            loose.extend(_listed_leaves(dirpath, root, ignore, loose=True))
         else:
-            leaves.append(
-                {
-                    "path": dirpath,
-                    "name": os.path.basename(dirpath),
-                    "parent": os.path.dirname(dirpath),
-                    "files": files,
-                }
-            )
-    for path in loose:
-        leaves.append(
-            {
-                "path": path,
-                "name": os.path.splitext(os.path.basename(path))[0],
-                "parent": root,
-                "files": [path],
-                "loose": True,
-            }
-        )
-    return leaves
+            leaves.extend(_listed_leaves(dirpath, os.path.dirname(dirpath), ignore))
+    return leaves + unlisted + loose
 
 
 #: key suffix for a bucket whose folder names were nothing but part markers (``Disc 1``);
@@ -268,6 +309,43 @@ def _bucket_keys(key: str, base: str) -> tuple[str, str]:
     return old_key, old_key if base == ("" if key.startswith("g:") else key) else f"{old_key}#{base}"
 
 
+def _bucket_id(leaf: dict) -> tuple[str, str, str]:
+    """(parent, key, evidence): the bucket group() puts a leaf in."""
+    key = group_key(leaf["name"]) or ("g:" + norm(os.path.basename(leaf["parent"])))
+    marker = _part_marker(leaf["name"])
+    evidence = "base:" + _part_base(leaf["name"], marker) if marker else "alone:" + leaf["path"]
+    return leaf["parent"], key, evidence
+
+
+def _some(names: list[str], shown: int = 3) -> str:
+    """'a, b, c and 2 more': a short list for a hold note."""
+    names = sorted(dict.fromkeys(names), key=natkey)
+    text = ", ".join(names[:shown])
+    return f"{text} and {len(names) - shown} more" if len(names) > shown else text
+
+
+def _part_gap(members: list[dict]) -> str:
+    """The hold note when a part set's ordinals skip a number, or start above 1; else ''.
+
+    Disc 1 and Disc 3 group (their ordinals differ), but the book they make has no Disc 2.
+    """
+    if len(members) < 2:
+        return ""
+    ordinals = sorted(int(_part_marker(m["name"]).group(2)) for m in members)
+    missing, expected = [], min(ordinals[0], 1)
+    for ordinal in ordinals:
+        while expected < ordinal and len(missing) <= 3:
+            missing.append(str(expected))
+            expected += 1
+        expected = ordinal + 1
+    if not missing:
+        return ""
+    word = _part_marker(members[0]["name"]).group(1)
+    found = ", ".join(str(n) for n in ordinals[:6]) + (", ..." if len(ordinals) > 6 else "")
+    shown = ", ".join(missing[:3]) + (", ..." if len(missing) > 3 else "")
+    return f"{INCOMPLETE_NOTE}: {word} {shown} missing - found {word} {found}"
+
+
 def group(leaves: list[dict]) -> list[BookUnit]:
     """Bucket sibling part directories into single book units.
 
@@ -277,13 +355,19 @@ def group(leaves: list[dict]) -> list[BookUnit]:
     ordinals differ, and their measured sizes fit the sixfold spread bound (_is_part_set).
     Anything else is a unit of its own. Shared buckets use both pieces of grouping evidence
     so their identities do not depend on the other buckets present.
+
+    2026-12-24-support-2: a leaf marked ``unreadable`` (a folder or entry discover() could not
+    read) is never a unit; the unit it would have joined, and any unit with an entry it could not
+    read, carries a ``listing_error``. A part set whose ordinals have a gap carries a ``part_gap``.
     """
+    unreadable = [leaf for leaf in leaves if leaf.get("unreadable")]
+    leaves = [leaf for leaf in leaves if not leaf.get("unreadable")]
     buckets: dict[tuple[str, str, str], list[dict]] = {}
     for leaf in leaves:
-        key = group_key(leaf["name"]) or ("g:" + norm(os.path.basename(leaf["parent"])))
-        marker = _part_marker(leaf["name"])
-        evidence = "base:" + _part_base(leaf["name"], marker) if marker else "alone:" + leaf["path"]
-        buckets.setdefault((leaf["parent"], key, evidence), []).append(leaf)
+        buckets.setdefault(_bucket_id(leaf), []).append(leaf)
+    unread: dict[tuple[str, str, str], list[str]] = {}
+    for leaf in unreadable:
+        unread.setdefault(_bucket_id(leaf), []).append(os.path.basename(leaf["path"]))
     for bucket_id in list(buckets):
         members = buckets[bucket_id]
         if bucket_id[2].startswith("base:") and not _is_part_set(members):
@@ -333,6 +417,11 @@ def group(leaves: list[dict]) -> list[BookUnit]:
             key=bucket_key if shared else "",
             legacy_keys=tuple(sorted(legacy - {""})) if shared else (),
         )
+        missing = unread.get((parent, key, evidence), []) + [n for m in members for n in m.get("unread", [])]
+        if missing:
+            unit.listing_error = f"{INCOMPLETE_NOTE}: could not read {_some(missing)}"
+        if evidence.startswith("base:"):
+            unit.part_gap = _part_gap(members)
         units.append(unit)
     units.sort(key=lambda u: (u.path, u.key))
     return units
@@ -528,19 +617,16 @@ def _scoped_leaves(root: str, ignore: list[str], rel: str) -> tuple[list[dict], 
             path = os.path.join(parent, name)
             if os.path.islink(path):
                 continue
-            files = audio_files(path)
-            if files:
-                leaves.setdefault(path, {"path": path, "name": name, "parent": parent, "files": files})
+            # 2026-12-24-support-2: unreadable folders and entries are listed as discover() lists them
+            for leaf in _listed_leaves(path, parent, ignore):
+                leaves.setdefault(leaf["path"], leaf)
         if scope:
             # whether the parent is a leaf itself decides whether its bucket is shared
-            files = audio_files(parent)
-            if files:
-                leaves.setdefault(parent, {"path": parent, "name": os.path.basename(parent),
-                                           "parent": os.path.dirname(parent), "files": files})
+            for leaf in _listed_leaves(parent, os.path.dirname(parent), ignore):
+                leaves.setdefault(leaf["path"], leaf)
         else:
-            for path in audio_files(parent):
-                leaves[path] = {"path": path, "name": os.path.splitext(os.path.basename(path))[0],
-                                "parent": root, "files": [path], "loose": True}
+            for leaf in _listed_leaves(parent, root, ignore, loose=True):
+                leaves[leaf["path"]] = leaf
     return list(leaves.values()), parents
 
 

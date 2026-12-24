@@ -28,11 +28,11 @@ def audio(path: Path, size: int = 10) -> None:
 
 
 class Recorder:
-    """Wraps units.audio_files and remembers every folder it was asked to read."""
+    """Wraps units.audio_listing and remembers every folder it was asked to read."""
 
     def __init__(self):
         self.dirs = []
-        self.real = units.audio_files
+        self.real = units.audio_listing
 
     def __call__(self, directory):
         self.dirs.append(os.path.abspath(directory))
@@ -185,7 +185,7 @@ class ScopedFindReadsOneCornerTests(unittest.TestCase):
 
     def test_find_unit_reads_no_other_author(self):
         recorder = Recorder()
-        with mock.patch.object(units, "audio_files", recorder), \
+        with mock.patch.object(units, "audio_listing", recorder), \
                 mock.patch.object(units, "discover", side_effect=AssertionError("walked the library")):
             unit = find_unit(self.root, [], "Author/Book")
         self.assertEqual(unit.rel_path, "Author/Book")
@@ -213,7 +213,7 @@ class ManualActionDoesNotWalkTheLibraryTests(QueueDepthCase):
             walks.append(str(root))
             return real_discover(root, ignore)
 
-        with mock.patch.object(units, "audio_files", recorder), \
+        with mock.patch.object(units, "audio_listing", recorder), \
                 mock.patch.object(units, "discover", discover):
             status, body = self.act("Book01")
         self.assertEqual(status, 429, body)

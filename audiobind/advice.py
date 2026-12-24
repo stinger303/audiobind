@@ -126,6 +126,11 @@ GROUP_REASONS = {
         "A file or folder name has a line break or another unsafe character in it. Rename it on "
         "the share, then press Check match.",
     ),
+    "incomplete_book": (
+        "Held",
+        "A disc or part of these books is missing or could not be read. Check the folders on the "
+        "share, then press Check match.",
+    ),
     "no_catalog_match": (
         "Held",
         "Nothing in the catalog looked like these folders. Find the book on Audible and paste its ASIN.",
@@ -214,6 +219,9 @@ def short_reason(status, confidence="", note="", detail=None) -> tuple[str, str]
     if status == "held":
         if lower.startswith("unsafe file name"):
             return "unsafe_name", "Unsafe file name"
+        if lower.startswith("incomplete book"):
+            # 2026-12-24-support-2: an unreadable or missing disc, never a runtime question
+            return "incomplete_book", "Disc or part missing"
         if lower.startswith("no catalog match"):
             return "no_catalog_match", "No catalog match"
         if narrator_conflict(note, detail):
@@ -353,6 +361,20 @@ def _explain_base(
             "Audiobind won't hand a name with a line break or NUL byte to ffmpeg - it could "
             "smuggle extra instructions into the merge.",
             "Rename the file or folder on the share (no line breaks), then press Check match.",
+        )
+
+    if status == "held" and note.startswith("incomplete book: could not read"):
+        return (
+            f"Held: Audiobind {note[len('incomplete book: '):]}, so some of this book's files "
+            "may be missing. Converting now could publish a book with a disc left out.",
+            "Check the folder on the share (permissions, a dropped mount), then press Check match.",
+        )
+
+    if status == "held" and note.startswith("incomplete book"):
+        return (
+            f"Held: {note[len('incomplete book: '):] or 'a part is missing'}. The parts on disk skip a "
+            "number, so the book may have a disc left out.",
+            "Add the missing part and press Check match, or press Convert if nothing is missing.",
         )
 
     if status == "held" and note.startswith("no catalog match"):

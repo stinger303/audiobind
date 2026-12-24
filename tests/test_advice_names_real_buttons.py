@@ -65,6 +65,8 @@ def rendered_copy():
         ("failed", "HIGH", encode._signalled(encode.killed_by_signal(-15), "merging"), {}, "high"),
         ("failed", "HIGH", "ffmpeg failed: invalid data", {}, "high"),
         ("held", "HIGH", "unsafe file name: line break in part1.mp3", {}, "high"),
+        ("held", "HIGH", "incomplete book: could not read Disc 2", {}, "high"),
+        ("held", "HIGH", "incomplete book: Disc 2 missing - found Disc 1, 3", {}, "high"),
         ("held", "NONE", "no catalog match for 'Book'", {}, "high"),
         _narrator_case(),
         ("held", "HIGH", "runtime 9.74h vs catalog 3.45h",

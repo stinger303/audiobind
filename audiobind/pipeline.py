@@ -1739,7 +1739,16 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         rec("held", note=unsafe)
         state.heartbeat()
         return audit
-    asin_override = state.get_asin_override(unit.state_key)
+    # 2026-12-24-support-2: a book with an unreadable disc or entry is missing files - never converted
+    # until the listing reads clean; a gap in the part numbers is held unless the owner converts anyway
+    incomplete = unit.listing_error or ("" if force else unit.part_gap)
+    if incomplete:
+        audit = Audit(unit=unit, action="hold")
+        log(f"  held: {incomplete}")
+        rec("held", note=incomplete)
+        state.heartbeat()
+        return audit
+    asin_override =state.get_asin_override(unit.state_key)
     pin_source = state.get_pin_source(unit.state_key) if asin_override else ""
     claimed = ""  # an ASIN the wishlist downloaded into this path, pinned once the audit has read the files
     if unit.source == SOURCE_INGEST and not asin_override:

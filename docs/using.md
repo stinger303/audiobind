@@ -11,6 +11,13 @@ spread. If part sizes are unavailable, discovery uses the names alone. Volume nu
 identify separate books. When multipart books share a parent folder, their guessed
 titles retain the volume numbers (for example, `Saga Vol 1` and `Saga Vol 2`).
 
+If a part folder, or a file in one, cannot be read during the scan (a permission problem or a
+dropped mount, for example), the book it belongs to is held as **Disc or part missing**. The note
+names what could not be read, and the readable tracks are still listed. **Convert** does not
+override this hold. Fix the share, then press **Check match**. A part set whose numbers skip one,
+such as `Disc 1` and `Disc 3`, or that starts above 1, is held with the same reason. If the book
+really has nothing missing, press **Convert**.
+
 ## Settings tiles
 
 The Settings page keeps its four tabs (**Library**, **Watcher**, **Account**, **Advanced**) and their
