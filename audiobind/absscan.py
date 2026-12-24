@@ -32,11 +32,14 @@ def _saved() -> tuple[str, str]:
     """(address, token) as Settings has them: a value saved in the UI, else the ABS_* env var.
 
     F01: CONFIG.abs_* is the env only, so reading it ignored everything saved in Settings.
+    2026-12-24-support-3: both come from one published snapshot (a Save between two reads cannot pair
+    one server's address with another's token), and the token is withheld ("") while the address is
+    not the one it was saved with - a new address needs the token typed again.
     """
-    from .config import setting_effective
+    from .config import settings_effective
 
-    return (str(setting_effective("abs_url") or "").strip().rstrip("/"),
-            str(setting_effective("abs_token") or "").strip())
+    values = settings_effective(("abs_url", "abs_token"))
+    return (str(values["abs_url"] or "").strip().rstrip("/"), str(values["abs_token"] or "").strip())
 
 
 def configured() -> bool:
@@ -60,12 +63,12 @@ def _call(url: str, token: str, method: str = "GET") -> dict | list | None:
         return None
 
 
-def libraries() -> list[dict]:
-    """The libraries ABS knows about (id and name).
+def libraries(saved: tuple[str, str] | None = None) -> list[dict]:
+    """The libraries ABS knows about (id and name), asked of ``saved`` (address, token), else _saved().
 
     Raises on a bad address, a refused token or an outage - ``request_scan`` turns that into words.
     """
-    base, token = _saved()
+    base, token = saved or _saved()
     if not base or not token:
         raise RuntimeError("Audiobookshelf is not set up: add its address and an API token in Settings.")
     found = _call(f"{base}/api/libraries", token) or {}
@@ -129,10 +132,13 @@ def check(url: str = "", token: str = "") -> tuple[bool, str]:
 
 def request_scan() -> str:
     """Ask ABS to scan every library. Returns "" on success, or a short reason it did not happen."""
-    if not configured():
+    # 2026-12-24-support-3: one snapshot for the whole scan - the library ids listed by one server are
+    # never posted, with its token, to a server a Save switched to halfway through
+    base, token = saved = _saved()
+    if not (base and token):
         return "Audiobookshelf is not set up: add its address and an API token in Settings."
     try:
-        found = libraries()
+        found = libraries(saved)
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
             return "Audiobookshelf refused the API token. Make one in ABS under Settings > Users."
@@ -142,7 +148,6 @@ def request_scan() -> str:
         return "Could not reach Audiobookshelf. " + VIA_HOST
     if not found:
         return "Audiobookshelf has no libraries to scan."
-    base, token = _saved()
     scanned = 0
     for library in found:
         try:

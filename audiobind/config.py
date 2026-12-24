@@ -1079,6 +1079,36 @@ def tracker_origin(url) -> str:
     return f"{scheme}://{host}:{port or (443 if scheme == 'https' else 80)}"
 
 
+#: 2026-12-24-support-3: the same rule for the Audiobookshelf API token, tied to the ABS address it was
+#: saved with: {"origin": "scheme://host:port/path", "fp": sha256 of the token}
+ABS_TOKEN_BINDING_META = "abs_token_binding"
+_ABS_BINDING_SLOT = "~abs_token_binding"
+
+
+def abs_address(url) -> str:
+    """``scheme://host:port/path`` of an Audiobookshelf address (scheme and host lower-cased, default port
+    filled in, no trailing slash); "" when it has no readable http(s) host. The path counts: two ABS
+    servers behind one reverse proxy differ only by it, and the Test button compares it too."""
+    from urllib.parse import urlsplit
+
+    origin = tracker_origin(url)
+    if not origin:
+        return ""
+    try:
+        path = urlsplit(str(url or "").strip()).path.rstrip("/")
+    except ValueError:
+        return ""
+    return origin + path
+
+
+#: secret -> (the address it is bound to, the meta row, its slot in the effective map, how an address
+#: is compared). A secret is only ever sent to the address it was saved with.
+_SECRET_BINDINGS = {
+    "tracker_session": ("tracker_url", SESSION_BINDING_META, _BINDING_SLOT, tracker_origin),
+    "abs_token": ("abs_url", ABS_TOKEN_BINDING_META, _ABS_BINDING_SLOT, abs_address),
+}
+
+
 def _session_fingerprint(session: str) -> str:
     return hashlib.sha256(str(session).encode("utf-8", "replace")).hexdigest()
 
@@ -1088,64 +1118,85 @@ def _raw_value(key: str, overrides: dict):
     return overrides[key] if key in overrides else setting_env(key)
 
 
-def _bound_session(session, overrides: dict):
-    """2026-12-20-core-2: the tracker session as it may be sent. A session bound to one tracker origin is
-    withheld ("") while the tracker URL points at another origin: a preset or a Save that moves the
-    tracker never carries the old site's cookie to the new host. A fresh paste binds it again."""
-    binding = overrides.get(_BINDING_SLOT)
-    if not str(session or "").strip() or not isinstance(binding, dict) or not binding.get("origin"):
-        return session
-    if binding.get("fp") != _session_fingerprint(session):
-        return session  # not the value that was bound (a container value never saved here)
-    if tracker_origin(_raw_value("tracker_url", overrides)) == binding["origin"]:
-        return session
+def _bound_secret(key: str, secret, overrides: dict):
+    """2026-12-20-core-2 / 2026-12-24-support-3: a bound secret as it may be sent. A secret bound to one
+    address is withheld ("") while its address setting points somewhere else: a preset or a Save that
+    moves the tracker (or Audiobookshelf) never carries the old host's cookie (or token) to the new one.
+    A freshly typed secret binds it again."""
+    url_key, _meta, slot, address = _SECRET_BINDINGS[key]
+    binding = overrides.get(slot)
+    if not str(secret or "").strip() or not isinstance(binding, dict) or not binding.get("origin"):
+        return secret
+    if binding.get("fp") != _session_fingerprint(secret):
+        return secret  # not the value that was bound (a container value never saved here)
+    if address(_raw_value(url_key, overrides)) == binding["origin"]:
+        return secret
     return ""
 
 
-def session_binding_write(written: dict) -> dict:
-    """The meta row to store in the SAME transaction as ``written`` ({setting key: value, or None for
-    "back to the container value"}) so the tracker session stays tied to the origin it was given for.
-    Call it after set_effective, before the write. {} = nothing to change.
+def _bound_session(session, overrides: dict):
+    """The tracker session as it may be sent (see _bound_secret)."""
+    return _bound_secret("tracker_session", session, overrides)
 
-    - a session in the write (typed, cleared or reset) is bound to the tracker URL it is saved with;
-    - a write that leaves the session alone keeps its binding; a session that was never bound (saved
-      before this rule, or the container's) is bound to the origin it has been sent to until now - so
-      a write that moves the tracker elsewhere withholds it until a fresh one is pasted."""
-    if not any(key in written for key in ("tracker_url", "tracker_session")):
+
+def _binding_write(key: str, written: dict, before: dict, after: dict) -> dict:
+    url_key, meta, slot, address = _SECRET_BINDINGS[key]
+    if not any(name in written for name in (url_key, key)):
+        return {}
+    secret = str(_raw_value(key, after) or "")
+    if not secret.strip():
+        # nothing to bind: drop a binding left from an earlier one, else write nothing at all
+        return {meta: None} if slot in before else {}
+    new_origin = address(_raw_value(url_key, after))
+    if key in written:
+        origin = new_origin
+    else:
+        binding = before.get(slot)
+        if (isinstance(binding, dict) and binding.get("origin")
+                and binding.get("fp") == _session_fingerprint(secret)):
+            return {}
+        # never bound: tie it to where it has been going (or, set before any URL, to the first one)
+        origin = address(_raw_value(url_key, before)) or new_origin
+    if not origin:
+        return {meta: None}
+    return {meta: {"origin": origin, "fp": _session_fingerprint(secret)}}
+
+
+def session_binding_write(written: dict) -> dict:
+    """The meta rows to store in the SAME transaction as ``written`` ({setting key: value, or None for
+    "back to the container value"}) so the tracker session stays tied to the origin it was given for,
+    and the Audiobookshelf token to the ABS address (2026-12-24-support-3). Call it after set_effective,
+    before the write. {} = nothing to change.
+
+    - a secret in the write (typed, cleared or reset) is bound to the address it is saved with;
+    - a write that leaves the secret alone keeps its binding; a secret that was never bound (saved
+      before this rule, or the container's) is bound to the address it has been sent to until now - so
+      a write that moves the address elsewhere withholds it until a fresh one is typed."""
+    if not any(key in written or url_key in written
+               for key, (url_key, *_rest) in _SECRET_BINDINGS.items()):
         return {}
     before = _EFFECTIVE
     after = {key: value for key, value in before.items() if key not in written}
     after.update({key: _without_login(key, value) for key, value in written.items() if value is not None})
-    session = str(_raw_value("tracker_session", after) or "")
-    if not session.strip():
-        # no session to bind: drop a binding left from an earlier one, else write nothing at all
-        return {SESSION_BINDING_META: None} if _BINDING_SLOT in before else {}
-    new_origin = tracker_origin(_raw_value("tracker_url", after))
-    if "tracker_session" in written:
-        origin = new_origin
-    else:
-        binding = before.get(_BINDING_SLOT)
-        if (isinstance(binding, dict) and binding.get("origin")
-                and binding.get("fp") == _session_fingerprint(session)):
-            return {}
-        # never bound: tie it to where it has been going (or, set before any URL, to the first one)
-        origin = tracker_origin(_raw_value("tracker_url", before)) or new_origin
-    if not origin:
-        return {SESSION_BINDING_META: None}
-    return {SESSION_BINDING_META: {"origin": origin, "fp": _session_fingerprint(session)}}
+    rows = {}
+    for key in _SECRET_BINDINGS:
+        rows.update(_binding_write(key, written, before, after))
+    return rows
 
 
 def set_effective(state) -> None:
     """Refresh all effective overrides from the State DB."""
+    metas = [meta for _url, meta, _slot, _address in _SECRET_BINDINGS.values()]
     stored = state.get_meta_many([f"setting_{key}" for key in SETTING_KEYS]  # one query, not one per key
-                                 + [SESSION_BINDING_META])
+                                 + metas)
     global _EFFECTIVE
     effective = {
         key: _without_login(key, stored[f"setting_{key}"])
         for key in SETTING_KEYS if stored.get(f"setting_{key}") is not None
     }
-    if isinstance(stored.get(SESSION_BINDING_META), dict):
-        effective[_BINDING_SLOT] = stored[SESSION_BINDING_META]
+    for _url, meta, slot, _address in _SECRET_BINDINGS.values():
+        if isinstance(stored.get(meta), dict):
+            effective[slot] = stored[meta]
     _EFFECTIVE = effective
 
 
@@ -1168,11 +1219,11 @@ def _effective_value(name: str, overrides: dict):
             return raw / 100.0  # percentage -> float tolerance
         if setting_key == "vip":
             return str(raw).strip().upper() == "YES"
-        if setting_key == "tracker_session":
-            return _bound_session(raw, overrides)
+        if setting_key in _SECRET_BINDINGS:
+            return _bound_secret(setting_key, raw, overrides)
         return raw
-    if setting_key == "tracker_session":
-        return _bound_session(getattr(CONFIG, name), overrides)
+    if setting_key in _SECRET_BINDINGS:
+        return _bound_secret(setting_key, getattr(CONFIG, name), overrides)
     return getattr(CONFIG, name)
 
 
@@ -1184,9 +1235,19 @@ def is_custom(name: str) -> bool:
 
 def setting_effective(key: str):
     """Return the effective value for a setting key (e.g. ``runtime_delta``)."""
+    return _setting_in(key, _EFFECTIVE)
+
+
+def settings_effective(keys) -> dict:
+    """2026-12-24-support-3: several setting keys read from ONE published override map, so a Save landing
+    between two reads can never pair one server's address with another server's secret."""
     overrides = _EFFECTIVE
-    if key == "tracker_session":
-        return _bound_session(_raw_value(key, overrides), overrides)
+    return {key: _setting_in(key, overrides) for key in keys}
+
+
+def _setting_in(key: str, overrides: dict):
+    if key in _SECRET_BINDINGS:
+        return _bound_secret(key, _raw_value(key, overrides), overrides)
     if key in overrides:
         return overrides[key]
     return setting_env(key)

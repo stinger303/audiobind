@@ -148,6 +148,19 @@ tile's hint carries a worked example (`http://172.17.0.1:13378`).
 **Rule:** when a check can fail for an environmental reason, the message says what to try instead.
 "Could not reach" is not a diagnosis.
 
+## A new Audiobookshelf address got the old token
+
+**Fixed (2026-12-24-support-3).** Test refused to send the saved token to an address you had only
+typed, but Save took the address alone (a blank token box keeps the stored token), so the next
+publish sent the old bearer token to the new host. The token is now bound to the address it was saved
+with (scheme, host, port and path), like the tracker session is to its origin: while Settings points
+at another address the token is withheld and the scan reports "not set up" until the token is typed
+again. Moving back to the original address uses it again. One scan also reads the address and token
+once, so a Save mid-scan never posts one server's library ids with another's token.
+
+**Rule:** a secret is only ever sent to the address it was saved with. A new secret that pairs with an
+address goes in `config._SECRET_BINDINGS`, not in a check of its own.
+
 ## The conversion error had no screen
 
 **Fixed.** The advice text said "View conversion error" and no such view existed. The message was
