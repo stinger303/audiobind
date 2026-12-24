@@ -1017,6 +1017,7 @@ def run_unit(unit: BookUnit, hours: float, tags: tuple[str, str] | None,
             with Capture().watching() as retry_cap, patched(ingest, embedded_names=lambda _u: tags):
                 retry = pipeline._match_embedded(unit, hours)
             if retry is not None and pipeline._embedded_is_better(retry, match):
+                retry.pin_abandoned = match.pin_abandoned  # as audit_unit: 2026-12-23-matching-2
                 match, cap = retry, retry_cap
                 flags.append("embedded-tags")
     return match, cap, flags

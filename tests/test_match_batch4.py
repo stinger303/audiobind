@@ -1,6 +1,7 @@
 """0.21.0-dev11 matching fixes: window coverage follows floor_sim, window-only never MEDIUM,
 a dead ASIN pin gives up after a bounded number of checks."""
 
+import dataclasses
 import json
 import pathlib
 import tempfile
@@ -178,6 +179,90 @@ class TestDeadPinGivesUp(unittest.TestCase):
         row = self.state.get(KEY)
         self.state.save(row)
         self.assertEqual(self.state.get_pin_failures(KEY), 1)
+
+
+class NoClaims:
+    """No wishlist download behind any folder: the pin under test is the owner's."""
+
+    def __init__(self, *_a, **_kw):
+        pass
+
+    def deferred(self, _unit):
+        return False
+
+    def completed(self, _unit):
+        return False
+
+    def for_unit(self, _unit):
+        return None
+
+
+class TestAbandonedPinSurvivesTheEmbeddedRetry(unittest.TestCase):
+    """2026-12-23-matching-2: an ingest folder whose name matches nothing, with an abandoned owner pin.
+    The embedded-tag retry replaces the folder match with a HIGH one; the abandonment must ride along
+    so the auto-convert guard still holds it, the count still climbs, and the panel still says so."""
+
+    tearDown, _convert = TestDeadPinGivesUp.tearDown, TestDeadPinGivesUp._convert
+
+    def setUp(self):
+        TestDeadPinGivesUp.setUp(self)
+        # the release name finds nothing; the files' tags ("Frank Herbert" / "Dune") find DUNE
+        def search(title=None, author=None, limit=10, keywords=None):
+            return [DUNE] if "dune" in f"{title} {keywords}".lower() else []
+
+        for p in (mock.patch.object(matching.catalog, "search", search),
+                  mock.patch.object(pipeline.ingest, "embedded_names", lambda _u: ("Frank Herbert", "Dune")),
+                  mock.patch.object(pipeline.ingest, "configured_dir", lambda: "/library"),
+                  mock.patch.object(pipeline.provenance, "Claims", NoClaims)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def unit(self):
+        return dataclasses.replace(dune_unit(), source=pipeline.SOURCE_INGEST,
+                                   author_guess="", title_guess="xq7 release grp 2160 web")
+
+    def check(self):
+        audit = pipeline.process_unit(self.state, self.unit(), log=lambda *_: None)
+        row = self.state.get(self.key)
+        return audit, row, json.loads(row.detail)["match"]
+
+    def give_up(self):
+        """Pin DEAD and run the checks that still block on it; the next check abandons it."""
+        self.key = self.unit().state_key
+        self.state.set_asin_override(self.key, DEAD)
+        for _ in range(matching.PIN_GIVE_UP_AFTER - 1):
+            _audit, row, match = self.check()
+            self.assertEqual((match["asin_pin_failed"], row.status), (DEAD, "review"))
+
+    def test_embedded_match_after_abandonment_is_never_auto_converted(self):
+        self.give_up()
+        audit, row, match = self.check()
+        # the replacement really happened: the tags' HIGH match, not the folder's NONE
+        self.assertEqual(audit.name_source, pipeline.NAME_SOURCE_EMBEDDED)
+        self.assertEqual((audit.match.asin, audit.confidence), (DUNE.asin, "HIGH"))
+        self.assertEqual(audit.match.pin_abandoned, DEAD)
+        self.assertEqual(match["asin_pin_abandoned"], DEAD)
+        self.assertEqual(self.converted, [])
+        self.assertEqual(row.status, "review")
+        self.assertEqual(self.state.get_pin_failures(self.key), matching.PIN_GIVE_UP_AFTER)
+
+    def test_hold_does_not_depend_on_the_match_carrying_the_flag(self):
+        # whatever replaces the match may lose the flag; an owner pin the final match did not come
+        # from still never converts unseen
+        real = pipeline.audit_unit
+
+        def stripping(*a, **kw):
+            audit = real(*a, **kw)
+            audit.match.pin_abandoned = ""
+            return audit
+
+        self.give_up()
+        with mock.patch.object(pipeline, "audit_unit", side_effect=stripping):
+            audit, row, _match = self.check()
+        self.assertEqual((audit.match.asin, audit.match.pin_abandoned, audit.confidence),
+                         (DUNE.asin, "", "HIGH"))
+        self.assertEqual(self.converted, [])
+        self.assertEqual(row.status, "review")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,123 @@
-# FIXES — pass/wq-2026-12-19-web-15
+# FIXES — pass/wq-2026-12-23-matching-2
+
+## 2026-12-23-matching-2 — HIGH BUG — Embedded-tag retry bypasses the abandoned-pin conversion safeguard
+
+Target `pass/wq-2026-12-23-matching-2` in `/opt/data/wt-wq-2026-12-23-matching-2`, base `90e73e2`.
+Source `review-2026-12-23-matching-339f9b7.md`. The cited lines resolve at base: `matching.match_unit`
+sets `match.pin_abandoned = asin_override` at `matching.py:664-666`, and `audit_unit` replaces the
+whole match at `pipeline.py:303-306` (`audit.match = embedded`).
+
+### The problem, reproduced at base
+
+An owner pins an ASIN on an **ingest** unit, and the pin has no catalog data on `PIN_GIVE_UP_AFTER` (3)
+checks in a row. `match_unit` then searches normally and marks the result `pin_abandoned`. Because
+`searched` is true, an ingest folder whose name matched NONE or LOW gets the embedded-tag retry. That
+retry calls `match_unit` without the pin, so its `Match` has `pin_abandoned == ""`. When it is better,
+it replaces `audit.match`, and the flag is lost. This had three effects:
+
+- The auto-convert guard in `_process_unit` (`and not audit.match.pin_abandoned`) passed, so a
+  HIGH/MEDIUM tag match was **converted unseen**, possibly as a different edition from the one the
+  owner asked for.
+- `record_pin_failure` was skipped. The match had neither `asin_pin_failed` nor `pin_abandoned`, so the
+  failure count stopped climbing.
+- The stored detail had `asin_pin_abandoned: ""`, so the panel lost the evidence. The "ASIN … you
+  set had no catalog data" note was still written.
+
+### What changed
+
+- `pipeline.audit_unit`: when the embedded match replaces the folder match, it takes over the folder
+  match's abandonment first (`embedded.pin_abandoned = abandoned`). This keeps the hold, the
+  failure count and the panel field across the replacement.
+- `pipeline._process_unit`: added an independent hold, `owner_pin_unused = bool(asin_override and
+  not pin_source and not audit.match.asin_override)`. If the owner set a pin and the final match did
+  not come from that pin, the auto-convert branch is skipped, whatever flags the match carries.
+  This is the "enforce the hold independently of candidate selection" half of the brief. Today the
+  only owner-pin paths are a live pin (`asin_override=True`), a dead pin (no product, so nothing
+  converts) and an abandoned pin, so this only ever holds what `pin_abandoned` already meant to hold.
+  `force` (Convert anyway) is checked earlier and is unchanged. Download pins (`pin_source`) are
+  excluded and keep their own provenance guards.
+- `tests/matchbench/bench.py` `run_unit` mirrors the audit's embedded retry, so it carries the flag the
+  same way. Without this, the bench would decide differently from the pipeline on this path.
+- No docs change. None of the docs describe the dead-pin give-up rule. The unit's own note already
+  said "ASIN … you set had no catalog data on 3 checks in a row - matched without it, not converted
+  automatically" on this path, even though the unit *was* converted. The fix makes the note true.
+
+Tests (in `tests/test_match_batch4.py`, new `TestAbandonedPinSurvivesTheEmbeddedRetry`, an ingest unit whose
+release name finds nothing while its tags find DUNE at HIGH, in an auto tier):
+- `test_embedded_match_after_abandonment_is_never_auto_converted`: two blocked checks, then the
+  third abandons the pin. The embedded match replaces the folder match (`name_source == "embedded"`,
+  HIGH), still carries `pin_abandoned == DEAD`, stores `asin_pin_abandoned == DEAD`, is not
+  converted, ends in `review`, and the failure count is 3.
+- `test_hold_does_not_depend_on_the_match_carrying_the_flag`: `audit_unit` is wrapped to strip
+  `pin_abandoned` from the final match. The unit is still not converted and ends in `review`, held by
+  `owner_pin_unused` alone.
+
+Before the fix (code change reverted, new tests kept):
+
+```
+FAIL: test_embedded_match_after_abandonment_is_never_auto_converted
+AssertionError: '' != 'B0DEADPIN1'
+FAIL: test_hold_does_not_depend_on_the_match_carrying_the_flag
+AssertionError: Lists differ: ['B002V1OF70'] != []
+Ran 12 tests in 0.168s
+FAILED (failures=2)
+```
+
+The second failure is the bug itself: DUNE (`B002V1OF70`) was auto-converted after the owner's pin
+was abandoned.
+
+After:
+
+```
+$ python3 -m unittest tests.test_match_batch4 tests.test_matchbench tests.test_stale_note
+Ran 79 tests in 24.776s
+OK
+```
+
+### Gate
+
+Run on the working tree containing exactly this commit's change (base `90e73e2` + the fix):
+
+```
+$ python3 -m unittest discover -s tests -q
+...
+Ran 4788 tests in 1138.096s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py      (port set in-process via runpy)
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .                (~/.local/bin/ruff 0.17.4, via a runner script)
+All checks passed!
+exit 0
+```
+
+Match bench (required because the change affects tiering and auto-conversion decisions):
+
+```
+$ python3 -m tests.matchbench
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+```
+
+`ruff` is not on PATH in this sandbox. I ran the binary at `~/.local/bin/ruff` (0.17.4) through
+`briefs/tools/ruff_stats_s5.py --base=HEAD`. The working tree and base give identical statistics:
+1140 findings, 1046 E501, 26 I001, 20 F401, 16 B905, and the same counts for every other rule. There
+are no `invalid-syntax` findings.
+
+### Needs decision
+
+- No matchbench case covers this exact path (an abandoned pin, then an embedded-tag replacement). The
+  existing `adv:pin_abandoned_never_converts` case is a library folder. A bench case needs labelled
+  provenance under `docs/match-testing.md`, so I have not added one. If you want one, it could be an
+  ingest row with junk folder names, tags that resolve HIGH, `asin_override` pinned to a dead ASIN,
+  `pin_failures=2`, and the expected decision `review`. Today the unit test above guards it.
 
 ## 2026-12-19-web-15 — LOW BUG — An excessively large page number crashes the library request
 

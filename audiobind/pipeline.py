@@ -301,6 +301,9 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
         # the folder's
         embedded = _match_embedded(unit, audit.hours)
         if embedded is not None and _embedded_is_better(embedded, audit.match):
+            # 2026-12-23-matching-2: the pin was given up on whichever names found the book, so the
+            # abandonment (the never-auto-convert hold, the failure count, the panel) rides along
+            embedded.pin_abandoned = abandoned
             audit.match = embedded
             audit.name_source = NAME_SOURCE_EMBEDDED
             audit.notes.append("matched on the audio file's embedded tags")
@@ -1774,6 +1777,9 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
             state.record_pin_failure(unit.state_key)
         elif audit.match.asin_override:
             state.reset_pin_failures(unit.state_key)  # live again: "in a row" starts over
+    # 2026-12-23-matching-2: the owner pinned an ASIN and the match did not come from it - held from
+    # auto-conversion on that fact alone, so no later replacement of the match can lose the hold
+    owner_pin_unused = bool(asin_override and not pin_source and not audit.match.asin_override)
     audit.overrides = state.get_overrides(unit.state_key)
     if audit.overrides:
         audit.notes.append("operator metadata overrides applied")
@@ -1803,7 +1809,7 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         audit.forced = True
         convert()
     elif (audit.action in ("merge+convert", "convert", "remux") and audit.confidence in effective_auto_tiers()
-          and not audit.match.pin_abandoned):
+          and not audit.match.pin_abandoned and not owner_pin_unused):
         # a match made after giving up on a dead pin is never converted unseen: the operator
         # asked for one edition, and this search may have found another
         convert()
