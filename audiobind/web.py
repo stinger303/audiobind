@@ -80,6 +80,7 @@ from .config import (
     valid_ip_or_empty,
 )
 from .control import CONTROL, DELETE_IN_FLIGHT, ModeSaveError
+from . import covers as covers_mod
 from .covers import resolve as resolve_cover
 from .covers import valid_asin
 from . import pipeline as pipeline_mod
@@ -4929,11 +4930,27 @@ def unit_title_key(unit) -> str:
     return (unit.title or unit.path or "").lower()
 
 
+#: AB-COVER-THUMBS: the thumbnail width each kind of cover tile asks /cover for (covers.THUMB_WIDTHS)
+THUMB_TILE = 96      # series tiles and rows, Discover and wishlist rows (30-34 px wide)
+THUMB_PANEL = 192    # the Discover book window cover (96x96)
+THUMB_LIBRARY = 400  # library rows, grid tiles and the 190 px book window share one URL
+
+
+def asin_cover_src(asin: str, width: int) -> str:
+    """The /cover URL of an ASIN's cover at a thumbnail width, or "" with no ASIN (the placeholder shows)."""
+    return f"/cover?asin={quote(asin, safe='')}&w={width}" if asin else ""
+
+
+def path_cover_src(rel_path: str, width: int) -> str:
+    """The /cover URL of a converted book's published cover at a thumbnail width."""
+    return f"/cover?path={quote(rel_path, safe='')}&w={width}"
+
+
 def cover_src(unit) -> str:
     if unit.output:
-        return "/cover?path=" + quote(unit.path, safe="")
+        return path_cover_src(unit.path, THUMB_LIBRARY)
     if unit.asin:
-        return "/cover?asin=" + quote(unit.asin, safe="")
+        return asin_cover_src(unit.asin, THUMB_LIBRARY)
     return ""
 
 
@@ -5518,9 +5535,9 @@ def _series_rail_item(missing: int, active: bool = False) -> str:
 
 def _series_cover_src(tile: dict) -> str:
     if tile.get("kind") == "owned" and tile.get("has_output") and tile.get("path"):
-        return "/cover?path=" + quote(tile["path"], safe="")
+        return path_cover_src(tile["path"], THUMB_TILE)
     if tile.get("asin"):
-        return "/cover?asin=" + quote(tile["asin"], safe="")
+        return asin_cover_src(tile["asin"], THUMB_TILE)
     return ""
 
 
@@ -5684,7 +5701,7 @@ def _series_row(entry: dict, seq_label: str, actions: bool = True,
         facts.append(f"{_num(entry.get('hours')):.1f} hrs")
     facts.append(f"ASIN {_html(asin)}")
     facts.append("Audible.com")
-    src = "/cover?asin=" + quote(asin, safe="") if asin else ""
+    src = asin_cover_src(asin, THUMB_TILE)
     img = _cover_box(src, "ab-series-cov")
     if entry.get("owned"):
         pill = '<span class="ab-series-pill ab-series-have">In your library</span>'
@@ -6728,7 +6745,7 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
     elif item.get("year"):
         facts.append(_html(str(item["year"])))
     facts.append(f"ASIN {_html(asin)}")
-    src = "/cover?asin=" + quote(asin, safe="") if asin else ""
+    src = asin_cover_src(asin, THUMB_TILE)
     img = _cover_box(src, "ab-disc-cov", origin if asin else "")
     seq_html = f'<span class="ab-disc-seq">{seq_label}</span>' if seq_label else ""
     if item.get("in_library"):
@@ -6819,7 +6836,7 @@ def _disc_book_panel(item: dict, origin: str = "search") -> str:
         )
     else:
         action = ""
-    src = "/cover?asin=" + quote(asin, safe="") if asin else ""
+    src = asin_cover_src(asin, THUMB_PANEL)
     return (
         f'<div class="ab-bk" data-asin="{_attr(asin)}">'
         f'<div class="ab-bk-head">{_cover_box(src, "ab-bk-cov")}'
@@ -7213,7 +7230,7 @@ def _wishlist_row_html(row: dict) -> str:
     facts.append(_html(f"added {rel_age(row['added_at'])} {origins.get(row.get('origin') or '', '')}".strip()))
     checked = rel_age(row.get("checked_at"))
     facts.append(_html(f"checked {checked}" if checked else "never checked"))
-    src = "/cover?asin=" + quote(asin, safe="")
+    src = asin_cover_src(asin, THUMB_TILE)
     by = f'<div class="ab-disc-a">By {_disc_names(row["authors"])}</div>' if row.get("authors") else ""
     note = ""
     if row.get("note"):
@@ -14002,7 +14019,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, b"no icon", "text/plain")
             return
         if path.startswith("/cover"):
-            self._send_cover(params.get("asin", ""), params.get("path", ""))
+            self._send_cover(params.get("asin", ""), params.get("path", ""), params.get("w", ""))
             return
         if path.rstrip("/") == DETAIL_ROUTE:
             unit = self.state.get(params.get("path", ""))
@@ -14211,7 +14228,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, json.dumps({"asin": asin, "html": panel}).encode(), "application/json",
                    {"Cache-Control": "no-store"})
 
-    def _send_cover(self, asin: str, rel_path: str) -> None:
+    def _send_cover(self, asin: str, rel_path: str, width_text: str = "") -> None:
         try:
             found = resolve_cover(self.state, asin=asin, rel_path=rel_path)
         except Exception:  # noqa: BLE001 - a cover that cannot be resolved is a 404, not a 500
@@ -14221,6 +14238,16 @@ class Handler(BaseHTTPRequestHandler):
             # the placeholder shows; a download may be queued, so the browser must ask again next time
             self._send(404, b"no cover", "text/plain", {"Cache-Control": "no-store"})
             return
+        # AB-COVER-THUMBS: a whitelisted w= serves a downscaled copy; any miss or failure sends the original
+        width = covers_mod.parse_width(width_text)
+        if width:
+            try:
+                thumb = covers_mod.thumb_for(found, width)
+            except Exception:  # noqa: BLE001 - a thumbnail problem must never cost the cover itself
+                logging.getLogger("audiobind").debug("thumbnail of %s failed", found, exc_info=True)
+                thumb = None
+            if thumb is not None:
+                found = thumb
         kind = "image/png" if found.suffix.lower() == ".png" else "image/jpeg"
         cache = {"Cache-Control": "private, max-age=86400"}
         if rel_path:

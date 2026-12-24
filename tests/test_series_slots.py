@@ -528,6 +528,9 @@ class TestIndexOffGolden(IndexMixin, StateCase):
                                     '<a class="ab-series-tile ab-cover-ph" href=')
         expected = re.sub(r'(<span class="ab-series-seq">\d</span>)(<img [^>]*>)',
                           r'\1<span class="ab-cover-ph ab-series-cov">\2</span>', expected)
+        # AB-COVER-THUMBS: every series cover URL asks for the 96 px thumbnail
+        self.assertIn("/cover?", expected)
+        expected = re.sub(r'(/cover\?(?:asin|path)=[^"&]*)"', r'\1&amp;w=96"', expected)
         self.assertEqual(html, expected)
 
 

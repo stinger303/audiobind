@@ -19,8 +19,11 @@ page load finds it (``request_warm``).
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -283,3 +286,135 @@ def resolve(state: State, asin: str = "", rel_path: str = "") -> Path | None:
             return on_disk(state, unit.asin)
         return None
     return on_disk(state, asin)
+
+
+# AB-COVER-THUMBS: a /cover URL may carry w=<pixels>; the page's 30-190 px tiles then get a downscaled
+# JPEG instead of the full ~500 KB artwork. The width is a whitelist and the original is the fallback.
+
+#: the only widths a thumbnail is made for; any other w= value serves the original file
+THUMB_WIDTHS = (96, 192, 400)
+#: most thumbnails kept on disk; past this the oldest (by mtime) go
+MAX_THUMBS = 4000
+#: how long a failed downscale is remembered before it is tried again
+THUMB_TTL_SECONDS = 3600
+THUMB_DIR_NAME = "cover-thumbs"
+#: bounded failure memo: thumb key -> monotonic time it may be tried again
+_THUMB_FAILED: dict[str, float] = {}
+_THUMB_FAILED_MAX = 5000
+_THUMB_LOCK = threading.Lock()
+
+
+def parse_width(value) -> int | None:
+    """``96``, ``192`` or ``400`` (int or digits-only str) -> that width; anything else -> None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        width = value
+    elif isinstance(value, str) and value.isascii() and value.isdigit():
+        width = int(value)
+    else:
+        return None
+    return width if width in THUMB_WIDTHS else None
+
+
+def thumb_dir() -> Path:
+    return Path(CONFIG.state_dir) / THUMB_DIR_NAME
+
+
+def thumb_path(source: Path, width: int) -> Path:
+    """Where the ``width`` thumbnail of ``source`` lives. The name changes whenever the source is replaced
+    (path, mtime or size), so a reconverted cover gets a new file and a new ETag. Raises OSError."""
+    st = source.stat()
+    key = hashlib.sha256(f"{source.resolve()}|{st.st_mtime_ns}|{st.st_size}|{width}".encode(
+        "utf-8", "surrogateescape")).hexdigest()
+    return thumb_dir() / f"{key[:24]}-{width}.jpg"
+
+
+def _scale(src: Path, dst: Path, width: int) -> bool:
+    """Downscale one picture to a ``width`` px wide JPEG with ffmpeg; True when ``dst`` holds it."""
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf", f"scale={width}:-2:flags=lanczos",
+           "-frames:v", "1", "-q:v", "4", "-f", "mjpeg", str(dst)]
+    try:
+        done = subprocess.run(cmd, capture_output=True, timeout=20)
+        return done.returncode == 0 and dst.stat().st_size > 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _failed_recently(key: str) -> bool:
+    with _THUMB_LOCK:
+        until = _THUMB_FAILED.get(key)
+        if until is None:
+            return False
+        if time.monotonic() < until:
+            return True
+        _THUMB_FAILED.pop(key, None)
+        return False
+
+
+def _remember_failure(key: str) -> None:
+    with _THUMB_LOCK:
+        if len(_THUMB_FAILED) >= _THUMB_FAILED_MAX:
+            _THUMB_FAILED.clear()
+        _THUMB_FAILED[key] = time.monotonic() + THUMB_TTL_SECONDS
+
+
+def thumb_for(source: Path, width: int) -> Path | None:
+    """The ``width`` thumbnail of ``source``, made once on first request; None means 'send the original'.
+
+    Synchronous (the server is threaded). Written to a temp file and renamed, so a reader never sees a
+    half-written picture; two requests racing for the same key both scale and the last rename wins. A
+    failure is remembered for THUMB_TTL_SECONDS so a bad picture is not re-run on every page load."""
+    width = parse_width(width)
+    if width is None:
+        return None
+    try:
+        dst = thumb_path(source, width)
+    except OSError:
+        return None
+    if dst.is_file():
+        return dst
+    key = dst.name
+    if _failed_recently(key):
+        return None
+    temp = dst.with_name(f"{dst.name}.{os.getpid()}.{threading.get_ident()}.part")
+    ok = False
+    try:
+        thumb_dir().mkdir(parents=True, exist_ok=True)
+        if _scale(source, temp, width):
+            os.replace(temp, dst)
+            ok = True
+    except OSError:
+        ok = False
+    if not ok:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
+        _remember_failure(key)
+        return None
+    _prune_thumbs()
+    return dst
+
+
+def _prune_thumbs() -> None:
+    """Past MAX_THUMBS thumbnails, drop the oldest by mtime down to about 90 % of it. Never raises."""
+    try:
+        files = [f for f in thumb_dir().iterdir() if f.suffix == ".jpg"]
+        if len(files) <= MAX_THUMBS:
+            return
+
+        def age(f: Path) -> float:
+            try:
+                return f.stat().st_mtime
+            except OSError:
+                return 0.0
+
+        keep = MAX_THUMBS - MAX_THUMBS // 10  # ~90 %, and never below the whole limit for a tiny one
+        for f in sorted(files, key=age)[: len(files) - keep]:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    except Exception:  # noqa: BLE001 - housekeeping must never fail a cover request
+        pass
