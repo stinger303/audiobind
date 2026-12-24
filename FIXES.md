@@ -1,4 +1,113 @@
-# FIXES — pass/wq-2026-12-24-support-3
+# FIXES — pass/wq-2026-12-23-matching-10
+
+## 2026-12-23-matching-10 — MED DATA — Series cache refresh can commit partially
+
+Target `pass/wq-2026-12-23-matching-10` in `/opt/data/wt-wq-2026-12-23-matching-10`, base `3585dbd`,
+fix commit `cf9a3f1`. Source `review-2026-12-23-matching-339f9b7.md`.
+
+The brief cites `audiobind/state.py` lines 379-381. At this HEAD those lines are the `State.__init__`
+connect call, which opens the autocommit connection (`isolation_level=None`). The code the evidence
+describes ("`with self._lock:` followed by the cache upsert, allowlist deletion, insertion and
+revision bump") is `State.series_cache_put`, now at `audiobind/state.py:1350`. It was still unfixed at
+base, so this finding does not repeat a fix that already landed.
+
+### The problem, at base
+
+`series_cache_put` held `self._lock` only. On the autocommit connection, each of the four statements
+committed by itself:
+
+1. the `series_cache` upsert (new payload)
+2. `DELETE FROM series_asins` (old cover allowlist)
+3. `executemany INSERT INTO series_asins` (new allowlist)
+4. `_bump_series_rev_locked()`
+
+An interruption after statement 1 or 2 left the new listing saved with an empty or partial cover
+allowlist, and `series_rev` did not move, so `/api/state` never told the page anything had changed.
+
+### What changed
+
+- `audiobind/state.py`: `series_cache_put` now runs under `with self._lock, self._txn():`, the same
+  pattern as `series_pref_set` next to it. The upsert, allowlist replacement and rev bump commit
+  together, or `_txn()` rolls them all back. That is a one-line change. Its callers
+  (`series.py` 385/391/393, `docs/verify-page.py`, `scripts/perf_pages.py`) call it from outside any
+  transaction, so no `_txn()` ends up nested.
+
+### Tests
+
+New file `tests/test_series_cache_atomic.py`, 2 tests:
+
+- `test_interrupted_refresh_leaves_the_previous_listing_whole` stores a listing, then swaps
+  `state.connection` for a proxy that raises while the new allowlist rows are being written (statement
+  3). After the raise it checks four things: the payload is still the old one, the old ASIN is still
+  allowed, the new ASIN is not, and `series_rev` has not moved. It also checks that no transaction is
+  left open.
+- `test_completed_refresh_replaces_listing_allowlist_and_rev_together` checks the normal path:
+  everything is replaced, rev +1, and no transaction is left open.
+
+Before the fix, on this worktree with `state.py` unpatched:
+
+```
+AssertionError: {'title': 'new'} != {'title': 'old'}
+ : new listing persisted without its allowlist
+Ran 2 tests in 0.038s
+FAILED (failures=1)
+```
+
+After the fix, the new file plus every test file that calls `series_cache_put`
+(test_series, test_series_slots, test_series_edition, test_series_completion, test_first_run_polish,
+test_wishlist, test_audit_b):
+
+```
+Ran 178 tests in 13.610s
+OK
+```
+
+### Gate (run after commit `cf9a3f1`)
+
+`python3 -m unittest discover -s tests -q`:
+
+```
+----------------------------------------------------------------------
+Ran 4832 tests in 1124.925s
+
+OK
+
+[exited with code 0]
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py`, run through
+`/opt/data/briefs/tools/wq_2026_12_23_matching_10_gate.py verify`, which sets VERIFY_PORT
+in-process. verify-page calls `series_cache_put` itself, so it also runs the new transaction path:
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .` (ruff 0.17.4 at `~/.local/bin`, which is not on PATH, run
+through the same gate script):
+
+```
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+
+exit 0
+```
+
+`ruff check . --statistics` (`ruff_stats_s5.py --base=3585dbd`): HEAD and base are identical at
+1140 findings (1046 E501, 26 I001, 20 F401, 16 B905, 15 UP031, 4 F541, ...), and there are zero
+`invalid-syntax` findings.
+
+`tests.matchbench` was not run. The change is confined to `State.series_cache_put` (the series-shelf
+cache) and touches no matching, tiering or unit selection.
+
+### Needs decision
+
+None.
+
+---
 
 ## 2026-12-24-support-3 — HIGH SECURITY — Saving a new Audiobookshelf address sends the old token to it
 
