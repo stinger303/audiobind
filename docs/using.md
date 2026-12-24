@@ -123,6 +123,12 @@ both series. Every series the catalog lists for the book counts. Words like *Col
 or *Series* are ignored, and so is the author's name, so "The Lincoln Lawyer Collection - Michael
 Connelly" agrees with "A Lincoln Lawyer Novel". A catalog entry with no series contradicts nothing.
 
+When two candidates score close together, both are checked against Audnex, the second catalog source.
+If Audnex has a record for the leading candidate and it gives a different title, author or runtime,
+the leader gives way to a close rival that Audnex does back. If there is no such rival, the leader
+stays the suggestion but is graded Low, and its note says Audnex disagrees. A missing Audnex record
+is not a disagreement and changes nothing.
+
 The narrator counts when both sides name one. Your side is the name's `(Read by X)` / `(Narrated by X)`.
 If the name says nothing, it is the first file's `narrator` tag, or a `composer` / `comment` tag that
 says "read by X". A bare composer or artist tag is never taken as the narrator. When a match would

@@ -284,6 +284,47 @@ class TestCorroboration(unittest.TestCase):
         self.assertEqual(match.confidence, "HIGH")
         self.assertFalse(match.alternates[0]["corroborated"])
 
+    def test_a_leader_audnex_contradicts_is_held_when_no_rival_is_backed(self):
+        # 2026-12-23-matching-5: Audnex names another title and author for the leader's ASIN and the
+        # close rival has no record. Before the fix the leader kept HIGH (margin 0.086)
+        exact = product("B0EXACT", MONEYBALL, LEWIS, 10.0)
+        near = product("B0NEAR", "Moneyballing", LEWIS, 10.0)
+        records = {"B0EXACT": audnex("B0EXACT", "The Big Short", "Someone Else", 600)}
+        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], records, exact.hours)
+        self.assertEqual(match.asin, "B0EXACT")  # still the suggestion: a person confirms or picks
+        self.assertIs(match.corroborated, False)
+        self.assertGreaterEqual(match.margin, 0.05)  # the margin alone would have said HIGH
+        self.assertEqual(match.confidence, "LOW")
+        self.assertIn("B0EXACT", match.corroboration_note)
+        self.assertEqual(pipeline.choose_action(unit("x", "y"), match.confidence, True, {"mp3"}), "review")
+
+    def test_a_runtime_contradiction_holds_the_leader_too(self):
+        exact = product("B0EXACT", MONEYBALL, LEWIS, 10.0)
+        near = product("B0NEAR", "Moneyballing", LEWIS, 10.0)
+        records = {"B0EXACT": audnex("B0EXACT", MONEYBALL, LEWIS, 60)}
+        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], records, exact.hours)
+        self.assertEqual((match.asin, match.corroborated, match.confidence), ("B0EXACT", False, "LOW"))
+
+    def test_an_unknown_leader_keeps_its_grade(self):
+        # no record is "could not say", not a contradiction: the hold is for evidence only
+        exact = product("B0EXACT", MONEYBALL, LEWIS, 10.0)
+        near = product("B0NEAR", "Moneyballing", LEWIS, 10.0)
+        match, _book = run(unit(MONEYBALL, LEWIS), [exact, near], None, exact.hours)
+        self.assertIsNone(match.corroborated)
+        self.assertEqual(match.confidence, "HIGH")
+        self.assertEqual(match.corroboration_note, "")
+
+    def test_grade_holds_a_contradicted_pick_at_low(self):
+        strong = dict(
+            product=butcher_real(), score=1.0, margin=1.0, title_sim=1.0, author_sim=1.0, author_known=True
+        )
+        self.assertEqual(grade(Match(**strong, corroborated=None)), "HIGH")
+        self.assertEqual(grade(Match(**strong, corroborated=True)), "HIGH")
+        self.assertEqual(grade(Match(**strong, corroborated=False)), "LOW")
+        title_only = dict(strong, author_known=False, title_only=True)
+        self.assertEqual(grade(Match(**title_only)), "HIGH")
+        self.assertEqual(grade(Match(**title_only, corroborated=False)), "LOW")
+
     def test_single_candidate_without_an_audnex_record_is_unchanged(self):
         exact, _near = moneyball_pair()
         match, book = run(unit(MONEYBALL, LEWIS), [exact], None, exact.hours)

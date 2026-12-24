@@ -378,6 +378,9 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
     if audit.match.product and audit.match.series_conflict:
         # 2026-12-23-matching-3: the folder's series and the catalog's disagree - why it is LOW
         audit.notes.append(audit.match.series_conflict)
+    if audit.match.product and audit.match.corroboration_note:
+        # 2026-12-23-matching-5: Audnex disagrees with the pick - why it is LOW
+        audit.notes.append(audit.match.corroboration_note)
     if audit.match.product and audit.match.narrator_rank_note:
         # AB-NARRATOR-MATCH: why this recording of the work came first
         audit.notes.append(audit.match.narrator_rank_note)

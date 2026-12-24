@@ -105,6 +105,10 @@ class Match:
     #: 2026-12-23-matching-3: set when the folder names a series and no series the catalog lists for
     #: the pick agrees with it (see series_conflict). Names both; grade() holds the match at LOW
     series_conflict: str = ""
+    #: 2026-12-23-matching-5: set when Audnex has a record for the pick that disagrees with the
+    #: catalog on title, author or runtime (``corroborated`` is False) and no corroborated rival took
+    #: its place. grade() holds the match at LOW: explicit negative evidence goes to a person
+    corroboration_note: str = ""
     #: AB-EDITION-RESOLVE: True when a pin whose known runtime contradicted the files made the one
     #: catalog search a disagreeing pin pays for (see _pin_editions); False on every other match
     edition_searched: bool = False
@@ -579,6 +583,12 @@ def corroborated(product: Product) -> bool | None:
     return True
 
 
+def contradicted_note(product: Product) -> str:
+    """2026-12-23-matching-5: why a pick Audnex contradicts (corroborated() is False) is held."""
+    return (f"Audnex (the second catalog source) has a record for {product.asin} that disagrees with "
+            f"the catalog's '{product.title}' on title, author or runtime - graded LOW{NOT_AUTO}")
+
+
 def _product_from_book(book: dict, default_language: str = "english") -> Product:
     """A Product from an Audnex book record. ``default_language`` stands in for a record that lists
     none: "english" for a pin (never graded), "" (unknown) for a candidate that is graded."""
@@ -796,6 +806,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         runtime_rank_note=_runtime_rank_note(best, local_hours),
         series_promotion=promotion_note if promotion is not None else "",
         series_conflict=series_conflict(unit.series_guess, best["product"]),
+        corroboration_note=contradicted_note(best["product"]) if best["corroborated"] is False else "",
         narrator_rank_note=narrator_note if best is ranked[0] else "",
     )
     if (
@@ -1705,6 +1716,10 @@ def grade(match: Match) -> str:
         return "LOW"
     if match.series_conflict:
         # 2026-12-23-matching-3: the folder names one series, the catalog lists the pick in another
+        return "LOW"
+    if match.corroborated is False:
+        # 2026-12-23-matching-5: Audnex has a record for the pick and it disagrees - explicit negative
+        # evidence, and no corroborated rival took its place. A person decides
         return "LOW"
     if not match.author_known or match.author_from_series:
         if (match.title_only and not match.author_from_series and not language_penalized(match.language)
