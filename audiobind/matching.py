@@ -358,7 +358,9 @@ def position_conflict(wanted: tuple[str, ...], product: Product) -> str:
     The product's positions come from its title, subtitle and catalog sequence (explicit). A
     conflict needs an explicit position on at least one side, a position on both, and no position
     in common: a folder that names no position never vetoes anything, and a number that is part of a
-    title ("Fahrenheit 451") is only weak evidence."""
+    title ("Fahrenheit 451") is only weak evidence. When both sides state a position explicitly only
+    those are compared: a number both titles share ("Book 2 - The Year 99" against Book 3 "The Year
+    99") never cancels the contradiction."""
     q_strong, q_weak = series_positions(*wanted)
     c_strong, c_weak = series_positions(product.title, product.subtitle)
     sequence = (product.sequence or "").strip()
@@ -368,7 +370,10 @@ def position_conflict(wanted: tuple[str, ...], product: Product) -> str:
         c_strong.update(series_positions(sequence)[0])
     if not (q_strong or c_strong):
         return ""
-    q, c = q_strong | q_weak, c_strong | c_weak
+    if q_strong and c_strong:
+        q, c = q_strong, c_strong
+    else:
+        q, c = q_strong | q_weak, c_strong | c_weak
     if not q or not c or q & c:
         return ""
 

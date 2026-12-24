@@ -75,6 +75,21 @@ class TestMatching01SeriesPosition(unittest.TestCase):
         m = run(f"{AUTHOR} - Fahrenheit 451", [product("B0SYNF0451", "Fahrenheit 451", sequence="1")])
         self.assertEqual((m.confidence, m.veto), ("HIGH", ""))
 
+    def test_a_shared_title_number_never_cancels_an_explicit_contradiction(self):
+        # 2026-12-23-matching-4: "99" ends both titles, but the folder says Book 2 and the catalog
+        # says Book 3 - the weak number must not stand in for the explicit positions
+        m = run("Book 2 - The Year 99", [product("B0SYNY0003", "The Year 99", sequence="3")])
+        self.assertEqual((m.asin, m.confidence), ("B0SYNY0003", "LOW"), vars(m))
+        self.assertIn("Book 3", m.veto)
+        self.assertIn("Book 2", m.veto)
+        self.assertNotIn("99", m.veto)
+        # the same pair agrees when the explicit positions agree
+        m = run("Book 3 - The Year 99", [product("B0SYNY0003", "The Year 99", sequence="3")])
+        self.assertEqual(m.veto, "")
+        # one side explicit: the weak numbers still count, so the shared title number stands
+        m = run("Book 2 - The Year 99", [product("B0SYNY0000", "The Year 99")])
+        self.assertEqual(m.veto, "")
+
     def test_parser(self):
         p = matching.series_positions
         self.assertEqual(p("Rise of Empire - Riyria Revelations, Book 2")[0], {"2"})
