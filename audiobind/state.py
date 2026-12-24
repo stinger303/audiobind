@@ -1349,7 +1349,7 @@ class State:
 
     def series_cache_put(self, key: str, ok: bool, payload: dict, asins: list[tuple[str, str]]) -> None:
         """Store one series list, and replace the ASINs it allows the cover proxy to fetch."""
-        with self._lock:
+        with self._lock, self._txn():
             self.connection.execute(
                 "INSERT INTO series_cache (key, fetched_at, ok, payload) VALUES (?,?,?,?) "
                 "ON CONFLICT(key) DO UPDATE SET fetched_at=excluded.fetched_at, ok=excluded.ok, "
