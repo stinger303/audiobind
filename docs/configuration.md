@@ -4,6 +4,11 @@
 
 ## Configuration
 
+The true/false variables (`DRY_RUN`, `WATCH_DRY_RUN`, `WEB_ENABLED`, `TRUSTED_PROXY`, `TRACKER_VIP`)
+take `true` or `false`, or `1`/`0`, `yes`/`no`, `on`/`off`, in any case. Empty means the default.
+Any other value, such as `DRY_RUN=treu`, stops the start with an error that names the variable. A
+typo is never read as `false`.
+
 | Variable | Default | Description |
 |---|---|---|
 | `LIBRARY_ROOT` | `/library` | Source library (writable so Delete can fully remove a book) |
@@ -11,7 +16,7 @@
 | `OUTPUT_FALLBACK_ROOTS` | *(empty)* | Comma-separated output folders this install **no longer writes to**, for books published there before. See [Older output folders](#older-output-folders) |
 | `STATE_DIR` | `/config` | SQLite manifest + `audit.csv`. The manifest (`audiobind.db` and its `-wal`/`-shm`) holds the saved tracker session, client passwords and API tokens, so it is kept owner-only (0600) whatever `UMASK` says |
 | `LOG_FILE` | `<STATE_DIR>/audiobind.log` | Rotating log file (5 MB x 3 backups) written alongside stdout, so it survives a container recreate. Set to an empty string to turn the file log off. An unwritable path logs one warning and carries on with stdout only |
-| `AUTO_CONVERT` | `high` | `high`, `medium` or `off` |
+| `AUTO_CONVERT` | `high` | `high`, `medium` or `off`, in any case. Any other value (`of`, `none`) is a startup error naming the variable, never a quiet fallback to `high` |
 | `SCAN_INTERVAL_MIN` | `30` | Poll interval |
 | `OUTPUT_FORMAT` | `M4B` | `M4B`, `MP3` or `M4B + MP3`: what each book is published as (also in Settings). See [Output format](#output-format) |
 | `AUDIO_BITRATE` | `128k` | Minimum AAC bitrate. A source that is already richer keeps its own bitrate (256k mp3 stays 256k); everything is capped at 320k |

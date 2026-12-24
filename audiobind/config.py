@@ -90,12 +90,36 @@ def _ip_value(name: str, raw: str) -> str:
         raise RuntimeError(f"{name} is not valid: {raw!r} is not an IPv4 or IPv6 address") from None
 
 
-def default_bool(raw: str, default: bool) -> bool:
-    return default if raw == "" else raw.strip().lower() in TRUTHY
+def default_bool(raw: str, default: bool, name: str) -> bool:
+    """A true/false variable, checked at load ("" = ``default``). Anything that is neither a TRUTHY
+    nor a _FALSY word stops the start with a message naming ``name``: a typo such as ``DRY_RUN=treu``
+    must never quietly turn a safety switch off."""
+    text = raw.strip().lower()
+    if text == "":
+        return default
+    if text in TRUTHY:
+        return True
+    if text in _FALSY:
+        return False
+    raise RuntimeError(f"{name} is not valid: {raw.strip()!r} - use true or false "
+                       "(also accepted: 1/0, yes/no, on/off)")
 
 
 def _env_bool(name: str, default: bool) -> bool:
-    return default_bool(_env(name, ""), default)
+    return default_bool(_env(name, ""), default, name)
+
+
+AUTO_CONVERT_MODES = ("high", "medium", "off")
+
+
+def _auto_convert(raw: str) -> str:
+    """AUTO_CONVERT, checked at load ("" = high). A typo such as ``off`` mistyped ``of`` stops the
+    start: it must never quietly fall back to converting HIGH matches unseen."""
+    text = raw.strip().lower() or "high"
+    if text not in AUTO_CONVERT_MODES:
+        raise RuntimeError(f"AUTO_CONVERT is not valid: {raw.strip()!r} - use one of "
+                           f"{', '.join(AUTO_CONVERT_MODES)}")
+    return text
 
 
 def _tracker_url(raw: str) -> str:
@@ -568,7 +592,7 @@ class Config:
         proxy, proxy_name = _resolve("TRACKER_PROXY", honoured, ignored)
         home, home_name = _resolve("TRACKER_HOME_IP", honoured, ignored)
         expected, expected_name = _resolve("TRACKER_EXPECTED_EGRESS_IP", honoured, ignored)
-        vip_raw, _ = _resolve("TRACKER_VIP", honoured, ignored)
+        vip_raw, vip_name = _resolve("TRACKER_VIP", honoured, ignored)
         return cls(
             library_root=Path(_env("LIBRARY_ROOT", "/library")),
             output_root=Path(_env("OUTPUT_ROOT", "/output")),
@@ -579,7 +603,7 @@ class Config:
             audio_bitrate=_env("AUDIO_BITRATE", "128k"),
             audio_channels=_env_int("AUDIO_CHANNELS", 2),
             sample_rate=_env_int("SAMPLE_RATE", 44100),
-            auto_convert=_env("AUTO_CONVERT", "high").lower(),
+            auto_convert=_auto_convert(_env("AUTO_CONVERT", "")),
             output_format=_env("OUTPUT_FORMAT", "M4B").strip().upper() or "M4B",
             max_runtime_delta=_runtime_delta(_env("MAX_RUNTIME_DELTA", ""), rejected),
             scan_interval_min=max(1, _env_int("SCAN_INTERVAL_MIN", 30)),
@@ -639,7 +663,7 @@ class Config:
             tracker_proxy=_proxy_value(proxy, proxy_name),
             tracker_home_ip=_ip_value(home_name, home),
             tracker_expected_egress_ip=_ip_value(expected_name, expected),
-            tracker_vip=default_bool(vip_raw, False),
+            tracker_vip=default_bool(vip_raw, False, vip_name),
             ip_updater=_ip_updater(_env("IP_UPDATER", "")),
             hardcover_token=_hardcover_token(os.environ.get("HARDCOVER_TOKEN", "")),
             hardcover_evidence=_hardcover_evidence(_env("HARDCOVER_EVIDENCE", "")),
