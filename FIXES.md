@@ -1,4 +1,124 @@
-# FIXES — pass/wq-2026-12-23-matching-2
+# FIXES — pass/wq-2026-12-23-matching-3
+
+## 2026-12-23-matching-3 — HIGH MATCH — Explicitly contradictory series membership can score HIGH
+
+Target `pass/wq-2026-12-23-matching-3` in `/opt/data/wt-wq-2026-12-23-matching-3`, base `d6d3caa`.
+Source `review-2026-12-23-matching-339f9b7.md`. The cited lines resolve at base: `_series_promotion`
+in `matching.py:1052-1066` only looks at a series contradiction when another candidate agrees
+(`if not agreeing: return None`), so a contradicted pick that has no agreeing rival is never held.
+
+### The problem, reproduced at base
+
+Folder `Mark Arrows/12 Miles Below/Book 1 - The Frozen Realm` (series_guess `12 Miles Below`), with one
+catalog candidate: `The Frozen Realm`, Mark Arrows, series `Twelve Leagues Under` Book 1, 14.5 h, and
+files of 14.5 h. At `d6d3caa`:
+
+```
+B0OTHER001 HIGH 1.0 1.0 ''        # asin, confidence, score, margin, series_promotion
+```
+
+At HIGH the default `AUTO_CONVERT=high` converts it unseen.
+
+### What changed
+
+- `catalog.Product.series_names`: every series title the catalog lists, in order (`series` stays the
+  first). The catalog does not keep that order stable between requests, so a check that read only
+  `series` would hold a multi-series book at LOW on some requests and not others.
+- `matching.series_conflict(series_guess, product)`: a new check that runs on every searched match,
+  whether or not anything was promoted. It returns a note when the folder names a series, the catalog
+  lists the pick in at least one series, and **none** of those series is the folder's. Saying nothing
+  is not a contradiction: no series on either side means no conflict. The comparison uses only the
+  name's distinctive words. Generic words (`series`, `novel`, `collection`, `book`, articles …),
+  numbers and the product's author names are dropped. Two names count as one series when one word set
+  contains the other, or when their `sim` is at least `SERIES_CONFLICT_SIM` (0.85). `_series_key`, which
+  promotion uses, is unchanged.
+- `Match.series_conflict` holds that note, and `grade()` returns LOW when it is set. The note ends with
+  `NOT_AUTO`, so the pipeline's forced-convert rewrite still applies.
+- `pipeline.audit_unit` adds the note to `audit.notes`, so the row shows the reason.
+- `tests/matchbench/bench.py`: `grade_with` (the mutate mirror) and `limiting_reasons` now know the new
+  field. Without it the bench would report "LOW with no reason shown".
+- `docs/using.md`: one paragraph on the new hold.
+
+The first draft compared `_series_key` strings exactly. The match bench failed it with 5 regressions:
+`The Lincoln Lawyer Collection - Michael Connelly/01…05` (folder series) against the catalog's
+`A Lincoln Lawyer Novel`, all correct picks, went HIGH → LOW. That is why the check compares
+distinctive words. Those rows are now unit-test cases.
+
+### Tests
+
+`tests/test_series_promotion.py::TestSeriesConflictGate`, 7 tests:
+- The reproduction above is now LOW, the note names both series, and the note ends with `NOT_AUTO`.
+- The same pick in the folder's series (`12 Miles Below Series`) still grades HIGH.
+- A catalog entry with no series still grades HIGH. So does a folder that names no series.
+- A multi-series `from_audible` record whose *second* series is the folder's grades HIGH, and
+  `series_names` carries both titles.
+- Spelling variants agree: Reacher / Jack Reacher (both ways), with or without "The", the (Spanish)
+  suffix, the Lincoln Lawyer pair, and a folder with nothing distinctive left in its name.
+- `grade()` holds `series_conflict` at LOW whatever the numbers.
+
+At base these fail: the new names do not exist, and the reproduction grades HIGH as shown above.
+
+### Gate output (final tree, code identical to the commit)
+
+```
+$ python3 -m unittest discover -s tests -q
+----------------------------------------------------------------------
+Ran 4795 tests in 1156.173s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py      # VERIFY_PORT set in-process via runpy
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ python3 -m tests.matchbench
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+exit 0
+
+$ python3 -m unittest tests.test_series_promotion tests.test_matchbench -q
+Ran 89 tests in 26.347s
+
+OK
+
+$ ruff check --select E9,F63,F7,F82 .
+/bin/bash: line 1: ruff: command not found
+```
+
+**ruff was not run.** It is not installed in this sandbox (`which ruff` and `python3 -m ruff` both
+fail), and the stats helper in `/opt/data/briefs/tools` is outside the worktree, which this session
+cannot reach. Substitute evidence: `python3 -m py_compile` on all five changed `.py` files succeeds
+(this covers the E9 syntax class), and no added line exceeds 110 columns. The new code adds no
+imports (`sim` and `norm` were already imported) and no f-string without placeholders.
+
+### Not run
+
+- The LibraForge frozen-pool replay (3,612 rows) and the random200 base-vs-branch replay. Both
+  harnesses and the snapshot live under `/opt/data/briefs`, outside the worktree, and access there was
+  blocked. random200 has no committed snapshot, so it would need a new live run. The match bench
+  covers the real library corpus and the adversarial set. This check can only lower a grade, never
+  change a pick, so the risk is correct books held at LOW (false holds), not wrong conversions. A
+  frozen-pool replay is what would count those.
+
+### Needs decision
+
+- **How loose the name comparison is.** The generic-word list, dropping author names, the subset rule
+  and the 0.85 similarity are judgement calls made to clear the Lincoln Lawyer rows. Looser means
+  fewer false holds but more real conflicts missed. The owner should confirm or tighten them,
+  preferably after a frozen-pool replay counts the false holds.
+- **Hold only, no reranking.** A conflicted pick is held at LOW but keeps first place when no rival
+  meets promotion's full corroboration. Ranking a series-agreeing rival above it, or rejecting the
+  pick outright, would change which book is chosen. That is an owner call.
+- **Seen but not fixed (separate defect):** `position_conflict` (`veto`) reads `Product.sequence`,
+  which is the position in the *first* series only. A multi-series book whose first series lists
+  another number (for example `Cosmere` Book 3 versus the folder's `Stormlight Archive` Book 1) is
+  vetoed to LOW, and because the series order is unstable, only on some requests. I found this while
+  writing the multi-series test, whose fixture now uses the same position in both series. Not fixed
+  here because it is a separate defect.
 
 ## 2026-12-23-matching-2 — HIGH BUG — Embedded-tag retry bypasses the abandoned-pin conversion safeguard
 

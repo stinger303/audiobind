@@ -117,6 +117,12 @@ its language all agree with the folder, and its runtime is not outside the toler
 always graded Low and waits for you; its note says which series, book number, author, language and
 runtime agreed. Runtime alone never picks a book.
 
+The other direction holds too. When the folder names a series and the catalog lists the match only
+in other series, the match is graded Low however well its title and author agree. Its note names
+both series. Every series the catalog lists for the book counts. Words like *Collection*, *Novel*
+or *Series* are ignored, and so is the author's name, so "The Lincoln Lawyer Collection - Michael
+Connelly" agrees with "A Lincoln Lawyer Novel". A catalog entry with no series contradicts nothing.
+
 The narrator counts when both sides name one. Your side is the name's `(Read by X)` / `(Narrated by X)`.
 If the name says nothing, it is the first file's `narrator` tag, or a `composer` / `comment` tag that
 says "read by X". A bare composer or artist tag is never taken as the narrator. When a match would

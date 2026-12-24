@@ -809,7 +809,7 @@ def grade_with(match: matching.Match, gates: dict) -> str:
     if not match.product:
         return "NONE"
     if (match.knockoff or match.edition_conflict or match.veto or match.hint_conflict
-            or match.collection_note):
+            or match.collection_note or match.series_conflict):
         return "LOW"
     if match.runtime_note:
         return "LOW"
@@ -847,6 +847,8 @@ def limiting_reasons(match: matching.Match) -> list[str]:
         reasons.append("hint")
     if match.collection_note:
         reasons.append("collection")
+    if match.series_conflict:
+        reasons.append("series")
     if matching.language_penalized(match.language):
         reasons.append("foreign")
     if match.unasked_adaptation or match.missing_adaptation:

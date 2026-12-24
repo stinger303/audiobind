@@ -213,6 +213,9 @@ class Product:
     narrators: list[str] = field(default_factory=list)
     series: str = ""
     sequence: str = ""
+    #: every series name the catalogue lists for the product, in the order given (``series`` is the
+    #: first of them). That order is not stable between requests, so a series check reads all of them
+    series_names: list[str] = field(default_factory=list)
     hours: float = 0.0
     language: str = ""
     year: str = ""
@@ -241,6 +244,7 @@ class Product:
             narrators=[n.get("name", "") for n in (raw.get("narrators") or []) if n.get("name")],
             series=series[0].get("title", "") if series else "",
             sequence=str(series[0].get("sequence", "") or "") if series else "",
+            series_names=[s.get("title", "") for s in series if isinstance(s, dict) and s.get("title")],
             hours=round(float(raw.get("runtime_length_min") or 0) / 60, 2),
             language=raw.get("language", ""),
             year=(raw.get("release_date") or "")[:4],

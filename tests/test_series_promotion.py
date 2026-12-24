@@ -254,5 +254,66 @@ class TestRuntimePerturbation(Base):
                     self.assertTrue(m.series_promotion)
 
 
+class TestSeriesConflictGate(Base):
+    """2026-12-23-matching-3: a pick whose catalog series contradicts the folder's is never HIGH, on
+    title evidence or not - independent of whether another candidate could be promoted over it."""
+
+    def test_an_exact_title_and_author_in_another_series_is_held_at_low(self):
+        m = run(TMB_FOLDER, [p("B0OTHER001", "The Frozen Realm", ARROWS, "Twelve Leagues Under", "1", 14.5)],
+                14.5)
+        self.assertEqual(m.asin, "B0OTHER001")
+        self.assertEqual(m.series_promotion, "")
+        self.assertEqual(m.confidence, "LOW")
+        self.assertIn("'Twelve Leagues Under'", m.series_conflict)
+        self.assertIn("'12 Miles Below'", m.series_conflict)
+        self.assertTrue(m.series_conflict.endswith(matching.NOT_AUTO))
+
+    def test_the_same_pick_in_the_folders_series_still_grades_high(self):
+        m = run(TMB_FOLDER, [p("B0RIGHT001", "The Frozen Realm", ARROWS, "12 Miles Below Series", "1", 14.5)],
+                14.5)
+        self.assertEqual((m.confidence, m.series_conflict), ("HIGH", ""))
+
+    def test_catalog_silence_is_no_conflict(self):
+        m = run(TMB_FOLDER, [p("B0RIGHT001", "The Frozen Realm", ARROWS, hours=14.5)], 14.5)
+        self.assertEqual((m.confidence, m.series_conflict), ("HIGH", ""))
+
+    def test_no_series_in_the_folder_is_no_conflict(self):
+        m = run(f"{ARROWS}/The Frozen Realm",
+                [p("B0OTHER001", "The Frozen Realm", ARROWS, "Twelve Leagues Under", "1", 14.5)], 14.5)
+        self.assertEqual((m.confidence, m.series_conflict), ("HIGH", ""))
+
+    def test_any_series_the_catalog_lists_may_agree(self):
+        # a multi-series book: the catalog's first series is not the folder's, a later one is (and
+        # the catalog does not keep that order stable between requests)
+        product = Product.from_audible({
+            "asin": "B0RIGHT001", "title": "The Frozen Realm", "authors": [{"name": ARROWS}],
+            "series": [{"title": "Arrowverse", "sequence": "1"}, {"title": TMB, "sequence": "1"}],
+            "runtime_length_min": 870, "language": "english"})
+        self.assertEqual(product.series_names, ["Arrowverse", TMB])
+        m = run(TMB_FOLDER, [product], 14.5)
+        self.assertEqual((m.confidence, m.series_conflict), ("HIGH", ""))
+
+    def test_a_shorter_or_longer_spelling_of_the_same_series_agrees(self):
+        product = p("B0X", "T", "A")
+        for folder, catalog_name in (("Reacher", "Jack Reacher"), ("Jack Reacher", "Reacher"),
+                                     ("The Stormlight Archive", "Stormlight Archive"),
+                                     ("Dungeon Crawler Carl", "Dungeon Crawler Carl (Spanish)"),
+                                     # the match bench's Lincoln Lawyer rows: generic words, the author
+                                     ("The Lincoln Lawyer Collection - Michael Connelly",
+                                      "A Lincoln Lawyer Novel"),
+                                     # nothing distinctive left on the folder side: no evidence either way
+                                     ("Michael Connelly Collection", "Harry Bosch")):
+            with self.subTest(folder=folder, catalog=catalog_name):
+                listed = replace(product, authors=["Michael Connelly"], series=catalog_name)
+                self.assertEqual(matching.series_conflict(folder, listed), "")
+        self.assertTrue(matching.series_conflict(TMB, replace(product, series="Twelve Leagues Under")))
+
+    def test_grade_holds_a_series_conflict_at_low_whatever_the_numbers(self):
+        m = matching.Match(product=p("B0X", "T", "A"), title_sim=1.0, author_sim=1.0, margin=1.0,
+                           author_known=True, language="english", series_conflict="why")
+        self.assertEqual(matching.grade(m), "LOW")
+        self.assertEqual(matching.grade(replace(m, series_conflict="")), "HIGH")
+
+
 if __name__ == "__main__":
     unittest.main()

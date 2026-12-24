@@ -102,6 +102,9 @@ class Match:
     #: language all agree with the folder, and runtime raised no veto. Names that corroboration;
     #: grade() holds it at LOW - a weak title is never converted unseen
     series_promotion: str = ""
+    #: 2026-12-23-matching-3: set when the folder names a series and no series the catalog lists for
+    #: the pick agrees with it (see series_conflict). Names both; grade() holds the match at LOW
+    series_conflict: str = ""
     #: AB-EDITION-RESOLVE: True when a pin whose known runtime contradicted the files made the one
     #: catalog search a disagreeing pin pays for (see _pin_editions); False on every other match
     edition_searched: bool = False
@@ -787,6 +790,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         collection_note=_collection_note(best),
         runtime_rank_note=_runtime_rank_note(best, local_hours),
         series_promotion=promotion_note if promotion is not None else "",
+        series_conflict=series_conflict(unit.series_guess, best["product"]),
         narrator_rank_note=narrator_note if best is ranked[0] else "",
     )
     if (
@@ -1064,6 +1068,48 @@ def _contradicted(entry: dict, series: str, position: str) -> str:
     if found and found != position:
         return f"it is Book {found}"
     return ""
+
+
+#: 2026-12-23-matching-3: a catalog series name this similar to the folder's is a spelling of it
+SERIES_CONFLICT_SIM = 0.85
+#: words that say "a series" without naming one: "The Lincoln Lawyer Collection" and "A Lincoln
+#: Lawyer Novel" are one series. Only the conflict gate drops them; _series_key is unchanged
+_SERIES_GENERIC_WORDS = frozenset(
+    "a an the of and series saga sagas trilogy duology novel novels book books collection collections "
+    "omnibus complete chronicle".split()
+)
+
+
+def _series_words(name: str, authors: list[str]) -> set[str]:
+    """The words of a series name that name it: generic series words, numbers and the author's
+    names dropped ("The Lincoln Lawyer Collection - Michael Connelly" -> {"lincoln", "lawyer"})."""
+    drop = _SERIES_GENERIC_WORDS | {w for a in authors or [] for w in norm(a).split()}
+    return {w for w in norm(name or "").split() if w not in drop and not w.isdigit()}
+
+
+def _same_series(folder: set[str], listed: set[str]) -> bool:
+    """The two series names name one series: one's distinctive words all inside the other's
+    ("Reacher" / "Jack Reacher"), or spelled within SERIES_CONFLICT_SIM of each other."""
+    if folder <= listed or listed <= folder:
+        return True
+    return sim(" ".join(sorted(folder)), " ".join(sorted(listed))) >= SERIES_CONFLICT_SIM
+
+
+def series_conflict(series_guess: str, product: Product) -> str:
+    """2026-12-23-matching-3: why the catalog's series membership contradicts the folder's, or "".
+
+    Only an explicit contradiction counts: the folder names a series and the catalog lists the
+    product in one or more series, none of which is the folder's. Silence on either side - or a name
+    with nothing distinctive left in it ("Stephen King Collection" for a Stephen King book) - is no
+    conflict. Every series the catalog lists is read, not just the first (its order is unstable)."""
+    authors = product.authors
+    folder = _series_words(series_guess, authors)
+    names = [n for n in (product.series_names or [product.series]) if _series_words(n, authors)]
+    if not folder or not names or any(_same_series(folder, _series_words(n, authors)) for n in names):
+        return ""
+    listed = " / ".join(f"'{n}'" for n in names)
+    return (f"your folder names the series '{series_guess}' but the catalog lists '{product.title}' in "
+            f"{listed} - graded LOW{NOT_AUTO}")
 
 
 def _series_promotion(ranked: list[dict], best: dict, floor_ok: bool, series_guess: str,
@@ -1651,6 +1697,9 @@ def grade(match: Match) -> str:
         return "LOW"
     if match.series_promotion:
         # AB-MATCH-L23: published on series evidence, not on its title - a person confirms it
+        return "LOW"
+    if match.series_conflict:
+        # 2026-12-23-matching-3: the folder names one series, the catalog lists the pick in another
         return "LOW"
     if not match.author_known or match.author_from_series:
         if (match.title_only and not match.author_from_series and not language_penalized(match.language)
