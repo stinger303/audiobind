@@ -148,6 +148,15 @@ def _current_path() -> Path:
     return index_dir() / "current.json"
 
 
+def _journal_path() -> Path:
+    return index_dir() / "install.json"
+
+
+#: the only names an installation journal may move; a journal naming anything else is not acted on
+_INSTALL_NAMES = frozenset({"meta.sqlite", "meta.sqlite.tmp", "meta.sqlite.gz", "meta.sqlite.gz.prev",
+                            "meta.sqlite.gz.part"})
+
+
 # ---------------------------------------------------------------------------------------------- settings
 def enabled() -> bool:
     return str(effective_val("index_enabled") or "off").strip().lower() == "on"
@@ -662,17 +671,112 @@ def _download(src: dict) -> tuple[int, str]:
     return total, digest.hexdigest()
 
 
+def _fsync_dir() -> None:
+    try:
+        fd = os.open(index_dir(), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _write_journal(journal: dict) -> None:
+    tmp = _journal_path().with_suffix(".json.tmp")
+    with open(tmp, "w") as handle:
+        handle.write(json.dumps(journal, sort_keys=True))
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, _journal_path())
+    _fsync_dir()
+
+
+def _install(moves: list[tuple[Path, Path]], record: dict) -> None:
+    """Move files into place and write the record that describes them, as one recoverable transaction.
+
+    The live file, the two compressed copies and current.json are four things a crash can leave describing
+    different releases (and a rollback then refuses a copy whose checksum no longer matches its record). So
+    the whole plan - every move, in order, and the record - is written to install.json *first*; each move
+    is noted there as it is made; the journal is removed only after the record is written. An interrupted
+    installation is finished by ``_recover()`` before anything else touches the directory."""
+    journal = {"moves": [[src.name, dst.name] for src, dst in moves], "record": record, "done": 0}
+    _write_journal(journal)
+    _apply(journal)
+
+
+def _apply(journal: dict) -> None:
+    with _DB_LOCK:
+        _close()
+        try:
+            moves = journal["moves"]
+            for step in range(int(journal.get("done") or 0), len(moves)):
+                src, dst = (index_dir() / name for name in moves[step])
+                # absent: this move was made and the interruption came before it was noted
+                if src.exists():
+                    os.replace(src, dst)
+                journal = {**journal, "done": step + 1}
+                _write_journal(journal)
+            _write_current(journal["record"])
+            _fsync_dir()
+            _discard(_journal_path())
+        finally:
+            reset()
+
+
+def _read_journal() -> dict | None:
+    """The pending installation, or None. Raises ValueError for a journal that cannot be acted on."""
+    try:
+        journal = json.loads(_journal_path().read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"the installation journal is unreadable ({exc})") from exc
+    moves = journal.get("moves") if isinstance(journal, dict) else None
+    if not (isinstance(moves, list) and isinstance(journal.get("record"), dict)
+            and isinstance(journal.get("done", 0), int)
+            and all(isinstance(m, list) and len(m) == 2 and all(n in _INSTALL_NAMES for n in m)
+                    for m in moves)):
+        raise ValueError("the installation journal is not a plan this version can finish")
+    return journal
+
+
+def _recover() -> None:
+    """Finish an installation that was interrupted, so the live file, the compressed copies and the record
+    describe the same releases again. A journal that cannot be read is dropped together with what the
+    record claims (the next refresh downloads afresh and a rollback has nothing to trust); it is never
+    guessed at."""
+    _discard(_journal_path().with_suffix(".json.tmp"))  # a plan that was never written never started
+    try:
+        journal = _read_journal()
+    except ValueError as exc:
+        log.warning("catalog index: %s; the index record was cleared and will be fetched again", exc)
+        with _DB_LOCK:
+            _write_current({})
+            _discard(_journal_path())
+            reset()
+        return
+    if journal is not None:
+        log.warning("catalog index: finishing an installation that was interrupted")
+        _apply(journal)
+
+
+def _discard_leftovers(*paths: Path) -> None:
+    """Drop the .part / .tmp of a failed attempt, unless a pending installation still needs them."""
+    if not _journal_path().exists():
+        _discard(*paths)
+
+
 def _commit(meta: dict) -> None:
     """Swap the verified, unpacked index in. The live file is replaced atomically; the compressed copy it
     came from becomes the one rollback copy and the one before that is deleted."""
-    with _DB_LOCK:
-        _close()
-        os.replace(_tmp_path(), db_path())
-        if _gz_path().exists():
-            os.replace(_gz_path(), _prev_path())
-        os.replace(_part_path(), _gz_path())
-        _write_current(meta)
-        reset()
+    moves = [(_tmp_path(), db_path())]
+    if _gz_path().exists():
+        moves.append((_gz_path(), _prev_path()))
+    moves.append((_part_path(), _gz_path()))
+    _install(moves, meta)
 
 
 def refresh(*, force: bool = False) -> dict:
@@ -686,6 +790,7 @@ def refresh(*, force: bool = False) -> dict:
         return _result("running", "an update is already running")
     _set_progress(active=True, phase="checking", done=0, total=0, message="", outcome="")
     try:
+        _recover()
         why = busy_reason()
         if why:
             return _finish(_result("skipped", f"not now: {why}"))
@@ -699,7 +804,7 @@ def refresh(*, force: bool = False) -> dict:
         return _finish(_refresh_locked(current, now))
     except Exception as exc:  # noqa: BLE001 - never an error the owner sees; one line, one result
         _refresh_not_before = time.time() + REFRESH_RETRY_S
-        _discard(_part_path(), _tmp_path())
+        _discard_leftovers(_part_path(), _tmp_path())
         log.warning("catalog index refresh failed: %s", exc)
         return _finish(_result("failed", f"failed: {exc}"))
     finally:
@@ -771,6 +876,7 @@ def rollback() -> dict:
     if not _REFRESH_LOCK.acquire(blocking=False):
         return _result("running", "an update is already running")
     try:
+        _recover()
         why = busy_reason()
         if why:
             return _result("skipped", f"not now: {why}")
@@ -790,17 +896,14 @@ def rollback() -> dict:
         if problem:
             _discard(_tmp_path())
             return _result("failed", f"failed: the previous copy is not a usable index ({problem})")
-        with _DB_LOCK:
-            _close()
-            os.replace(_tmp_path(), db_path())
-            os.replace(_prev_path(), _gz_path())  # the copy rolled back from is replaced, not kept twice
-            _write_current({"tag": prev.get("tag") or "", "sha256": prev["sha256"], "size": prev.get("size"),
-                            "fetched_at": time.time(), "checked_at": time.time(), "prev": None,
-                            "skip_sha": current.get("sha256")})
-            reset()
+        # the copy rolled back from is replaced, not kept twice
+        _install([(_tmp_path(), db_path()), (_prev_path(), _gz_path())],
+                 {"tag": prev.get("tag") or "", "sha256": prev["sha256"], "size": prev.get("size"),
+                  "fetched_at": time.time(), "checked_at": time.time(), "prev": None,
+                  "skip_sha": current.get("sha256")})
         return _result("downloaded", "went back to the previous index")
     except Exception as exc:  # noqa: BLE001
-        _discard(_tmp_path())
+        _discard_leftovers(_tmp_path())
         log.warning("catalog index rollback failed: %s", exc)
         return _result("failed", f"failed: {exc}")
     finally:

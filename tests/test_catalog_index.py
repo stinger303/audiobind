@@ -6,12 +6,14 @@ has the same table and column names as schema_version 14 and two works that shar
 (``jh-2005``), which is the trap the (work_id, recording_id) join exists for.
 """
 
+import contextlib
 import dataclasses
 import gzip
 import hashlib
 import io
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import time
@@ -412,6 +414,10 @@ class FakeNet:
 KEPT_WITH_PREVIOUS = ["current.json", "meta.sqlite", "meta.sqlite.gz", "meta.sqlite.gz.prev"]
 
 
+class _Crash(BaseException):
+    """The process stopping mid-installation: nothing in the module gets to handle it."""
+
+
 class TestRefresh(IndexCase):
     def setUp(self):
         super().setUp()
@@ -580,6 +586,110 @@ class TestRefresh(IndexCase):
         again = self.run_refresh(net, force=True)
         self.assertEqual(again["outcome"], "current")
         self.assertFalse(net.downloaded())
+
+    def assert_consistent(self, release_srcs):
+        """The live file, both compressed copies and the record describe the same releases, and a rollback
+        from here is accepted (2026-12-23-matching-11)."""
+        index = catalog_index.index_dir()
+        record = catalog_index._read_current()
+        live_gz = (index / "meta.sqlite.gz").read_bytes()
+        self.assertEqual(record.get("sha256"), sha(live_gz), "the record names the live compressed copy")
+        self.assertEqual(catalog_index.db_path().read_bytes(), gzip.decompress(live_gz),
+                         "the live file was unpacked from the copy the record names")
+        prev = record.get("prev") or {}
+        if (index / "meta.sqlite.gz.prev").exists() and prev.get("sha256"):
+            self.assertEqual(prev["sha256"], sha((index / "meta.sqlite.gz.prev").read_bytes()),
+                             "the previous copy matches the checksum recorded for it")
+        self.assertFalse(any(n in self.dir_files() for n in ("install.json", "meta.sqlite.tmp",
+                                                             "meta.sqlite.gz.part")))
+        return release_srcs[record["sha256"]]
+
+    def interrupted(self, action, k, *, after, exc):
+        """Run ``action`` with its k-th os.replace interrupted (before or after the rename is made).
+        Returns True when the k-th rename was reached."""
+        real, seen = os.replace, [0]
+
+        def replace(src, dst, *args, **kwargs):
+            seen[0] += 1
+            if seen[0] == k:
+                if after:
+                    real(src, dst, *args, **kwargs)
+                raise exc("interrupted")
+            return real(src, dst, *args, **kwargs)
+
+        with mock.patch("os.replace", side_effect=replace):
+            try:
+                action()
+            except _Crash:
+                pass
+        catalog_index.reset()  # a restart: nothing held over in memory
+        return seen[0] >= k
+
+    @contextlib.contextmanager
+    def fresh_state(self):
+        """An empty index directory; the sweep's warnings are expected, so they are captured, not shown."""
+        shutil.rmtree(catalog_index.index_dir(), ignore_errors=True)
+        catalog_index.reset()
+        with self.assertLogs("audiobind", level="DEBUG"):
+            catalog_index.log.debug("sweep step")
+            yield
+
+    def test_an_installation_interrupted_at_any_step_is_finished_and_rollback_still_works(self):
+        gz3 = gz_of(build_index(self.work / "src3.sqlite", extra_works=[("w-newer", "Newest Book", "p-zed")]))
+        srcs = {sha(self.gz1): "one", sha(self.gz2): "two", sha(gz3): "three"}
+        for exc in (_Crash, OSError):
+            for after in (False, True):
+                for k in range(1, 40):
+                    with self.subTest(exc=exc.__name__, after=after, k=k), self.fresh_state():
+                        self.run_refresh(FakeNet(self.gz1, tag="one"), force=True)
+                        self.run_refresh(FakeNet(self.gz2, tag="two"), force=True)
+                        reached = self.interrupted(
+                            lambda: self.run_refresh(FakeNet(gz3, tag="three"), force=True), k,
+                            after=after, exc=exc)
+                        # the next attempt (the daemon's, after a restart) finds the directory as it was left
+                        self.run_refresh(FakeNet(gz3, tag="three"), force=True)
+                        self.assertEqual(self.assert_consistent(srcs), "three")
+                        result = catalog_index.rollback()
+                        self.assertEqual(result["outcome"], "downloaded", result)
+                        self.assertEqual(self.assert_consistent(srcs), "two")
+                    if not reached:
+                        break
+                self.assertLess(k, 39, "the sweep reached a run with no interruption")
+
+    def test_a_rollback_interrupted_at_any_step_is_finished_and_not_reported_current(self):
+        srcs = {sha(self.gz1): "one", sha(self.gz2): "two"}
+        for exc in (_Crash, OSError):
+            for after in (False, True):
+                for k in range(1, 40):
+                    with self.subTest(exc=exc.__name__, after=after, k=k), self.fresh_state():
+                        self.run_refresh(FakeNet(self.gz1, tag="one"), force=True)
+                        self.run_refresh(FakeNet(self.gz2, tag="two"), force=True)
+                        reached = self.interrupted(catalog_index.rollback, k, after=after, exc=exc)
+                        # the same release is offered again: it must not be called current unless it is live
+                        self.run_refresh(FakeNet(self.gz2, tag="two"), force=True)
+                        live = self.assert_consistent(srcs)
+                        if live == "one":
+                            self.assertEqual(catalog_index._read_current().get("skip_sha"), sha(self.gz2))
+                        else:  # the rollback never began: it can still be made
+                            self.assertEqual(catalog_index.rollback()["outcome"], "downloaded")
+                            self.assertEqual(self.assert_consistent(srcs), "one")
+                    if not reached:
+                        break
+                self.assertLess(k, 39, "the sweep reached a run with no interruption")
+
+    def test_an_unreadable_journal_is_dropped_with_the_record_and_never_guessed_at(self):
+        self.run_refresh(FakeNet(self.gz1, tag="one"), force=True)
+        catalog_index._journal_path().write_text('{"moves": [["../../etc/passwd", "meta.sqlite"]], '
+                                                 '"record": {}, "done": 0}')
+        net = FakeNet(self.gz1, tag="one")
+        with self.assertLogs("audiobind", level="WARNING") as logged:
+            result = self.run_refresh(net, force=True)
+        self.assertTrue(any("journal" in r.getMessage() for r in logged.records))
+        self.assertEqual(result["outcome"], "downloaded", "the record was cleared, so it is fetched afresh")
+        self.assertTrue(net.downloaded())
+        self.assertEqual(self.dir_files(), KEPT_WITH_PREVIOUS)
+        self.assertIsNone(catalog_index._read_current().get("prev"), "no previous copy is vouched for")
+        self.assertEqual(catalog_index.rollback()["outcome"], "failed")
 
     def test_a_custom_asset_address_reads_its_checksum_beside_it(self):
         with mock.patch.object(CONFIG, "index_url", "https://mirror.invalid/x/meta.sqlite.gz"):

@@ -107,6 +107,9 @@ publishing at HIGH or one you pinned.
   (downloaded N MB, already current, or failed with the reason).
 * **Safe to fail.** The download is verified against its published sha256 before anything else; a mismatch
   keeps the old copy. A missing, damaged or wrong-version file means no candidates and one log line.
+  Installing (and rolling back) is journaled in `index/install.json`: if the container stops part-way, the
+  next update or rollback finishes the installation first, so the live file, the rollback copy and the
+  checksums recorded for them always describe the same releases.
 
 ## Download clients
 
