@@ -51,6 +51,12 @@ def _names(value) -> list[str]:
 
 def series_entry(state, asin: str) -> dict | None:
     """A book from a stored series listing, with its series name and author (cache only)."""
+    found = _series_record(state, asin)
+    return found[0] if found else None
+
+
+def _series_record(state, asin: str) -> tuple[dict, float] | None:
+    """(series_entry, when that listing was fetched) or None."""
     try:
         shelf = series_mod.aggregate(state, refresh=False)
     except Exception:  # noqa: BLE001 - a series problem must not break an add
@@ -62,12 +68,23 @@ def series_entry(state, asin: str) -> dict | None:
         for section in ("missing", "marked", "extras") for entry in view[section] if entry["asin"] == asin
     )
     known = next(entries, None)
+    fetched_at = None
     if known is None:
-        known = next(((key, entry) for key, entry, _ in series_mod.cached_alternatives(state, asin)), None)
+        alt = next(((key, entry) for key, entry, _ in series_mod.cached_alternatives(state, asin)), None)
+        if alt is not None:
+            record = state.series_cache_all().get(alt[0]) or {}
+            fetched_at = (record.get("payload") or {}).get("fetched_at")
+        known = alt
     if known is None:
         return None
     key, entry = known
     view = views.get(key, {})
+    if fetched_at is None:
+        fetched_at = view.get("fetched_at")
+    try:
+        when = float(fetched_at or 0)
+    except (TypeError, ValueError):
+        when = 0.0
     return {
         "asin": asin,
         "title": str(entry.get("title") or ""),
@@ -75,16 +92,17 @@ def series_entry(state, asin: str) -> dict | None:
         "series": str(view.get("name") or ""),
         "sequence": str(entry.get("sequence") or entry.get("n") or ""),
         "hours": entry.get("hours") or 0,
-    }
+    }, when
 
 
 def known_product(state, asin: str) -> dict | None:
-    """What the server already knows about an ASIN: a catalog result a Discover page showed,
-    else a series listing entry. Known metadata always wins over what a client posts."""
-    seen = state.catalog_seen(asin)
-    if seen and seen.get("title"):
-        return {"asin": asin, **{k: seen.get(k) for k in ("title", "authors", "series", "sequence", "hours")}}
-    return series_entry(state, asin)
+    """What the server already knows about an ASIN: the freshest of an unexpired catalog result a
+    Discover page showed and a series listing entry. Known metadata always wins over what a client posts."""
+    seen = state.catalog_seen_record(asin)
+    listed = _series_record(state, asin)
+    if seen and seen[0].get("title") and not (listed and listed[0].get("title") and listed[1] > seen[1]):
+        return {"asin": asin, **{k: seen[0].get(k) for k in ("title", "authors", "series", "sequence", "hours")}}
+    return listed[0] if listed else None
 
 
 def catalog_authors(asin: str) -> list[str]:

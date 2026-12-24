@@ -14,7 +14,7 @@ from unittest import mock
 from audiobind import auth as auth_mod
 from audiobind import catalog, discover, series, web
 from audiobind.config import CONFIG
-from audiobind.state import State, UnitState
+from audiobind.state import CATALOG_SEEN_TTL_SECONDS, State, UnitState
 
 try:
     from live import LiveServerCase, seed_account
@@ -26,7 +26,7 @@ def item(asin, title="A Book", authors=("Someone",), **extra):
     return {"asin": asin, "title": title, "authors": list(authors), **extra}
 
 
-def store_series(state, name="Jack Reacher", author="Lee Child", owned=(1, 2), total=5):
+def store_series(state, name="Jack Reacher", author="Lee Child", owned=(1, 2), total=5, fetched_at=None):
     """Two owned books plus a stored five-book listing: #3-#5 are missing."""
     for n in owned:
         detail = {"match": {"asin": "", "title": f"Book {n}", "authors": [author],
@@ -37,7 +37,7 @@ def store_series(state, name="Jack Reacher", author="Lee Child", owned=(1, 2), t
                 "image": f"https://m.media-amazon.com/images/I/J{n}.jpg"} for n in range(1, total + 1)]
     state.series_cache_put(series.group_key(name, author), True,
                            {"series_asin": "B0SERIES01", "title": name, "entries": entries,
-                            "fetched_at": time.time()},
+                            "fetched_at": time.time() if fetched_at is None else fetched_at},
                            [(e["asin"], e["image"]) for e in entries])
     return entries
 
@@ -130,6 +130,42 @@ class TestWishlistItem(StateCase):
         self.assertEqual(row["sequence"], "4")
         self.assertEqual(row["hours"], 10.5)
         self.assertEqual(row["origin"], "series")
+
+    # 2026-12-23-matching-12: an expired Discover record must not outrank a fresher series listing
+    def _seen(self, asin, age_seconds, hours=3.0, title="Stale Title"):
+        self.state.catalog_seen_put([{"asin": asin, "title": title, "authors": ["Old Credit"],
+                                      "series": "", "sequence": "", "hours": hours, "image": ""}])
+        with self.state._lock:
+            self.state.connection.execute("UPDATE catalog_seen SET seen_at = ? WHERE asin = ?",
+                                          (time.time() - age_seconds, asin))
+
+    def test_an_expired_catalog_record_reads_as_absent(self):
+        self._seen("B0000000Z1", CATALOG_SEEN_TTL_SECONDS + 3600)
+        self.assertIsNone(self.state.catalog_seen("B0000000Z1"))
+        self.assertIsNone(discover.known_product(self.state, "B0000000Z1"))
+
+    def test_an_expired_catalog_record_falls_back_to_the_series_listing(self):
+        store_series(self.state, fetched_at=time.time() - CATALOG_SEEN_TTL_SECONDS - 7200)
+        self._seen("B0000000J4", CATALOG_SEEN_TTL_SECONDS + 3600)
+        row, _ = discover.wishlist_item(self.state, {"asin": "B0000000J4", "origin": "series"})
+        self.assertEqual((row["title"], row["hours"], row["authors"]), ("Book 4", 10.5, ["Lee Child"]))
+
+    def test_a_series_listing_newer_than_the_catalog_record_wins(self):
+        self._seen("B0000000J4", 3600)
+        store_series(self.state)
+        row, _ = discover.wishlist_item(self.state, {"asin": "B0000000J4", "origin": "series"})
+        self.assertEqual((row["title"], row["hours"]), ("Book 4", 10.5))
+
+    def test_a_catalog_record_newer_than_the_series_listing_still_wins(self):
+        store_series(self.state, fetched_at=time.time() - 7200)
+        self._seen("B0000000J4", 60, hours=11.25, title="Book Four")
+        row, _ = discover.wishlist_item(self.state, {"asin": "B0000000J4", "origin": "series"})
+        self.assertEqual((row["title"], row["hours"]), ("Book Four", 11.25))
+
+    def test_a_wishlisted_record_past_its_ttl_is_kept_like_the_prune_keeps_it(self):
+        self.state.wishlist_add(item("B0000000Z2", "Wanted"))
+        self._seen("B0000000Z2", CATALOG_SEEN_TTL_SECONDS + 3600)
+        self.assertEqual(self.state.catalog_seen("B0000000Z2")["title"], "Stale Title")
 
     def test_unknown_origin_falls_back_to_api(self):
         row, _ = discover.wishlist_item(self.state, {"asin": "B000000009", "title": "T", "origin": "<x>"})

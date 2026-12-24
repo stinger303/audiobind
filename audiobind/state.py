@@ -2137,17 +2137,28 @@ class State:
             )
 
     def catalog_seen(self, asin: str) -> dict | None:
+        found = self.catalog_seen_record(asin)
+        return found[0] if found else None
+
+    def catalog_seen_record(self, asin: str) -> tuple[dict, float] | None:
+        """(stored result, when it was seen) for an ASIN, or None. A row past its TTL reads as absent -
+        the same rule ``catalog_seen_put``'s prune applies (a wishlisted row is kept) - so an old result
+        never outlives its expiry just because no newer search happened to run the prune."""
         if not asin:
             return None
         with self._lock:
-            row = self.connection.execute("SELECT payload FROM catalog_seen WHERE asin = ?", (asin,)).fetchone()
+            row = self.connection.execute(
+                "SELECT payload, seen_at FROM catalog_seen WHERE asin = ? "
+                "AND (seen_at >= ? OR asin IN (SELECT asin FROM wishlist))",
+                (asin, time.time() - CATALOG_SEEN_TTL_SECONDS),
+            ).fetchone()
         if row is None:
             return None
         try:
             data = json.loads(row["payload"] or "{}")
         except ValueError:
             return None
-        return data if isinstance(data, dict) else None
+        return (data, float(row["seen_at"] or 0)) if isinstance(data, dict) else None
 
     def library_asins(self) -> set[str]:
         """Every ASIN a library book is matched or pinned to (two queries, one lock hold)."""
