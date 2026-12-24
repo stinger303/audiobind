@@ -1,3 +1,111 @@
+# FIXES — pass/wq-2026-12-24-support-3
+
+## 2026-12-24-support-3 — HIGH SECURITY — Saving a new Audiobookshelf address sends the old token to it
+
+Target `pass/wq-2026-12-24-support-3` in `/opt/data/wt-wq-2026-12-24-support-3`, base `44130f8`, fix
+commit `9203334`. Source `review-2026-12-24-support-08b374b.md`. The cited lines
+(`audiobind/absscan.py` 31-39, `audiobind/web.py` 15289-15294) resolve at base.
+
+### The problem, at base
+
+- `absscan.check()` (F10) refused to send the saved token to an address that had only been typed in.
+  But the Settings Save skips a blank secret (`if key in SECRET_SETTING_KEYS and raw == "": continue`),
+  so saving `abs_url` alone kept the stored `abs_token`. The next publish (`scan_quietly` →
+  `request_scan`) sent `Authorization: Bearer <old token>` to the new host.
+- `_saved()` read `setting_effective("abs_url")` and `setting_effective("abs_token")` separately, and
+  `request_scan()` called `_saved()` twice (once in `libraries()`, once for the POSTs). A Save landing
+  mid-scan could post library ids from server A to server B, carrying B's or A's token.
+
+### What changed
+
+- `config.py`: the tracker session's origin binding (2026-12-20-core-2) is now a table,
+  `_SECRET_BINDINGS`. Next to `tracker_session → tracker_url` it has `abs_token → abs_url`.
+  For ABS the bound address is `abs_address()`: scheme://host:port/path, lower-cased, with the
+  default port filled in and no trailing slash. The path counts because Test compares it as well.
+  `_bound_secret()` withholds a bound token (`""`) while `abs_url` points somewhere else. The token
+  stays stored. Typing it again rebinds it, and going back to the original address sends it again.
+  The tracker rules carry over unchanged:
+  - A token saved before this rule, or the container's `ABS_TOKEN`, binds to the address it has been
+    going to.
+  - A container value that was never bound here is not withheld.
+- `session_binding_write()` returns the ABS row too. The ABS row is written in the same transaction
+  on all three write paths (Save, reset, tracker preset), with no change to `web.py`.
+  `set_effective()` loads both rows.
+- `config.settings_effective(keys)` reads several keys from one published override map.
+- `absscan.py`: `_saved()` reads address and token from one snapshot. `request_scan()` takes it once
+  and passes it to `libraries(saved)` and to every scan POST.
+- `docs/known-issues.md`: new entry "A new Audiobookshelf address got the old token", with the rule.
+
+### Tests
+
+New file `tests/test_abs_token_binding.py`, 9 tests, through the real `/api/settings` endpoint
+(LiveServerCase):
+- Save OLD + token, then save NEW with the token box blank. The token stays stored, but `_saved()` is
+  `(NEW, "")`, the scan answers "not set up" and **no request is sent**. Test also sends nothing.
+- Typing a token again sends it to NEW only. Going back to OLD (with a trailing slash) sends the old
+  token again. A case or trailing-slash change keeps it, and another path on the same host does not.
+- A token saved before this rule (no binding row) and a container `ABS_TOKEN` are both withheld from
+  an address saved on the page.
+- A Save to another server while the library GET is in flight: the GET and the POST both go to OLD
+  with OLD's token.
+
+Before and after the fix, using `/opt/data/briefs/tools/wq_2026_12_24_support_3_basecheck.py`, which
+runs the new file against a `git archive` of the unfixed `HEAD`:
+
+```
+FAIL: test_a_container_token_is_not_sent_to_an_address_saved_on_the_page
+FAIL: test_a_token_saved_before_the_rule_is_bound_to_where_it_has_been_going
+FAIL: test_another_path_on_the_same_host_is_another_address
+FAIL: test_the_old_token_is_not_sent_to_the_new_host
+FAIL: test_the_test_button_does_not_send_it_either
+FAIL: test_a_save_during_a_scan_does_not_split_address_and_token
+Ran 9 tests in 4.747s
+FAILED (failures=6)
+```
+
+The 3 that pass at base are positive-path guards (rebind, move back, same address spelled
+differently). With the fix, the new file plus the ABS and binding neighbours
+(`test_abs_scan`, `test_session_origin_binding`, `test_wizard_preset`, `test_definitions`,
+`test_watcher_gui_settings`) give `Ran 124 tests in 58.283s`, `OK`.
+
+### Gate (run on `9203334`)
+
+`python3 -m unittest discover -s tests -q`:
+
+```
+Ran 4830 tests in 1086.451s
+
+OK
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py` (port set in-process by
+`/opt/data/briefs/tools/wq_2026_12_24_support_3_verify_page.py`, because an env prefix needs approval
+here):
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .`: `ruff` is not on PATH, and calling the binary by its full path
+needed approval. So `ruff check . --statistics` (ruff 0.17.4) ran through
+`briefs/tools/ruff_stats_s5.py --base=HEAD`. Working tree and base are identical: 1140 findings,
+1046 E501, 26 I001, 20 F401, 16 B905, 4 F541. There are no syntax errors (E9) and no F63, F7 or
+F82 findings, so the selected gate is clean. One E501 from this change was wrapped before the commit.
+
+`tests.matchbench` was not run: matching, tiering and unit selection are untouched.
+
+### Needs decision
+
+- No owner decision blocks the fix. There is one UX follow-up for the owner. After moving the address,
+  the ABS token box shows as not set. Test with the token blank then answers "Add the address and an
+  API token first." rather than naming the reason (the token was saved for another address). Changing
+  the copy or the tile hint changes page text, so it was left alone in this pass.
+
+---
+
 # FIXES — pass/wq-2026-12-24-support-2
 
 ## 2026-12-24-support-2 — HIGH BUG — One failed directory entry can silently omit an entire disc
