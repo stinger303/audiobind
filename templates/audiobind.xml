@@ -26,6 +26,12 @@
   <MinVer>6.12</MinVer>
   <License>MIT</License>
   <Changes>
+### 0.26.16
+* Series "Coming soon": a volume Audible lists with a future release date no longer counts as missing; the shelf chip and the Coming soon panel show it and its date.
+* Cover thumbnails: the Series and Library pages load small cached covers instead of full-size originals (132 MB to under 1 MB on the Series page).
+* Conversion fixes: MP4 publisher and ASIN atoms are verified before publication, parts merge in ordinal order, every ID3 chapter is kept, Stop is honoured through publication, and a publication quarantine can be dismissed from the Files tab.
+* Wishlist and tracker fixes: incomplete or refused downloads are held properly, credits are budgeted per day, and wrong-edition or wrong-volume torrents are rejected.
+* Setup and copy fixes: the Audiobookshelf connection test needs a real library list, editions are chosen and kept rather than locked or pinned, and smaller library and delete-safety fixes.
 ### 0.26.14
 * Click a title in Discover books to read its summary, cast, runtime and genres before adding it to the wishlist.
 * Discover books by category chips (Sci-Fi, Fantasy, Mystery, Thriller, Romance, Horror, Non-fiction, Kids &amp; Teens).

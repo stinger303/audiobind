@@ -9,6 +9,27 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+## [0.26.16] - 2026-12-23
+
+### A pre-order is coming soon, not missing
+
+Once a series listing knows a volume's release date, an unowned, unmarked numbered volume that is not
+out yet sits under **Coming soon** instead of counting as missing. The series card shows how many are
+on their way (`2 coming`) and when they arrive (`Coming soon: #7 14 Jan 2027 · #9 3 Mar 2027`), the
+missing panel lists them with their release date and without **Add to wishlist**, and Discover's book
+window says when a volume releases instead of offering to request it. They are counted separately, so
+a complete series is not told it is missing a book that does not exist yet. Cached listings from
+before this release keep behaving as they did until they refresh; an explicit ASIN lookup is never
+blocked.
+
+### Covers load at the size they are shown
+
+The Series and Library pages downloaded the full cover file - up to a megabyte each, 132 MB for one
+Series page - for tiles 30 to 45 px wide. `/cover` now accepts a width (`w=96`, `w=192`, `w=400`),
+makes the downscaled JPEG with ffmpeg once, caches it in the config folder and serves it with an ETag;
+an unknown width or a failed scale serves the original exactly as before. Series and Discover tiles
+ask for 96 px, the book window for 192, library tiles for 400, and the Series page is under 1 MB.
+
 ### The owner's past decisions become a release check
 
 `python3 -m tests.matchbench replay --db <copy of the state DB>` takes every unit that has an
@@ -17,6 +38,57 @@ not given to the matcher), and prints only the decisions that moved: `wrong_auto
 convert a different ASIN unseen), `ambiguous` (it would hold or review) and `unknown` (the frozen
 cache cannot answer). It exits 1 only on `wrong_auto`. Test tooling only: the matcher, the gate and
 the baseline are unchanged. See `docs/match-testing.md`.
+
+### Conversion and publication
+
+- Publisher and ASIN are written as MP4 atoms and the m4b tags are verified before publication.
+- Parts merge in ordinal order, keep non-Latin letters in grouping keys and volume numbers in
+  multipart title guesses, and normalise same-codec parts whose sample rate or channels differ; every
+  ID3 chapter is in the ordered table of contents.
+- Only audio demuxers are allowed on source media, so a playlist - or a file that is really an ffconcat
+  script - cannot open audio outside the library root.
+- Stop is honoured through conversion and publication, and an obsolete Stop handler can no longer pause
+  over a newer Resume.
+- Preflight rejects nested library and output roots; `MAX_RUNTIME_DELTA` must be a finite fraction in
+  `(0, 1]`; the startup writability probe is safe; a CLI scan or convert restores saved settings and run
+  controls first.
+- A publication quarantine can be released from the book's Files tab, with a confirmation.
+- Removing a watch-folder book whose converted copy goes with it says DELETE PERMANENTLY, and the
+  delete confirmation is bound to the revision and file list the dialog showed.
+- Credential forms are submitted as POST, so a password can no longer land in a URL; a saved client
+  URL no longer drops its own login when an `@` appears in the path.
+- An impossibly large page number no longer crashes the library; a manual action finds its book
+  without walking the whole library; idle library searches refresh without losing what was typed.
+
+### Wishlist and the tracker
+
+- An incomplete wishlist torrent waits for completion before being handed on; a download the client
+  refused is held for review once its credit was spent; a handoff whose info hash cannot be tracked is
+  held as a review error instead of sitting as "downloading" for ever; torrents gone from the client
+  are marked as errors; unfinished download pins stay retryable.
+- Each credit spent in a cycle counts toward the daily cap and reserve, uncertain spends are counted,
+  and ambiguous handoffs wait for an explicit Retry.
+- A torrent tagged Abridged, Summary or Box Set no longer passes the wrong-product gate; a torrent
+  whose series field names another volume is rejected; malformed answer lists from the tracker and
+  from qBittorrent are rejected instead of trusted; the preview is re-checked before a download; the
+  tracker session is bound to the origin it was saved for.
+
+### Setup, guide and smaller fixes
+
+- The Audiobookshelf connection test reports success only for a real library list, so a reverse
+  proxy's login page is no longer "Connected, but no libraries".
+- Edition wording: editions are chosen and kept; "locked" stays for metadata field locks.
+- The Done screen shows the connection test results; the guide keeps edits made while its tracker Save
+  or Reset is pending; Re-download says a watcher is needed and links Settings > Watcher; the wishlist
+  shows cycle progress and outcome.
+- The guide documents all four book-window tabs and sends edition decisions to Match; book recovery
+  advice names the buttons on the screen; a narrator hold explains itself as a narrator/edition
+  question.
+- Published covers revalidate (ETag and 304) instead of a 24 h copy, so a reconversion shows its new
+  art immediately.
+- The navigation script declares `AB_DOWN` on every page; the Settings Account fragment is owner-only;
+  metadata and its locks save in one transaction under the book's claim; a tracker preset reset
+  behaves like a Save; a change before the library page's first poll is pending, not the baseline.
 
 ## [0.26.15] - 2026-12-20
 
