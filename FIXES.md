@@ -1,4 +1,82 @@
-# FIXES — pass/wq-2026-12-23-matching-8
+# FIXES — pass/wq-2026-12-23-matching-9
+
+## 2026-12-23-matching-9 — MED DATA — Failed pagination produces a falsely complete series listing
+
+Target `pass/wq-2026-12-23-matching-9` in `/opt/data/wt-wq-2026-12-23-matching-9`, base `449212c`,
+fix commit `e2af60c`. Source `review-2026-12-23-matching-339f9b7.md`.
+
+### The problem, at base
+
+`series.fetch_series()` walks up to `SERIES_MAX_PAGES` pages of `catalog.series_products()`. When a page
+after the first returned `None` (request failed) the loop did `break` and built a listing from the pages it
+had. `refresh_one()` could not tell that apart from a complete answer. It stored it as `ok=True` with no
+`last_error`, so it got the 24 h `TTL_OK_SECONDS`, and it **replaced** the previous complete listing. Any
+book from the lost pages dropped out of "missing", out of the rail badge, and out of **Want all missing**.
+
+### What changed
+
+- `audiobind/series.py` `fetch_series()`: a failed page after page 0 returns `{"incomplete": True}`,
+  which is a marker with no `entries`. No listing is built from a cut-short walk, and the author-less
+  fallback query is skipped. A failure on page 0 still returns `None`. An empty answer still returns `{}`.
+- `audiobind/series.py` `refresh_one()`: a result marked incomplete is never stored as a listing. It goes
+  down the existing failure path with `reason = "incomplete"`:
+  - With a previous `ok` listing, that listing is kept unchanged and gets `last_error="incomplete"`.
+    `is_stale()` then uses `TTL_FAIL_SECONDS` (2 h), and the card says "the last check failed, so this is
+    the earlier listing".
+  - With no previous listing, the record is stored as `ok=False, {"reason": "incomplete"}`.
+    `source_of()` maps it to `SOURCE_UNREACHABLE`, so no total is invented.
+- `docs/using.md` (Series section): says that a lookup failing partway through counts as a failed lookup.
+
+Tests, in `tests/test_series.py` `TestCatalogListing`:
+- `test_a_later_page_failing_is_incomplete_not_a_short_listing`: page 0 is full (50) and page 1 is `None`.
+  The result is `{"incomplete": True}`, with 2 calls and no fallback.
+- `test_an_incomplete_refresh_keeps_the_last_complete_listing`: runs through `refresh_one` against the
+  real `catalog.series_products` seam. The stored 5-entry listing survives (it is not replaced by 50
+  entries), `last_error == "incomplete"`, and it is stale after the failure TTL. A series with no previous
+  listing stores `ok=False` / `incomplete` / source `unreachable`.
+
+**Both fail at base**: I set `audiobind/series.py` back to `449212c` with the new tests still in place.
+Result: `Ran 47 tests … FAILED (failures=2)`, and those two tests were the failures. After the fix:
+`Ran 47 tests … OK`. `tests.test_series_completion`, `test_series_slots` and `test_series_edition`
+are also OK.
+
+Match bench: not run. `tests/matchbench` never imports `series` (the only hit is a dict key in
+`random200.py`), and nothing in matching, tiering or unit selection changed.
+
+### Gate (run on `e2af60c`, tree otherwise clean)
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4873 tests in 1112.748s
+
+OK
+[exit 0]
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+FAILURES: none
+[exit 0]
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+[exit 0]
+```
+
+(The suite's stderr has 7 `Traceback` blocks. They come from tests that exercise error paths and log
+them. The run ends `OK`.)
+
+`ruff check . --statistics` (`briefs/tools/ruff_stats_s5.py --base=449212c`) is identical at HEAD and
+base: 1140 findings, 1046 E501, 26 I001, 20 F401, 16 B905, 4 F541, 0 invalid-syntax. No new findings.
+
+### Needs decision
+
+- **The page cap still truncates quietly.** If all `SERIES_MAX_PAGES` (4 × 50) pages come back full, the
+  walk stops there and the listing is treated as complete. That is deliberate design (the keyword search
+  returns unrelated products as well), so I did not change it. Whether a full last page should also count
+  as `incomplete` is the owner's call.
+- **A failed fallback reads as "not found".** The author-less fallback in `fetch_series()` treats a failed
+  request (`None`) the same as "no such series" (`{}` → `not_found`). If there is a previous listing it is
+  kept either way. Without one, a network failure on the fallback is labelled **Unlisted on Audible**
+  instead of unreachable. This was already the case before this change and is outside this finding.
 
 ## 2026-12-23-matching-8 — MED BUG — Catalogue searches ignore the configured Audible region
 
