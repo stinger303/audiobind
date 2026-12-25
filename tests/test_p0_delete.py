@@ -9,7 +9,7 @@ from unittest import mock
 from audiobind import pipeline, web
 from audiobind.probe import Probe
 from audiobind.state import UnitState
-from audiobind.units import find_unit
+from audiobind.units import discover_units, find_unit
 from tests.live import LiveServerCase
 
 
@@ -123,9 +123,11 @@ class DeleteRegressionTests(LiveServerCase):
         # a row audited before ownership was recorded: the dialog names the folder's contents,
         # and confirming deletes them — the owner asked for the files, not just the row
         folder = self.lib / "Author" / "Book"
-        (folder / "disc").mkdir(parents=True)
+        # the nested folder holds no audio: a child folder with audio is a book of its own
+        # (2026-12-24-support-13, see the test below)
+        (folder / "extras").mkdir(parents=True)
         (folder / "01.mp3").write_bytes(b"one")
-        (folder / "disc" / "02.mp3").write_bytes(b"two")
+        (folder / "extras" / "booklet.pdf").write_bytes(b"two")
         (folder / "cover.jpg").write_bytes(b"art")
         self.state.save(UnitState(path="Author/Book", status="review"))
 
@@ -135,6 +137,43 @@ class DeleteRegressionTests(LiveServerCase):
         status, body = self.delete()
         self.assertEqual(status, 200, body)
         self.assertFalse(folder.exists(), "the source folder survived the delete")
+        self.assertIsNone(self.state.get("Author/Book"))
+
+    def test_support13_legacy_row_refuses_when_a_nested_folder_is_another_book(self):
+        # 2026-12-24-support-13: a parent with audio of its own is a unit, but a child folder with
+        # audio is a second unit - deleting the parent's folder whole would take the child's audio
+        # and leave its row pointing at nothing
+        parent = self.lib / "Author" / "Book"
+        child = parent / "Novella"
+        child.mkdir(parents=True)
+        (parent / "01.mp3").write_bytes(b"parent")
+        (child / "01.mp3").write_bytes(b"child one")
+        (child / "02.mp3").write_bytes(b"child two")
+        self.assertEqual(sorted(u.rel_path for u in discover_units(self.lib, [])),
+                         ["Author/Book", "Author/Book/Novella"])
+        self.state.save(UnitState(path="Author/Book", status="review"))
+        self.state.save(UnitState(path="Author/Book/Novella", status="review"))
+
+        warning = web.delete_preflight(self.state, "Author/Book")["summary"]
+        self.assertNotIn("will delete everything", warning)
+        self.assertIn("other books", warning)
+
+        status, body = self.delete()
+        self.assertEqual(status, 409, body)
+        self.assertIn("other books", body["error"])
+        for name in ("01.mp3", "Novella/01.mp3", "Novella/02.mp3"):
+            self.assertTrue((parent / name).exists(), name)
+        self.assertIsNotNone(self.state.get("Author/Book"))
+        self.assertIsNotNone(self.state.get("Author/Book/Novella"))
+
+        # the refusal is about the nested book only: once it is gone, the parent deletes normally
+        status, body = self.delete("Author/Book/Novella")
+        self.assertEqual(status, 200, body)
+        self.assertFalse(child.exists())
+        self.assertTrue((parent / "01.mp3").exists())
+        status, body = self.delete()
+        self.assertEqual(status, 200, body)
+        self.assertFalse(parent.exists())
         self.assertIsNone(self.state.get("Author/Book"))
 
     def test_p0_03_legacy_confirmation_lists_exact_files_and_can_be_declined(self):

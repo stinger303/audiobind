@@ -12415,6 +12415,16 @@ def _current_source_ownership(unit_state, lib_root: Path, memo: dict | None) -> 
     # series folder holding several of them has no unit of its own and must never be removed whole.
     if not any(other.rel_path == unit_state.path for other in others):
         return {"blocked": "that folder holds more than one book"}
+    # 2026-12-24-support-13: a book folder with audio of its own can still hold a child folder that
+    # is a separate book. Deleting the folder whole would take that book's audio and orphan its row.
+    nested = rel + "/"
+    for other in others:
+        if other.rel_path == unit_state.path:
+            continue
+        for name in other.files:
+            owned = Path(os.path.relpath(name, lib_root)).as_posix()
+            if owned == rel or owned.startswith(nested):
+                return {"blocked": "that folder also holds audio belonging to other books"}
     return {"targets": [rel], "entries": entries, "current": True}
 
 
