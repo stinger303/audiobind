@@ -388,6 +388,9 @@ _transmission_url = _client_url(
     "Transmission URL", ("http", "https"), "http://transmission:9091/transmission/rpc")
 _rtorrent_url = _client_url(
     "rTorrent URL", ("scgi", "http", "https"), "scgi://rtorrent:5000 or http://rutorrent/RPC2")
+#: 2026-12-24-support-7: the Audiobookshelf address's shape - a host, no login, query or fragment (the
+#: API token is its own field). One check for ABS_URL, a saved value and the Test button (_abs_url).
+_abs_url_shape = _client_url("Audiobookshelf URL", ("http", "https"), "http://192.168.1.10:13378")
 
 
 def _env_url(name: str, check, rejected: list) -> str:
@@ -648,7 +651,7 @@ class Config:
             qbit_category=_env("QBIT_CATEGORY", "audiobooks") or "audiobooks",
             qbit_user=_env("QBIT_USER", ""),
             qbit_pass=os.environ.get("QBIT_PASS", ""),  # a password keeps its spaces
-            abs_url=os.environ.get("ABS_URL", ""),
+            abs_url=_env_url("ABS_URL", _abs_url_shape, rejected),
             abs_token=os.environ.get("ABS_TOKEN", ""),
             download_client=_download_client(_env("DOWNLOAD_CLIENT", "")),
             deluge_url=_env_url("DELUGE_URL", _deluge_url, rejected),
@@ -956,14 +959,15 @@ def _session_shape(value: str) -> str:
 #: key -> (label, validator) for the watcher's text settings. Each validator takes the typed text
 #: and returns what is stored, or raises ValueError with a plain message (never the value itself).
 def _abs_url(raw) -> str:
-    """The Audiobookshelf address, or blank. http(s) only: this is fetched server-side."""
+    """The Audiobookshelf address, or blank. http(s) only: this is fetched server-side.
+    2026-12-24-support-7: then _abs_url_shape - no login, query or fragment. Never echoes the value."""
     text = _plain_text("Audiobookshelf URL", raw, 300)
     if not text:
         return ""
     if not text.lower().startswith(("http://", "https://")):
         raise ValueError("Audiobookshelf URL: start with http:// or https:// (for example "
                          "http://192.168.1.10:13378)")
-    return text.rstrip("/")
+    return _abs_url_shape(text)
 
 
 WATCHER_TEXT_CHECKS = {
@@ -1056,11 +1060,31 @@ def _without_login(key: str, value):
         why = "has an @ but no clear host[:port]; it is not used - save the field again"
     if clean == value:
         return value
+    _log_saved_once(key, value, why)
+    return clean
+
+
+def _saved_value(key: str, value):
+    """A saved setting as it is used: _without_login, then (2026-12-24-support-7) a saved Audiobookshelf
+    address that fails the Settings check - a query or fragment kept from before it existed - is not used
+    at all (""), logged once without the value, rather than shown on the page and sent to."""
+    value = _without_login(key, value)
+    if key != "abs_url" or not isinstance(value, str) or not value:
+        return value
+    try:
+        _abs_url_shape(value.strip())
+    except ValueError:
+        _log_saved_once(key, value, "is not a plain http(s)://host:port address (it has a ?, # or login); "
+                                    "it is not used - save the field again")
+        return ""
+    return value
+
+
+def _log_saved_once(key: str, value: str, why: str) -> None:
     seen = (key, hashlib.sha256(value.encode("utf-8", "replace")).hexdigest())
     if seen not in _LOGIN_LOGGED:
         _LOGIN_LOGGED.add(seen)
         logging.getLogger("audiobind").warning("saved setting %s %s", key, why)
-    return clean
 
 
 #: 2026-12-20-core-2: the meta row that ties the tracker session to the tracker origin it was given for:
@@ -1186,7 +1210,7 @@ def session_binding_write(written: dict) -> dict:
         return {}
     before = _EFFECTIVE
     after = {key: value for key, value in before.items() if key not in written}
-    after.update({key: _without_login(key, value) for key, value in written.items() if value is not None})
+    after.update({key: _saved_value(key, value) for key, value in written.items() if value is not None})
     rows = {}
     for key in _SECRET_BINDINGS:
         rows.update(_binding_write(key, written, before, after))
@@ -1200,7 +1224,7 @@ def set_effective(state) -> None:
                                  + metas)
     global _EFFECTIVE
     effective = {
-        key: _without_login(key, stored[f"setting_{key}"])
+        key: _saved_value(key, stored[f"setting_{key}"])
         for key in SETTING_KEYS if stored.get(f"setting_{key}") is not None
     }
     for _url, meta, slot, _address in _SECRET_BINDINGS.values():

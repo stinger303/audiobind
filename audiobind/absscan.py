@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 from .http_redirect import SameOriginRedirects
+from .util import redact_url
 
 log = logging.getLogger(__name__)
 
@@ -99,8 +100,15 @@ def _library_list(found: object) -> list | None:
 
 def check(url: str = "", token: str = "") -> tuple[bool, str]:
     """(works, message). Tests what was typed, or what is saved when a box is left blank."""
+    from .config import _abs_url
+
     saved_url, saved_token = _saved()
-    base = (url or saved_url).strip().rstrip("/")
+    # 2026-12-24-support-7: a typed address passes the same check as Save (no login, query or fragment)
+    # before anything is sent or echoed; the message never repeats the value
+    try:
+        base = _abs_url(url) if url.strip() else saved_url.strip().rstrip("/")
+    except ValueError as exc:
+        return False, str(exc)
     # F10: the saved token only ever goes to the saved address - a typo or "let me try this other
     # host" must not ship it to a machine it was never meant for
     if not token.strip() and saved_token and base and not _same_address(base, saved_url):
@@ -117,7 +125,7 @@ def check(url: str = "", token: str = "") -> tuple[bool, str]:
             return False, "Audiobookshelf refused that token."
         return False, f"Audiobookshelf answered {exc.code}."
     except Exception:  # noqa: BLE001 - a failed test is a sentence, not a traceback
-        return False, ("Could not reach " + base + ". " + VIA_HOST)
+        return False, ("Could not reach " + redact_url(base) + ". " + VIA_HOST)
     # 2026-12-17-support-14: _call turns an empty or non-JSON body into None, so a proxy's HTML
     # login page (HTTP 200) used to read as "connected, no libraries". Only a library list counts.
     items = _library_list(found)
