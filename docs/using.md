@@ -261,6 +261,12 @@ missing. **Copy Audible link** copies the book's Audible page address. Series li
 fetched in the background, at most once a day per series. `/api/series` returns the same
 data as JSON.
 
+When Audible has more than one series with the same name, the list uses the one most of your
+search results (and especially your own books) belong to. Another listing's books are added only
+when it is clearly the same series: it shares a book with the chosen listing, or its name is the
+same apart from an edition tag such as "(Abridged)". Two authors' unrelated series that happen to
+share a name are never merged.
+
 Unreleased volumes appear under **Coming soon**. They don’t count as missing, and
 **Want all missing** skips them. If you still don’t own one on its release date, it becomes missing.
 

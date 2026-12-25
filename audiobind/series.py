@@ -66,13 +66,14 @@ def seq_number(sequence) -> int | None:
     return int(match.group(1)) if match else None
 
 
+#: a trailing edition tag on a series title: (abridged), [Unabridged], - abridged
+_EDITION_TAG_RE = re.compile(r"\s*(?:\((?:un)?abridged\)|\[(?:un)?abridged\]|-\s*(?:un)?abridged)\s*$", re.I)
+
+
 def series_key(name: str) -> str:
     """'A Lincoln Lawyer Novel' and 'Lincoln Lawyer' are the same series."""
     # Match the tag before norm removes the punctuation that distinguishes it.
-    tag = re.search(
-        r"\s*(?:\((?:un)?abridged\)|\[(?:un)?abridged\]|-\s*(?:un)?abridged)\s*$",
-        name or "", re.I,
-    )
+    tag = _EDITION_TAG_RE.search(name or "")
     key = norm(name[:tag.start()] if tag else name)
     key = re.sub(r"^(a|an|the) ", "", key)
     key = re.sub(r" (series|novels?|saga|books?)$", "", key)
@@ -229,7 +230,9 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
     """From raw catalog products, the entries of the one series called ``name``.
 
     The series ASIN is chosen by vote among products whose series title matches; a product
-    you own counts extra. Entries come from all listings with the same key. One entry per whole
+    you own counts extra. Entries come from that listing and from listings verified to be the same
+    series (``_equivalent_listings``); an unrelated series that only shares the name contributes
+    nothing. One entry per whole
     number, chosen by ``prefer_entry``. An entry whose title says it is a part of a book or a
     separate production (``is_part_title``) is listed in the extras, never in a numbered slot.
     """
@@ -246,6 +249,7 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
     if not votes:
         return None
     series_asin = votes.most_common(1)[0][0]
+    allowed = _equivalent_listings(products, series_asin, titles)
 
     numbered: dict[int, dict[str, dict]] = {}
     extras: dict[str, dict] = {}
@@ -254,7 +258,7 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
         if language and not language.lower().startswith("english"):
             continue
         for entry in product.get("series") or []:
-            if str(entry.get("asin") or "") not in votes:
+            if str(entry.get("asin") or "") not in allowed:
                 continue
             minutes = float(product.get("runtime_length_min") or 0)
             item = {
@@ -285,6 +289,40 @@ def pick_series(products: list[dict], name: str, owned_asins: set[str]) -> dict 
     entries = [slot[0] for slot in alts.values()] + sorted(extras.values(), key=lambda e: e["title"])
     return {"series_asin": series_asin, "title": titles.get(series_asin, name), "entries": entries,
             "alts": alts}
+
+
+def _edition_variant(title: str, other: str) -> bool:
+    """True when exactly one of two series titles carries a trailing edition tag and the rest is
+    the same title: 'The Camel Club (abridged)' is an edition listing of 'The Camel Club'."""
+    tagged = [bool(_EDITION_TAG_RE.search(t or "")) for t in (title, other)]
+    if tagged[0] == tagged[1]:
+        return False
+    base = [norm(_EDITION_TAG_RE.sub("", t or "")) for t in (title, other)]
+    return bool(base[0]) and base[0] == base[1]
+
+
+def _equivalent_listings(products: list[dict], series_asin: str, titles: dict[str, str]) -> set[str]:
+    """The series ASINs whose entries belong in the listing for ``series_asin``.
+
+    A same-key listing joins only on independent evidence that it is the same series: a product
+    filed in both listings, or a title that is the joined listing's title plus an edition tag.
+    Identical names alone are not evidence; two authors can share a series name. Joins chain."""
+    allowed = {series_asin}
+    linked: dict[str, set[str]] = {}
+    for product in products:
+        listed = {str(e.get("asin") or "") for e in product.get("series") or []} & set(titles)
+        for sasin in listed:
+            linked.setdefault(sasin, set()).update(listed - {sasin})
+    grew = True
+    while grew:
+        grew = False
+        for sasin, title in titles.items():
+            if sasin in allowed:
+                continue
+            if linked.get(sasin, set()) & allowed or any(_edition_variant(title, titles[a]) for a in allowed):
+                allowed.add(sasin)
+                grew = True
+    return allowed
 
 
 def _rank_slot(entries, owned_asins: set[str]) -> list[dict]:

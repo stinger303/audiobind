@@ -324,6 +324,29 @@ class TestCatalogListing(unittest.TestCase):
                          [("1", "B0000000J1"), ("2", "B0000000J2"), ("", "B0000000N1")])
         self.assertEqual(picked["entries"][0]["hours"], 10.0)
 
+    def test_an_unrelated_series_with_the_same_name_contributes_no_entries(self):
+        # 2026-12-23-matching-7: the other "Jack Reacher" listing has a longer book 1 and its own
+        # number 3; neither may land in the listing whose ASIN won the vote
+        products = [
+            self.product("B0000000J1", "Killing Floor", "1"),
+            self.product("B0000000J2", "Die Trying", "2"),
+            self.product("B0000000O1", "Someone Else", "1", series_asin="B0OTHER001", mins=900),
+            self.product("B0000000O3", "Someone Else 3", "3", series_asin="B0OTHER001"),
+        ]
+        picked = series.pick_series(products, "Jack Reacher", owned_asins=set())
+        self.assertEqual(picked["series_asin"], "B0SERIES01")
+        self.assertEqual([e["asin"] for e in picked["entries"]], ["B0000000J1", "B0000000J2"])
+        self.assertEqual([e["asin"] for e in picked["alts"]["1"]], ["B0000000J1"])
+
+    def test_a_listing_sharing_a_product_with_the_winner_still_contributes(self):
+        both = self.product("B0000000J1", "Killing Floor", "1")
+        both["series"].append({"asin": "B0DUPE0001", "title": "Jack Reacher", "sequence": "1"})
+        products = [both, self.product("B0000000J2", "Die Trying", "2"),
+                    self.product("B0000000J3", "Tripwire", "3", series_asin="B0DUPE0001")]
+        picked = series.pick_series(products, "Jack Reacher", owned_asins=set())
+        self.assertEqual(picked["series_asin"], "B0SERIES01")
+        self.assertEqual([e["asin"] for e in picked["entries"]], ["B0000000J1", "B0000000J2", "B0000000J3"])
+
     def test_an_owned_edition_wins_its_number(self):
         products = [self.product("B0000000J1", "Killing Floor", "1"),
                     self.product("B0000000K1", "Killing Floor", "1")]
