@@ -1,4 +1,89 @@
-# FIXES — pass/wq-2026-12-23-matching-6
+# FIXES — pass/wq-2026-12-23-matching-7
+
+## 2026-12-23-matching-7 — MED DATA — Unrelated series with identical names are merged into one listing
+
+Target `pass/wq-2026-12-23-matching-7` in `/opt/data/wt-wq-2026-12-23-matching-7`, base `0733f9e`,
+fix commit `2595ab0`. Source `review-2026-12-23-matching-339f9b7.md`.
+
+### The problem, at base
+
+`series.pick_series()` voted for one series ASIN (`series_asin`), then accepted entries from every
+series ASIN in `votes`, meaning every listing whose title had the same `series_key`. A second,
+unrelated "Jack Reacher" listing (a different series ASIN that shares no product) could therefore fill a
+numbered slot, because `prefer_entry` gives it the slot when its recording is longer. It could also add
+numbers of its own. The listing still reported the winner's `series_asin`.
+
+### What changed
+
+- `audiobind/series.py`: the new `_equivalent_listings(products, series_asin, titles)` returns the
+  series ASINs that may contribute entries: the winner, plus any same-key listing with independent
+  evidence that it is the same series. It qualifies if (a) a product is filed in both it and an
+  already-accepted listing, or (b) its title equals an accepted listing's title apart from a trailing
+  edition tag (`The Camel Club (abridged)` vs `The Camel Club`; `_edition_variant`). Joins chain. An
+  identical name alone is not evidence. The entry loop now filters on that set instead of `votes`.
+  Voting is unchanged. The edition-tag regex `series_key` already used is now the shared
+  `_EDITION_TAG_RE` (same pattern).
+- `docs/using.md` (Series tab): a paragraph on how same-named Audible series are handled.
+
+Tests in `tests/test_series.py::TestCatalogListing`:
+
+1. `test_an_unrelated_series_with_the_same_name_contributes_no_entries`: the other listing has a longer
+   book 1 (900 min vs 600) and its own book 3. **Fails at base**:
+   `['B0000000O1', 'B0000000J2', 'B0000000O3'] != ['B0000000J1', 'B0000000J2']`. Slot 1 went to the
+   other series and its book 3 was added. Passes after the fix.
+2. `test_a_listing_sharing_a_product_with_the_winner_still_contributes`: a duplicate listing linked by a
+   co-filed product still adds its book 3. This one passes both before and after, as a guard against
+   over-filtering.
+
+The existing Camel Club edition tests (`tests/test_series_edition.py`) cover the edition-tag path. That
+includes `test_abridged_only_listing_contributes_numbered_slots`, where the `(abridged)` listing shares
+no product with the plain one. They pass unchanged. All four series test files: `Ran 105 tests — OK`.
+
+### Gate (run on `2595ab0`, tree otherwise clean)
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4865 tests in 1186.997s
+
+OK
+[exit 0]
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+[exit 0]
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+[exit 0]
+
+$ python3 -m tests.matchbench
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+[exit 0]
+```
+
+Runner: `/opt/data/briefs/tools/wq-2026-12-23-matching-7_gate.py`. The brief's three commands run in
+order, plus matchbench, which this change doesn't strictly need: series listings are not matching,
+tiering or unit selection. The full `ruff check . --statistics` (via
+`briefs/tools/ruff_stats_s5.py --base=HEAD`, before the fix was committed) reported `Found 1140 errors` for
+both the edited worktree and the base; the per-rule rows I saw for both were the same.
+
+### Needs decision
+
+- **Same-author duplicate listings with identical names.** If Audible ever files one series under two
+  ASINs with exactly the same title and no product in both, the losing listing's books no longer
+  appear. Before this fix they did. Treating a shared author (`authors` is in the response) as
+  equivalence evidence would bring them back, but the primary search is already filtered by author, so
+  that would mostly reopen this finding. Left out; owner's call.
+- **The vote ignores author.** On the author-less fallback search (`fetch_series` with `author=""`), the
+  wrong author's same-named series can still win the vote outright. That is a separate issue from this
+  finding and is not changed here.
+
+---
 
 ## 2026-12-23-matching-6 — MED SECURITY — Hardcover bearer credentials can escape through redirects
 
