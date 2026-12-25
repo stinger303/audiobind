@@ -30,6 +30,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .http_redirect import SameOriginRedirects
 from .util import norm, sim, title_sim
 
 API_URL = "https://api.hardcover.app/v1/graphql"
@@ -83,6 +84,11 @@ class BadAnswer(HardcoverError):
 
 _gap_lock = threading.Lock()
 _last_call = 0.0
+#: 2026-12-23-matching-6: every request carries the bearer token, and urllib's default redirect
+#: handler copies Authorization onto whatever host a redirect names. A redirect off API_URL's origin
+#: is refused (CrossOriginRedirect, an HTTPError, so its status comes back like any other) before a
+#: second request is made.
+_opener = urllib.request.build_opener(SameOriginRedirects)
 
 
 def _transport(body: bytes, token: str, timeout: float) -> tuple[int, bytes]:
@@ -100,7 +106,7 @@ def _transport(body: bytes, token: str, timeout: float) -> tuple[int, bytes]:
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _opener.open(request, timeout=timeout) as response:
             return response.status, response.read(MAX_BODY + 1)
     except urllib.error.HTTPError as exc:
         try:
