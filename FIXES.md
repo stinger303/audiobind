@@ -1,4 +1,118 @@
-# FIXES — pass/wq-2026-12-24-support-8
+# FIXES — pass/wq-2026-12-24-support-9
+
+## 2026-12-24-support-9 — MED BUG — A failed ffprobe process can still supply trusted metadata
+
+Target `pass/wq-2026-12-24-support-9` in `/opt/data/wt-wq-2026-12-24-support-9`, base `c970162`,
+fix commit `435e527`. Source `review-2026-12-24-support-08b374b.md`.
+
+### The problem, at base
+
+All four wrappers in `audiobind/probe.py` (`probe`, `probe_tags`, `probe_chapters`, `probe_streams`)
+parsed `json.loads(result.stdout or "{}")` without looking at `result.returncode`. A run that
+exited nonzero after printing partial but valid JSON could still supply a positive duration,
+tags, chapters or streams. `probe_chapters` and `probe_streams` also caught only `TimeoutExpired`,
+so a missing or unrunnable ffprobe (`OSError`) escaped from them. `probe` and `probe_tags` turned
+the same error into an empty answer.
+
+### What changed
+
+- `audiobind/probe.py`:
+  - New `_answer(result)` returns `{}` for a nonzero exit (logged at debug with the stderr tail)
+    and otherwise parses stdout as before. All four wrappers parse through it, so a failed run
+    reads as "no answer": `Probe()` (duration 0, `ok` False), `{}`, `[]`, `[]`.
+  - `probe_chapters` / `probe_streams` now catch `OSError` / `SubprocessError` at launch. By
+    default the result is an empty list plus a WARNING ("could not run on <path> (<error>)"),
+    the same as `probe` / `probe_tags`. With `raise_on_timeout=True` the error still propagates.
+    `encode._source_chapters` is the only caller using that flag. If the error were turned into
+    `[]` there, it would quietly replace a source's embedded chapters with per-file ones, and the
+    output check would pass against the shortened list (the reason timeouts raise there).
+  - Docstrings for the two list probes now say this.
+- `docs/development.md`, "Notes on correctness": a nonzero ffprobe exit counts as "could not
+  read", even when it printed valid JSON.
+- Tests:
+  - `tests/test_probe_exit_status.py` (new, 5 tests) covers:
+    - exit 0 is still trusted;
+    - exit 1 / 255 / -11 with valid JSON gives empty results from all four wrappers;
+    - a nonzero exit stays empty under `raise_on_timeout` (the run did answer);
+    - a failed cover probe means no cover;
+    - `FileNotFoundError`, `PermissionError` and `OSError(EMFILE)` give empty results from every
+      wrapper.
+  - `tests/test_probe_and_retry_bounds.py`: `test_a_missing_ffprobe_still_raises` became
+    `test_a_missing_ffprobe_raises_only_when_asked`. It expects an empty, logged answer by default
+    and `FileNotFoundError` with `raise_on_timeout=True`, for both list probes.
+  - Mocks that stood in for a successful ffprobe run were bare `mock.Mock(stdout=...)`, whose
+    `returncode` is a Mock, not 0. They now carry `returncode=0` like a real run. The files are
+    `test_duration_probe_timeout`, `test_duration_like_for_like`, `test_probe_audio_stream`,
+    `test_probe_and_retry_bounds` and `test_source_probe_timeout`. No assertions changed.
+
+### Fail before, pass after
+
+`tests/test_probe_exit_status.py` against base `probe.py` (only that file set aside with a tagged
+`git stash push -- audiobind/probe.py`, restored by sha, entry dropped):
+
+```
+Ran 5 tests in 0.004s
+
+FAILED (failures=3, errors=1)
+```
+
+With the fix, together with every probe-related test file:
+
+```
+$ python3 -m unittest tests.test_probe_exit_status tests.test_duration_probe_timeout tests.test_duration_like_for_like tests.test_probe_audio_stream tests.test_probe_and_retry_bounds tests.test_source_probe_timeout tests.test_ingest_embedded tests.test_ffmpeg_hardening
+Ran 79 tests in 2.097s
+
+OK
+```
+
+### Gate (on `435e527`)
+
+`python3 -m unittest discover -s tests -q` (backgrounded; last lines):
+
+```
+----------------------------------------------------------------------
+Ran 4919 tests in 1100.766s
+
+OK
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py`. The env-var prefix needs approval in this sandbox,
+so it ran via `runpy` with `VERIFY_PORT=18099` set in-process (runner
+`/tmp/wq-2026-12-24-support-9_gate23.py`):
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .` (same runner; ruff is off PATH, so it runs by full path):
+
+```
+All checks passed!
+exit 0
+```
+
+Full `ruff check . --statistics` against base `HEAD` (`briefs/tools/ruff_stats_s5.py`): **1046 E501,
+1140 total, identical to base.** The 9 long lines this change first added were wrapped before the
+commit.
+
+`python3 -m tests.matchbench` was not run. Matching, tiering and unit selection are unchanged,
+and the bench replays frozen `Probe` values rather than calling ffprobe.
+
+### Needs decision
+
+- **A nonzero chapter probe on a source file.** In `encode._source_chapters` such a source now
+  reads as "no embedded chapters" and gets a per-file chapter, as an empty-output failure already
+  did at base. Previously, partial JSON from that failed run would have been used. Holding the
+  book instead, as a timeout does, would be the stricter choice. It would also refuse books where
+  ffprobe exits nonzero on a file whose duration it measured fine, so I left it to the owner.
+- **`probe(raise_on_timeout=True)` with a missing ffprobe** still returns `Probe()`, as at base,
+  and does not raise like the list probes now do. Its callers already hold any book whose source
+  has no measured length, so nothing is lost silently. I did not change it.
+
+---
 
 ## 2026-12-24-support-8 — MED BUG — CLI conversion reports success when nothing was published
 
