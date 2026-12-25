@@ -1,4 +1,100 @@
-# FIXES — pass/wq-2026-12-24-support-5
+# FIXES — pass/wq-2026-12-24-support-6
+
+## 2026-12-24-support-6 — MED BUG — The IP updater accepts an explicit refusal as success
+
+Target `pass/wq-2026-12-24-support-6` in `/opt/data/wt-wq-2026-12-24-support-6`, base `d9fa97c`,
+fix commit `8971980`. Source `review-2026-12-24-support-08b374b.md`.
+
+### The problem, at base
+
+`ipupdate._call()` accepted any HTTP 200 with a non-empty JSON object whose `Success` was not
+literally `false`: `payload.get("Success", True) is not False`. A write answer such as
+`200 {"error": "not allowed"}` therefore came back as success. `write()` then asked `jsonIp.php`,
+which reports the address the request itself comes from, not what MAM stored. That read matched the
+observed IP, so `watcher._write_and_pin()` re-pinned `TRACKER_EXPECTED_EGRESS_IP` and started the
+hourly limit even though MAM had refused.
+
+### What changed
+
+- `audiobind/ipupdate.py`:
+  - `_call()` takes `need_success=False`. An answer with a truthy `error` is never a success, on
+    either endpoint. With `need_success=True`, the answer must also carry `"Success": true`, the
+    JSON boolean. A missing key, `"yes"` or a bare `{"msg": "Completed"}` are not taken as done.
+    Failures still go through the existing classification. `not allowed` gives `refused`, `session`
+    gives `auth`, and anything else gives `error`.
+  - `write()` calls `dynamicSeedbox.php` with `need_success=True`, and `jsonIp.php` is not asked
+    after a refused write. The docstring now says the follow-up read only checks the observed address.
+  - `read_ip()` / `jsonIp.php` still accept a plain `{"ip": ...}` (that endpoint has no `Success`),
+    but an `error` payload is now a failure there too.
+- `audiobind/watcher.py`: unchanged. `_write_and_pin()` already keeps the pin on `UpdateError`.
+- `docs/ip-updater.md`: "What `auto` will not do" now says the write needs `"Success": true` and no
+  `error`, and explains why the `jsonIp.php` check alone cannot prove a write.
+- `tests/test_ipupdate.py`:
+  - `TestWrite.test_a_200_without_an_explicit_success_is_not_a_write`: six HTTP-200 write answers,
+    each one fails with the right kind and makes no follow-up `jsonIp.php` call, even though the
+    scripted read would show the observed IP. The answers are `{"error":"not allowed"}` (refused),
+    `{"Success":true,"error":"not allowed"}` (refused), `{"error":"Invalid session"}` (auth),
+    `{"msg":"Completed"}`, `{"Success":"yes",...}` and `{"ip":...}` (the last three: error).
+  - `TestWrite.test_an_error_payload_is_not_an_ip_read`: `jsonIp.php` returning `error` with an
+    `ip` raises `auth`.
+  - `TestAutoWrites.test_a_refusal_with_http_200_does_not_repin`: this is the review's scenario
+    end to end through the watcher cycle. The pin stays `PINNED`, the last result is
+    `ok=False, kind=refused`, and `last_updated_at` is not set.
+
+### Fail before, pass after
+
+The new tests against base `ipupdate.py` (test file from the fix, module from `d9fa97c`):
+
+```
+FAIL: test_a_refusal_with_http_200_does_not_repin (tests.test_ipupdate.TestAutoWrites.test_a_refusal_with_http_200_does_not_repin)
+FAIL: test_a_200_without_an_explicit_success_is_not_a_write (tests.test_ipupdate.TestWrite.test_a_200_without_an_explicit_success_is_not_a_write)
+FAIL: test_an_error_payload_is_not_an_ip_read (tests.test_ipupdate.TestWrite.test_an_error_payload_is_not_an_ip_read)
+Ran 62 tests in 3.533s
+FAILED (failures=3)
+```
+
+With the fix: `python3 -m unittest tests.test_ipupdate -q` gives `Ran 62 tests in 3.540s` / `OK`.
+`tests.test_onboarding_copy` (reads the docs): `Ran 54 tests in 1.944s` / `OK`.
+
+### Gate, at `8971980`
+
+`ruff check --select E9,F63,F7,F82 .`:
+
+```
+All checks passed!
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py` (last lines):
+
+```
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`python3 -m unittest discover -s tests -q`:
+
+```
+----------------------------------------------------------------------
+Ran 4898 tests in 1092.879s
+
+OK
+```
+
+E501: no line added by the fix is over 110 characters, so the baseline is unchanged. Matching,
+tiering and unit selection were not touched, so the match bench does not apply.
+
+### Needs decision
+
+- MAM's real write answers have not been checked live (see `docs/ip-updater.md`, "Not verified
+  live"). The fix assumes that a write MAM accepts answers `"Success": true`, as the reference
+  implementations and the existing `OK_SET` fixture do. If MAM ever accepts a write without that key,
+  this now reports `error` and keeps the pin, which is the safe direction. Confirm against one real
+  answer before relying on `auto`.
+- Not changed: if MAM answers a write with `{"Success": false, "msg": "No change"}`, Audiobind
+  still reports `error`, the same as at base. That answer's shape is unverified. Whether "No change"
+  should count as "already set" is the owner's call. A write only happens after a drift, so this
+  should be rare.
 
 ## 2026-12-24-support-5 — MED BUG — Separate watch-folder downloads can merge into one book
 
