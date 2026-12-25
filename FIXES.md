@@ -1,4 +1,155 @@
-# FIXES — pass/wq-2026-12-24-support-4
+# FIXES — pass/wq-2026-12-24-support-5
+
+## 2026-12-24-support-5 — MED BUG — Separate watch-folder downloads can merge into one book
+
+Target `pass/wq-2026-12-24-support-5` in `/opt/data/wt-wq-2026-12-24-support-5`, base `a2cac59`,
+fix commit `458597a`. Source `review-2026-12-24-support-08b374b.md`.
+
+### The problem, at base
+
+`discover_ingest_units()` and `find_ingest_unit_under()` passed every non-loose leaf under the
+ingest root to one `group()` call. `group()` buckets sibling leaves by parent, so two separate
+downloads `ingest/Dune Part 1/` and `ingest/Dune Part 2/` became one part set whose parent is the
+ingest root. Alone at the root, that set was an unkeyed unit at the root itself, named and keyed after
+the watch folder (`ingest:ingest` when the folder is called `ingest`). With other downloads beside it,
+it was a shared bucket keyed `ingest:.//#dune`. Either way neither download's own path was in the
+unit's identity. A side effect: an unreadable neighbour
+download (`Dune Part 2` with no read permission) marked the readable `Dune Part 1` as "incomplete book".
+
+### What changed
+
+- `audiobind/units.py`: new `_group_per_torrent(leaves, root)`. It splits the non-loose leaves by
+  their first path component under the root (the download), then runs `group()` once per download.
+  Both `discover_ingest_units()` and `find_ingest_unit_under()` call it, so the scoped lookup gives
+  the same answer as the full scan. A download with audio directly inside it is now always its own
+  single unit, keyed on its folder name. Grouping inside a download (`Book/CD1` + `Book/CD2`) is
+  unchanged, and so are loose files. Library discovery (`discover_units`, `find_unit`) is not touched.
+- `docs/acquisition.md`: one paragraph under "Bring your own downloader". Each direct entry is one
+  book; disc folders inside a download are joined; separate downloads are never joined.
+- `tests/test_ingest_discovery.py`:
+  - `test_separate_part_named_downloads_are_separate_books`: `Dune Part 1`, `Dune Part 2` and
+    `Dune Messiah/{Disc 1, Disc 2}` give units `Dune Messiah` (2 parts), `Dune Part 1` and
+    `Dune Part 2`. The last two are unkeyed and single-part, with path and state key from their own
+    folder, and `find_any_unit()` returns the same unit. `ingest:.//#dune` finds nothing.
+  - `test_an_unreadable_neighbour_download_does_not_mark_a_book_incomplete`: with `Dune Part 2` at
+    mode 0, `Dune Part 1` is the only unit and its `listing_error` is empty. The test skips under root.
+- `tests/test_provenance.py`: three tests asserted the old root-level merge (`len(units) == 1`, path =
+  the ingest root). The full suite at the first fix commit showed them failing (see "Gate history").
+  - `test_incomplete_torrent_defers_parts_grouped_at_the_ingest_root` is now
+    `test_incomplete_torrent_defers_only_itself_beside_a_part_named_download`. An unfinished
+    `Book Disc 2` defers itself; its finished neighbour `Book Disc 1` is scanned (`seen` 1).
+  - `test_parts_grouped_at_the_ingest_root_claimed_by_two_asins_are_held` is now
+    `test_part_named_downloads_at_the_ingest_root_each_pin_their_own_claim`. Each download's claim
+    pins its own unit (`ASIN` on Disc 1, `OTHER` on Disc 2), and no note names both ASINs.
+  - `test_one_claim_on_one_part_pins_nothing_and_matches_by_name_as_before` keeps its name and rule,
+    moved to the layout where a grouped unit still exists (`FOLDER/Disc 1` + `FOLDER/Disc 2`). It
+    passes before and after; it is there so the rule keeps coverage.
+  - The two-ASIN conflict inside one grouped unit stays covered by the unchanged
+    `test_part_folders_of_one_torrent_folder_claimed_by_two_asins_are_held` and
+    `test_a_folder_claim_contradicted_by_a_claim_on_one_of_its_parts_is_held`.
+
+### Fail before, pass after
+
+The new and rewritten tests run in a `git archive a2cac59` copy of base, with only the two test files
+swapped in (`/tmp/wq_2026_12_24_support_5_prefix_check.py`):
+
+```
+FAIL: test_separate_part_named_downloads_are_separate_books (...)
+AssertionError: Lists differ: ['Dune Messiah', 'ingest'] != ['Dune Messiah', 'Dune Part 1', 'Dune Part 2']
+FAIL: test_an_unreadable_neighbour_download_does_not_mark_a_book_incomplete (...)
+AssertionError: 'incomplete book: could not read Dune Part 2' != ''
+FAIL: test_incomplete_torrent_defers_only_itself_beside_a_part_named_download (...)
+AssertionError: Lists differ: ['ingest'] != ['Book Disc 1', 'Book Disc 2']
+FAIL: test_part_named_downloads_at_the_ingest_root_each_pin_their_own_claim (...)
+AssertionError: Lists differ: ['ingest:ingest'] != ['ingest:Book Disc 1', 'ingest:Book Disc 2']
+Ran 5 tests in 0.127s
+FAILED (failures=4)
+```
+
+The fifth (the moved "one claim on one part") passes at base, as intended.
+
+After the fix, the ingest and grouping files, then the files that read `docs/acquisition.md`:
+
+```
+python3 -m unittest tests.test_ingest_discovery tests.test_web13_scoped_find tests.test_ingest_single_file \
+  tests.test_support10_unreadable_root tests.test_library_drift tests.test_unit_grouping tests.test_shared_parent
+Ran 140 tests in 5.586s
+OK
+
+python3 -m unittest tests.test_provenance
+Ran 40 tests in 1.558s
+OK
+
+python3 -m unittest tests.test_setup_checks tests.test_onboarding_copy tests.test_search_category
+Ran 167 tests in 35.062s
+OK
+```
+
+### Gate, at `458597a`
+
+Run by `/tmp/wq_2026_12_24_support_5_gate.py` (a backgrounded python3 runner; log at
+`/tmp/wq_2026_12_24_support_5_gate.log`, outside the tree):
+
+```
+python3 -m unittest discover -s tests -q
+Ran 4895 tests in 1120.987s
+OK
+exit 0  (1123 s)
+
+VERIFY_PORT=18099 python3 docs/verify-page.py   (VERIFY_PORT passed in the subprocess env)
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+FAILURES: none
+exit 0  (2 s)
+
+ruff check --select E9,F63,F7,F82 .   (ruff is off PATH; run as /home/hermes/.hermes/home/.local/bin/ruff)
+All checks passed!
+exit 0
+
+python3 -m tests.matchbench
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+
+python3 -m tests.matchbench check      (the mode that also runs units.group())
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+```
+
+`ruff check --select E501` on the three changed files: one finding,
+`tests/test_ingest_discovery.py:188` (111 > 110). It is identical at base `a2cac59`, so it is not from
+this change.
+
+### Gate history (why the sha moved)
+
+- `ac8691b` (code + new tests): the gate was started, then stopped by me before its suite finished,
+  to fold the `docs/acquisition.md` paragraph into the same commit. No result is claimed for it.
+- `3c30c63` (+ docs): full gate ran. verify-page, ruff and matchbench passed, but the suite was red:
+  `Ran 4895 tests in 1148.075s`, `FAILED (failures=3)`, all in `tests/test_provenance.py`
+  (`test_incomplete_torrent_defers_parts_grouped_at_the_ingest_root`,
+  `test_parts_grouped_at_the_ingest_root_claimed_by_two_asins_are_held`,
+  `test_one_claim_on_one_part_pins_nothing_and_matches_by_name_as_before`), each failing on
+  `assertEqual(len(units), 1)` or the root-level key. They pinned the merge this finding removes.
+- `458597a` (+ those three tests rewritten, as above): the gate above, green.
+
+### Needs decision
+
+- **State rows from before the fix.** A part set merged at the ingest root is no longer a unit, and its
+  old row does not carry over to the new per-download rows. A probe
+  (`/tmp/wq_2026_12_24_support_5_stale_probe.py`) shows two cases:
+  - pair alone at the root: the old key was `ingest:<watch folder name>`. `find_ingest_unit_under`
+    returns None and `drift.missing_sources` lists it as a missing source;
+  - pair with neighbours: the old key was `ingest:.//#<bucket>`. `find_ingest_unit_under` returns None,
+    but `source_exists` and `bucket_present` both say True, so drift does **not** list it. The row
+    lingers in the list until dismissed.
+  I did not add a migration or change drift. Options: leave it (rare layout, dismiss by hand); make
+  `bucket_present` treat an ingest bucket whose parent is the ingest root as gone; or carry the old
+  row's pin/review onto the per-download rows. Which one is yours to choose.
+- **Behaviour you are trading.** One book split over two separate downloads (two torrents
+  `Book Disc 1/` and `Book Disc 2/`) is now two books, each probably half the edition's runtime. The
+  runtime checks should hold or review each half rather than publish it, but I did not measure that
+  with a real catalogue. A single torrent always has one root entry, so a real multi-disc torrent
+  (`Book/CD1`, `Book/CD2`) is unaffected and still joins.
 
 ## 2026-12-24-support-4 — MED BUG — A lone named multipart book inherits its parent's title
 
