@@ -51,10 +51,10 @@ class TestProbeFlag(unittest.TestCase):
             self.assertIn("timed out", logs.output[0], func.__name__)
 
     def test_an_answer_is_never_a_timeout_even_when_empty(self):
-        with mock.patch.object(probe.subprocess, "run", return_value=mock.Mock(stdout='{"chapters": []}')):
-            self.assertEqual(probe.probe_chapters("/x.m4b", raise_on_timeout=True), [])
-        with mock.patch.object(probe.subprocess, "run", return_value=mock.Mock(stdout="not json")):
-            self.assertEqual(probe.probe_chapters("/x.m4b", raise_on_timeout=True), [])
+        for stdout in ('{"chapters": []}', "not json"):
+            answered = mock.Mock(returncode=0, stdout=stdout)
+            with mock.patch.object(probe.subprocess, "run", return_value=answered):
+                self.assertEqual(probe.probe_chapters("/x.m4b", raise_on_timeout=True), [])
 
 
 class TestEncodeSide(unittest.TestCase):
@@ -87,7 +87,7 @@ class TestEncodeSide(unittest.TestCase):
 
     def test_a_file_with_no_chapter_atoms_still_converts(self):
         u = unit("/src/a.mp3")
-        answered = mock.Mock(stdout="{}")  # ffprobe answered promptly: there are simply no chapters
+        answered = mock.Mock(returncode=0, stdout="{}")  # ffprobe answered promptly: simply no chapters
         with mock.patch.object(encode, "probe", fake_probe({"/src/a.mp3": 300.0})), \
                 mock.patch.object(encode.catalog, "chapters", return_value=[]), \
                 mock.patch.object(probe.subprocess, "run", return_value=answered):

@@ -12,7 +12,7 @@ class TestListProbesHaveATimeout(unittest.TestCase):
     def test_timeout_is_passed_to_subprocess(self):
         for func in (probe.probe_chapters, probe.probe_streams):
             with mock.patch.object(probe.subprocess, "run") as run:
-                run.return_value = mock.Mock(stdout="{}")
+                run.return_value = mock.Mock(returncode=0, stdout="{}")
                 func("/x.m4b")
             self.assertEqual(run.call_args.kwargs.get("timeout"), probe.LIST_PROBE_TIMEOUT, func.__name__)
 
@@ -36,11 +36,16 @@ class TestListProbesHaveATimeout(unittest.TestCase):
             self.assertIn("timed out", logs.output[0], func.__name__)
             self.assertIn("/x.m4b", logs.output[0], func.__name__)
 
-    def test_a_missing_ffprobe_still_raises(self):
-        # unchanged behaviour: only the timeout is softened
-        with mock.patch.object(probe.subprocess, "run", side_effect=FileNotFoundError("ffprobe")):
-            with self.assertRaises(FileNotFoundError):
-                probe.probe_chapters("/x.m4b")
+    def test_a_missing_ffprobe_raises_only_when_asked(self):
+        # 2026-12-24-support-9: by default a launch error is an empty, logged answer like in
+        # probe() / probe_tags(); a caller that must tell "never answered" apart still gets it
+        for func in (probe.probe_chapters, probe.probe_streams):
+            with mock.patch.object(probe.subprocess, "run", side_effect=FileNotFoundError("ffprobe")):
+                with self.assertLogs("audiobind", level="WARNING") as logs:
+                    self.assertEqual(func("/x.m4b"), [], func.__name__)
+                self.assertIn("could not run", logs.output[0], func.__name__)
+                with self.assertRaises(FileNotFoundError):
+                    func("/x.m4b", raise_on_timeout=True)
 
 
 class TestCatalogBackoff(unittest.TestCase):

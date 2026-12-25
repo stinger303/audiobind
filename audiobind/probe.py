@@ -60,6 +60,17 @@ def _audio_duration(audio: dict) -> float:
         return 0.0
 
 
+def _answer(result: subprocess.CompletedProcess) -> dict:
+    """ffprobe's parsed JSON, or {} when it exited nonzero (ValueError when stdout is not JSON).
+
+    2026-12-24-support-9: a failed run is not an answer. ffprobe can exit nonzero after printing
+    partial but valid JSON (a duration, tags, chapters), and that must not be trusted as metadata."""
+    if result.returncode != 0:
+        log.debug("ffprobe exited %s: %s", result.returncode, (result.stderr or "").strip()[-300:])
+        return {}
+    return json.loads(result.stdout or "{}")
+
+
 def probe(path: str | Path, timeout: int = 60, raise_on_timeout: bool = False) -> Probe:
     """The file's duration, codec and layout; an empty ``Probe()`` (duration 0) when ffprobe fails.
 
@@ -85,7 +96,7 @@ def probe(path: str | Path, timeout: int = 60, raise_on_timeout: bool = False) -
             text=True,
             timeout=timeout,
         )
-        data = json.loads(result.stdout or "{}")
+        data = _answer(result)
         fmt = data.get("format", {})
         streams = data.get("streams") or []
         audio = _first_audio_stream(streams)
@@ -132,7 +143,7 @@ def probe_tags(path: str | Path, timeout: int = 30) -> dict[str, str]:
             text=True,
             timeout=timeout,
         )
-        data = json.loads(result.stdout or "{}")
+        data = _answer(result)
     except (subprocess.SubprocessError, ValueError, OSError):
         return {}
     tags: dict[str, str] = {}
@@ -166,10 +177,11 @@ class ProbeTimeout(Exception):
 
 
 def probe_chapters(path: str | Path, timeout: int = LIST_PROBE_TIMEOUT, raise_on_timeout: bool = False) -> list[dict]:
-    """The file's chapters; [] when there are none, ffprobe's output is unreadable, or it timed out.
+    """The file's chapters; [] when there are none, ffprobe's output is unreadable, it exited
+    nonzero, could not be run, or timed out.
 
-    With ``raise_on_timeout`` a timeout raises ProbeTimeout instead, so the caller can tell a
-    file that answered "no chapters" from one that never answered."""
+    With ``raise_on_timeout`` a timeout raises ProbeTimeout instead (and a launch error its own
+    exception), so the caller can tell a file that answered "no chapters" from one that never answered."""
     try:
         result = subprocess.run(
             ["ffprobe", *MEDIA_INPUT, "-v", "error", "-show_chapters", "-of", "json", str(path)],
@@ -184,15 +196,21 @@ def probe_chapters(path: str | Path, timeout: int = LIST_PROBE_TIMEOUT, raise_on
         # an empty answer reads as "no chapters" to the caller, so say why it is empty
         log.warning("ffprobe -show_chapters timed out after %ss on %s: treating it as no chapters", timeout, path)
         return []
+    except (subprocess.SubprocessError, OSError) as exc:  # 2026-12-24-support-9: ffprobe not runnable
+        if raise_on_timeout:  # the caller must tell "never answered" from "no chapters": it gets the error
+            raise
+        log.warning("ffprobe -show_chapters could not run on %s (%s): treating it as no chapters", path, exc)
+        return []
     try:
-        return json.loads(result.stdout or "{}").get("chapters", []) or []
+        return _answer(result).get("chapters", []) or []
     except ValueError:
         return []
 
 
 def probe_streams(path: str | Path, timeout: int = LIST_PROBE_TIMEOUT, raise_on_timeout: bool = False) -> list[dict]:
-    """The file's streams; [] when ffprobe's output is unreadable or it timed out (with
-    ``raise_on_timeout``, a timeout raises ProbeTimeout instead)."""
+    """The file's streams; [] when ffprobe's output is unreadable, it exited nonzero, could not be
+    run, or timed out (with ``raise_on_timeout``, a timeout raises ProbeTimeout and a launch error
+    its own exception instead)."""
     try:
         result = subprocess.run(
             [
@@ -216,8 +234,13 @@ def probe_streams(path: str | Path, timeout: int = LIST_PROBE_TIMEOUT, raise_on_
             raise ProbeTimeout(path, timeout, "-show_entries stream") from None
         log.warning("ffprobe -show_entries stream timed out after %ss on %s: treating it as no streams", timeout, path)
         return []
+    except (subprocess.SubprocessError, OSError) as exc:  # 2026-12-24-support-9: ffprobe not runnable
+        if raise_on_timeout:  # the caller must tell "never answered" from "no streams": it gets the error
+            raise
+        log.warning("ffprobe -show_entries stream could not run on %s (%s): no streams", path, exc)
+        return []
     try:
-        return json.loads(result.stdout or "{}").get("streams", []) or []
+        return _answer(result).get("streams", []) or []
     except ValueError:
         return []
 

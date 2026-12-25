@@ -54,7 +54,8 @@ until ownership is resolved.
 * **The output is checked against a measured total, never a guessed one.** A source file ffprobe
   could not read has no length, so `ChapterPlan.total` is `None` and `encode` refuses the book
   before ffmpeg runs, naming the file. Summing it as 0 s would make the check blame the merge
-  ("files were dropped") for a file that was never measured.
+  ("files were dropped") for a file that was never measured. A nonzero ffprobe exit counts as
+  "could not read", even when it printed valid JSON: `probe.py` parses output only from exit 0.
 * **Audiobookshelf rewrites `metadata.json`** when it scans the new book. Losing our extra
   `duration` key is the app adopting the book, not a failed write. Publication checks existing
   audio and companions before encoding. Verified audio for the edition allows publication to

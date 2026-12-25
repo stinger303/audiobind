@@ -36,7 +36,7 @@ class TestProbeFlag(unittest.TestCase):
         self.assertIn("timed out", logs.output[0])
 
     def test_an_answer_without_a_duration_is_not_a_timeout(self):
-        with mock.patch.object(probe.subprocess, "run", return_value=mock.Mock(stdout="{}")):
+        with mock.patch.object(probe.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="{}")):
             self.assertEqual(probe.probe("/x.mp3", raise_on_timeout=True), Probe())
 
 

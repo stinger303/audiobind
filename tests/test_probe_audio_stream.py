@@ -32,7 +32,7 @@ def fake_ffprobe(streams, fmt=None):
 
     def run(cmd, *args, **kwargs):
         assert cmd[0] == "ffprobe", cmd
-        return mock.Mock(stdout=json.dumps(payload))
+        return mock.Mock(returncode=0, stdout=json.dumps(payload))
 
     return run
 

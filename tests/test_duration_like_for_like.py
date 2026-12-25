@@ -22,7 +22,8 @@ HAVE_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 
 
 def ffprobe_json(fmt_duration, streams):
-    return mock.Mock(stdout=json.dumps({"format": {"duration": str(fmt_duration)}, "streams": streams}))
+    payload = {"format": {"duration": str(fmt_duration)}, "streams": streams}
+    return mock.Mock(returncode=0, stdout=json.dumps(payload))
 
 
 class ProbeDurationTests(unittest.TestCase):
