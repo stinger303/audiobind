@@ -1,4 +1,91 @@
-# FIXES — pass/wq-2026-12-23-matching-12
+# FIXES — pass/wq-2026-12-23-matching-13
+
+## 2026-12-23-matching-13 — MED BUG — Publication quarantine and layout changes can leave the UI revision unchanged
+
+Target `pass/wq-2026-12-23-matching-13` in `/opt/data/wt-wq-2026-12-23-matching-13`, base `54af4d7`,
+fix commit `f5db139`. Source `review-2026-12-23-matching-339f9b7.md`.
+
+The cited line (`audiobind/state.py` 666, `UPDATE units SET note = ? WHERE path = ?` in
+`quarantine_publication`) still held the unfixed code at base.
+
+### The problem, at base
+
+`State.rev()` was `MAX(updated_at)|COUNT(*)` over `units`. `/api/state` hands that string (plus
+`series_rev`) to every open tab. A tab reloads only when the string changes. These writes change what
+the operator sees without touching `updated_at` or the row count, so open tabs never noticed them:
+
+- `quarantine_publication`: sets the quarantine reason as the book's note (the cited line).
+- `dismiss_publication_quarantine`: restores the previous note.
+- `set_output`: the output moved by `abs_layout` (new path, root, optionally rewritten detail).
+- `set_output_root`: drift adoption records a legacy row's output folder.
+- `clear_detail`: drops a row's detail blob.
+- `_lock_fields_locked`: a lock that rewrites the shown title/author.
+
+Simply bumping `updated_at` here would be wrong. `set_output` and `set_output_root` say in their
+docstrings that they leave it alone on purpose. `updated_at` orders the library's "recent" sort and is
+the key `reopen_rev()` / `clear_reopen()` use for the re-check banner. Moving it would reorder the
+library and reopen banners the owner has already dismissed.
+
+### What changed (`audiobind/state.py`)
+
+- New `_bump_manifest_rev_locked()`: increments `meta.manifest_rev`. It has the same shape as the
+  existing `_bump_series_rev_locked()`.
+- Each write above calls it inside the **same lock hold / transaction** as the write. For
+  quarantine, dismiss and `set_output` that is the `_durable_publication()` transaction, so a
+  rolled-back write leaves the revision unchanged. A write that changes no row
+  (`rowcount == 0`) does not bump it.
+- `rev()` now returns `"<max updated_at>|<count>|m<manifest_rev>"`. The string is opaque to the page
+  (the JS only compares it for equality), so no client change is needed.
+- `updated_at` is untouched by all of these writes, as before.
+- `tests/test_poll_indexes.py`: its exact-format assertion now expects the `|m0` suffix.
+
+### Tests (`tests/test_matching_13_manifest_rev.py`, 9 new)
+
+Each test checks that `State.rev()` **and** `web._page_revision()` move, and that `updated_at`
+does not: quarantine; dismiss; `set_output` with and without detail; `set_output_root`;
+`clear_detail`; and a title lock that changes the shown title. Two negative tests: writes that change
+no row leave `rev()` alone, and a quarantine that fails mid-transaction (the `DELETE` raises) rolls the
+counter back with the note.
+
+Before the fix: `Ran 9 tests … FAILED (failures=7)`. The 7 positive cases failed with, for example,
+`AssertionError: '1798157507.690491|1' == '1798157507.690491|1'`. The two negative cases pass either
+way. After the fix, the targeted run (`tests.test_matching_13_manifest_rev`, `test_poll_indexes`,
+`test_ux_1_quarantine_dismiss`, `test_state`): `Ran 36 tests in 0.563s — OK`.
+
+### Gate (run on `f5db139`, tree otherwise clean)
+
+```
+### suite: python3 -m unittest discover -s tests -q
+exit 0 in 1114s
+----------------------------------------------------------------------
+Ran 4849 tests in 1112.266s
+
+OK
+
+### verify-page: VERIFY_PORT=18099 python3 docs/verify-page.py
+exit 0 in 2s
+  ok   asset styles.61edb5e4831edc70.css: 200, immutable year cache, Vary, type
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+ruff is not on PATH in this sandbox. I ran `/home/hermes/.hermes/home/.local/bin/ruff` 0.17.4
+through `briefs/tools/ruff_stats_s5.py --base=54af4d7`. HEAD and base give identical statistics:
+`Found 1140 errors`, 1046 E501, 26 I001, 20 F401, 16 B905, 15 UP031, 4 F541 and so on. There is no
+`invalid-syntax`, so the gate's `--select E9,F63,F7,F82` reports nothing. Not run:
+`python3 -m tests.matchbench`, because no matching, tiering or unit-selection code changed.
+
+### Needs decision
+
+- Not included: `clear_reopen()` (dismissing a re-check banner) and `gone_notices(clear=True)`. Both
+  acknowledge a notice from the tab that shows it. Bumping the revision there would make that same
+  tab reload right after the click. Whether other open tabs should drop the banner or notice at once
+  is a UX call for the owner.
+- `record_pin_failure` / `reset_pin_failures` and the startup `interrupted` migration also skip
+  `updated_at`. I left them alone: pin-failure counts are internal bookkeeping, and the migration runs
+  before any tab is served.
 
 ## 2026-12-23-matching-12 — MED DATA — Expired Discover records can outrank fresher series metadata
 
