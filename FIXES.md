@@ -1,4 +1,80 @@
-# FIXES — pass/wq-2026-12-23-matching-7
+# FIXES — pass/wq-2026-12-23-matching-8
+
+## 2026-12-23-matching-8 — MED BUG — Catalogue searches ignore the configured Audible region
+
+Target `pass/wq-2026-12-23-matching-8` in `/opt/data/wt-wq-2026-12-23-matching-8`, base `22d57ea`,
+fix commit `5927f66`. Source `review-2026-12-23-matching-339f9b7.md`.
+
+### The problem, at base
+
+`catalog.AUDIBLE` was hard-coded to `https://api.audible.com/1.0/catalog/products`. `search()`
+(matching), `query()` (Discover), `series_products()` (series shelves) and `product_images()` (cover
+fallback) all used it. Meanwhile `book()`/`chapters()` sent `?region=<effective region>` to Audnex. With
+the region set to `uk`/`ca`/`au`/`de`, candidates therefore came from the US store while their metadata
+came from the regional one, and editions sold only in the regional store were never offered.
+
+### What changed
+
+- `audiobind/catalog.py`: there is now one catalogue base per store in `AUDIBLE_STORES`, keyed like the
+  `region` setting: us→`.com`, uk→`.co.uk`, ca→`.ca`, au→`.com.au`, de→`.de`, plus fr/it/es/in/jp for an
+  env value outside the Settings choices. `audible_base()` resolves the base from
+  `effective_val("region")`, the same value `_book_url()` sends to Audnex. All four catalogue calls use
+  it. `_validate_payload()` recognises every regional base, so a regional response is validated exactly
+  like a US one (`_audible_store()`). The US URL is byte-identical to before, so the matchbench and
+  random200 snapshots still replay. `AUDIBLE` stays as the US constant the bench keys on.
+- `audiobind/discover.py`: corrected the `search()` docstring, which named `api.audible.com`.
+- `docs/configuration.md`: the `REGION` row now says that searches use that store's catalogue.
+
+Live check before coding (read-only, one `title=dune&num_results=1` GET per host, 2026-12-24): every
+host answered 200 with different results. com 2700 results (`B002V8H660`); co.uk 2972; ca 38157;
+com.au 2550; de 5291 (`3837153568` "Dune"). The fr/it/es/in/jp hosts were **not** probed.
+
+Test `tests/test_catalog_region.py` (6 tests): every catalogue call follows a saved region and the env
+region. The US default is unchanged. Search and Audnex agree on the store. An unknown region keeps the
+US store. Regional payloads are validated. **Fails at base** (run on a `git archive` of `22d57ea` with
+the new test copied in): `FAILED (failures=17, errors=3)`. Every `uk/de/au/ca × search/query/
+series_products/product_images` subtest went to `api.audible.com`, and the rest failed because
+`audible_base` did not exist. Passes after the fix.
+
+### Gate (run on `5927f66`, tree otherwise clean)
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4871 tests in 1087.344s
+
+OK
+[exit 0]
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+FAILURES: none
+[exit 0]
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+[exit 0]
+
+$ python3 -m tests.matchbench
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+[exit 0]
+```
+
+verify-page also printed the usual `watcher test (tracker) failed: AssertionError` line on stderr. That
+is the deliberate failure test, recorded in earlier entries. Full `ruff check --statistics`: 1046 E501,
+26 I001, 20 F401, 16 B905, all other rules ≤15, and 0 invalid-syntax. The three changed files add no
+findings. The two E501 lines in `discover.py` (356, 960) are older lines this pass did not touch.
+
+### Needs decision
+
+- **Unknown region falls back to US.** An env `REGION` with no known store, such as a typo, still
+  searches api.audible.com, as before this fix, while Audnex gets the raw value. The other option is to
+  refuse it or warn in Settings. That is a product choice, so it is left as is.
+- **Live-library effect.** On a non-US instance, the next matches will be scored against that store's
+  catalogue, so candidates can change. The bench only covers `us`. No non-US replay corpus exists to
+  measure the effect, and the live instance's region was not checked from the sandbox.
+- This is not the multi-region fallback search in `docs/backlog.md` item 1. It is still one store per
+  instance.
 
 ## 2026-12-23-matching-7 — MED DATA — Unrelated series with identical names are merged into one listing
 
