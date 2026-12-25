@@ -46,7 +46,7 @@ class TestPollIndexes(unittest.TestCase):
         self.state.save(UnitState(path="A/Two", status="held", hours=9.0, out_mb=900.0, updated_at=7.0))
         self.assertEqual(self.state.counts(), {"converted": 1, "held": 1})
         newest = self.state.connection.execute("SELECT MAX(updated_at) FROM units").fetchone()[0]
-        self.assertEqual(self.state.rev(), f"{newest:.6f}|2")
+        self.assertEqual(self.state.rev(), f"{newest:.6f}|2|m0")
         self.assertEqual(self.state.library_totals(), (2, 1, 2.5, 100.0))
 
     def test_an_existing_database_without_the_indexes_gains_them(self):

@@ -665,6 +665,7 @@ class State:
                 self._save_locked(UnitState(path=unit, status="review"))
             self.connection.execute("UPDATE units SET note = ? WHERE path = ?", (reason, unit))
             self.connection.execute("DELETE FROM publications WHERE attempt = ?", (attempt,))
+            self._bump_manifest_rev_locked()
             return unit
 
     def publication_quarantine(self, unit: str) -> str:
@@ -697,6 +698,7 @@ class State:
                 (row["previous_note"], unit, row["reason"]),
             )
             self.connection.execute("DELETE FROM quarantined_publications WHERE unit = ?", (unit,))
+            self._bump_manifest_rev_locked()
             return True
 
     def finish_publication(self, attempt: int, outcome: UnitState | None) -> None:
@@ -776,6 +778,8 @@ class State:
                 "UPDATE units SET detail = '' WHERE path = ? AND detail IS NOT NULL AND detail != ''",
                 (path,),
             )
+            if cursor.rowcount:
+                self._bump_manifest_rev_locked()
             self.connection.commit()
             return cursor.rowcount > 0
 
@@ -787,6 +791,8 @@ class State:
             cursor = self.connection.execute(
                 "UPDATE units SET output_root = ? WHERE path = ? AND output_root = ''", (root, path)
             )
+            if cursor.rowcount:
+                self._bump_manifest_rev_locked()
             self.connection.commit()
             return cursor.rowcount > 0
 
@@ -805,6 +811,8 @@ class State:
                     "UPDATE units SET output = ?, output_root = ?, detail = ? WHERE path = ?",
                     (output, root, detail, path),
                 )
+            if cursor.rowcount:
+                self._bump_manifest_rev_locked()
             return cursor.rowcount > 0
 
     #: every UnitState column except the three text blobs (detail, alternates; overrides is not a field)
@@ -1061,14 +1069,26 @@ class State:
         return {r["status"]: r["n"] for r in rows}
 
     def rev(self) -> str:
-        """A cheap 'did anything change' signature: newest row timestamp + row count.
+        """A cheap 'did anything change' signature: newest row timestamp + row count + manifest_rev.
 
         Unlike counts(), this moves even when a re-check ends in the same status, so
         the web page can notice a manual Retry / ASIN re-check that changed nothing
-        but the detail blob."""
+        but the detail blob. manifest_rev covers the writes that deliberately leave
+        updated_at alone (publication quarantine, moved outputs, recorded output roots):
+        updated_at orders the library and keys the re-check banner, so those bump a counter."""
         with self._lock:
             row = self.connection.execute("SELECT MAX(updated_at), COUNT(*) FROM units").fetchone()
-        return f"{row[0] or 0.0:.6f}|{row[1]}"
+            manifest = self.connection.execute(
+                "SELECT value FROM meta WHERE key = 'manifest_rev'"
+            ).fetchone()
+        return f"{row[0] or 0.0:.6f}|{row[1]}|m{manifest['value'] if manifest else 0}"
+
+    def _bump_manifest_rev_locked(self) -> None:
+        """Advance rev() in the caller's lock hold / transaction, together with the write it reports."""
+        self.connection.execute(
+            "INSERT INTO meta (key, value) VALUES ('manifest_rev', '1') "
+            "ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)"
+        )
 
     @staticmethod
     def reopen_rev(updated_at: float) -> str:
@@ -1508,6 +1528,7 @@ class State:
                     "UPDATE units SET title = ?, author = ? WHERE path = ?",
                     (fixed.title, fixed.author, path),
                 )
+                self._bump_manifest_rev_locked()
 
     def unlock_field(self, path: str, field: str) -> bool:
         """One click unlocks: the field goes back to following Audible's catalog.
