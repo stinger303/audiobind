@@ -1,4 +1,108 @@
-# FIXES — pass/wq-2026-12-23-matching-14
+# FIXES — pass/wq-2026-12-23-matching-15
+
+## 2026-12-23-matching-15 — MED BUG — Drift detection misses deleted multipart buckets
+
+Target `pass/wq-2026-12-23-matching-15` in `/opt/data/wt-wq-2026-12-23-matching-15`, base `aeb6bd9`,
+fix commit `9bb4e42`. Source `review-2026-12-23-matching-339f9b7.md`. `audiobind/drift.py` was
+unchanged between the review sha `339f9b7` and base, so the cited line was still live.
+
+### The problem, at base
+
+`drift.source_exists()` treated a grouped key `<parent>//#<bucket>` as present whenever the shared
+parent existed: `return exists(root / split_unit_key(key)[0])`. Take `Shelf/Alpha Part 1`, `Alpha Part 2`,
+`Beta Part 1` and `Beta Part 2`. If both Alpha folders are deleted, `Shelf` is still there, so
+`audiobind library drift` never listed Alpha under missing sources. The same happened for buckets at the
+library root (loose `Alpha Part 1.mp3` files), for a parent holding audio of its own, and for ingest
+buckets inside a torrent folder.
+
+### What changed
+
+- `audiobind/units.py`: new `bucket_present(root, ignore, rel, *, loose=True) -> bool | None`, plus a
+  helper `_leaf_bucket_keys()`. It reaches the parent the way discover() does (`_walked_dir`), lists the
+  parent once and each sub-folder in it once, and checks whether any leaf directly under the parent
+  carries the stored bucket key. The key is computed with group()'s own `_bucket_id` / `_bucket_keys`,
+  including the pre-non-Latin spelling. It returns:
+  - **True** if a leaf matches. The book is not listed missing when only some of its parts are gone.
+    It is also not listed when it is now the only bucket in its parent and has been re-keyed alone,
+    because its files are still there.
+  - **False** if the parent was listed and nothing matches.
+  - **None** if it cannot tell: the walk never reaches the parent, or the parent or a matching entry
+    could not be read.
+  Leaves without a part marker are ignored, because group() never puts one in a shared bucket. Without
+  this, a sibling folder `Alpha` could make a deleted `Alpha Part 1/2` look present. The function is
+  read-only.
+- `audiobind/drift.py`: `missing_sources()` still calls `source_exists()`. For a `//#` key it also
+  calls `bucket_present()` and lists the row only when that returns `False`, so an unreadable folder is
+  never reported as missing. Ingest keys pass `loose=False`, because ingest never groups loose files
+  at its root.
+- `docs/using.md`: the **Missing sources** bullet now describes grouped books.
+- `source_exists()` itself is unchanged. That keeps `queue_reconcile` behaving exactly as before (see
+  Needs decision).
+
+`tests/test_library_drift.py`: new `TestGroupedMissingSources`, 7 tests. The keys come from
+`units.discover_units` / `discover_ingest_units`, not written by hand:
+
+1. Alpha deleted beside Beta: Alpha is listed and no file changes. **Fails at base.**
+2. One Alpha part left: not listed.
+3. Parent with its own audio, Alpha deleted: listed. **Fails at base.**
+4. Root-level bucket of loose files deleted: listed. **Fails at base.**
+5. Every shared bucket discover_units() makes (Latin, marker-only `Disc 1/2`, `Война Part 1/2`) gives
+   `bucket_present() is True`. This guards against drifting away from group()'s keys.
+6. Unreadable parent (`os.scandir` raises PermissionError): `None`, and not listed.
+7. Ingest bucket inside a torrent folder deleted: listed. **Fails at base.**
+
+Before the fix (base `drift.py` checked out, new `units.py` and tests kept, then restored):
+`Ran 38 tests — FAILED (failures=4)`. The four failures were tests 1, 3, 4 and 7 above. After the fix:
+`Ran 38 tests in 0.665s — OK`.
+
+### Gate
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4861 tests in 1098.425s
+OK
+[exit 0]
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+FAILURES: none
+[exit 0]
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+[exit 0]
+```
+
+`docs/using.md` was edited while the suite was already running. The only tests that read it,
+`tests.test_book_tabs_doc` and `tests.test_csrf`, were run again on `9bb4e42`: `Ran 16 tests in 5.260s — OK`.
+All the code and test files the suite ran were identical to the commit.
+
+verify-page also writes two lines to stderr after `FAILURES: none`: the `ALLOWED_HOSTS is not set` notice
+and `watcher test (tracker) failed: AssertionError`. Both are already there at base: a `git archive` of
+`aeb6bd9`, run with VERIFY_PORT=18098, prints the same two lines and exits 0.
+
+`ruff check . --statistics`, worktree vs a `git archive` of base (`ruff_stats_s5.py --base=HEAD`, run before
+the commit): identical. Both show `Found 1140 errors` with 1046 E501, 26 I001, 20 F401, 16 B905, 4 F541
+and no invalid-syntax.
+
+`python3 -m tests.matchbench`: `GATE: PASS`, 0 decision changes, 0 regressions, 439 catalog searches
+(baseline 439). No matching or tiering code changed. The bench does not call `units.group()` either,
+so this only shows that matching did not move.
+
+### Needs decision
+
+- **`queue_reconcile` still trusts the shared parent for old rows.** `_source_exists()` uses the
+  recorded `ownership.targets` part folders when a row has them. A grouped row without that inventory
+  still falls back to `drift.source_exists()`, which means checking the parent. Its own comment says
+  that fallback is deliberate ("Legacy buckets without that inventory keep the parent fallback"), and
+  reconcile *writes* `gone` status, unlike the read-only drift report. I left it unchanged. Switching
+  that fallback to `units.bucket_present()` (treating `None` as "cannot assess") would close the same
+  gap in the queue. That is your call.
+- **Legacy `#` keys are not resolved.** Old rows keyed `<parent>#<key>` (no `//#`) still go through
+  the `rpartition("#")` loop in `source_exists()`. They count as present while the parent exists.
+  Those spellings can also be literal folder names containing `#`, so resolving them to a bucket would
+  be a guess. They are left as they were.
+
+---
 
 ## 2026-12-23-matching-14 — MED DATA — Provenance conflicts inside grouped ingest units can go undetected
 
