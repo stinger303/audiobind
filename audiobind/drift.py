@@ -11,7 +11,15 @@ from pathlib import Path
 from .config import CONFIG
 from .ingest import configured_dir, rel_of
 from .state import INGEST_KEY_PREFIX, State, UnitState
-from .units import BUCKET_SEPARATOR, LITERAL_HASH_PREFIX, _skip, audio_files, library_path_key, split_unit_key
+from .units import (
+    BUCKET_SEPARATOR,
+    LITERAL_HASH_PREFIX,
+    _skip,
+    audio_files,
+    bucket_present,
+    library_path_key,
+    split_unit_key,
+)
 
 DEFAULT_LIMIT = 5000
 ROUTE = "/api/library/drift"
@@ -80,14 +88,20 @@ def missing_sources(state: State) -> list[PathEntry]:
     for key, _ in state.path_statuses():
         if key in finished:
             continue
-        if key.startswith(INGEST_KEY_PREFIX):
+        ingest = key.startswith(INGEST_KEY_PREFIX)
+        if ingest:
             ingest_root = configured_dir()
             if not ingest_root:
                 continue
             root, relative = Path(ingest_root), rel_of(key)
         else:
             root, relative = Path(CONFIG.library_root), key
-        if not source_exists(root, relative):
+        if not source_exists(root, relative) or (
+            # 2026-12-23-matching-15: the shared parent of a grouped unit outlives the book; only
+            # its own part folders say whether its source is there. Unreadable is not missing.
+            BUCKET_SEPARATOR in relative
+            and bucket_present(root, CONFIG.ignore_globs, relative, loose=not ingest) is False
+        ):
             found.append(PathEntry(key))
     return sorted(found)
 

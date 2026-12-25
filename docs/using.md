@@ -208,7 +208,10 @@ read files and the manifest. They never delete, move, rename, convert, publish, 
   before acting on the row. If a book moved, **Scan for new books** can discover it at its new path.
   A converted book whose source folder you removed afterwards is not listed while its published
   file is still there. That is the normal end state. It is listed again if the published file goes
-  too.
+  too. A book made of part folders that shares its folder with another book (`Shelf/Alpha Part 1`
+  and `Shelf/Beta Part 1` side by side) is listed once all of its own part folders are gone, even
+  though the shared folder is still there. One part left is enough to keep it off the list, and so
+  is a shared folder that cannot be read.
 - **Missing outputs** lists recorded publications whose output file is gone, including outputs still
   recorded after a recheck. Each row is checked against the output folder it was published to
   first, then today's. A row is listed only when the file is in neither. Check that the output

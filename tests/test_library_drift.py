@@ -1,12 +1,13 @@
 import hashlib
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from audiobind import config as config_module
-from audiobind import drift
+from audiobind import drift, units
 from audiobind.config import CONFIG, Config
 from audiobind.state import State, UnitState
 
@@ -471,3 +472,105 @@ class TestFallbackRootsConfig(unittest.TestCase):
     def test_rejected_lines_reach_the_startup_log(self):
         config = self.load(str(self.root / "gone"))
         self.assertEqual(len(config_module.rejected_env_lines(config)), 1)
+
+
+class TestGroupedMissingSources(DriftCase):
+    """2026-12-23-matching-15: a grouped unit's source is its own part folders, not the shared parent."""
+
+    def books(self, folder: Path, *names: str) -> dict[str, str]:
+        """Part folders under ``folder``, then {book name: state key} as the scanner keys them."""
+        for name in names:
+            (folder / name).mkdir(parents=True)
+            (folder / name / "01.mp3").write_bytes(b"x" * 10)
+        found = units.discover_units(self.lib, CONFIG.ignore_globs)
+        return {unit.name: unit.rel_path for unit in found}
+
+    def missing(self) -> list[dict]:
+        return drift.report(self.state)["missing_sources"]
+
+    def test_deleted_book_beside_a_surviving_book_is_missing(self):
+        shelf = self.lib / "Shelf"
+        keys = self.books(shelf, "Alpha Part 1", "Alpha Part 2", "Beta Part 1", "Beta Part 2")
+        self.assertIn(units.BUCKET_SEPARATOR, keys["Alpha"])
+        for key in keys.values():
+            self.state.save(UnitState(key, "held"))
+        self.assertEqual(self.missing(), [])
+        shutil.rmtree(shelf / "Alpha Part 1")
+        shutil.rmtree(shelf / "Alpha Part 2")
+        before = self.snapshot()
+        # the survivor is now Shelf's only bucket and re-keys alone, but its parts are there
+        self.assertEqual(self.missing(), [{"path": keys["Alpha"]}])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_book_with_one_part_left_is_not_missing(self):
+        shelf = self.lib / "Shelf"
+        keys = self.books(shelf, "Alpha Part 1", "Alpha Part 2", "Beta Part 1", "Beta Part 2")
+        self.state.save(UnitState(keys["Alpha"], "held"))
+        shutil.rmtree(shelf / "Alpha Part 2")
+        self.assertEqual(self.missing(), [])
+
+    def test_parent_with_its_own_audio_does_not_hide_a_deleted_book(self):
+        shelf = self.lib / "Shelf"
+        shelf.mkdir()
+        (shelf / "intro.mp3").write_bytes(b"x")
+        keys = self.books(shelf, "Alpha Part 1", "Alpha Part 2")
+        self.state.save(UnitState(keys["Alpha"], "held"))
+        shutil.rmtree(shelf / "Alpha Part 1")
+        shutil.rmtree(shelf / "Alpha Part 2")
+        self.assertEqual(self.missing(), [{"path": keys["Alpha"]}])
+
+    def test_root_level_bucket_of_loose_files(self):
+        for name in ("Alpha Part 1.mp3", "Alpha Part 2.mp3", "Beta Part 1.mp3", "Beta Part 2.mp3"):
+            (self.lib / name).write_bytes(b"x" * 10)
+        keys = {unit.name: unit.rel_path for unit in units.discover_units(self.lib, CONFIG.ignore_globs)}
+        self.assertTrue(keys["Alpha"].startswith("." + units.BUCKET_SEPARATOR))
+        self.state.save(UnitState(keys["Alpha"], "held"))
+        self.state.save(UnitState(keys["Beta"], "held"))
+        self.assertEqual(self.missing(), [])
+        (self.lib / "Alpha Part 1.mp3").unlink()
+        (self.lib / "Alpha Part 2.mp3").unlink()
+        self.assertEqual(self.missing(), [{"path": keys["Alpha"]}])
+
+    def test_every_scanned_bucket_is_present(self):
+        """bucket_present() reads a bucket exactly as group() keys it, non-Latin names included."""
+        self.books(self.lib / "Shelf", "Alpha Part 1", "Alpha Part 2", "Beta Disc 1", "Beta Disc 2",
+                   "Disc 1", "Disc 2", "Война Part 1", "Война Part 2")
+        shared = [u for u in units.discover_units(self.lib, CONFIG.ignore_globs) if u.key]
+        self.assertEqual(len(shared), 4)
+        for unit in shared:
+            self.assertIs(units.bucket_present(self.lib, CONFIG.ignore_globs, unit.rel_path), True,
+                          unit.rel_path)
+
+    def test_unreadable_parent_is_not_reported_missing(self):
+        shelf = self.lib / "Shelf"
+        keys = self.books(shelf, "Alpha Part 1", "Alpha Part 2", "Beta Part 1", "Beta Part 2")
+        self.state.save(UnitState(keys["Alpha"], "held"))
+        real = os.scandir
+
+        def scandir(path="."):
+            if os.fspath(path) == str(shelf):
+                raise PermissionError(13, "denied", str(path))
+            return real(path)
+
+        shutil.rmtree(shelf / "Alpha Part 1")
+        shutil.rmtree(shelf / "Alpha Part 2")
+        with patch("audiobind.units.os.scandir", scandir):
+            self.assertIsNone(units.bucket_present(self.lib, CONFIG.ignore_globs, keys["Alpha"]))
+            self.assertEqual(self.missing(), [])
+
+    def test_deleted_ingest_bucket_is_missing(self):
+        inbox = self.root / "ingest"
+        torrent = inbox / "Torrent"
+        for name in ("Alpha Part 1", "Alpha Part 2", "Beta Part 1", "Beta Part 2"):
+            (torrent / name).mkdir(parents=True)
+            (torrent / name / "01.mp3").write_bytes(b"x" * 10)
+        with patch.multiple(CONFIG, ingest_dir=str(inbox)):
+            found = units.discover_ingest_units(inbox, CONFIG.ignore_globs)
+            keys = {unit.name: unit.state_key for unit in found}
+            self.assertIn(units.BUCKET_SEPARATOR, keys["Alpha"])
+            self.state.save(UnitState(keys["Alpha"], "held"))
+            self.state.save(UnitState(keys["Beta"], "held"))
+            self.assertEqual(self.missing(), [])
+            shutil.rmtree(torrent / "Alpha Part 1")
+            shutil.rmtree(torrent / "Alpha Part 2")
+            self.assertEqual(self.missing(), [{"path": keys["Alpha"]}])

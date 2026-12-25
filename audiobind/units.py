@@ -660,6 +660,70 @@ def find_ingest_unit_under(root: str | Path, ignore: list[str], rel: str) -> Boo
     return unit
 
 
+def _leaf_bucket_keys(leaf: dict) -> set[str]:
+    """The bucket keys group() gives a shared part set holding this leaf: today's, and the spelling
+    from before grouping kept non-Latin letters. Empty for a leaf with no part marker, which is
+    always a unit of its own and so never in a shared bucket."""
+    marker = _part_marker(leaf["name"])
+    if marker is None:
+        return set()
+    _parent, key, evidence = _bucket_id(leaf)
+    prior_key = _group_key(leaf["name"], norm) or "g:"
+    return {_bucket_keys(key, evidence[len("base:"):])[1],
+            _bucket_keys(prior_key, _part_base(leaf["name"], marker, norm))[1]}
+
+
+def bucket_present(root: str | Path, ignore: list[str], rel: str, *, loose: bool = True) -> bool | None:
+    """Whether a part folder (or loose part file) of the grouped unit keyed ``rel`` is still on disk.
+
+    2026-12-23-matching-15: the shared parent of ``<parent>//#<bucket>`` outlives the books in it,
+    so its existence says nothing about this book's parts. True when a leaf directly under that
+    parent belongs to the bucket by name, whether or not it is still shared (a part set left alone
+    in its parent is re-keyed, but its source is there); False when the parent was listed and none
+    does; None when it cannot be told - the walk never reaches the parent, or the parent or a
+    matching entry could not be read. ``loose`` counts audio files directly in a root parent
+    (library units; ingest never groups them). Read-only: one listing of the parent, plus one of
+    each sub-folder in it.
+    """
+    source, separator, bucket = split_unit_key(rel)
+    if not separator:
+        return None
+    if source.startswith(LITERAL_HASH_PREFIX):
+        source = source[len(LITERAL_HASH_PREFIX):]
+    parts = Path(source).parts
+    if any(part in ("/", "..") for part in parts):
+        return None
+    parent = _walked_dir(str(root), parts, ignore)
+    if parent is None:
+        return None
+    leaves = []
+    try:
+        with os.scandir(parent) as entries:
+            listed = sorted(entries, key=lambda entry: entry.name)
+    except OSError:
+        return None
+    for entry in listed:
+        if _skip(entry.name, ignore):
+            continue
+        try:
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+        except OSError:
+            leaves.append(_unreadable_leaf(entry.path, parent))
+            continue
+        leaves.extend(_listed_leaves(entry.path, parent, ignore))
+    if loose and not parts:
+        leaves.extend(_listed_leaves(parent, parent, ignore, loose=True))
+    unknown = False
+    for leaf in leaves:
+        if leaf["parent"] != parent or bucket not in _leaf_bucket_keys(leaf):
+            continue
+        if not leaf.get("unreadable"):
+            return True
+        unknown = True
+    return None if unknown else False
+
+
 # ------------------------------------------------------------------ name parsing
 #: torrent tags: "[v5]", "[CA]", "{ASIN:B00...}" - never part of a title, dropped whole
 _TORRENT_TAG_RE = re.compile(r"\[[^\[\]]*\]|\{[^{}]*\}")
