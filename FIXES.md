@@ -1,4 +1,88 @@
-# FIXES — pass/wq-2026-12-23-matching-13
+# FIXES — pass/wq-2026-12-23-matching-14
+
+## 2026-12-23-matching-14 — MED DATA — Provenance conflicts inside grouped ingest units can go undetected
+
+Target `pass/wq-2026-12-23-matching-14` in `/opt/data/wt-wq-2026-12-23-matching-14`, base `0aea422`,
+fix commit `65b62a0`. Source `review-2026-12-23-matching-339f9b7.md`.
+
+### The problem, at base
+
+`Claims.for_unit()` (`audiobind/provenance.py`) only looked at claims on the unit's own path or on an
+ancestor of it: `found = [p for p in self.by_path if rel == p or rel.startswith(p + "/")]`. `_overlaps()`
+(used by `deferred()` / `completed()`) already saw claims *inside* a unit, but `for_unit()` did not. This
+left two gaps:
+
+- **Part folders inside a torrent folder.** `FOLDER/Disc 1` was claimed by ASIN A and `FOLDER/Disc 2`
+  by ASIN B. The grouped unit `FOLDER` matched neither claim, so it was matched by name with no conflict.
+- **A group at the ingest root.** For sibling folders `Book Disc 1` + `Book Disc 2` grouped at the root,
+  `unit_rel()` returns `""`, so `for_unit()` returned `None` before it looked at any claim.
+
+In both cases two different wishlist downloads were merged into one book and matched by name.
+
+### What changed
+
+`audiobind/provenance.py`:
+
+- `for_unit()` now also checks every claim against the files the unit **actually owns**. The new
+  helpers are `_owned()`, which gives the unit's file paths relative to the ingest root, and `_under()`.
+  Matching on owned files rather than `unit.path` matters for keyed sibling units. Those share a parent
+  folder but own only their part folders, so a claim on a sibling's folder does not reach them.
+- A claim on the unit's path or an ancestor pins, exactly as before, and keeps the "holds several
+  books → names none" rule.
+- A claim **inside** the unit covers only part of its files. It never pins on its own, but its ASIN is
+  counted. Two or more different ASINs across the unit (inside + inside, or ancestor + inside) return a
+  conflicting `Claim`. The existing pipeline path then holds the unit with `conflict_note()` naming each
+  ASIN. Nothing is pinned, nothing is searched, nothing is encoded. A single ASIN on one part only gives
+  `None`, so the unit is matched by name as before.
+- Updated the module docstring paragraph that describes when a claim applies.
+
+`tests/test_provenance.py`: new `TestClaimsInsideAGroupedUnit`, 5 tests:
+
+1. Parts grouped at the ingest root, claimed by two ASINs: held, note names both. **Fails at base.**
+2. `FOLDER/Disc 1` and `FOLDER/Disc 2` claimed by two ASINs: held. **Fails at base.**
+3. A claim on `FOLDER` (A) contradicted by a claim on `FOLDER/Disc 2` (B): held. **Fails at base.**
+4. One claim on one part only: no pin, not held, searched by name (unchanged behaviour).
+5. A claim on sibling `FOLDER/Book A` pins Book A and does not reach or hold `FOLDER/Book B`.
+
+Before the fix (HEAD's `provenance.py` swapped in by a runner script, then restored):
+`Ran 40 tests in 1.439s — FAILED (failures=3)`. The three failures were tests 1–3 above. After the fix:
+`Ran 40 tests in 1.382s — OK`.
+
+### Gate (run on `65b62a0`, tree otherwise clean)
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4854 tests in 1098.713s
+OK
+[exit 0]
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+FAILURES: none
+[exit 0]
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+[exit 0]
+```
+
+`ruff check . --statistics`, worktree vs a `git archive` of base `0aea422`: identical. Both show
+`Found 1140 errors` with 1046 E501, 26 I001, 20 F401, 16 B905, 4 F541 and no invalid-syntax, so nothing
+new was introduced.
+
+`python3 -m tests.matchbench`: `GATE: PASS`, with 0 decision changes, 0 regressions and 439 catalog
+searches (baseline 439). The bench does not build wishlist claims or call `units.group()`, so it only
+shows that matching itself did not move.
+
+### Needs decision
+
+- **One claim on part of a group is not pinned.** If only one part folder of a grouped unit is claimed,
+  the unit is still matched by name rather than pinned to that ASIN. Pinning a whole book from a
+  download that covers only some of its files would be a guess about the unclaimed files. If you want
+  such a claim to pin, or to hold the book for review, that is a policy change for you to decide.
+- **Convert anyway is unchanged.** It still overrides the hold, as it did for a plain two-row conflict,
+  and nothing is pinned.
+
+---
 
 ## 2026-12-23-matching-13 — MED BUG — Publication quarantine and layout changes can leave the UI revision unchanged
 
