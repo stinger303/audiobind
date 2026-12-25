@@ -222,6 +222,10 @@ class Audit:
     #: AB-STALE-NOTE: Convert anyway took this book past its tier/hold (_process_unit's forced branch).
     #: Read only when a ``converted`` row is written, to drop the note's "not converted" claim
     forced: bool = False
+    #: 2026-12-24-support-8: the status process_unit actually recorded for this check ("converted",
+    #: "ready", "review", "held", "failed", "interrupted"), or "" when nothing was recorded. The CLI
+    #: exit status is read from this, never from the confidence tier
+    outcome: str = ""
 
     @property
     def runtime_matches(self) -> bool:
@@ -1649,6 +1653,7 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
             if kept_output:
                 kw["output"] = kept_output
         record(state, audit, status, reopen=manual and status in ("review", "held", "failed"), **kw)
+        audit.outcome = status
 
     def convert() -> None:
         """The conversion shared by the forced and the automatic branch."""
@@ -1666,6 +1671,8 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
                                   replace=replace)
             if result is None:  # dry run, already published, or removed while it waited
                 nothing_written()
+            else:
+                audit.outcome = "converted"  # _publish_recorded wrote the row itself
         except Stopped as exc:
             log("  stopped by operator - partial file discarded, book will be retried")
             rec("interrupted", note="stopped by operator - retried next scan")
@@ -1702,6 +1709,7 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
                     rec("converted", output=prev.output, note="re-checked; existing conversion kept")
                 else:
                     log(f"  already converted at {prev.output} - run Match Audiobookshelf layout to move it")
+                    audit.outcome = "converted"  # the published row stands; nothing new to record
             else:
                 rec("converted", output=audit.out_path,
                     note="already in your library - Audiobind made this file")

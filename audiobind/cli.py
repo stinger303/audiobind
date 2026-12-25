@@ -15,6 +15,7 @@ from pathlib import Path
 from . import __version__, abs_layout, coveraudit, daemon, drift
 from . import auth as auth_mod
 from .config import CONFIG, effective_val, set_effective
+from .control import CONTROL
 from .pipeline import audit_unit, process_unit
 from .state import State, WriterBusy
 from .units import discover_units
@@ -170,7 +171,27 @@ def cmd_convert(args) -> int:
     unit = _find(units, args.unit)
     print(f"unit: {unit.rel_path}  ({len(unit.parts)} parts, {unit.n_files} files)")
     audit = process_unit(state, unit, log=print)
-    return 0 if audit.confidence in ("HIGH", "MEDIUM") else 1
+    code = convert_exit_code(getattr(audit, "outcome", ""))
+    print(f"outcome: {getattr(audit, 'outcome', '') or 'nothing recorded'} (exit {code})")
+    return code
+
+
+#: 2026-12-24-support-8: `audiobind convert` exit statuses, read from what process_unit recorded.
+#: 2 is left to argparse (a usage error).
+EXIT_PUBLISHED = 0  # the book is in the library: converted now, or already published
+EXIT_FAILED = 1  # encode or publication failed, interrupted, busy, deferred - nothing published
+EXIT_DRY_RUN = 3  # dry run: what would be written was logged, nothing was written
+EXIT_REVIEW = 4  # held or waiting for review - the owner decides before anything is published
+
+
+def convert_exit_code(outcome: str) -> int:
+    if outcome == "converted":
+        return EXIT_PUBLISHED
+    if outcome == "ready" and CONTROL.dry_run:
+        return EXIT_DRY_RUN
+    if outcome in ("review", "held"):
+        return EXIT_REVIEW
+    return EXIT_FAILED
 
 
 def cmd_daemon(args) -> int:

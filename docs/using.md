@@ -503,6 +503,18 @@ docker exec audiobind audiobind health             # exit 0 while the daemon is 
 docker exec -it audiobind audiobind reset-password # forgot the password: set a new one
 ```
 
+`convert` exits based on what actually happened to the book, not on how confident the match was.
+Its last line names the outcome:
+
+| exit | meaning |
+|---|---|
+| 0 | the book is in the library (converted now, or already published) |
+| 1 | nothing was published: the encode or publication failed, or the book was stopped, busy, still downloading or removed |
+| 3 | dry run: the files that would be written are logged, nothing is written |
+| 4 | held, or waiting for review: you decide on the Review page before anything is published |
+
+Exit 2 is reserved for a usage error.
+
 In `audit.csv`, any text cell that starts with `=`, `+`, `-`, `@` or a tab or line break gets a
 leading `'`. The same applies if the character only follows leading spaces. This stops a hostile
 folder name or catalogue title from running as a formula when you open the report in a spreadsheet.
