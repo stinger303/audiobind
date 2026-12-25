@@ -1,4 +1,71 @@
-# FIXES — pass/wq-2026-12-23-matching-15
+# FIXES — pass/wq-2026-12-23-matching-6
+
+## 2026-12-23-matching-6 — MED SECURITY — Hardcover bearer credentials can escape through redirects
+
+Target `pass/wq-2026-12-23-matching-6` in `/opt/data/wt-wq-2026-12-23-matching-6`, base `3824d1b`,
+fix commit `a23c74d`. Source `review-2026-12-23-matching-339f9b7.md`.
+
+### The problem, at base
+
+`hardcover._transport()` sent every GraphQL POST with `authorization: Bearer <token>` through
+`urllib.request.urlopen()`. urllib's default `HTTPRedirectHandler` copies ordinary request headers,
+Authorization included, onto whatever URL a 301/302/303 names, on any host. A local reproduction (the
+new test, run before the fix) showed the token arriving at a second origin as
+`('GET', '/steal', 'Bearer HC-REDIRECT-SECRET-0987654321')` for each of 301, 302 and 303.
+
+### What changed
+
+- `audiobind/hardcover.py`: a module `_opener = urllib.request.build_opener(SameOriginRedirects)`, the
+  handler from `audiobind/http_redirect.py` that `absscan.py` and `catalog.py` already use. `_transport()`
+  opens through it instead of `urlopen()`. A redirect off API_URL's origin (scheme, host or port changed)
+  raises `CrossOriginRedirect` before any second request goes out. That class is an `HTTPError`, so the
+  existing `except urllib.error.HTTPError` returns its status, and `_graphql()` turns it into an ordinary
+  `BadAnswer` ("Hardcover answered HTTP 302"). No traceback reaches a scan. A same-origin redirect is
+  still followed.
+- No other code sends the Hardcover token. `grep -rn "Bearer\|hardcover.app" audiobind/` turns up only
+  `_transport`, plus `absscan.py`, which already uses the same handler (AUDIT-TOP5-4).
+
+`tests/test_hardcover_redirect.py` (new, 2 tests, two local `ThreadingHTTPServer`s on different ports,
+with `hardcover.API_URL` patched to point at the first):
+
+1. A cross-origin 301/302/303 never reaches the other origin, through either `_transport` or `_graphql`.
+   `_graphql` raises `BadAnswer`. **Fails at base** (3 subtest failures, token seen on the other origin).
+2. A same-origin 302 is followed, and the first request carried the bearer header.
+
+Before the fix: `Ran 2 tests in 1.523s — FAILED (failures=3)`. After the fix, with the existing
+`tests.test_hardcover`: `Ran 49 tests in 4.782s — OK`.
+
+### Gate (run on `a23c74d`, tree otherwise clean)
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4863 tests in 1236.516s
+OK
+[exit 0]
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+[exit 0]
+
+$ ruff check --select E9,F63,F7,F82 .
+NOT RUN: ruff is not installed in this sandbox (`which ruff` empty, `python3 -m ruff`: No module named ruff)
+```
+
+ruff substitute for the E9 part only: `ast.parse` over all 372 tracked `.py` files found 0 syntax errors.
+Both changed files also parse with `feature_version=(3, 10)`. F63/F7/F82 were not checked. The change
+adds one import and swaps one call, and the full suite imports and runs both files.
+
+`python3 -m tests.matchbench` was not run, because no matching, tiering or unit-selection code changed.
+Hardcover is evidence-only, and nothing in `matching` imports it.
+
+### Needs decision
+
+- **ruff gate not run.** Run `ruff check --select E9,F63,F7,F82 .` on `a23c74d` somewhere ruff is
+  installed before merging.
+
+---
 
 ## 2026-12-23-matching-15 — MED BUG — Drift detection misses deleted multipart buckets
 
