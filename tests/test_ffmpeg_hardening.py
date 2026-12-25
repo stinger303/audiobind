@@ -268,9 +268,17 @@ class NestedPlaylistTests(unittest.TestCase):
         start = cmd.index(encode.FFMPEG) + 1
         end = cmd.index("-i") + 2  # the concat input exactly as encode built it
         joined = work / "joined.wav"
-        subprocess.run([encode.FFMPEG, "-v", "error", *cmd[start:end], "-map", "0:a:0", str(joined)],
-                       capture_output=True, timeout=120)
-        self.assertLess(probe.probe(joined).duration, 10.0, "the join read audio from outside the library")
+        result = subprocess.run([encode.FFMPEG, "-v", "error", *cmd[start:end], "-map", "0:a:0", str(joined)],
+                                capture_output=True, text=True, timeout=120)
+        # 2026-12-24-support-12: the crafted entry must be refused by the per-entry whitelist, by name -
+        # an output that is short only because nothing was read (Probe() reads 0.0) proves nothing
+        self.assertIn("not on whitelist", result.stderr)
+        self.assertIn(str(self.crafted), result.stderr)
+        # ffmpeg ends the input at the refused entry; whether it then exits 0 depends on the build.
+        # Whatever it wrote must be exactly the legitimate two-second track, not 0 s and not 32 s.
+        if result.returncode == 0 or joined.exists():
+            self.assertAlmostEqual(probe.probe(joined).duration, 2.0, delta=0.2,
+                                   msg=f"the join is not just 01.mp3 (exit {result.returncode})")
 
     def test_every_supported_container_still_probes(self):
         made = 0
