@@ -519,8 +519,8 @@ MAX_QUERY = 200
 def search(state, title: str = "", author: str = "", limit: int = SEARCH_LIMIT) -> dict:
     """One catalog search for the Search page / API: {"ok", "error", "results", ...}.
 
-    One throttled catalog request (catalog.query), single region: the store the catalog
-    API answers for (api.audible.com). Results are remembered in catalog_seen so their
+    One throttled catalog request (catalog.query), single region: the store of the effective
+    ``region`` setting (catalog.audible_base). Results are remembered in catalog_seen so their
     covers can be shown and a "Add to wishlist" click stores the catalog's own metadata.
     """
     title = _text(title, MAX_QUERY)

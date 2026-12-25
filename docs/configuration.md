@@ -25,7 +25,7 @@ typo is never read as `false`.
 | `NICE` | `10` | ffmpeg CPU priority |
 | `MANUAL_WORKERS` | `2` | Manual actions (Check match, Convert, Choose the exact Audible edition, Replace and convert) allowed at once; more wait their turn on a first-come, first-served waiting list (100 books by default). The startup default only: a value saved on the Settings page wins |
 | `MAX_RUNTIME_DELTA` | `0.15` | Hold when runtime differs by more than this fraction. 15% because a US/UK edition pair of the same book commonly differs by 16–21%: at 25% the wrong edition converted silently. Must be a finite number above 0 and at most 1.0; anything else (`inf`, `nan`, `0`, `1.5`, text) is not used: the default 0.15 applies and the startup log says so |
-| `REGION` | `us` | Audible store in Settings: United States (`us`), United Kingdom (`uk`), Canada (`ca`), Australia (`au`) or Germany (`de`) |
+| `REGION` | `us` | Audible store in Settings: United States (`us`), United Kingdom (`uk`), Canada (`ca`), Australia (`au`) or Germany (`de`). Matching, Discover, series and cover searches use that store's catalogue, the same store Audnex metadata comes from |
 | `DRY_RUN` | `false` | Decide and log, write nothing. `true` always starts dry; the UI switch can turn it off afterwards |
 | `WATCH_DRY_RUN` | `false` | The [watcher's](acquisition.md#the-wishlist-watcher-private-tracker) own dry run, separate from `DRY_RUN`: search the tracker and note what it would download, never download. `true` always starts the watcher dry; **Preview tracker downloads** in Settings > Watcher can turn it off afterwards |
 | `WEB_ENABLED` | `true` | Status page |

@@ -19,7 +19,15 @@ from .config import effective_val
 from .http_redirect import CrossOriginRedirect, SameOriginRedirects
 
 USER_AGENT = "audiobind/0.1 (+https://github.com/stinger303/audiobind)"
+#: the US store's catalogue; every other store is AUDIBLE_STORES[region] (``audible_base``)
 AUDIBLE = "https://api.audible.com/1.0/catalog/products"
+#: one catalogue per Audible store, keyed like the ``region`` setting (and Audnex's ``?region=``).
+#: us/uk/ca/au/de answered a live title search on 2026-12-24, each with its own store's results
+AUDIBLE_STORES = {
+    region: f"https://api.audible.{tld}/1.0/catalog/products"
+    for region, tld in (("us", "com"), ("uk", "co.uk"), ("ca", "ca"), ("au", "com.au"), ("de", "de"),
+                        ("fr", "fr"), ("it", "it"), ("es", "es"), ("in", "in"), ("jp", "co.jp"))
+}
 AUDNEX = "https://api.audnex.us"
 log = logging.getLogger("audiobind")
 ASIN_SHAPE = re.compile(r"[A-Z0-9]{10}", re.ASCII | re.IGNORECASE)
@@ -125,8 +133,25 @@ def _log_dropped(asin, field: str) -> None:
     log.warning("Dropped catalogue product %r: invalid field %s", asin, field)
 
 
+def audible_base() -> str:
+    """The catalogue of the effective region's store - the same store Audnex is asked about.
+    A region with no known store (an env value outside AUDIBLE_STORES) keeps the US catalogue."""
+    region = str(effective_val("region") or "").strip().lower()
+    return AUDIBLE_STORES.get(region, AUDIBLE)
+
+
+def _audible_store(url: str) -> str | None:
+    """The catalogue base *url* belongs to, or None when it is not an Audible catalogue URL."""
+    base = url.split("?", 1)[0]
+    for store in AUDIBLE_STORES.values():
+        if base == store or base.startswith(store + "/"):
+            return store
+    return None
+
+
 def _validate_payload(url: str, payload: dict) -> None:
-    if "products" in payload or url.split("?", 1)[0] == AUDIBLE:
+    store = _audible_store(url)
+    if "products" in payload or (store is not None and url.split("?", 1)[0] == store):
         products = payload.get("products")
         _require(isinstance(products, list), "products")
         # MATCH-HOLES: one product the catalogue got wrong is dropped, never the whole search - the
@@ -148,7 +173,7 @@ def _validate_payload(url: str, payload: dict) -> None:
         if "/" not in asin:
             _validate_product(payload, "runtimeLengthMin")
             _require(payload["asin"].upper() == asin.upper(), "asin does not match the requested book")
-    if "product" in payload and url.startswith(AUDIBLE + "/"):
+    if "product" in payload and store is not None and url.startswith(store + "/"):
         product = payload["product"]
         _require(isinstance(product, dict), "product")
         _validate_images(product)
@@ -398,7 +423,7 @@ def search(
     if keywords:
         params["keywords"] = keywords
     try:
-        data = _get_json(AUDIBLE + "?" + urllib.parse.urlencode(params)) or {}
+        data = _get_json(audible_base() + "?" + urllib.parse.urlencode(params)) or {}
     except InvalidProduct as exc:  # a malformed response is no candidates, never a failed match
         log.warning("Dropped catalogue search response: %s", exc)
         return []
@@ -436,7 +461,7 @@ def query(
     if len(params) == 4:  # nothing to search for
         return []
     try:
-        data = _get_json(AUDIBLE + "?" + urllib.parse.urlencode(params))
+        data = _get_json(audible_base() + "?" + urllib.parse.urlencode(params))
     except InvalidProduct:
         return None
     if not isinstance(data, dict):
@@ -468,7 +493,7 @@ def series_products(keywords: str, author: str = "", page: int = 0) -> list[dict
     if author:
         params["author"] = author
     try:
-        data = _get_json(AUDIBLE + "?" + urllib.parse.urlencode(params))
+        data = _get_json(audible_base() + "?" + urllib.parse.urlencode(params))
     except InvalidProduct:
         return None
     if not isinstance(data, dict):
@@ -569,7 +594,7 @@ def product_images(asin: str) -> dict:
     makes the repeat lookups free.
     """
     try:
-        data = _get_json(f"{AUDIBLE}/{_q(asin)}?response_groups=media&image_sizes=500,1000") or {}
+        data = _get_json(f"{audible_base()}/{_q(asin)}?response_groups=media&image_sizes=500,1000") or {}
     except InvalidProduct:
         return {}
     product = data.get("product") or {}
