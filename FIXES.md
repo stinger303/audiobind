@@ -1,4 +1,117 @@
-# FIXES — pass/wq-2026-12-24-support-7
+# FIXES — pass/wq-2026-12-24-support-8
+
+## 2026-12-24-support-8 — MED BUG — CLI conversion reports success when nothing was published
+
+Target `pass/wq-2026-12-24-support-8` in `/opt/data/wt-wq-2026-12-24-support-8`, base `c835491`,
+fix commit `0f26a2f`. Source `review-2026-12-24-support-08b374b.md`.
+
+### The problem, at base
+
+`cli.cmd_convert` ended with `return 0 if audit.confidence in ("HIGH", "MEDIUM") else 1`. The exit
+status came from the match tier, not from what happened to the book:
+- a HIGH match whose encode raised was recorded `failed` and exited 0;
+- a MEDIUM match under the default `AUTO_CONVERT=high` was recorded `review` and exited 0;
+- a dry run exited 0, the same as a real conversion.
+
+### What changed
+
+- `audiobind/pipeline.py`:
+  - `Audit` has a new `outcome` field: the status this check actually recorded, or `""` if
+    nothing was recorded.
+  - `_process_unit.rec` sets it after `record()` succeeds. A quarantined or dismissed book is
+    not recorded, so it keeps `""`.
+  - `convert()` sets `"converted"` when `convert_unit` returns a result, because
+    `_publish_recorded` writes that row itself.
+  - In the "already converted at X - run Match Audiobookshelf layout" branch, nothing new is
+    recorded and the published row stands, so it also sets `"converted"`.
+- `audiobind/cli.py`: the new `convert_exit_code(outcome)` maps the outcome, and `cmd_convert`
+  prints `outcome: <status> (exit N)`:
+
+  | exit | meaning |
+  |---|---|
+  | `EXIT_PUBLISHED` 0 | `converted`: converted now, or already in the library |
+  | `EXIT_FAILED` 1 | `failed`, `interrupted`, or nothing recorded (busy, deferred, dismissed, quarantined) |
+  | `EXIT_DRY_RUN` 3 | `ready`, and only while dry run is on (`CONTROL.dry_run`) |
+  | `EXIT_REVIEW` 4 | `review` or `held` |
+
+  Exit 2 is left for argparse usage errors.
+- `docs/using.md`, CLI section: the exit-status table.
+- `tests/test_support8_convert_exit.py` (new, 7 tests): drives `cli.cmd_convert` through the
+  real `process_unit`, with only `audit_unit` and `convert_unit` faked. It covers:
+  - HIGH with a failed encode: row `failed`, exit 1;
+  - MEDIUM left for review: row `review`, exit 4;
+  - dry run: row `ready`, exit 3;
+  - published: exit 0;
+  - the four codes are distinct and none is 2;
+  - nothing recorded or `interrupted` maps to 1;
+  - `ready` outside a dry run maps to 1.
+
+### Fail before, pass after
+
+The new test file, run against base code (`git archive c835491` with the test file copied in;
+runner `/tmp/wq-2026-12-24-support-8-red.py`):
+
+```
+FAIL: test_dry_run_exits_dry_run
+AssertionError: 0 == 0 : dry run wrote nothing, yet convert reported a conversion
+FAIL: test_high_match_whose_encode_fails_exits_failed
+AssertionError: 0 == 0 : encode failed, nothing published, yet convert reported success
+FAIL: test_medium_match_waiting_for_review_exits_review
+AssertionError: 0 == 0 : left for review, nothing published, yet convert reported success
+Ran 7 tests in 0.134s
+FAILED (failures=3, errors=4)
+```
+
+The 4 errors are the new names (`EXIT_*`, `convert_exit_code`), which do not exist at base.
+
+At `0f26a2f`, `python3 -m unittest tests.test_support8_convert_exit tests.test_cli_saved_controls`
+gives `Ran 10 tests` / `OK`.
+
+### Gate, at `0f26a2f`
+
+Run as one background script, `/tmp/wq-2026-12-24-support-8-gate.py`. The logs are in
+`/tmp/wq-2026-12-24-support-8-gate/`.
+
+`python3 -m unittest discover -s tests -q` (rc 0, 1142 s):
+
+```
+Ran 4914 tests in 1139.884s
+
+OK
+```
+
+That is 4907 at support-7 plus the 7 new tests.
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py` (rc 0, last lines):
+
+```
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .` (rc 0):
+
+```
+All checks passed!
+```
+
+`ruff check --statistics .` gives 1046 E501, 26 I001, 20 F401, 16 B905, 15 UP031 and 4 F541,
+1140 in total. That is the same as the support-7 entry. On the three changed files, ruff finds the
+same findings at base and at HEAD (one I001 in `cli.py`, one E501 in `pipeline.py`), so this fix
+adds none. Matchbench was not run, because matching, tiering and unit selection did not change.
+
+### Needs decision
+
+- **The exit codes 3 and 4 are my choice.** The brief asked for publication, dry run, review and
+  failure to be told apart, but did not give numbers. A script or healthcheck that relied on the
+  old behaviour will see a change: a MEDIUM book left for review used to exit 0 and now exits 4.
+  The codes are named constants in `cli.py` if you want different values.
+- **Pre-existing, not changed here.** In `convert_unit`, the `CONTROL.deleting` and `cancelled()`
+  returns fall into `nothing_written()`, which records `ready` with the note "dry run - nothing
+  written" even when dry run is off. A dismissed book is not recorded by `rec`, but the deleting
+  case can be. The new exit code reports 3 only while dry run is on, so the CLI does not repeat
+  that label. The row note itself is unchanged.
 
 ## 2026-12-24-support-7 — MED SECURITY — Audiobookshelf URLs can expose embedded credentials
 
