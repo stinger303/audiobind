@@ -1,4 +1,113 @@
-# FIXES — pass/wq-2026-12-24-support-13
+# FIXES — pass/wq-2026-12-24-support-4
+
+## 2026-12-24-support-4 — MED BUG — A lone named multipart book inherits its parent's title
+
+Target `pass/wq-2026-12-24-support-4` in `/opt/data/wt-wq-2026-12-24-support-4`, base `3fd4713`,
+fix commit `92e41c2`. Source `review-2026-12-24-support-08b374b.md`.
+
+### The problem, at base
+
+`units.group()` names a part set in one of two ways. When the set **shares** its parent with other
+books, it is named from the parts' common stem (`_bucket_name`). When it is **alone** in its parent,
+it is named from the parent folder (`os.path.basename(parent)`). Only shared buckets passed their
+stem to `_guess` (`_name_units`: `guess_path = rel_dir/unit.name`). A lone set guessed from its
+`rel_path`, which is the parent folder. So `Frank Herbert/{Dune Part 1, Dune Part 2}` guessed title
+"Frank Herbert" and author "". With an unrelated `Frank Herbert/Children of Dune` added beside it,
+the same set guessed "Dune" by "Frank Herbert", and its state key changed to `Frank Herbert//#dune`.
+
+### What changed
+
+- `audiobind/units.py`: new `_lone_part_stem(unit)`, called from `_name_units`. An unkeyed multi-part
+  unit whose first part has a named stem (`_bucket_name`) now guesses from `<rel_dir>/<stem>`. This is
+  the same `guess_path` the shared case builds, so the parent folder stays as author/series context.
+  Nothing else changes: `path`, `name`, `rel_path`/`state_key`, `legacy_keys` and the owned folders
+  are as before, so existing state rows and Delete are unaffected.
+- It returns '' (the old behaviour) in two cases:
+  - the parts have no name of their own (`Disc 1`, where `_bucket_name` gives back the part name);
+  - the wrapper folder already names the book, i.e. the stem's `norm_letters(clean())` words appear
+    in the wrapper's. Without this check, `Stephen King/The Stand (Unabridged)/The Stand Part 1` would
+    guess from `.../The Stand (Unabridged)/The Stand`, and `_guess` would then report the wrapper as a
+    series ("The Stand"). I checked this with a probe before choosing the rule.
+- `tests/test_shared_parent.py`:
+  - `test_lone_named_part_set_guesses_like_its_shared_twin` runs for library and ingest discovery. A
+    lone `Frank Herbert/Dune Part 1/2` guesses `("Frank Herbert", "Dune")`, keeps path, name and state
+    key `Frank Herbert` (or `ingest:Frank Herbert`), and gives the same author/title/series once a
+    sibling makes it shared.
+  - `test_lone_part_set_whose_wrapper_names_the_book_guesses_from_the_wrapper` pins three layouts that
+    must not change: `Stephen King/The Stand (Unabridged)/The Stand Part N`,
+    `Frank Herbert/Dune/Dune Part N` and `Frank Herbert - Dune/Disc N`. In none of them is a series
+    invented.
+
+### Fail before, pass after
+
+At base `3fd4713`, with the new tests added and units.py unchanged:
+
+```
+FAIL: test_lone_named_part_set_guesses_like_its_shared_twin (...) (discover='discover_units')
+AssertionError: Tuples differ: ('', 'Frank Herbert') != ('Frank Herbert', 'Dune')
+FAIL: test_lone_named_part_set_guesses_like_its_shared_twin (...) (discover='discover_ingest_units')
+AssertionError: Tuples differ: ('', 'Frank Herbert') != ('Frank Herbert', 'Dune')
+Ran 15 tests in 2.324s
+FAILED (failures=2)
+```
+
+After `92e41c2`:
+
+```
+python3 -m unittest tests.test_shared_parent tests.test_units tests.test_units_naming tests.test_author_guess tests.test_ingest_discovery
+Ran 72 tests in 2.509s
+OK
+```
+
+### Match bench (the guess feeds matching)
+
+```
+python3 -m tests.matchbench
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+
+python3 -m tests.matchbench check      (the mode that also runs units.group())
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       439 catalog searches per run (baseline 439), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+```
+
+### Gate, at `92e41c2`
+
+Run by `/tmp/wq-2026-12-24-support-4_gate.py` (a backgrounded python3 runner; log at
+`/tmp/wq-2026-12-24-support-4_gate.log`, outside the tree):
+
+```
+python3 -m unittest discover -s tests -q
+Ran 4893 tests in 1106.116s
+OK
+exit 0  (1108 s)
+
+VERIFY_PORT=18099 python3 docs/verify-page.py   (VERIFY_PORT passed in the subprocess env)
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+FAILURES: none
+exit 0  (2 s)
+
+ruff check --select E9,F63,F7,F82 .   (ruff is off PATH; run as /home/hermes/.hermes/home/.local/bin/ruff)
+All checks passed!
+exit 0
+```
+
+`ruff check --statistics` on the two changed files reports nothing. The whole tree shows 1046 E501
+against the 1132 baseline.
+
+### Needs decision
+
+- Nothing blocks the fix. One thing for the owner to know: the "wrapper already names the book" check
+  is a judgement call, to avoid inventing a series. A wrapper that only partly names the book
+  (`Dune Saga/Dune Part 1/2`) still guesses from the wrapper, as before. Tell me if you want the stem
+  used there too.
+- Pre-existing and not changed here: a **shared** bucket whose wrapper is the book folder
+  (`Frank Herbert/Dune/{Dune Part 1, Dune Part 2, Extras}`) guesses from `Frank Herbert/Dune/Dune`,
+  which `_guess` reads as series "Dune". The lone version of that layout keeps the old guess (no
+  series). The same rule could be applied to shared buckets, but that would move existing shared
+  guesses, so it is left for the owner.
 
 ## 2026-12-24-support-13 — MED TEST — Delete coverage misses a legacy row with a separately tracked nested book
 
