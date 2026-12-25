@@ -89,6 +89,24 @@ def _restore_saved(state: State) -> None:
     daemon.restore_controls(state)
 
 
+# 2026-12-24-support-11: characters a spreadsheet reads as the start of a formula (OWASP CSV injection).
+_FORMULA_LEAD = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def _spreadsheet_safe(value):
+    """2026-12-24-support-11: neutralise a text cell that a spreadsheet would evaluate as a formula.
+
+    Folder names and catalogue text are untrusted; CSV quoting keeps the cell boundary but a leading
+    '=' (or + - @, or a control character) is still run when the operator opens audit.csv. Prefix such
+    text with a single quote so it shows as literal text. Leading spaces are looked past too, since an
+    import with "trim spaces" would otherwise expose the formula. Numbers are left as numbers."""
+    if not isinstance(value, str) or not value:
+        return value
+    if value[0] in _FORMULA_LEAD or value.lstrip(" ")[:1] in _FORMULA_LEAD:
+        return "'" + value
+    return value
+
+
 def cmd_audit(args) -> int:
     state = State(CONFIG.state_dir)
     set_effective(state)
@@ -123,7 +141,7 @@ def cmd_audit(args) -> int:
     with out.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()) if rows else ["rel_path"])
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({key: _spreadsheet_safe(val) for key, val in row.items()} for row in rows)
     print(f"\nreport: {out}")
     summary = {}
     for row in rows:

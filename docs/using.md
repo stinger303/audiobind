@@ -503,6 +503,11 @@ docker exec audiobind audiobind health             # exit 0 while the daemon is 
 docker exec -it audiobind audiobind reset-password # forgot the password: set a new one
 ```
 
+In `audit.csv`, any text cell that starts with `=`, `+`, `-`, `@` or a tab or line break gets a
+leading `'`. The same applies if the character only follows leading spaces. This stops a hostile
+folder name or catalogue title from running as a formula when you open the report in a spreadsheet.
+Number cells are written unchanged.
+
 `audit`, `scan` and `convert` use your saved Settings (Auto-convert, bitrate, runtime tolerance and
 the rest), not only the environment defaults. `scan` and `convert` also honour the saved Dry run
 switch (and `DRY_RUN=true`), so with Dry run on they decide and log what they would write but
