@@ -6,6 +6,7 @@ part/disc folders that together make up a single title (``Book/Part 1``, ``Book/
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Callable
@@ -25,6 +26,8 @@ from .util import (
     norm,
     norm_letters,
 )
+
+log = logging.getLogger("audiobind")
 
 AUDIO_EXT = {".mp3", ".m4b", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".opus", ".wav", ".wma"}
 
@@ -224,8 +227,13 @@ def discover(root: str | Path, ignore: list[str]) -> list[dict]:
 
     def walk_error(exc: OSError) -> None:
         # 2026-12-24-support-2: a folder the walk could not enter is reported, never skipped silently
-        if exc.filename and os.path.abspath(exc.filename) != os.path.abspath(root):
-            unlisted.append(_unreadable_leaf(str(exc.filename), os.path.dirname(str(exc.filename))))
+        # 2026-12-24-support-10: nor the root itself - an unlistable root is a failed scan, not an
+        # empty library, so it raises with the path instead of returning no books
+        if not exc.filename or os.path.abspath(exc.filename) == os.path.abspath(root):
+            raise OSError(exc.errno, f"library root cannot be listed: {exc.strerror or exc}", root) from exc
+        log.warning("scan: cannot list %s (%s) - nothing inside it was scanned", exc.filename,
+                    exc.strerror or exc)
+        unlisted.append(_unreadable_leaf(str(exc.filename), os.path.dirname(str(exc.filename))))
 
     for dirpath, dirnames, _ in os.walk(root, onerror=walk_error):
         dirnames[:] = sorted(d for d in dirnames if not _skip(d, ignore))

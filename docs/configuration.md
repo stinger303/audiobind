@@ -11,7 +11,7 @@ typo is never read as `false`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `LIBRARY_ROOT` | `/library` | Source library (writable so Delete can fully remove a book) |
+| `LIBRARY_ROOT` | `/library` | Source library (writable so Delete can fully remove a book). Startup refuses a path that is missing, is not a directory, or that the container user cannot list. A scan whose root becomes unlistable later fails with the path in the log instead of reporting an empty library, and each subfolder it cannot list is logged as a warning |
 | `OUTPUT_ROOT` | `/output` | Where finished books go. Must be a separate folder from `LIBRARY_ROOT`, and neither one may sit inside the other (symlinks are followed); startup refuses either layout so a scan never picks up published books as new sources |
 | `OUTPUT_FALLBACK_ROOTS` | *(empty)* | Comma-separated output folders this install **no longer writes to**, for books published there before. See [Older output folders](#older-output-folders) |
 | `STATE_DIR` | `/config` | SQLite manifest + `audit.csv`. The manifest (`audiobind.db` and its `-wal`/`-shm`) holds the saved tracker session, client passwords and API tokens, so it is kept owner-only (0600) whatever `UMASK` says |

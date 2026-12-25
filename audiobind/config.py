@@ -688,6 +688,15 @@ class Config:
         """Fail early and loudly instead of halfway through a conversion."""
         if not self.library_root.exists():
             raise RuntimeError(f"library root {self.library_root} does not exist")
+        # 2026-12-24-support-10: a file, or a folder this user cannot list, would scan as an empty library
+        if not self.library_root.is_dir():
+            raise RuntimeError(f"library root {self.library_root} is not a directory")
+        try:
+            with os.scandir(self.library_root):
+                pass
+        except OSError as exc:
+            raise RuntimeError(f"library root {self.library_root} cannot be read - check the mount "
+                               f"and that PUID/PGID may list it ({exc})") from exc
         library, output = self.library_root.resolve(), self.output_root.resolve()
         if library == output:
             raise RuntimeError("LIBRARY_ROOT and OUTPUT_ROOT must be different directories")
