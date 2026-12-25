@@ -1,4 +1,88 @@
-# FIXES — pass/wq-2026-12-24-support-12
+# FIXES — pass/wq-2026-12-24-support-13
+
+## 2026-12-24-support-13 — MED TEST — Delete coverage misses a legacy row with a separately tracked nested book
+
+Target `pass/wq-2026-12-24-support-13` in `/opt/data/wt-wq-2026-12-24-support-13`, base `d75bf37`,
+fix commit `cc2bfb8`. Source `review-2026-12-24-support-08b374b.md`.
+
+### The problem, at base
+
+A legacy row has no recorded source inventory. For such a row, `_current_source_ownership`
+(`audiobind/web.py`) checked only that the row's path is itself a discovered unit:
+`any(other.rel_path == unit_state.path for other in others)`. A folder with audio of its own is a unit,
+but a child folder with audio is a **second** unit. `discover_units` on `Author/Book/01.mp3` +
+`Author/Book/Novella/0{1,2}.mp3` returns `Author/Book` and `Author/Book/Novella`. The check passed, the
+target became the whole `Author/Book` folder, and confirming the delete removed Novella's audio and
+left its row behind. The legacy test `test_p0_11` relied on this: its `disc/02.mp3` is itself a unit
+(`Author/Book/disc`), and the test expected `3 files` to go.
+
+### What changed
+
+- `audiobind/web.py` `_current_source_ownership`: after the existing check, it refuses
+  (`blocked: "that folder also holds audio belonging to other books"`) when any **other** discovered
+  unit owns a file at or below the target. The delete dialog then reads "That folder also holds other
+  books, so Audiobind will not delete it." Both executor call sites (dialog-time and under-lock
+  re-take) already turn `blocked` into a 409, so nothing is staged or removed. The same rule also covers
+  a legacy `Book` row whose `Book/Disc N` folders are grouped as `Book//#parts`.
+- `tests/test_p0_delete.py`: new `test_support13_legacy_row_refuses_when_a_nested_folder_is_another_book`.
+  It has two rows (`Author/Book` and `Author/Book/Novella`, both legacy). It asserts the dialog does not
+  promise "will delete everything" and does name other books. It asserts the confirm is a 409 naming
+  other books, all three audio files survive, and both rows survive. Then it deletes Novella (200) and
+  the parent (200), to show the refusal is not too broad.
+- `test_p0_11`'s fixture: its nested folder now holds `extras/booklet.pdf` instead of `disc/02.mp3`, so
+  it still proves a legacy delete takes nested contents (`3 files`) without depending on the bug.
+
+### Fail before, pass after
+
+At base `d75bf37`, with the new test added and web.py unchanged:
+
+```
+FAIL: test_support13_legacy_row_refuses_when_a_nested_folder_is_another_book
+AssertionError: 'will delete everything' unexpectedly found in 'This permanently deletes Author/Book:
+your files go with it. Audiobind will delete everything in Author/Book: 3 files, under 1 MB. There is
+no converted copy to remove. This cannot be undone.'
+Ran 11 tests in 5.895s
+FAILED (failures=1)
+```
+
+After `cc2bfb8`:
+
+```
+python3 -m unittest tests.test_p0_delete tests.test_shared_parent -q
+Ran 24 tests in 8.160s
+OK
+python3 -m unittest tests.test_audit_top5_render_walks tests.test_audit_p7_preflight -q
+Ran 12 tests in 4.667s
+OK
+```
+
+### Gate, at `cc2bfb8`
+
+```
+python3 -m unittest discover -s tests -q
+Ran 4891 tests in 1083.013s
+OK
+[exited with code 0]
+
+VERIFY_PORT=18099 python3 docs/verify-page.py   (VERIFY_PORT set in-process via runpy)
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+FAILURES: none
+
+ruff check --select E9,F63,F7,F82 .   (ruff is off PATH; run through python3 -I /tmp/wq-2026-12-24-support-13_ruff.py,
+                                       which subprocess-runs ~/.hermes/home/.local/bin/ruff with cwd=worktree)
+ruff: /home/hermes/.hermes/home/.local/bin/ruff ruff 0.17.4
+All checks passed!
+exit 0
+```
+
+Not run: `tests.matchbench`, because matching, tiering and unit selection are unchanged (the fix only
+reads `discover_units`).
+
+### Needs decision
+
+- Nothing blocks the fix. One behaviour change for the owner to know about: a legacy row whose
+  folder contains another tracked book can no longer be deleted whole. The owner has to delete the
+  nested book first (the new test shows this order works) or re-check the parent.
 
 ## 2026-12-24-support-12 — MED TEST — The nested-playlist test passes when the join produces no audio
 
