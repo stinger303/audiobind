@@ -364,7 +364,9 @@ def fetch_series(name: str, author: str, owned_asins: set[str]) -> dict | None:
 
     Walks up to SERIES_MAX_PAGES pages (whether the API counts pages from 0 or 1, the
     de-duplication by product ASIN keeps the walk correct). An empty dict means the catalog
-    answered but has no such series.
+    answered but has no such series. A page that fails after the first one gives
+    ``{"incomplete": True}``: the walk was cut short, so no listing is built from the pages that did
+    arrive (a partial listing would read as a complete one and hide the missing books).
     """
     products: list[dict] = []
     seen: set[str] = set()
@@ -374,7 +376,7 @@ def fetch_series(name: str, author: str, owned_asins: set[str]) -> dict | None:
         if batch is None:
             if page == 0:
                 return None
-            break
+            return {"incomplete": True}
         fresh = [p for p in batch if p.get("asin") and p["asin"] not in seen]
         seen.update(p["asin"] for p in fresh)
         products.extend(fresh)
@@ -418,11 +420,16 @@ def refresh_one(state, job: dict) -> None:
         log.debug("series lookup for %s failed: %s", job["name"], exc)
         result = None
     previous = job.get("previous") or {}
-    if result and result.get("entries"):
+    if result and result.get("entries") and not result.get("incomplete"):
         payload = {**result, "fetched_at": time.time()}
         state.series_cache_put(job["key"], True, payload, _listing_images(payload))
         return
-    reason = "unreachable" if result is None else "not_found"
+    if result is None:
+        reason = "unreachable"
+    elif result.get("incomplete"):
+        reason = "incomplete"  # shown as unreachable (source_of), kept on the short failure TTL
+    else:
+        reason = "not_found"
     if previous.get("ok"):
         old = dict(previous.get("payload") or {})
         old["last_error"] = reason

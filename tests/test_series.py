@@ -367,6 +367,40 @@ class TestCatalogListing(unittest.TestCase):
         with mock.patch.object(catalog, "series_products", return_value=[]):
             self.assertEqual(series.fetch_series("Jack Reacher", "Lee Child", set()), {})
 
+    def test_a_later_page_failing_is_incomplete_not_a_short_listing(self):
+        # 2026-12-23-matching-9: page 0 full, page 1 fails -> no 50-entry "complete" listing
+        full = [self.product(f"B00000{n:04d}", f"T{n}", str(n)) for n in range(1, 51)]
+        with mock.patch.object(catalog, "series_products", side_effect=[full, None]) as call:
+            result = series.fetch_series("Jack Reacher", "Lee Child", set())
+        self.assertEqual(result, {"incomplete": True})
+        self.assertEqual(call.call_count, 2)  # no author-less fallback on a cut-short walk
+
+    def test_an_incomplete_refresh_keeps_the_last_complete_listing(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state = State(pathlib.Path(tmp.name))
+        self.addCleanup(state.close)
+        key = store(state, "Jack Reacher", "Lee Child", FIVE)
+        previous = state.series_cache_all()[key]
+        full = [self.product(f"B00000{n:04d}", f"T{n}", str(n)) for n in range(1, 51)]
+        job = {"key": key, "name": "Jack Reacher", "author": "Lee Child", "owned_asins": [],
+               "previous": previous}
+        with mock.patch.object(catalog, "series_products", side_effect=[full, None]):
+            series.refresh_one(state, job)
+        record = state.series_cache_all()[key]
+        self.assertTrue(record["ok"])
+        self.assertEqual(len(record["payload"]["entries"]), len(FIVE))  # the old listing, not 50
+        self.assertEqual(record["payload"]["last_error"], "incomplete")
+        self.assertTrue(series.is_stale(record, now=time.time() + series.TTL_FAIL_SECONDS + 1))
+        # no earlier listing: nothing partial is stored as known
+        fresh = series.group_key("Bosch", "Michael Connelly")
+        with mock.patch.object(catalog, "series_products", side_effect=[full, None]):
+            series.refresh_one(state, {"key": fresh, "name": "Bosch", "author": "Michael Connelly"})
+        record = state.series_cache_all()[fresh]
+        self.assertFalse(record["ok"])
+        self.assertEqual(record["payload"]["reason"], "incomplete")
+        self.assertEqual(series.source_of(record), series.SOURCE_UNREACHABLE)
+
     def test_series_search_goes_through_the_throttled_memoised_helper(self):
         with mock.patch.object(catalog, "_get_json", return_value={"products": [{"asin": "B0000000J1"}]}) as get:
             self.assertEqual(catalog.series_products("Jack Reacher", "Lee Child", 1), [{"asin": "B0000000J1"}])

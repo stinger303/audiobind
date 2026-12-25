@@ -293,7 +293,10 @@ tagged without a series unless you set one.
 
 Each card shows "owned X of Y" and notes that the total comes from the Audible catalog, with
 when it was checked. While Audiobind looks up the series, the card says **Checking…**. If Audible has no
-listing, it says **Unlisted on Audible**. If the lookup fails, the card tells you what to check. In the missing
+listing, it says **Unlisted on Audible**. If the lookup fails, the card tells you what to check. A lookup
+that fails partway through a long listing counts as failed: the card keeps the last complete listing (and
+says the last check failed) and Audiobind tries again sooner, rather than showing the books it got so far as
+the whole series. In the missing
 list, **Add to wishlist** puts one book on your wishlist. **Want all missing** adds every missing book in
 the series in one click. Books already on the wishlist are skipped, and nothing is downloaded.
 Want all uses the server's current missing list, so a book you got after the page loaded isn't
