@@ -458,6 +458,68 @@ class TestTwoRowsOnePath(ProvenanceCase):
         self.assertEqual(self.row().status, "held")
 
 
+class TestClaimsInsideAGroupedUnit(ProvenanceCase):
+    """2026-12-23-matching-14: claims on part folders inside a grouped unit are weighed against the
+    files the unit owns - two ASINs across one book's parts are a conflict, never a name match."""
+
+    def assert_held_naming_both(self, key):
+        row = self.state.get(key)
+        self.assertEqual(row.status, "held")
+        self.assertIn(ASIN, row.note)
+        self.assertIn(OTHER, row.note)
+        self.assertEqual(self.state.get_asin_override(key), "")
+        self.assertEqual(self.encode_calls, [])
+        self.assertEqual(self.search_calls, [])
+
+    def test_parts_grouped_at_the_ingest_root_claimed_by_two_asins_are_held(self):
+        self.add_torrent("Book Disc 1", files=("a.mp3",))
+        self.add_torrent("Book Disc 2", files=("b.mp3",))
+        units = daemon.ingest.discover()
+        self.assertEqual(len(units), 1)
+        self.assertEqual(Path(units[0].path), self.ingest_root)
+        self.want(ASIN, "Private Vegas", H1)
+        self.want(OTHER, "Vegas Nights", H2)
+        self.scan_with(FakeClient({H1: place("Book Disc 1"), H2: place("Book Disc 2")}), files_hours=3.2)
+        self.assert_held_naming_both(units[0].state_key)
+
+    def test_part_folders_of_one_torrent_folder_claimed_by_two_asins_are_held(self):
+        self.add_torrent(FOLDER + "/Disc 1", files=("01.mp3",))
+        self.add_torrent(FOLDER + "/Disc 2", files=("02.mp3",))
+        self.want(ASIN, "Private Vegas", H1)
+        self.want(OTHER, "Vegas Nights", H2)
+        self.scan_with(FakeClient({H1: place(FOLDER + "/Disc 1"), H2: place(FOLDER + "/Disc 2")}),
+                       files_hours=3.2)
+        self.assert_held_naming_both(KEY)
+
+    def test_a_folder_claim_contradicted_by_a_claim_on_one_of_its_parts_is_held(self):
+        self.add_torrent(FOLDER + "/Disc 1", files=("01.mp3",))
+        self.add_torrent(FOLDER + "/Disc 2", files=("02.mp3",))
+        self.want(ASIN, "Private Vegas", H1)
+        self.want(OTHER, "Vegas Nights", H2)
+        self.scan_with(FakeClient({H1: place(), H2: place(FOLDER + "/Disc 2")}), files_hours=3.2)
+        self.assert_held_naming_both(KEY)
+
+    def test_one_claim_on_one_part_pins_nothing_and_matches_by_name_as_before(self):
+        self.add_torrent("Book Disc 1", files=("a.mp3",))
+        self.add_torrent("Book Disc 2", files=("b.mp3",))
+        key = daemon.ingest.discover()[0].state_key
+        self.want()
+        self.scan_with(FakeClient({H1: place("Book Disc 1")}), files_hours=3.2)
+        self.assertEqual(self.state.get_asin_override(key), "")
+        self.assertNotEqual(self.state.get(key).status, "held")
+        self.assertNotEqual(self.search_calls, [])
+
+    def test_a_claim_on_a_sibling_units_part_does_not_reach_this_unit(self):
+        # two books side by side in one torrent folder: a claim on one book's folder is not the other's
+        self.add_torrent(FOLDER + "/Book A", files=("a.mp3",))
+        self.add_torrent(FOLDER + "/Book B", files=("b.mp3",))
+        self.want()
+        self.scan_with(FakeClient({H1: place(FOLDER + "/Book A")}), files_hours=3.2)
+        self.assertEqual(self.state.get_asin_override(KEY + "/Book A"), ASIN)
+        self.assertEqual(self.state.get_asin_override(KEY + "/Book B"), "")
+        self.assertNotEqual(self.state.get(KEY + "/Book B").status, "held")
+
+
 class TestNoClaimChangesNothing(ProvenanceCase):
     def snapshot(self):
         row = dataclasses.asdict(self.row())

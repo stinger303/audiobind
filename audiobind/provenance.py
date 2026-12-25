@@ -20,7 +20,9 @@ that relative path is the claim: ``Author - Title`` or ``Single File.m4b``, neve
 A claim applies to an ingest unit when it names the unit's own folder or an ancestor of it. It does
 not apply when the claimed path holds more than one unit (one ASIN cannot be several books), and a
 path claimed by two or more wishlist rows is a conflict: nothing is pinned, the unit is held with a
-note naming each candidate.
+note naming each candidate. A claim on one part folder inside a grouped unit is checked against the
+files the unit owns: it never pins the whole book alone, but two different ASINs across the unit's
+files are the same conflict.
 
 Incomplete torrents are remembered by hash and relative path until the client confirms completion.
 qBittorrent being down, unconfigured or answering badly gives an empty claim map and one log line;
@@ -187,24 +189,60 @@ class Claims:
         return False
 
     def for_unit(self, unit) -> Claim | None:
-        """The claim on this unit's path, or None (unclaimed - nothing changes for it)."""
+        """The claim on this unit, or None (unclaimed - nothing changes for it).
+
+        A claim on the unit's own path or an ancestor of it pins. 2026-12-23-matching-14: a claim
+        inside the unit - one part folder of a grouped book, including a group at the ingest root -
+        is matched against the files the unit actually owns. It covers only some of them, so on its
+        own it never pins, but it is weighed: two different ASINs across a unit's files are a
+        conflict, and the unit is held."""
         root = ingest.configured_dir()
-        rel = unit_rel(unit, root) if root else ""
-        if not rel:
+        if not root:
+            return None
+        rel = unit_rel(unit, root)
+        owned = _owned(unit, root)
+        if not rel and not owned:
             return None
         self.load()
-        found = [p for p in self.by_path if rel == p or rel.startswith(p + "/")]
-        claim = Claim()
-        for path in found:
-            others = [u for u in self._ingest_units() if (r := unit_rel(u, root))
-                      and (r == path or r.startswith(path + "/"))]
-            if len(others) > 1:
+        claim, pins = Claim(), set()
+        for path, entries in self.by_path.items():
+            if rel and (rel == path or rel.startswith(path + "/")):
+                holders = [u for u in self._ingest_units() if (r := unit_rel(u, root))
+                           and (r == path or r.startswith(path + "/"))]
+                pinning = True
+            elif _under(owned, path):
+                holders = [u for u in self._ingest_units() if _under(_owned(u, root), path)]
+                pinning = False
+            else:
+                continue
+            if len(holders) > 1:
                 continue  # this download holds several books: it cannot name one of them
-            for entry in self.by_path[path]:
+            for entry in entries:
+                if pinning:
+                    pins.add(entry["asin"])
                 if entry["asin"] not in claim.asins:
                     claim.asins.append(entry["asin"])
                     claim.titles[entry["asin"]] = entry["title"]
-        return claim if claim.asins else None
+        if claim.conflict or pins:
+            return claim
+        return None  # nothing, or one ASIN over only part of the unit's files: matched as before
+
+
+def _owned(unit, root: str) -> list[str]:
+    """The unit's own files under the ingest root, "/"-joined relative paths."""
+    owned = []
+    for path in unit.files:
+        try:
+            relative = os.path.relpath(path, root).replace(os.sep, "/")
+        except ValueError:
+            continue
+        if relative != "." and relative != ".." and not relative.startswith("../"):
+            owned.append(relative)
+    return owned
+
+
+def _under(files: list[str], path: str) -> bool:
+    return any(f == path or f.startswith(path + "/") for f in files)
 
 
 # ---------------------------------------------------------------------------- the notes
