@@ -536,6 +536,24 @@ def library_path_key(path: str | Path, root: Path) -> str:
     return "./" + relative if relative.startswith(RESERVED_KEY_PREFIX) else relative
 
 
+def _lone_part_stem(unit: BookUnit) -> str:
+    """The part folders' book name when a lone part set's wrapper does not name that book; else ''.
+
+    2026-12-24-support-4: ``Frank Herbert/{Dune Part 1, Dune Part 2}`` is keyed and owned by
+    ``Frank Herbert``, but the book is "Dune". "Disc 1" has no name of its own, and a wrapper that
+    already names the book ("The Stand (Unabridged)/The Stand Part 1") keeps guessing from itself.
+    """
+    if unit.key or not unit.multi_part:
+        return ""
+    first = unit.parts[0].name
+    stem = _bucket_name(first)
+    wanted = norm_letters(clean(stem))
+    if stem == first or not wanted:
+        return ""
+    wrapper = norm_letters(clean(os.path.basename(os.path.abspath(unit.path))))
+    return "" if f" {wanted} " in f" {wrapper} " else stem
+
+
 def _name_units(units: list[BookUnit], root: Path, ingest: bool = False) -> list[BookUnit]:
     """Give each grouped unit its rel_path (unique under ``root``) and its name guesses.
 
@@ -562,6 +580,10 @@ def _name_units(units: list[BookUnit], root: Path, ingest: bool = False) -> list
         elif unit.rel_path.startswith(LITERAL_HASH_PREFIX):
             unit.legacy_keys = (legacy,)
             guess_path = rel_dir
+        stem = _lone_part_stem(unit)
+        if stem:
+            # 2026-12-24-support-4: a lone "Dune Part 1/2" set guesses as its shared twin does
+            guess_path = stem if rel_dir == os.curdir else os.path.join(rel_dir, stem)
         if ingest and is_single_file(unit):
             guess_path = unit.name
         _guess(unit, guess_path, ingest=ingest)

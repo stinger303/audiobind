@@ -136,6 +136,39 @@ class TestSharedParentKeys(unittest.TestCase):
             self.assertTrue(any(u.multi_part and u.title_guess == "Foo" for u in processed))
             self.assertEqual(state.get(unit.state_key).title, "Literal")
 
+    def test_lone_named_part_set_guesses_like_its_shared_twin(self):
+        # 2026-12-24-support-4: alone, "Frank Herbert/Dune Part 1/2" guessed title "Frank Herbert"
+        for discover in (discover_units, discover_ingest_units):
+            with self.subTest(discover=discover.__name__), tempfile.TemporaryDirectory() as root:
+                for part in (1, 2):
+                    touch(os.path.join(root, "Frank Herbert", f"Dune Part {part}", "01.mp3"))
+                (lone,) = discover(root, [])
+                self.assertEqual((lone.author_guess, lone.title_guess), ("Frank Herbert", "Dune"))
+                self.assertEqual(lone.path, os.path.join(root, "Frank Herbert"))
+                self.assertEqual(lone.name, "Frank Herbert")
+                lone_key = lone.state_key
+                self.assertEqual(lone_key, ("ingest:" if discover is discover_ingest_units else "")
+                                 + "Frank Herbert")
+                touch(os.path.join(root, "Frank Herbert", "Children of Dune", "01.mp3"))
+                shared = next(u for u in discover(root, []) if u.multi_part)
+                self.assertEqual((shared.author_guess, shared.title_guess, shared.series_guess),
+                                 (lone.author_guess, lone.title_guess, lone.series_guess))
+
+    def test_lone_part_set_whose_wrapper_names_the_book_guesses_from_the_wrapper(self):
+        cases = (
+            (("Stephen King", "The Stand (Unabridged)"), "The Stand Part {}",
+             ("Stephen King", "The Stand", "")),
+            (("Frank Herbert", "Dune"), "Dune Part {}", ("Frank Herbert", "Dune", "")),
+            (("Frank Herbert - Dune",), "Disc {}", ("Frank Herbert", "Dune", "")),
+        )
+        for wrapper, part_name, expected in cases:
+            with self.subTest(wrapper=wrapper), tempfile.TemporaryDirectory() as root:
+                for part in (1, 2):
+                    touch(os.path.join(root, *wrapper, part_name.format(part), "01.mp3"))
+                (unit,) = discover_units(root, [])
+                self.assertEqual(unit.rel_path, "/".join(wrapper))
+                self.assertEqual((unit.author_guess, unit.title_guess, unit.series_guess), expected)
+
     def test_legacy_ambiguous_key_is_preserved_for_owner_review(self):
         with tempfile.TemporaryDirectory() as tmp, closing(State(Path(tmp) / "state")) as state:
             root = Path(tmp) / "library"
