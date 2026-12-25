@@ -1,4 +1,92 @@
-# FIXES — pass/wq-2026-12-24-support-11
+# FIXES — pass/wq-2026-12-24-support-12
+
+## 2026-12-24-support-12 — MED TEST — The nested-playlist test passes when the join produces no audio
+
+Target `pass/wq-2026-12-24-support-12` in `/opt/data/wt-wq-2026-12-24-support-12`, base `f8ed5f5`,
+fix commit `c27c755`. Source `review-2026-12-24-support-08b374b.md`. Test-only change, no product code touched.
+
+### The problem, at base
+
+`NestedPlaylistTests.test_join_does_not_read_through_a_nested_playlist` ran the concat join and
+discarded the `subprocess.run` result. Its only check was `probe.probe(joined).duration < 10.0`.
+`probe.probe` returns `Probe()` (duration `0.0`) when ffprobe fails or the file is missing
+(`audiobind/probe.py:108-109`). So a join that wrote nothing, wrote garbage, or held no audio passed
+exactly like the correct 2-second join.
+
+What the join really does on this host (observed before editing): ffmpeg exits **0**, stderr reads
+`[concat] Format not on whitelist 'mp3,mov,aac,flac,ogg,wav,asf,matroska'` /
+`Impossible to open '<book>/02.mp3'`, and `joined.wav` probes at `2.0 s` (pcm_s16le, 44100, mono).
+The refusal comes from the per-entry `option format_whitelist` line (`encode.CONCAT_FILE_OPTION`).
+
+### What changed
+
+`tests/test_ffmpeg_hardening.py`, that one test:
+- It captures the join's result (`text=True`).
+- **Intended rejection:** stderr must contain `not on whitelist` **and** the crafted entry's path
+  (`str(self.crafted)`), so the test proves that 02.mp3 itself was refused and not just left unread.
+- **Surviving output:** when ffmpeg exits 0 or `joined.wav` exists, it must probe at `2.0 ± 0.2 s`,
+  the legitimate 01.mp3 only. The old bound (`< 10 s`) accepted 0 s; the new one rejects both 0 s
+  (nothing read) and 32 s (the outside track leaked). The exit code itself is not asserted: ffmpeg
+  ends the input at the refused entry, and whether it then exits 0 varies by build. A non-zero exit
+  that leaves no file still has to show the refusal in stderr.
+
+### Fail before, pass after
+
+`/tmp/wq-2026-12-24-support-12_sabotage.py` runs the test unchanged except that the join step is
+sabotaged. `control` is the real join.
+
+Base test (`f8ed5f5`): every sabotage **passes**, which is the defect:
+
+```
+control            pass
+no-output          pass
+unreadable-output  pass
+no-real-track      pass
+```
+
+Fixed test (`c27c755`): every sabotage fails. The last two keep the real join, refusal included,
+and then remove or blank its output, so the duration check is shown to work by itself:
+
+```
+control            pass
+no-output          FAIL  AssertionError: 'not on whitelist' not found in ''
+unreadable-output  FAIL  AssertionError: 'not on whitelist' not found in ''
+no-real-track      FAIL  AssertionError: 'not on whitelist' not found in "[in#0 @ ...] Impossible to open '.../library/Author/Book/01.mp3' ..."
+refused-then-lost  FAIL  AssertionError: 0.0 != 2.0 within 0.2 delta (2.0 difference) : the join is not just 01.mp3 (exit 0)
+refused-then-blank FAIL  AssertionError: 0.0 != 2.0 within 0.2 delta (2.0 difference) : the join is not just 01.mp3 (exit 0)
+```
+
+`python3 -m unittest tests.test_ffmpeg_hardening -q` → `Ran 22 tests in 0.937s` / `OK`.
+
+### Gate (at `c27c755`)
+
+`/tmp/wq-2026-12-24-support-12-gate.py`, the brief's three commands in order (VERIFY_PORT=18099 set
+in the child env), log `/tmp/wq-2026-12-24-support-12-gate.log`:
+
+```
+===== unittest: python3 -m unittest discover -s tests -q
+Ran 4890 tests in 1077.853s
+
+OK
+===== unittest exit=0 elapsed=1079s
+===== verify-page: python3 docs/verify-page.py
+FAILURES: none
+===== verify-page exit=0 elapsed=2s
+===== ruff: ruff check --select E9,F63,F7,F82 .
+All checks passed!
+===== ruff exit=0 elapsed=0s
+GATE-DONE rc=[0, 0, 0]
+```
+
+Ruff drift on the touched file, full configured rule set (ruff 0.17.4), base vs head:
+`1 E501 line-too-long` both times. No new findings.
+
+The match bench was not run on its own: this change cannot move a match. Its gate runs inside the
+suite and printed `GATE: PASS` (0 decision changes, 0 regressions).
+
+### Needs decision
+
+None.
 
 ## 2026-12-24-support-11 — MED SECURITY — Audit CSV exports untrusted spreadsheet formulas
 
