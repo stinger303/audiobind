@@ -1,4 +1,121 @@
-# FIXES — pass/wq-2026-12-24-support-9
+# FIXES — pass/wq-audiobind-F01
+
+## audiobind-F01 — MED AUDIT — A queued "Use this ASIN" decision lives only in memory and can be silently lost
+
+Target `pass/wq-audiobind-F01` in `/opt/data/wt-wq-audiobind-F01`, base `59568b4`, fix commit
+`44cf21a`. Source `audiobind.md`. Cited lines checked at base: `web.py:12321-12322` (the pin and
+lock written inside `_launch_manual`'s worker) and `web.py:12136` (the waiting list's in-memory
+`(rel, action, start, token)` entries).
+
+### The problem, at base
+
+When every manual slot was busy, `_handle_unit_action` put a `set_asin` request on
+`MANUAL_QUEUE` and answered `200 {"queued": true}`. The chosen ASIN lived only in the
+`start_later` closure. `set_asin_override` + `lock_fields({"asin"})` ran only once the worker
+started. So the owner's decision on an ambiguous match was lost, with no message, if:
+
+- the service restarted while the request waited (the waiting list is process memory);
+- the drainer's start failed (`WriterBusy`: logged only, nobody left to answer); or
+- a delete or audit claim won the book first (`start_later` dropped it with a log line).
+
+### What changed
+
+- `audiobind/web.py`, `_handle_unit_action`: on the `"queued"` verdict, a `set_asin` now writes
+  `state.set_asin_override(rel, asin)` and `state.lock_fields(rel, {"asin"})` on the request
+  thread, before the answer is sent. The worker still writes both again under
+  `state.unit_writer(rel)` when it starts (no change there). If the write fails, it is logged
+  and the request stays queued, which is the base behaviour. The immediate-start path is
+  unchanged: its worker writes under the writer before answering, and a `WriterBusy` there
+  is a 409 the person sees.
+- Refusals (409 already waiting / encoding, 429 list full, 503 no worker) still save nothing.
+  The write comes after admission on purpose, so a refused request never pins an edition.
+- `state.save()` never touches `asin_override`, so a scan saving the row cannot overwrite a
+  pin written outside the book's writer.
+- `docs/known-issues.md`, "Accepted: a restart drops the waiting list": notes that Use this
+  ASIN is the exception. The pin is kept, the re-check is dropped, and the next audit of
+  that book uses the pin.
+- `tests/test_manual_bounds.py`: two new live-server tests.
+  - `test_queued_set_asin_is_saved_before_it_starts`: one slot, held by a gated retry. A
+    `set_asin` on another book is queued, and the pin and lock are in the DB at once. They are
+    still there after `MANUAL_QUEUE.reset()` (the waiting list dropped, as on a restart), and
+    the action never ran.
+  - `test_set_asin_refused_when_the_waiting_list_is_full_and_not_saved`: capacity 0 → 429,
+    no pin and no lock.
+
+### Fail before, pass after
+
+The new tests against base `web.py` (fix held in a temporary commit, base file checked out,
+then restored with `git reset --soft`):
+
+```
+FAIL: test_queued_set_asin_is_saved_before_it_starts (tests.test_manual_bounds.ManualBoundsLive.test_queued_set_asin_is_saved_before_it_starts)
+AssertionError: '' != 'B005EHN61O'
+Ran 14 tests in 5.937s
+FAILED (failures=1)
+```
+
+With the fix: `python3 -m unittest tests.test_manual_bounds -q` → `Ran 14 tests in 5.997s` / `OK`.
+The tests that read `docs/known-issues.md`, plus manual bounds, on `44cf21a`:
+
+```
+$ python3 -m unittest tests.test_docs_links tests.test_runtime_rank tests.test_title_format_token tests.test_manual_bounds -q
+Ran 71 tests in 7.060s
+
+OK
+```
+
+### Gate, at `b9af812`
+
+The gate started on `b9af812` (same code and tests). `44cf21a` is that commit amended with the
+`docs/known-issues.md` note only. Runner: `/tmp/wq-audiobind-F01-gate.py`, which sets
+`VERIFY_PORT=18099` in the child's environment and runs ruff by its full path.
+
+`python3 -m unittest discover -s tests -q` (backgrounded; last lines):
+
+```
+----------------------------------------------------------------------
+Ran 4921 tests in 1088.783s
+
+OK
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py`:
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .`:
+
+```
+All checks passed!
+exit 0
+```
+
+`ruff check --statistics .`: 1046 E501, 26 I001, 20 F401, 16 B905, 4 F541, 1140 total. That is
+the same as the 1046 E501 / 1140 total recorded on `435e527` above, so nothing new.
+
+`python3 -m tests.matchbench` was not run. Matching, tiering and unit selection are unchanged;
+only when an already-chosen pin is written changed.
+
+### Needs decision
+
+- **A restart still drops the re-check.** The pin and lock survive, but the queued action does
+  not run after a restart. The book stays in review until someone presses Check match (or
+  something else re-audits it). Replaying the waiting list was declined in
+  `docs/known-issues.md` ("Accepted: a restart drops the waiting list"), so I left it alone.
+- **A tiny ordering window.** The request-thread write comes after `MANUAL_QUEUE.admit` returns
+  "queued". If a slot freed in those few microseconds, the drainer started the worker, and the
+  worker finished a whole audit that marked the pin dead before the request thread wrote,
+  the late write would set `pin_failures` back to 0. The write is the same ASIN and the same
+  lock, so nothing else changes. Writing before `admit` would close that window, but then a
+  429/503 refusal would still pin the edition. I chose "a refusal saves nothing". The owner
+  can reverse that.
+
+---
 
 ## 2026-12-24-support-9 — MED BUG — A failed ffprobe process can still supply trusted metadata
 
