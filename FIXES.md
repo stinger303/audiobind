@@ -1,4 +1,102 @@
-# FIXES — pass/wq-2026-12-24-support-6
+# FIXES — pass/wq-2026-12-24-support-7
+
+## 2026-12-24-support-7 — MED SECURITY — Audiobookshelf URLs can expose embedded credentials
+
+Target `pass/wq-2026-12-24-support-7` in `/opt/data/wt-wq-2026-12-24-support-7`, base `5ba5c16`,
+fix commit `777dace`. Source `review-2026-12-24-support-08b374b.md`.
+
+### The problem, at base
+
+- `ABS_URL` was read raw (`abs_url=os.environ.get("ABS_URL", "")`), so `http://user:pass@host`
+  reached the Settings `<input value=...>` (`web._watch_text`) and the Library tile verbatim.
+- Settings Save (`config._abs_url`) only checked the `http(s)://` prefix, so a login, `?token=` or
+  `#...` was accepted.
+- The Test button (`absscan.check`) sent the typed address as it was. If it could not connect, the
+  reply was `"Could not reach " + base`, which echoed the login or query token.
+
+### What changed
+
+- `audiobind/config.py`:
+  - New `_abs_url_shape`, built by the existing `_client_url` helper (as for Deluge, Transmission
+    and rTorrent): http(s), a host, a valid port, and no login, query or fragment.
+  - `ABS_URL` now goes through `_env_url("ABS_URL", _abs_url_shape, rejected)`. A bad value is not
+    used: it becomes `""`, with one startup line naming the variable, never the value.
+  - `_abs_url` (Save) keeps its existing checks and then applies `_abs_url_shape`.
+  - Saved values: `set_effective` and the binding-write path now call `_saved_value`. That is
+    `_without_login` as before, plus one rule: a stored `abs_url` that fails the shape (for example
+    a legacy `?token=`) is not used (`""`). It is logged once, by hash, never with the value. The
+    existing once-only log is factored into `_log_saved_once`.
+- `audiobind/absscan.py`: `check()` runs a typed address through `_abs_url` before anything is sent
+  or echoed. A rejection returns the validator's message, which never contains the value. The
+  "Could not reach" text also goes through `util.redact_url`.
+- `tests/test_abs_url_credentials.py` (new, 9 tests) covers four paths:
+  - Environment: a login, query, fragment or empty-user login is not used, and the rejected line
+    does not contain the secret. A plain address is kept. The rendered Settings field holds no login.
+  - Saved: a query or fragment value is not used or rendered. A saved login is stripped. A plain
+    https address with a path is kept.
+  - Save: refuses all four bad forms without echoing them.
+  - Test button: refuses all four with zero requests and no secret in the message. An unreachable
+    plain address is still named.
+- Docs: no doc describes the ABS address field or `ABS_URL`, so none changed.
+
+### Fail before, pass after
+
+The new test file run against base code (`git archive HEAD~1`, test file copied in):
+
+```
+AssertionError: 'hunter2-SECRET-9876' unexpectedly found in "Could not reach http://:hunter2-SECRET-9876@abs.local:13378. This container shares the VPN's network namespace, ..."
+AssertionError: Expected 'mock' to not have been called. Called 4 times.
+Ran 9 tests in 0.009s
+FAILED (failures=17)
+```
+
+At `777dace`: `python3 -m unittest tests.test_abs_url_credentials -v` gives `Ran 9 tests in 0.003s` / `OK`.
+Related files: `tests.test_abs_scan`, `test_audit_top5_abs_redirect` and `test_audit_top5_abs_scan_order`
+give `Ran 24 tests` / `OK`. `tests.test_abs_token_binding` alone gives `Ran 9 tests` / `OK`.
+
+### Gate, at `777dace`
+
+`python3 -m unittest discover -s tests -q`:
+
+```
+Ran 4907 tests in 1082.552s
+
+OK
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py` (last lines):
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .`:
+
+```
+All checks passed!
+```
+
+`ruff check --statistics .` gives 1046 E501, 26 I001, 20 F401, 16 B905, 15 UP031 and 4 F541, both at
+base `5ba5c16` and on the committed tree. The new code adds no findings: `ruff` on the three changed
+files lists only the 12 E501 lines in `config.py` that were already there. Matchbench was not run,
+because matching, tiering and unit selection did not change.
+
+### For the owner
+
+- **Not a decision, just a note.** An existing Audiobookshelf address saved with `?…` or `#…` now
+  reads as unset. The tile shows "no address", and a WARNING log line says to save the field again.
+  If anyone used a query string to reach ABS through a proxy, they will need to re-enter a plain
+  address. The API token has its own field.
+- **Test-isolation leak, already there at base, not fixed here.** `tests/test_abs_token_binding.py`
+  registers `addCleanup(config._EFFECTIVE.clear)`. That binds the dict object as it was at setUp,
+  but `set_effective` replaces it, so the saved `abs-new.example` address outlives the tests.
+  Running `python3 -m unittest tests.test_abs_token_binding tests.test_audit_top5_abs_redirect`
+  fails 2 redirect tests both at `5ba5c16` (checked on a `git archive` copy) and at `777dace`. In
+  the full suite, tests in between reset the state, so the suite is green. The fix would be a
+  cleanup that resets the module global, for example `config._EFFECTIVE = {}`, in a separate commit.
 
 ## 2026-12-24-support-6 — MED BUG — The IP updater accepts an explicit refusal as success
 
