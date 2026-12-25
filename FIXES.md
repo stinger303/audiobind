@@ -1,4 +1,104 @@
-# FIXES — pass/wq-2026-12-23-matching-9
+# FIXES — pass/wq-2026-12-24-support-10
+
+## 2026-12-24-support-10 — MED BUG — An unreadable library root looks like a successful empty scan
+
+Target `pass/wq-2026-12-24-support-10` in `/opt/data/wt-wq-2026-12-24-support-10`, base `7ce626e`,
+fix commit `5f1b2b0`. Source `review-2026-12-24-support-08b374b.md`.
+
+### The problem, at base
+
+- `Config.preflight()` checked only `library_root.exists()`. A regular file at `LIBRARY_ROOT`, or a folder
+  the container user cannot list, passed startup.
+- `units.discover()` already turned walk errors on *subfolders* into unreadable leaves (support-2), but
+  `walk_error` dropped any error whose `filename` was the root itself. `os.walk` on a file, on a missing
+  path, or on an unlistable folder therefore returned `[]`. `scan_once` logged `scan: 0 unit(s) on disk` and
+  finished the run as a normal, empty scan.
+- A subfolder that could not be listed and belonged to no part set dropped out of the scan with no log line.
+
+### What changed
+
+- `audiobind/config.py` `preflight()`: after the existing "does not exist" check, startup now refuses
+  (a) a root that is not a directory (`library root X is not a directory`) and (b) a root that
+  `os.scandir` cannot open (`library root X cannot be read - check the mount and that PUID/PGID may list
+  it (<OSError>)`). Both checks run before any directory is created.
+- `audiobind/units.py` `discover()`: a walk error on the root (or one with no filename) raises
+  `OSError(errno, "library root cannot be listed: <reason>", root)`. It is no longer swallowed.
+  Each subfolder walk error is also logged as `scan: cannot list <path> (<reason>) - nothing inside it was
+  scanned`, and the unreadable leaf from support-2 is still added.
+  Callers already handle the new `OSError`:
+  - the daemon loop catches `Exception` and logs `scan failed` with the path, so the run is never recorded
+    as finished;
+  - the web delete check catches `OSError` and blocks the delete;
+  - `ingest.discover()` catches `OSError` and skips the watch folder for this scan, so an unreadable
+    INGEST_DIR still does not stop library conversion;
+  - the CLI runs preflight first.
+- `docs/configuration.md` `LIBRARY_ROOT` row: documents both behaviours.
+
+Tests: new `tests/test_support10_unreadable_root.py`, 9 tests. Two of them use a real `chmod 0` and are
+skipped under uid 0; this sandbox runs as uid 98, so they ran.
+- Preflight: a regular file is rejected, an unlistable folder is rejected, and a readable folder passes.
+  The rejections leave output, state and work uncreated.
+- discover: a file root raises with `filename == root`. So do a missing root and an unlistable root. An
+  unlistable subfolder is logged with its path and the readable book is still found. An empty readable
+  root still gives `[]`. A file as ingest root still gives `[]`.
+
+**Fail before, pass after.** With the fix commit's `audiobind/` swapped back to base
+(`git checkout HEAD~1 -- audiobind`), the new file fails 6 of 9:
+
+```
+FAIL: test_a_missing_root_raises
+FAIL: test_a_regular_file_root_raises_with_its_path
+FAIL: test_an_unlistable_root_raises_with_its_path
+FAIL: test_an_unlistable_subfolder_is_logged_with_its_path
+FAIL: test_a_regular_file_is_rejected
+FAIL: test_an_unlistable_folder_is_rejected
+Ran 9 tests in 0.020s
+FAILED (failures=6)
+```
+
+The other 3 are controls that pass both ways. With the fix: `Ran 32 tests ... OK` across the new file,
+`test_config_preflight` and `test_support2_incomplete_listing`.
+
+### Gate (run on `5f1b2b0`)
+
+`python3 -m unittest discover -s tests -q` (tail):
+
+```
+----------------------------------------------------------------------
+Ran 4888 tests in 1084.598s
+
+OK
+```
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py` (run in-process via runpy with `VERIFY_PORT=18099`), tail:
+
+```
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .` (ruff 0.17.4, run through a runner script because ruff is off PATH):
+
+```
+All checks passed!
+exit 0
+```
+
+Full `ruff check . --statistics` compared with base `7ce626e` via `briefs/tools/ruff_stats_s5.py`: the two
+sides are identical. Both have 1140 findings in total, 1046 E501, 26 I001, 20 F401, 16 B905, 4 F541 and
+0 invalid-syntax, so the change adds no new findings.
+
+`python3 -m tests.matchbench` was not run. The change touches no matching, tiering or unit selection: a
+readable root yields the same leaves as before, and the bench never calls `discover()` anyway.
+
+### Needs decision
+
+None. One note: a scan that fails this way leaves its `runs` row unfinished, the same as any other
+exception in `scan_once`. The status page reads `last_run(finished_only=True)`, so "last scan" keeps
+showing the previous completed scan rather than a fresh zero.
+
+# Previous pass — pass/wq-2026-12-23-matching-9
 
 ## 2026-12-23-matching-9 — MED DATA — Failed pagination produces a falsely complete series listing
 
