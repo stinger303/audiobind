@@ -199,7 +199,11 @@ process memory only. A restart or a container recreate forgets every request tha
 not yet started, with no message. Nothing is lost on disk: those books were never touched, so they
 are still listed in the library as unconverted, and the person presses Convert / Retry again. We are
 leaving this as it is. Persisting the list would mean replaying requests whose pages and choices may
-be stale by the time the service comes back.
+be stale by the time the service comes back. The one exception is **Use this ASIN** (audiobind-F01).
+The chosen ASIN and its lock are saved when the request is queued, not when it starts. The owner's
+edition choice therefore survives a restart, a failed start, or a delete that claims the book first.
+Only the re-check itself is dropped. The next audit of that book, such as a Check match, uses the
+saved pin.
 
 **Accepted: two settings saves racing can leave a stale live limit.** Each save and each reset ends
 in `apply_manual_limits()`, which reads the effective "Books converting at once" and "Waiting list

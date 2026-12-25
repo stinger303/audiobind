@@ -15120,6 +15120,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(503, json.dumps({"error": MANUAL_NO_WORKER_MESSAGE}).encode(), "application/json")
             return
         if verdict == "queued":
+            if action == "set_asin":
+                # audiobind-F01: the owner's edition choice is saved now, not only when the action
+                # starts: a restart, a failed start or a delete winning the book would otherwise lose
+                # it with the waiting list. The worker writes it again under the book's writer.
+                try:
+                    state.set_asin_override(rel, asin)
+                    state.lock_fields(rel, {"asin"})
+                except Exception:  # noqa: BLE001 - still queued; the worker saves it when it starts
+                    logging.getLogger("audiobind").exception("could not save the chosen ASIN for %s", rel)
             logging.getLogger("audiobind").info("manual %s for %s is waiting (position %d)",
                                                 started_action, rel, value)
             self._send(200, json.dumps({"ok": True, "queued": True, "position": value,

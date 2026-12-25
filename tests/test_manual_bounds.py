@@ -101,6 +101,32 @@ class ManualBoundsLive(LiveServerCase):
         self.assertEqual(self.state.get_asin_override("Author/One"), "")
         self.assertNotIn("asin", self.state.locked_fields("Author/One"))
 
+    def test_queued_set_asin_is_saved_before_it_starts(self):
+        # audiobind-F01: a waiting "Use this ASIN" was held only in the waiting list's closure, so a
+        # restart, a failed start or a delete winning the book lost the owner's choice
+        web.reset_manual_slots(1)
+        self.assertEqual(self.act("retry", "One")[0], 200)
+        self.assertTrue(self._wait(lambda: self.running == ["Author/One"]))
+        status, body = self.act("set_asin", "Two", asin="B005EHN61O")
+        self.assertEqual((status, body.get("queued")), (200, True), body)
+        self.assertEqual(self.state.get_asin_override("Author/Two"), "B005EHN61O")
+        self.assertIn("asin", self.state.locked_fields("Author/Two"))
+        web.MANUAL_QUEUE.reset()  # the waiting list is gone, as after a restart
+        self.assertEqual(self.state.get_asin_override("Author/Two"), "B005EHN61O")
+        self.assertNotIn("Author/Two", self.running)
+
+    def test_set_asin_refused_when_the_waiting_list_is_full_and_not_saved(self):
+        web.reset_manual_slots(1)
+        web.MANUAL_QUEUE.configure(capacity=0)
+        try:
+            self.assertEqual(self.act("retry", "One")[0], 200)
+            self.assertTrue(self._wait(lambda: self.running == ["Author/One"]))
+            self.assertEqual(self.act("set_asin", "Two", asin="B005EHN61O")[0], 429)
+        finally:
+            web.apply_manual_limits()
+        self.assertEqual(self.state.get_asin_override("Author/Two"), "")
+        self.assertNotIn("asin", self.state.locked_fields("Author/Two"))
+
     def test_every_action_refused_while_encoding(self):
         CONTROL.current_unit = "Author/One"
         for action in ("retry", "force", "recheck", "set_asin"):
