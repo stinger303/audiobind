@@ -486,6 +486,21 @@ def discover_units(root: str | Path, ignore: list[str]) -> list[BookUnit]:
     return _name_units(group(discover(root, ignore)), root)
 
 
+def _group_per_torrent(leaves: list[dict], root: str | Path) -> list[BookUnit]:
+    """group() run separately inside each direct child of the ingest root.
+
+    2026-12-24-support-5: each direct child is its own download, so ``Dune Part 1`` and ``Dune Part 2``
+    side by side in the watch folder are two books, never one part set keyed on the root. Loose
+    files are left out, as discover_ingest_units() makes each of them a book of its own.
+    """
+    torrents: dict[str, list[dict]] = {}
+    for leaf in leaves:
+        if not leaf.get("loose"):
+            top = os.path.relpath(leaf["path"], root).split(os.sep)[0]
+            torrents.setdefault(top, []).append(leaf)
+    return [unit for members in torrents.values() for unit in group(members)]
+
+
 def discover_ingest_units(root: str | Path, ignore: list[str]) -> list[BookUnit]:
     """Book units inside the torrent folders directly under the ingest root. Read-only.
 
@@ -501,7 +516,7 @@ def discover_ingest_units(root: str | Path, ignore: list[str]) -> list[BookUnit]
     if not root.is_dir():
         return []
     leaves = discover(root, ignore)
-    units = group([leaf for leaf in leaves if not leaf.get("loose")])
+    units = _group_per_torrent(leaves, root)
     for leaf in leaves:
         filename = os.path.basename(leaf["path"])
         if not leaf.get("loose") or _skip(filename, ignore):
@@ -678,7 +693,7 @@ def find_ingest_unit_under(root: str | Path, ignore: list[str], rel: str) -> Boo
     if not root.is_dir():
         return None
     leaves, parents = _scoped_leaves(str(root), ignore, rel)
-    units = [u for u in group([leaf for leaf in leaves if not leaf.get("loose")]) if u.parent in parents]
+    units = [u for u in _group_per_torrent(leaves, root) if u.parent in parents]
     for leaf in leaves:
         filename = os.path.basename(leaf["path"])
         if leaf.get("loose") and not _skip(filename, ignore):

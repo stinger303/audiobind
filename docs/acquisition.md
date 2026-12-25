@@ -18,6 +18,10 @@ folder stays off, and the watch folder line in the sidebar (and one log line at 
 under Docker tab → Audiobind → Edit → Show more settings: "Ingest path" is the mount, "Ingest dir" is
 `INGEST_DIR` (set it to `/ingest`).
 
+Each folder or audio file directly in the watch folder is one download and becomes a book of its
+own. Disc or part folders inside one download (`Book/CD1`, `Book/CD2`) are joined into one book;
+separate downloads are never joined, even when their names read `Dune Part 1` and `Dune Part 2`.
+
 Files must be complete before they land in the folder (move them in when finished, or use the
 downloader's "completed" folder). For wishlist torrents whose paths qBittorrent reports, Audiobind
 defers incomplete downloads until the client reports 100% completion, then discovers their files

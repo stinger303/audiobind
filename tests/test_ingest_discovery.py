@@ -196,6 +196,47 @@ class TestIngestDiscovery(IngestConfigCase):
         self.assertEqual(phm.author_guess, "Andy Weir")
         self.assertEqual(phm.title_guess, "Project Hail Mary")
 
+    def test_separate_part_named_downloads_are_separate_books(self):
+        # 2026-12-24-support-5: "Dune Part 1" and "Dune Part 2" side by side in the watch folder are
+        # two downloads; they were grouped into one ".//#dune" unit keyed on the ingest root
+        r = self.ingest_root
+        touch(str(r / "Dune Part 1" / "01.mp3"))
+        touch(str(r / "Dune Part 2" / "01.mp3"))
+        touch(str(r / "Dune Messiah" / "Disc 1" / "a.mp3"))  # grouping inside one download is kept
+        touch(str(r / "Dune Messiah" / "Disc 2" / "b.mp3"))
+        units = {u.rel_path: u for u in discover_ingest_units(r, CONFIG.ignore_globs)}
+        self.assertEqual(sorted(units), ["Dune Messiah", "Dune Part 1", "Dune Part 2"])
+        for rel in ("Dune Part 1", "Dune Part 2"):
+            unit = units[rel]
+            self.assertFalse(unit.multi_part or unit.key)
+            self.assertEqual(unit.path, str(r / rel))
+            self.assertEqual(unit.state_key, "ingest:" + rel)
+            self.assertEqual(ingest.find_any_unit("ingest:" + rel), unit)  # the scoped lookup agrees
+        self.assertEqual([p.name for p in units["Dune Messiah"].parts], ["Disc 1", "Disc 2"])
+        self.assertIsNone(ingest.find_any_unit("ingest:.//#dune"))
+
+    def test_an_unreadable_neighbour_download_does_not_mark_a_book_incomplete(self):
+        # 2026-12-24-support-2: an unreadable folder is reported through os.walk's onerror, so the
+        # case is simulated that way: a chmod 0 is bypassed by root, which made the test skip there
+        r = self.ingest_root
+        touch(str(r / "Dune Part 1" / "01.mp3"))
+        touch(str(r / "Dune Part 2" / "01.mp3"))
+        target = os.path.abspath(str(r / "Dune Part 2"))
+        real_walk = os.walk
+
+        def walk(top, onerror=None, *args, **kwargs):
+            for dirpath, dirnames, files in real_walk(top, *args, **kwargs):
+                if os.path.abspath(dirpath) == target:
+                    if onerror is not None:
+                        onerror(PermissionError(13, "Permission denied", dirpath))
+                    continue
+                yield dirpath, dirnames, files
+
+        with mock.patch("audiobind.units.os.walk", side_effect=walk):
+            units = {u.rel_path: u for u in discover_ingest_units(r, CONFIG.ignore_globs)}
+        self.assertEqual(sorted(units), ["Dune Part 1"])
+        self.assertEqual(units["Dune Part 1"].listing_error, "")
+
     def test_messy_torrent_names_use_the_existing_parser(self):
         self.build()
         units = {u.rel_path: u for u in discover_ingest_units(self.ingest_root, CONFIG.ignore_globs)}

@@ -196,16 +196,18 @@ class TestClaimPinsTheUnit(ProvenanceCase):
         self.assertIsNone(self.row(KEY + "/Book B"))
         self.assertIsNotNone(self.row(KEY + " Extra"))
 
-    def test_incomplete_torrent_defers_parts_grouped_at_the_ingest_root(self):
+    def test_incomplete_torrent_defers_only_itself_beside_a_part_named_download(self):
+        # 2026-12-24-support-5: separate downloads at the ingest root are separate books, so an
+        # unfinished "Book Disc 2" defers itself and never its finished neighbour "Book Disc 1"
         self.add_torrent("Book Disc 1", files=("a.mp3",))
         self.add_torrent("Book Disc 2", files=("b.mp3",))
         self.want(status="downloading")
         units = daemon.ingest.discover()
-        self.assertEqual(len(units), 1)
-        self.assertEqual(Path(units[0].path), self.ingest_root)
+        self.assertEqual(sorted(Path(u.path).name for u in units), ["Book Disc 1", "Book Disc 2"])
         summary = self.scan_with(FakeClient({H1: place(folder="Book Disc 2", progress=0.4)}))
-        self.assertEqual(summary["seen"], 0)
-        self.assertIsNone(self.row(units[0].state_key))
+        self.assertEqual(summary["seen"], 1)
+        self.assertIsNone(self.row("ingest:Book Disc 2"))
+        self.assertIsNotNone(self.row("ingest:Book Disc 1"))
 
     def test_nearly_finished_torrent_waits_for_full_completion_and_all_files(self):
         self.add_torrent(FOLDER, files=("01.mp3",))
@@ -471,16 +473,22 @@ class TestClaimsInsideAGroupedUnit(ProvenanceCase):
         self.assertEqual(self.encode_calls, [])
         self.assertEqual(self.search_calls, [])
 
-    def test_parts_grouped_at_the_ingest_root_claimed_by_two_asins_are_held(self):
+    def test_part_named_downloads_at_the_ingest_root_each_pin_their_own_claim(self):
+        # 2026-12-24-support-5: "Book Disc 1" and "Book Disc 2" side by side are two downloads, not one
+        # grouped unit keyed on the ingest root: each claim pins its own download, with no conflict
         self.add_torrent("Book Disc 1", files=("a.mp3",))
         self.add_torrent("Book Disc 2", files=("b.mp3",))
         units = daemon.ingest.discover()
-        self.assertEqual(len(units), 1)
-        self.assertEqual(Path(units[0].path), self.ingest_root)
+        self.assertEqual(sorted(u.state_key for u in units), ["ingest:Book Disc 1", "ingest:Book Disc 2"])
+        self.assertTrue(all(not u.multi_part and not u.key for u in units))
         self.want(ASIN, "Private Vegas", H1)
         self.want(OTHER, "Vegas Nights", H2)
         self.scan_with(FakeClient({H1: place("Book Disc 1"), H2: place("Book Disc 2")}), files_hours=3.2)
-        self.assert_held_naming_both(units[0].state_key)
+        self.assertEqual(self.state.get_asin_override("ingest:Book Disc 1"), ASIN)
+        self.assertEqual(self.state.get_asin_override("ingest:Book Disc 2"), OTHER)
+        for key in ("ingest:Book Disc 1", "ingest:Book Disc 2"):
+            note = self.state.get(key).note
+            self.assertFalse(ASIN in note and OTHER in note, note)
 
     def test_part_folders_of_one_torrent_folder_claimed_by_two_asins_are_held(self):
         self.add_torrent(FOLDER + "/Disc 1", files=("01.mp3",))
@@ -500,11 +508,13 @@ class TestClaimsInsideAGroupedUnit(ProvenanceCase):
         self.assert_held_naming_both(KEY)
 
     def test_one_claim_on_one_part_pins_nothing_and_matches_by_name_as_before(self):
-        self.add_torrent("Book Disc 1", files=("a.mp3",))
-        self.add_torrent("Book Disc 2", files=("b.mp3",))
+        # 2026-12-24-support-5: parts group inside a download only, so the grouped unit lives there
+        self.add_torrent(FOLDER + "/Disc 1", files=("01.mp3",))
+        self.add_torrent(FOLDER + "/Disc 2", files=("02.mp3",))
         key = daemon.ingest.discover()[0].state_key
+        self.assertEqual(key, KEY)
         self.want()
-        self.scan_with(FakeClient({H1: place("Book Disc 1")}), files_hours=3.2)
+        self.scan_with(FakeClient({H1: place(FOLDER + "/Disc 1")}), files_hours=3.2)
         self.assertEqual(self.state.get_asin_override(key), "")
         self.assertNotEqual(self.state.get(key).status, "held")
         self.assertNotEqual(self.search_calls, [])
