@@ -61,8 +61,12 @@ settings as the probe. If those settings change, recovery stops.
 * Write when the egress probe failed, when the probe or MAM sees `TRACKER_HOME_IP`, or when
   `TRACKER_HOME_IP` is not set at all.
 * Write more than once an hour. A failed attempt is not retried for an hour either.
-* Trust `dynamicSeedbox.php`'s own "OK". If `jsonIp.php` disagrees afterwards, or does not answer,
-  the attempt is a failure and the pin stays where it was.
+* Count a write that `dynamicSeedbox.php` did not explicitly accept. Its answer must carry
+  `"Success": true` and no `error`. A plain HTTP 200, or one like `{"error": "not allowed"}`, is a
+  failure, and `jsonIp.php` is not asked. That endpoint reports the request's own address, so it
+  would agree even when MAM stored nothing.
+* Trust that "OK" alone either. If `jsonIp.php` disagrees afterwards, or does not answer, the
+  attempt is a failure and the pin stays where it was.
 * Change the egress guard's verdict, or contact the search or download endpoints.
 
 ### Failures

@@ -342,6 +342,25 @@ class TestWrite(unittest.TestCase):
         self.fails(MamTransport(seedbox=[(200, b"<html>login</html>")]), ipupdate.ERROR)
         self.fails(MamTransport(seedbox=[OK_SET], ip=[(200, b'{"ip": "nope"}')]), ipupdate.ERROR)
 
+    def test_a_200_without_an_explicit_success_is_not_a_write(self):
+        # 2026-12-24-support-6: jsonIp.php reports the request's own address, so it would agree with
+        # NEW even though MAM stored nothing. The write's own answer must say Success: true.
+        for body, kind in ((b'{"error": "not allowed"}', ipupdate.REFUSED),
+                           (b'{"Success": true, "error": "not allowed"}', ipupdate.REFUSED),
+                           (b'{"error": "Invalid session"}', ipupdate.AUTH),
+                           (b'{"msg": "Completed"}', ipupdate.ERROR),
+                           (b'{"Success": "yes", "msg": "Completed"}', ipupdate.ERROR),
+                           (b'{"ip": "198.51.100.99"}', ipupdate.ERROR)):
+            t = MamTransport(seedbox=[(200, body)], ip=[ip_answer(NEW)])
+            self.fails(t, kind)
+            self.assertEqual(t.urls(), ["dynamicSeedbox.php"], body)
+
+    def test_an_error_payload_is_not_an_ip_read(self):
+        t = MamTransport(ip=[(200, b'{"error": "Invalid session", "ip": "198.51.100.99"}')])
+        with self.assertRaises(ipupdate.UpdateError) as ctx:
+            ipupdate.read_ip(SESSION, t)
+        self.assertEqual(ctx.exception.kind, ipupdate.AUTH)
+
     def test_the_session_is_never_echoed(self):
         body = json.dumps({"Success": False, "msg": f"Invalid session {SESSION}"}).encode()
         why = self.fails(MamTransport(seedbox=[(403, body)]), ipupdate.AUTH)
@@ -439,6 +458,17 @@ class TestAutoWrites(MamCase):
         self.assertEqual(config.effective_val("tracker_expected_egress_ip"), PINNED)
         self.assertEqual(self.state.get_meta(watcher.META_IPUPDATE)["last_result"]["kind"], "error")
         self.assertIn("not counted as a success", self.page())
+
+    def test_a_refusal_with_http_200_does_not_repin(self):
+        # 2026-12-24-support-6: the follow-up jsonIp.php shows NEW (the request's own address), but
+        # MAM said no, so the local pin must stay where it was
+        self.script(ip=[ip_answer(NEW), ip_answer(NEW)], seedbox=[(200, b'{"error": "not allowed"}')])
+        self.run_cycle(NEW)
+        self.assertEqual(self.mam.urls(), ["jsonIp.php", "dynamicSeedbox.php"])
+        self.assertEqual(config.effective_val("tracker_expected_egress_ip"), PINNED)
+        rec = self.state.get_meta(watcher.META_IPUPDATE)
+        self.assertEqual((rec["last_result"]["ok"], rec["last_result"]["kind"]), (False, "refused"))
+        self.assertNotIn("last_updated_at", rec)
 
 
 class TestGuardGatesTheWrite(MamCase):

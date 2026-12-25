@@ -170,8 +170,11 @@ def _clean(text, session: str) -> str:
     return out[:120]
 
 
-def _call(session: str, url: str, transport) -> dict:
-    """One GET with the session cookie and no body. The decoded JSON object, or UpdateError."""
+def _call(session: str, url: str, transport, need_success: bool = False) -> dict:
+    """One GET with the session cookie and no body. The decoded JSON object, or UpdateError.
+
+    An answer carrying ``error`` is never a success. ``need_success`` (the write) also requires an
+    explicit ``"Success": true``: a bare 200, or one without that key, is not taken as done."""
     if not session:
         raise UpdateError(AUTH, "no MAM session is set (TRACKER_SESSION)")
     name = url.rsplit("/", 1)[-1]
@@ -190,7 +193,8 @@ def _call(session: str, url: str, transport) -> dict:
     msg = _clean(payload.get("msg") or payload.get("error") or "", session)
     low = msg.lower()
     said = f": {msg}" if msg else f" (HTTP {status})"
-    if status == 200 and payload and payload.get("Success", True) is not False:
+    succeeded = payload.get("Success") is True if need_success else payload.get("Success", True) is not False
+    if status == 200 and payload and not payload.get("error") and succeeded:
         return payload
     if status >= 500:
         raise UpdateError(UNAVAILABLE, f"MAM answered HTTP {status} for {name}")
@@ -216,15 +220,16 @@ def write(session: str, observed: str, transport) -> str:
     """Set MAM's dynamic seedbox IP, then prove it. Returns the verified IP; raises UpdateError.
 
     1. ``dynamicSeedbox.php``: GET with the session cookie, no body. MAM registers the address the
-       request comes from. Its own answer is only checked for a refusal, never trusted as success.
-    2. ``jsonIp.php`` again: success only when the IP MAM now sees equals ``observed``. Anything
-       else (another IP, no answer) is a failure, even after an "OK" from step 1.
+       request comes from. Its answer must say ``"Success": true`` with no ``error``; anything
+       else is a failure here, and step 2 is not asked. That "OK" alone is still not enough:
+    2. ``jsonIp.php`` again: it reports the address of the request itself, not what MAM stored, so
+       it only checks that MAM sees ``observed``. Another IP or no answer is a failure.
 
     The caller has already run the egress guard and ``decide()``; this never decides on its own."""
     want = _ip(observed)
     if not want:
         raise UpdateError(ERROR, "the observed IP is not an IP address - nothing was sent to MAM")
-    _call(session, DYNAMIC_SEEDBOX_URL, transport)
+    _call(session, DYNAMIC_SEEDBOX_URL, transport, need_success=True)
     try:
         seen = read_ip(session, transport)
     except UpdateError as exc:
