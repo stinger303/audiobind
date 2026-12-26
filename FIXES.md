@@ -1,4 +1,89 @@
-# FIXES — pass/wq-audiobind-F11
+# FIXES — pass/wq-audiobind-F12
+
+## audiobind-F12 — LOW AUDIT — the delete confirm (and the Discover book window) is `aria-modal` but does not trap focus
+
+Target `pass/wq-audiobind-F12` in `/opt/data/wt-wq-audiobind-F12`, base `a66be39`, fix commit
+`6b08dbf`. Source `audiobind.md`. The cited lines had moved by a few dozen, but the markup matched:
+
+- the book window at `web.py:3492`;
+- the library page delete confirm at `:3501`;
+- the Settings confirm at `:3579`;
+- the Discover book window at `:6907`;
+- the wishlist confirm at `:7322`;
+- the delete modal's Escape handler at `:2158`.
+
+The pages already had keydown Tab-wrap handlers: `NAV_SCRIPT` for `#ab-modal`, `abBookTrap`, and
+Discover's own. Those only see a Tab pressed while focus is inside the page. Tab back from the address
+bar lands on the first control in DOM order, which is the rail behind the dialog. A screen reader's
+browse mode and find-in-page also reach the page behind. So the finding stands.
+
+### What changed
+
+- `audiobind/web.py`, `NAV_SCRIPT` (served on every page): new `abInertSync()`.
+  - It finds the topmost open window, in the order `#ab-modal` → `#ab-disc-book` → `#ab-bookwin`.
+    The confirm can open over the book window.
+  - It walks up from that window to `<body>` and sets `inert` on every sibling at each level.
+  - It skips `<script>`, `#ab-toast` (so "deleting permanently…" is still announced) and anything
+    that was already inert.
+  - It clears only what it set itself.
+  - The brief suggested `main.inert = true`. That alone would break two of the five windows: the
+    Discover book window and the wishlist confirm sit **inside** `<main>`, so inerting `<main>`
+    would disable them too. It would also leave the rail (`<aside>`, outside `<main>`) reachable.
+- All 12 places that show or hide one of these windows now call it:
+  - `SCRIPT`: `abOpenDeleteModal`, `abModalCancel`, the delete's "Stopped" path, `abOpenBook`,
+    `abCloseBook`.
+  - `DISCOVER_SCRIPT`: `abAsk` open/answer, `abDiscBook`, `abDiscBookClose`.
+  - `LIBRARY_SCRIPT`: `abAbsAsk`, `abModalCancel`, the layout-move `done`.
+  - A close calls it **before** focus goes back, because `focus()` on an inert element does nothing.
+  - Each call is guarded with `typeof abInertSync === 'function'`, because the node test harnesses
+    load page-script slices without `NAV_SCRIPT`.
+- The existing Tab-wrap handlers are unchanged. They still wrap Tab inside the dialog, which `inert`
+  does not do.
+- New `tests/test_modal_inert_f12.py`, 11 tests. Under node, against a fake DOM, it runs the real
+  helper, the real `abModalCancel`, and the real `abDiscBook`, `abDiscBookClose` and `abAsk`:
+  - Library: the confirm inerts the rail, the scrim, `<main>` and the book window. Cancel clears
+    only its own inert and returns focus to a non-inert trigger. A confirm over the book window inerts
+    the window, and closing it gives the window back with focus.
+  - Discover: the window inerts the header, the results and the rail, but not its ancestors `<main>`
+    and `.ab-disc-wrap`. The same holds for the wishlist confirm, and focus goes back un-inerted.
+  - A source check: every line that shows or hides one of the three windows is followed by
+    `abInertSync()` (12 found).
+  - **Against base** (a `git archive` of `a66be39` with only the new test copied in): the module
+    fails to load, `ValueError: substring not found`, because the helper does not exist there.
+- No doc names modal focus behaviour, so no doc changed. No CHANGELOG entry and no version bump,
+  because this is not a release.
+- `ruff --statistics`: 1139 total, 1045 E501, the same as F11's recorded figures. No new findings.
+
+### Gate
+
+Run on `6b08dbf` through a throwaway runner (`/tmp/wq-audiobind-F12-gate.py`, not committed), with
+`/home/hermes/.hermes/home/.local/bin/ruff` and `VERIFY_PORT=18099` in the child's environment.
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4961 tests in 1140.873s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+```
+
+verify-page also prints `watcher test (tracker) failed: AssertionError` on stderr. That line is
+expected output from a stubbed tracker check, and it appears in earlier FIXES.md gate runs too.
+`python3 -m tests.matchbench` was not run: no matching, tiering or unit-selection code changed.
+
+### Needs decision
+
+- **No real-browser check.** There is no Chromium or Playwright in this sandbox, so `inert` was
+  proven against a fake DOM, not a browser. A keyboard and screen-reader pass on a throwaway build
+  would be the real evidence: Tab from the address bar into an open delete confirm, VoiceOver
+  browse mode, and Ctrl+F for a word behind the dialog. This was not done.
+- `inert` needs Safari 15.5+, Chrome/Edge 102+ or Firefox 112+. An older browser ignores it and
+  keeps today's Tab-wrap behaviour. Whether to add anything for older browsers is the owner's call.
 
 ## audiobind-F11 — LOW AUDIT — `GET /api/discover/search` bypasses the bounded search-job pool
 
