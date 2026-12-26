@@ -1,4 +1,80 @@
-# FIXES — pass/wq-audiobind-F03
+# FIXES — pass/wq-audiobind-F04
+
+## audiobind-F04 — LOW AUDIT — The Audiobookshelf client reads response bodies without a size cap
+
+Target `pass/wq-audiobind-F04` in `/opt/data/wt-wq-audiobind-F04`, base `2870f01`, fix commit
+`cdf8879`. Source `audiobind.md`. `audiobind/absscan.py` `_call` (the cited lines 53-54, now 61-62)
+did `body = response.read()` on whatever the configured or typed address answered. That address
+comes from the owner or from an API caller of `/api/abs/test`. `audiobind/catalog.py:334`
+(`MAX_BODY`, cited as line 343) is the existing capped pattern, and it was already correct.
+
+### The problem, at base
+
+A wrong ABS address that points at a large file or an endless stream was read whole into memory by
+the Test button or by the post-publish scan. The only limit was the 5 s timeout, and that timeout
+applies to each socket read, not to the total size.
+
+### What changed
+
+- `audiobind/absscan.py`: new module constant `MAX_BODY = 2 * 1024 * 1024`. `_call` now reads
+  `response.read(MAX_BODY + 1)` and treats a body longer than `MAX_BODY` like an empty or
+  non-JSON one (`None`): it is not an Audiobookshelf answer. The Test button then says "That address
+  answered, but not with an Audiobookshelf library list…". `request_scan` treats it as no
+  libraries. No other path changed.
+- `tests/test_abs_scan.py` `TestButtonResponseShapeTests`, two new tests:
+  - `test_an_oversize_answer_is_not_read_whole_and_is_not_success` sends a valid library list
+    padded to over 3 MiB. It must not connect, and every `read()` must be given a size of at most
+    `MAX_BODY + 1`.
+  - `test_an_answer_at_the_cap_is_still_read` checks that a valid list of exactly `MAX_BODY` bytes
+    still connects.
+- No doc change: no doc describes the ABS client's read limits.
+
+### Test fails before, passes after
+
+The runner `/tmp/wq-audiobind-F04-before-after.py` swaps in `HEAD~1`'s `absscan.py`, runs
+`tests.test_abs_scan`, then restores the fix:
+
+```
+== BEFORE (HEAD absscan.py): rc=1
+ERROR: test_an_answer_at_the_cap_is_still_read (... MAX_BODY did not exist yet)
+FAIL: test_an_oversize_answer_is_not_read_whole_and_is_not_success (base read it all and said Connected)
+Ran 19 tests in 2.144s
+FAILED (failures=1, errors=1)
+== AFTER (fix): rc=0
+Ran 19 tests in 2.144s
+OK
+```
+
+All ABS test files together (`test_abs_scan`, `test_abs_token_binding`, `test_abs_url_credentials`,
+`test_audit_top5_abs_redirect`, `test_audit_top5_abs_scan_order`): `Ran 44 tests in 8.090s` / `OK`.
+
+### Gate, run on `cdf8879`
+
+```
+$ ruff check --select E9,F63,F7,F82 .        (runner /tmp/wq-audiobind-F04-gate-rest.py)
+All checks passed!
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+$ python3 -m unittest discover -s tests -q
+Ran 4926 tests in 1134.882s
+
+OK
+```
+
+verify-page also printed `watcher test (tracker) failed: AssertionError` on stderr. That is the
+logged warning from `web.py:15550` when the page check exercises its fake `tracker.example`
+watcher. It is not ABS code and is not a check failure.
+
+`ruff check --statistics .`: 1046 E501, 26 I001, 20 F401, 16 B905, 4 F541, and no invalid-syntax.
+E501 is under the 1132 baseline. The diff adds no line over 110 characters.
+
+### Needs decision
+
+None. The 2 MiB ceiling is the brief's suggested value. A real ABS `/api/libraries` answer is a few
+KB, so it has plenty of headroom.
 
 ## audiobind-F03 — LOW AUDIT — Every request (static assets included) runs a credentials SELECT under the global State lock
 
