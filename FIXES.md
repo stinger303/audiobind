@@ -1,4 +1,86 @@
-# FIXES — pass/wq-audiobind-F08
+# FIXES — pass/wq-audiobind-F09
+
+## audiobind-F09 — LOW AUDIT — A manual action that lands on the waiting list ends in a silent reload; the queue position is thrown away
+
+Target `pass/wq-audiobind-F09` in `/opt/data/wt-wq-audiobind-F09`, base `e3cb149`, fix commit
+`b7096a2`. Source `audiobind.md`. The cited lines matched at base:
+
+- `web.py:1849-1850` (`abSettleUnit`): it polls for 15 s, then reloads. A book on the waiting list
+  does not change state in that time, so nothing is shown before the reload.
+- `web.py:1906-1918` (`abUnitAction`): after an OK answer it toasted only for redownload / dismiss.
+  `res.queued` and `res.position` were never read.
+- `web.py:15115-15116` (`/api/unit`): it answers `{"ok": true, "queued": true, "position": N}`
+  when every slot is busy.
+
+### What changed
+
+- `audiobind/web.py`: new `waiting_ahead_label(position)` returns "next in line" or "N ahead".
+  `waiting_position_label` now builds on it, so the queue strip reads exactly as before
+  ("Waiting to convert · 2 ahead").
+- `/api/unit` queued answer: it now also carries `"waiting": waiting_ahead_label(position)`. The
+  existing fields are unchanged.
+- `abUnitAction`: when `out.res.queued` is set, it toasts `"Waiting to start - " + waiting` (for
+  example "Waiting to start - 2 ahead"). If `waiting` is missing, it works the text out from
+  `position`. It then waits for the book to move and reloads, as before. If the book starts within
+  15 s, `abSettleUnit` still replaces the toast with "Converting now".
+- `tests/test_f09_queued_toast.py` (new, 4 tests):
+  - Three Node-harness tests on `abUnitAction`: a queued answer names its place in line, the
+    first in line says "next in line" even without the label, and a started action says nothing
+    about waiting.
+  - One live-server test (`QueueDepthCase`): with one slot busy, Book01/02/03 get "next in line",
+    "1 ahead" and "2 ahead", which matches `waiting_position_label`.
+  - Against base `web.py`, three of the four fail (both queued-toast tests and the server-field
+    test). The "started action" test passes on base too; it guards against a regression.
+- No doc change: none of `docs/*.md` describes the manual-action toasts or the waiting strip
+  wording. That wording lives in `CHANGELOG.md` history only. No CHANGELOG entry or version bump,
+  because this is not a release.
+
+### Gate
+
+Run on `b7096a2` in `/opt/data/wt-wq-audiobind-F09`. `ruff` is not on PATH here, so it was called
+as `~/.hermes/home/.local/bin/ruff`, and verify-page was given `VERIFY_PORT=18099` in-process.
+
+`python3 -m unittest discover -s tests -q` (log `/tmp/wq-audiobind-F09-suite.log`, tail):
+
+```
+----------------------------------------------------------------------
+Ran 4940 tests in 1095.815s
+
+OK
+
+EXIT 0
+```
+
+That is 4,940 tests, against 4,936 on F08; the difference is the four new tests.
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py` (last lines):
+
+```
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+verify-page exit 0
+```
+
+`ruff check --select E9,F63,F7,F82 .`:
+
+```
+All checks passed!
+```
+
+Lint drift: `ruff check --statistics` gives the same result on `audiobind/web.py` at base `e3cb149`
+and at `b7096a2`: 269 E501, 1 UP032, 1 UP037, 1 I001 (272 in total). The new test file is clean.
+
+Matchbench was not run. Matching, tiering and unit selection are untouched, so AGENTS.md item 3
+does not apply.
+
+Targeted run before the suite: `python3 -m unittest tests.test_f09_queued_toast
+tests.test_queue_depth tests.test_redownload_not_queued tests.test_manual_outcome` ran 45 tests
+in 17.7 s, OK. The new file run against base `web.py` gave 4 tests, FAILED (failures=3).
+
+### Needs decision
+
+Nothing.
 
 ## audiobind-F08 — LOW AUDIT — The opt-in catalog index trusts a third-party GitHub repo, takes prereleases, and checks only a checksum from the same release
 
