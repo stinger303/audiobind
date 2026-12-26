@@ -259,7 +259,7 @@ class TestDiscoveryNeedsSignIn(LiveServerCase):
     def test_signed_out_requests_are_refused(self):
         with mock.patch.object(catalog, "query") as query:
             for route in self.PAGES:
-                self.assertEqual(self.raw("GET", route), (303, "/login"), route)
+                self.assertEqual(self.raw("GET", route), (303, web.login_location(route)), route)  # F10
             for route in self.API_GETS:
                 self.assertEqual(self.raw("GET", route)[0], 401, route)
             for route in self.POSTS:

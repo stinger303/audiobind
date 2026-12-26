@@ -524,7 +524,8 @@ class TestSignedOut(Step4Case):
                 with self.assertRaises(urllib.error.HTTPError) as caught:
                     opener.open(f"{self.base}{wizard.PATH}?step={step}", timeout=10)
                 self.assertEqual(caught.exception.code, 303)
-                self.assertEqual(caught.exception.headers["Location"], "/login")
+                self.assertEqual(caught.exception.headers["Location"],
+                                 web.login_location(f"{wizard.PATH}?step={step}"))  # F10
                 caught.exception.close()
 
 

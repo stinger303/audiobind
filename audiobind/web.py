@@ -3634,7 +3634,7 @@ LOGIN_PAGE = """<!doctype html>
     <label class="ab-remember"><input type="checkbox" name="remember" value="1">
       Keep me signed in for 30 days</label>
     <div class="ab-remember-hint">For this browser only. Leave it off on a shared computer.</div>
-    {login_error}
+    {login_next}{login_error}
     <button class="ab-save" type="submit">Sign in</button>
   </form>
 </main>
@@ -3670,16 +3670,50 @@ SETUP_PAGE = """<!doctype html>
 </body></html>"""
 
 
-def render_login(error: str = "", username: str = "", legacy: bool = False, remembered: str = "") -> str:
-    """``username`` (e.g. after a failed attempt) wins over ``remembered`` (the ab_user cookie)."""
+#: F10: pages a sign-in never returns to - the sign-in flow itself, and setup (over once signed in)
+_NEXT_REFUSED = ("/login", "/logout", "/setup")
+
+
+def safe_next(value: str | None) -> str:
+    """F10: where a sign-in returns to. Only a local path (+ query) on this server; anything else is '/'.
+    Refused: absolute and scheme-relative URLs ('//host', '/\\host'), any control, space or non-ASCII
+    character (a browser drops tabs and newlines, which would turn '/\\t/host' into '//host', and a
+    header cannot carry them), and the sign-in pages themselves, so the form never loops onto itself."""
+    if not value or len(value) > 2048 or not value.startswith("/") or value.startswith("//"):
+        return "/"
+    if "\\" in value or any(not 0x20 < ord(ch) < 0x7F for ch in value):
+        return "/"
+    parts = urlsplit(value)
+    if parts.scheme or parts.netloc or parts.path.startswith("/api/"):
+        return "/"
+    if parts.path.rstrip("/") in _NEXT_REFUSED:
+        return "/"
+    return value
+
+
+def login_location(target: str) -> str:
+    """F10: the sign-in URL for a signed-out request to ``target``.
+    Plain '/login' when there is nowhere to return (the root page, or a target safe_next refuses)."""
+    nxt = safe_next(target)
+    return "/login" if nxt == "/" else "/login?" + urlencode({"next": nxt})
+
+
+def render_login(
+    error: str = "", username: str = "", legacy: bool = False, remembered: str = "", next_path: str = ""
+) -> str:
+    """``username`` (e.g. after a failed attempt) wins over ``remembered`` (the ab_user cookie).
+    ``next_path`` (F10) rides in a hidden field when it is a safe local page other than '/'."""
     username = username or remembered
     err = f'<div class="ab-err" role="alert">{_html(error)}</div>' if error else ""
+    nxt = safe_next(next_path)
+    hidden = f'<input type="hidden" name="next" value="{_attr(nxt)}">\n    ' if nxt != "/" else ""
     hint = (
         "Sign in with any username and this server's access token (AUTH_TOKEN) as the password."
         if legacy
         else "Sign in to continue."
     )
     return LOGIN_PAGE.format(
+        login_next=hidden,
         styles_href=STYLES_HREF, extra_href=LOGIN_STYLES_HREF, login_error=err, login_username=_attr(username), login_hint=_html(hint)
     )
 
@@ -13720,7 +13754,8 @@ class Handler(BaseHTTPRequestHandler):
                     "application/json",
                 )
         elif self.command == "GET" and not path.startswith(("/api/", "/cover")):
-            self._send(303, b"", "text/plain", {"Location": "/login"})
+            # F10: the full target (path + query) rides along, so signing in returns to it
+            self._send(303, b"", "text/plain", {"Location": login_location(self.path)})
         else:
             self._send(
                 401,
@@ -13762,7 +13797,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(code, json.dumps({"error": message}).encode(), "application/json")
             return
         try:
-            form = self._form_body(("username", "password", "token", "remember"))
+            form = self._form_body(("username", "password", "token", "remember", "next"))
         except (ValueError, UnicodeDecodeError):
             self._send(400, b'{"error":"bad request"}', "application/json")
             return
@@ -13775,12 +13810,13 @@ class Handler(BaseHTTPRequestHandler):
         creds = self.state.get_credentials()
         username = fields.get("username", "").strip()
         ip = self._client_ip()
+        next_path = safe_next(fields.get("next"))  # F10: never trusted as sent
 
         def reply(code: int, message: str, headers: dict | None = None) -> None:
             if wants_json:
                 self._send(code, json.dumps({"error": message}).encode(), "application/json", headers)
             else:
-                page = render_login(message, username, legacy=creds is None)
+                page = render_login(message, username, legacy=creds is None, next_path=next_path)
                 self._send(code, page.encode(), "text/html; charset=utf-8", headers)
 
         if not auth_mod.LIMITER.attempt(ip):  # counted before verifying, cleared on success
@@ -13814,7 +13850,7 @@ class Handler(BaseHTTPRequestHandler):
         if wants_json:
             self._send(200, b'{"ok":true}', "application/json", cookie)
         else:
-            self._send(303, b"", "text/plain", {**cookie, "Location": "/"})
+            self._send(303, b"", "text/plain", {**cookie, "Location": next_path})
 
     def _handle_setup(self) -> None:
         """First run: create THE account and sign this browser in. Refused once an account
@@ -14018,6 +14054,7 @@ class Handler(BaseHTTPRequestHandler):
                 page = render_login(
                     legacy=not self.state.has_credentials(),
                     remembered=auth_mod.remembered_username(self.headers.get("Cookie")),
+                    next_path=params.get("next", ""),
                 )
                 self._send(200, page.encode(), "text/html; charset=utf-8")
             return

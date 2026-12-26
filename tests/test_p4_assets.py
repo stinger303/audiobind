@@ -181,7 +181,7 @@ class AssetRouteTests(LiveServerCase):
         self.assertEqual(body, web.STYLES.encode())
         response, _ = self.get("/series", cookie="")
         self.assertEqual(response.status, 303)
-        self.assertEqual(response.getheader("Location"), "/login")
+        self.assertEqual(response.getheader("Location"), "/login?next=%2Fseries")  # F10
 
     def test_the_login_page_and_its_stylesheet_work_signed_out(self):
         response, body = self.get("/login", cookie="")

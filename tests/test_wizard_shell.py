@@ -6,7 +6,7 @@ import unittest.mock
 import urllib.error
 import urllib.request
 
-from audiobind import wizard
+from audiobind import web, wizard
 
 try:
     from live import LiveServerCase, seed_account
@@ -148,7 +148,8 @@ class TestSignedOut(WizardCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             opener.open(self.base + wizard.PATH + "?step=2", timeout=10)
         self.assertEqual(caught.exception.code, 303)
-        self.assertEqual(caught.exception.headers["Location"], "/login")
+        expected = web.login_location(wizard.PATH + "?step=2")  # F10: the step rides along
+        self.assertEqual(caught.exception.headers["Location"], expected)
         caught.exception.close()
         self.assertEqual(wizard.read(self.state)["step"], wizard.FIRST_STEP, "a refused request stores none")
 

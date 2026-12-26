@@ -845,7 +845,8 @@ CONFIG.qbit_url = ""  # a fresh install has no download client address: the wiza
 print("\nset up downloading wizard:")
 WIZ = "/setup/downloading"
 status, headers, _ = fetch(WIZ)
-check("wizard: signed out, the page goes to the sign-in", status == 303 and headers.get("Location") == "/login",
+check("wizard: signed out, the page goes to the sign-in (F10: and back)",
+      status == 303 and headers.get("Location") == "/login?next=%2Fsetup%2Fdownloading",
       f"{status} {headers.get('Location')}")
 status, _, _ = fetch("/api/setup/downloading", b'{"action":"dismiss"}', {"Content-Type": "application/json"})
 check("wizard: signed out, an answer is refused", status in (401, 403), str(status))

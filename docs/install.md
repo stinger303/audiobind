@@ -183,6 +183,10 @@ API call needs the account.
   sign you out. Only a hash of each session id is stored. Changing the password or username
   still ends every other session. Five failed sign-ins from one IP lock that IP out
   for 10 minutes. A wrong username and a wrong password get the same answer.
+* **Back to where you were:** opening a page while signed out (or after the session ended)
+  sends you to `/login?next=<that page>`, and signing in returns you to it, query and all
+  (`/settings?tab=watcher`, a filtered library view). Only a page on this server is followed;
+  any other `next` (another site, `//host`, the sign-in pages, `/api/`) signs you in to `/`.
 * **Remembered username:** after a successful sign-in with **Keep me signed in** ticked, the
   browser keeps a small `ab_user` cookie (30 days, `HttpOnly`, `SameSite=Strict`) that only
   pre-fills the username box; unticked, none is set. It is

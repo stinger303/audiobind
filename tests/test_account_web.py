@@ -921,3 +921,68 @@ class LegacyTokenSessions(AccountCase):
         self.assertEqual(a, auth_mod.legacy_version("alpha"))
         self.assertEqual(auth_mod.legacy_version(""), 0)
         self.assertGreater(a, 1000)
+
+
+class ReturnToTests(AccountCase):
+    """F10: a signed-out page sends you to sign in and back to that same page, never anywhere else."""
+
+    def setUp(self):
+        super().setUp()
+        self.state.create_credentials(USER, auth_mod.hash_password(PASSWORD))
+
+    def next_field(self, body):
+        found = re.search(rb'<input type="hidden" name="next" value="([^"]*)">', body)
+        return html.unescape(found.group(1).decode()) if found else None
+
+    def test_the_page_and_its_query_ride_to_the_sign_in_and_back(self):
+        for target in ("/series", "/settings?tab=watcher", "/?status=review&q=dune%20messiah"):
+            with self.subTest(target=target):
+                status, headers, _ = self.raw(target)
+                self.assertEqual(status, 303)
+                location = headers["Location"]
+                self.assertEqual(location, "/login?" + urllib.parse.urlencode({"next": target}))
+                status, _, body = self.raw(location)
+                self.assertEqual(status, 200)
+                self.assertEqual(self.next_field(body), target)
+                status, headers, _ = self.form(
+                    "/login", {"username": USER, "password": PASSWORD, "next": self.next_field(body)}
+                )
+                self.assertEqual((status, headers["Location"]), (303, target))
+
+    def test_an_expired_session_keeps_the_page_too(self):
+        _, headers, _ = self.login()
+        jar = self.jar(headers)
+        auth_mod.SESSIONS.clear()  # the 7-day session ran out
+        status, headers, _ = self.raw("/settings?tab=watcher", headers=jar)
+        self.assertEqual((status, headers["Location"]), (303, "/login?next=%2Fsettings%3Ftab%3Dwatcher"))
+
+    def test_the_root_page_needs_no_next(self):
+        self.assertEqual(self.raw("/")[1]["Location"], "/login")
+        self.assertIsNone(self.next_field(self.raw("/login")[2]))
+        self.assertEqual(self.login()[1]["Location"], "/")
+
+    def test_a_wrong_password_keeps_next_on_the_form(self):
+        status, _, body = self.form("/login", {"username": USER, "password": "nope", "next": "/series"})
+        self.assertEqual(status, 401)
+        self.assertEqual(self.next_field(body), "/series")
+
+    def test_only_a_local_page_is_followed(self):
+        hostile = (
+            "https://evil.example/", "//evil.example/", "/\\evil.example/", "/\t/evil.example",
+            "/\r\nSet-Cookie: x=1", "evil.example", "javascript:alert(1)", "/caf\u00e9",
+            "/login", "/login?next=/series", "/logout", "/setup", "/api/units", "",
+        )
+        for value in hostile:
+            with self.subTest(value=value):
+                self.assertEqual(web.safe_next(value), "/")
+                _, headers, _ = self.form("/login", {"username": USER, "password": PASSWORD, "next": value})
+                self.assertEqual(headers["Location"], "/")
+                page = self.raw("/login?" + urllib.parse.urlencode({"next": value}))[2]
+                self.assertIsNone(self.next_field(page))
+
+    def test_a_quote_in_next_cannot_break_out_of_the_hidden_field(self):
+        value = '/series?q="><script>alert(1)</script>'
+        self.assertEqual(web.safe_next(value), value)  # a local page; the markup is escaped, not refused
+        page = web.render_login(next_path=value).encode()
+        self.assertNotIn(b"<script>", page)
+        self.assertEqual(self.next_field(page), value)
