@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 
 from . import catalog, series
-from .config import CONFIG
+from .config import CONFIG, effective_val
 from .state import State
 
 CACHE_DIR_NAME = "cover-cache"
@@ -298,6 +298,16 @@ MAX_THUMBS = 4000
 #: how long a failed downscale is remembered before it is tried again
 THUMB_TTL_SECONDS = 3600
 THUMB_DIR_NAME = "cover-thumbs"
+#: audiobind-F13: most ffmpeg downscales running at once; a request past it is sent the original
+THUMB_SCALE_SLOTS = 2
+_SCALE_SLOTS = threading.BoundedSemaphore(THUMB_SCALE_SLOTS)
+#: audiobind-F13: the cache folder is listed for pruning once per this many new thumbnails, not each one
+THUMB_PRUNE_EVERY = 100
+_THUMBS_SINCE_PRUNE = THUMB_PRUNE_EVERY  # so the first thumbnail after a start trims an over-full folder
+
+
+class ThumbBusy(Exception):
+    """Every scaling slot is taken: send the original now, but let the browser ask for the thumbnail again."""
 #: bounded failure memo: thumb key -> monotonic time it may be tried again
 _THUMB_FAILED: dict[str, float] = {}
 _THUMB_FAILED_MAX = 5000
@@ -332,7 +342,12 @@ def thumb_path(source: Path, width: int) -> Path:
 
 def _scale(src: Path, dst: Path, width: int) -> bool:
     """Downscale one picture to a ``width`` px wide JPEG with ffmpeg; True when ``dst`` holds it."""
-    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf", f"scale={width}:-2:flags=lanczos",
+    try:
+        niceness = int(effective_val("nice"))
+    except (TypeError, ValueError):
+        niceness = 0
+    prefix = ["nice", "-n", str(niceness)] if niceness else []  # the same CPU priority a conversion runs at
+    cmd = prefix + ["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf", f"scale={width}:-2:flags=lanczos",
            "-frames:v", "1", "-q:v", "4", "-f", "mjpeg", str(dst)]
     try:
         done = subprocess.run(cmd, capture_output=True, timeout=20)
@@ -364,7 +379,10 @@ def thumb_for(source: Path, width: int) -> Path | None:
 
     Synchronous (the server is threaded). Written to a temp file and renamed, so a reader never sees a
     half-written picture; two requests racing for the same key both scale and the last rename wins. A
-    failure is remembered for THUMB_TTL_SECONDS so a bad picture is not re-run on every page load."""
+    failure is remembered for THUMB_TTL_SECONDS so a bad picture is not re-run on every page load.
+
+    At most THUMB_SCALE_SLOTS downscales run at once (audiobind-F13); a request that finds them all taken
+    does not wait and raises ThumbBusy, so the caller sends the original without letting it be cached."""
     width = parse_width(width)
     if width is None:
         return None
@@ -377,6 +395,8 @@ def thumb_for(source: Path, width: int) -> Path | None:
     key = dst.name
     if _failed_recently(key):
         return None
+    if not _SCALE_SLOTS.acquire(blocking=False):
+        raise ThumbBusy(key)
     temp = dst.with_name(f"{dst.name}.{os.getpid()}.{threading.get_ident()}.part")
     ok = False
     try:
@@ -386,6 +406,8 @@ def thumb_for(source: Path, width: int) -> Path | None:
             ok = True
     except OSError:
         ok = False
+    finally:
+        _SCALE_SLOTS.release()
     if not ok:
         try:
             temp.unlink()
@@ -393,8 +415,20 @@ def thumb_for(source: Path, width: int) -> Path | None:
             pass
         _remember_failure(key)
         return None
-    _prune_thumbs()
+    if _prune_due():
+        _prune_thumbs()
     return dst
+
+
+def _prune_due() -> bool:
+    """True once per THUMB_PRUNE_EVERY new thumbnails (and for the first after a start)."""
+    global _THUMBS_SINCE_PRUNE
+    with _THUMB_LOCK:
+        _THUMBS_SINCE_PRUNE += 1
+        if _THUMBS_SINCE_PRUNE < THUMB_PRUNE_EVERY:
+            return False
+        _THUMBS_SINCE_PRUNE = 0
+        return True
 
 
 def _prune_thumbs() -> None:

@@ -5,6 +5,8 @@ The page's tiles are 30-190 px but used to download the full ~500 KB artwork eac
 
 import os
 import tempfile
+import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -220,6 +222,128 @@ class TestUrlBuildersAskForWidths(unittest.TestCase):
         wish = web._wishlist_row_html({"asin": ASIN, "title": "Third Book", "authors": ["A. Writer"],
                                        "added_at": 1_700_000_000, "status": "wanted"})
         self.assertIn(f"/cover?asin={ASIN}&amp;w=96", wish)
+
+
+def hold_scale_slots(case: unittest.TestCase) -> None:
+    """Take every ffmpeg scaling slot until the test ends, as two long downscales would."""
+    for _ in range(covers.THUMB_SCALE_SLOTS):
+        case.assertTrue(covers._SCALE_SLOTS.acquire(blocking=False))
+        case.addCleanup(covers._SCALE_SLOTS.release)
+
+
+class TestThumbLimits(ThumbDirCase):
+    """audiobind-F13: thumbnails ran ffmpeg on every request thread at once, at full CPU priority, and
+    listed the whole cache folder after each new one."""
+
+    def sources(self, n: int) -> list[Path]:
+        made = []
+        for i in range(n):
+            path = self.root / f"cover-{i}.jpg"
+            path.write_bytes(ORIGINAL + bytes([i]))
+            made.append(path)
+        return made
+
+    def test_busy_slots_send_original_without_waiting(self):
+        calls = []
+        hold_scale_slots(self)
+        with mock.patch.object(covers, "_scale", stub_scale(calls)):
+            with self.assertRaises(covers.ThumbBusy):
+                covers.thumb_for(self.source, 96)
+        self.assertEqual(calls, [])
+        self.assertEqual(covers._THUMB_FAILED, {})  # busy is not a failure: the next visit scales it
+        self.assertFalse(covers.thumb_path(self.source, 96).exists())
+
+    def test_at_most_two_scale_at_once(self):
+        gate = threading.Event()
+        lock = threading.Lock()
+        running = [0, 0]  # now, most at once
+
+        def slow_scale(src, dst, width):
+            with lock:
+                running[0] += 1
+                running[1] = max(running[1], running[0])
+            gate.wait(10)
+            with lock:
+                running[0] -= 1
+            Path(dst).write_bytes(THUMB)
+            return True
+
+        results: dict[int, object] = {}
+
+        def ask(i, path):
+            try:
+                results[i] = covers.thumb_for(path, 96)
+            except covers.ThumbBusy:
+                results[i] = "busy"
+
+        with mock.patch.object(covers, "_scale", slow_scale):
+            threads = [threading.Thread(target=ask, args=(i, p)) for i, p in enumerate(self.sources(6))]
+            for t in threads[:2]:
+                t.start()
+            deadline = time.monotonic() + 5
+            while running[0] < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            for t in threads[2:]:
+                t.start()
+                t.join(5)  # a busy request returns at once, it does not queue behind the slow two
+                self.assertFalse(t.is_alive())
+            gate.set()
+            for t in threads[:2]:
+                t.join(10)
+        self.assertEqual(running[1], 2)
+        self.assertEqual(sorted(str(results[i]) for i in range(2, 6)), ["busy"] * 4)
+        self.assertTrue(all(isinstance(results[i], Path) for i in range(2)))
+        self.assertTrue(covers._SCALE_SLOTS.acquire(blocking=False))  # every slot was given back
+        covers._SCALE_SLOTS.release()
+
+    def test_slot_released_when_scale_raises(self):
+        for _ in range(covers.THUMB_SCALE_SLOTS + 1):
+            with mock.patch.object(covers, "_scale", raising_scale), self.assertRaises(RuntimeError):
+                covers.thumb_for(self.source, 96)
+        with mock.patch.object(covers, "_scale", stub_scale()):
+            self.assertIsNotNone(covers.thumb_for(self.source, 192))
+
+    def test_scale_runs_at_the_configured_nice(self):
+        seen = []
+
+        def run(cmd, **kwargs):
+            seen.append(cmd)
+            Path(cmd[-1]).write_bytes(THUMB)
+            return mock.Mock(returncode=0)
+
+        dst = self.root / "out.jpg"
+        with mock.patch.object(covers.subprocess, "run", run):
+            with mock.patch.object(covers, "effective_val", return_value=10):
+                self.assertTrue(covers._scale(self.source, dst, 96))
+            with mock.patch.object(covers, "effective_val", return_value=0):
+                self.assertTrue(covers._scale(self.source, dst, 96))
+        self.assertEqual(seen[0][:4], ["nice", "-n", "10", "ffmpeg"])
+        self.assertEqual(seen[1][0], "ffmpeg")
+
+    def test_cache_listed_once_per_batch(self):
+        pruned = []
+        with mock.patch.object(covers, "_scale", stub_scale()), \
+                mock.patch.object(covers, "THUMB_PRUNE_EVERY", 3), \
+                mock.patch.object(covers, "_THUMBS_SINCE_PRUNE", 3), \
+                mock.patch.object(covers, "_prune_thumbs", lambda: pruned.append(1)):
+            for path in self.sources(7):
+                self.assertIsNotNone(covers.thumb_for(path, 96))
+            covers.thumb_for(self.root / "cover-0.jpg", 96)  # already on disk: no new thumb, no listing
+        self.assertEqual(len(pruned), 3)  # the 1st (a start may find it over-full), the 4th, the 7th
+
+
+class TestCoverRouteBusy(CoverServer):
+    def test_busy_sends_original_uncached(self):
+        calls = []
+        hold_scale_slots(self)
+        with mock.patch.object(covers, "_scale", stub_scale(calls)):
+            for route in (f"/cover?asin={ASIN}&w=96", "/cover?path=Book&w=96"):
+                with self.subTest(route=route):
+                    status, body, headers = self.get(route)
+                    self.assertEqual((status, body), (200, ORIGINAL))
+                    self.assertEqual(headers["Cache-Control"], "no-store")
+                    self.assertIsNone(headers["ETag"])
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

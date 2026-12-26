@@ -14357,9 +14357,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         # AB-COVER-THUMBS: a whitelisted w= serves a downscaled copy; any miss or failure sends the original
         width = covers_mod.parse_width(width_text)
+        busy = False
         if width:
             try:
                 thumb = covers_mod.thumb_for(found, width)
+            except covers_mod.ThumbBusy:
+                thumb, busy = None, True  # audiobind-F13: the original now, the thumbnail on the next visit
             except Exception:  # noqa: BLE001 - a thumbnail problem must never cost the cover itself
                 logging.getLogger("audiobind").debug("thumbnail of %s failed", found, exc_info=True)
                 thumb = None
@@ -14367,7 +14370,9 @@ class Handler(BaseHTTPRequestHandler):
                 found = thumb
         kind = "image/png" if found.suffix.lower() == ".png" else "image/jpeg"
         cache = {"Cache-Control": "private, max-age=86400"}
-        if rel_path:
+        if busy:
+            cache = {"Cache-Control": "no-store"}
+        elif rel_path:
             # 2026-12-19-web-14: a reconversion replaces a published cover in place, under the same
             # /cover?path= URL, so the browser asks again every time; an unchanged file is a 304
             try:
