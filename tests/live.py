@@ -10,7 +10,7 @@ import urllib.request
 from dataclasses import replace
 
 from audiobind import auth as auth_mod
-from audiobind import pipeline, web
+from audiobind import discover, pipeline, web
 from audiobind.config import CONFIG
 from audiobind.control import CONTROL
 from audiobind.state import State
@@ -78,6 +78,13 @@ class LiveServerCase(unittest.TestCase):
         # QUEUE-DEPTH: a manual action left running or waiting by an earlier test holds no slot here
         # (the old per-test semaphore re-creation gave the same isolation)
         web.MANUAL_QUEUE.reset()
+        # F11: /api/discover/search runs in discover.JOBS, which joins a search finished a moment ago - an
+        # earlier test's "weir" (against its own state) must not answer this one's
+        saved_jobs, discover.JOBS = discover.JOBS, discover.SearchJobs()
+        self.addCleanup(setattr, discover, "JOBS", saved_jobs)
+        fresh_jobs = discover.JOBS
+        self.addCleanup(
+            lambda: fresh_jobs._pool and fresh_jobs._pool.shutdown(wait=False, cancel_futures=True))
         self.saved = (CONFIG.library_root, CONFIG.output_root, CONFIG.web_port)
         CONFIG.library_root, CONFIG.output_root = self.lib, self.out
         CONFIG.web_port = 0

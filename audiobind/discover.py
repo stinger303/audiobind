@@ -656,10 +656,12 @@ JOB_KEEP_SECONDS = 120.0
 #: a search not finished after this long is reported as timed out (the worker is left to finish or fail)
 JOB_TIMEOUT_SECONDS = 45.0
 JOBS_KEPT = 64
+#: the error of a search refused because the pool is full (the synchronous API answers it as a 503)
+SEARCH_BUSY = "Audiobind is busy with other searches - try again in a moment."
 
 
 class SearchJob:
-    __slots__ = ("id", "key", "title", "author", "genre", "state", "result", "started", "finished")
+    __slots__ = ("id", "key", "title", "author", "genre", "state", "result", "started", "finished", "ended")
 
     def __init__(self, job_id: str, key: tuple[str, str, str], title: str, author: str, now: float,
                  genre: str = ""):
@@ -672,6 +674,7 @@ class SearchJob:
         self.result: dict | None = None
         self.started = now
         self.finished = 0.0
+        self.ended = threading.Event()  # set once the job is done or an error (SearchJobs.wait reads it)
 
 
 class SearchJobs:
@@ -737,8 +740,7 @@ class SearchJobs:
                                    "keyword": "", "error": "That category is not known."})
                 return job
             if sum(1 for j in self._jobs.values() if j.state == "running") > self._pending_max:
-                busy = {"ok": False, "title": title, "author": author, "results": [],
-                        "error": "Audiobind is busy with other searches - try again in a moment."}
+                busy = {"ok": False, "title": title, "author": author, "results": [], "error": SEARCH_BUSY}
                 if entry:
                     busy.update(genre=entry["key"], keyword=entry["keyword"])
                 self._finish(job, busy)
@@ -751,6 +753,7 @@ class SearchJobs:
         job.result = result
         job.finished = self._clock()
         job.state = "done" if result.get("ok") else "error"
+        job.ended.set()
 
     def _run(self, job: SearchJob, state) -> None:
         try:
@@ -767,6 +770,17 @@ class SearchJobs:
     def get(self, job_id: str) -> SearchJob | None:
         with self._lock:
             return self._jobs.get(job_id)
+
+    def wait(self, job: SearchJob, timeout: float | None = None) -> dict | None:
+        """Block until ``job`` has finished and return its result, or None when it is still running after
+        ``timeout`` seconds (default: what is left of JOB_TIMEOUT_SECONDS since it started). F11: the
+        synchronous /api/discover/search waits here, so it shares the pool's bounds instead of calling out
+        on its own request thread."""
+        if timeout is None:
+            timeout = JOB_TIMEOUT_SECONDS - (self._clock() - job.started)
+        job.ended.wait(max(0.0, timeout))
+        with self._lock:
+            return job.result if job.state != "running" else None
 
     def snapshot(self, job: SearchJob) -> dict:
         """What the job endpoint says about ``job``: its id, state (running | done | error | timeout), query

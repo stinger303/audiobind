@@ -455,6 +455,8 @@ other tracker field, a reset to the container value that changes it, a tracker p
 
 ```bash
 curl -H "$AUTH" 'localhost:8080/api/discover/search?title=project+hail+mary&author=weir'
+# that one answer waits on the same bounded search workers the page uses (it joins an identical search
+# already running): 502 the catalog failed, 503 too many searches are waiting, 504 it took over 45 s
 # the page itself runs a search as a job: the first call starts it (an identical search already running is
 # joined, not repeated) and answers {"id", "state": running|done|error|timeout, ...}; poll with ?id=, and
 # "html" arrives with state "done". Add &retry=1 to start a failed or timed-out search again.

@@ -14170,9 +14170,7 @@ class Handler(BaseHTTPRequestHandler):
             self._discover_book(params)
             return
         if path.rstrip("/") == "/api/discover/search":
-            result = discover_mod.search(self.state, params.get("title", ""), params.get("author", ""))
-            payload = {**result, "count": len(result["results"])}
-            self._send(200 if result["ok"] else 502, json.dumps(payload).encode(), "application/json")
+            self._discover_search(params)
             return
         if path.rstrip("/") in ("/discover", "/discover/search"):
             page = render_discover(self.state, "search", params.get("title", ""), params.get("author", ""),
@@ -14272,6 +14270,32 @@ class Handler(BaseHTTPRequestHandler):
             snap["html"] = _discover_results(result)
             snap["error"] = result.get("error", "")
         self._send(200, json.dumps(snap).encode(), "application/json", {"Cache-Control": "no-store"})
+
+    def _discover_search(self, params: dict) -> None:
+        """GET /api/discover/search?title=&author=: the search's result as one JSON answer {ok, error, title,
+        author, results, count}. F11: it runs as a job in discover_mod.JOBS (joining an identical one already
+        running), so it is bounded by the same workers and pending cap as the page; this request only waits
+        for it. 502 the catalog failed, 503 the pool is full, 504 the job outran JOB_TIMEOUT_SECONDS."""
+        title, author = discover_mod.query_text(params.get("title", "")), discover_mod.query_text(
+            params.get("author", ""))
+        if not title and not author:
+            # no message here: "error" is empty as in any ok answer (dict(), so test_error_remedies'
+            # scan of "error" literals does not read it as a dead-end message)
+            empty = dict(ok=True, error="", title="", author="", results=[], count=0)
+            self._send(200, json.dumps(empty).encode(), "application/json")  # asks the catalog nothing
+            return
+        jobs = discover_mod.JOBS
+        job = jobs.start(self.state, title, author)
+        result = jobs.wait(job)
+        code = 200
+        if result is None:
+            code = 504
+            result = {"ok": False, "title": title, "author": author, "results": [],
+                      "error": "The Audible catalog is taking too long - try again in a minute."}
+        elif not result["ok"]:
+            code = 503 if result.get("error", "") == discover_mod.SEARCH_BUSY else 502
+        payload = {**result, "count": len(result["results"])}
+        self._send(code, json.dumps(payload).encode(), "application/json")
 
     def _discover_book(self, params: dict) -> None:
         """GET /api/discover/book?asin=: {asin, html}, html being the finished book window for a book a

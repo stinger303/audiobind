@@ -261,6 +261,53 @@ class TheJobEndpoint(JobsCase):
         status, body = self.request("/api/discover/search?title=weir")
         self.assertEqual(status, 200)
         self.assertEqual(body["count"], 0)
+        self.assertEqual(set(body), {"ok", "error", "title", "author", "results", "count"})
+        self.assertEqual(self.jobs.started, 1)  # F11: it ran as a job in the pool
+
+    def test_the_synchronous_api_joins_the_running_job(self):
+        # F11: the legacy route used to call the catalog itself, so this was a second catalog request
+        status, job = self.request("/api/discover/job?title=weir")
+        self.spin(lambda: len(self.block.calls) == 1)
+        answer = {}
+        thread = threading.Thread(
+            target=lambda: answer.update(r=self.request("/api/discover/search?title=WEIR")))
+        thread.start()
+        time.sleep(0.05)
+        self.assertTrue(thread.is_alive())  # waiting on the job, not answering early
+        self.block.release.set()
+        thread.join(10)
+        status, body = answer["r"]
+        self.assertEqual((status, body["ok"]), (200, True))
+        self.assertEqual(len(self.block.calls), 1)
+        self.assertEqual(self.jobs.started, 1)
+
+    def test_the_synchronous_api_is_refused_when_the_pool_is_full(self):
+        held = [self.jobs.start(self.state, f"book {n}", "") for n in range(4)]  # pending_max=4
+        self.spin(lambda: len(self.block.calls) == 2)
+        status, body = self.request("/api/discover/search?title=weir")
+        self.assertEqual(status, 503)
+        self.assertFalse(body["ok"])
+        self.assertIn("busy", body["error"])
+        self.assertEqual((body["count"], body["results"]), (0, []))
+        self.block.release.set()
+        for job in held:
+            wait_for(self.jobs, job)
+        self.assertNotIn(("weir", ""), self.block.calls)
+
+    def test_the_synchronous_api_times_out_like_the_job(self):
+        with mock.patch.object(discover, "JOB_TIMEOUT_SECONDS", 0.2):
+            status, body = self.request("/api/discover/search?title=weir")
+        self.assertEqual(status, 504)
+        self.assertFalse(body["ok"])
+        self.assertIn("too long", body["error"])
+        self.assertEqual(body["title"], "weir")
+        self.block.release.set()
+
+    def test_the_synchronous_api_with_no_query_starts_no_job(self):
+        status, body = self.request("/api/discover/search?title=&author=")
+        self.assertEqual((status, body["ok"], body["count"]), (200, True, 0))
+        self.assertEqual(self.jobs.started, 0)
+        self.assertEqual(self.block.calls, [])
 
 
 HARNESS = """
