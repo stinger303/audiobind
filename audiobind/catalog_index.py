@@ -557,13 +557,13 @@ def lookup(title=None, author=None, series=None, position=None, asin=None, runti
 # ------------------------------------------------------------------------------------ fetch / refresh
 class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
     """GitHub serves release assets from another host, so a redirect may change host - but never to
-    anything but http(s), and never from https down to http."""
+    anything but https (audiobind-F08: a plain-http hop lets anyone on the path swap the asset and its
+    checksum together)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        old, new = urlsplit(req.full_url).scheme, urlsplit(newurl).scheme
-        if new not in ("http", "https") or (old == "https" and new != "https"):
+        if urlsplit(newurl).scheme != "https":
             raise urllib.error.HTTPError(
-                req.full_url, code, "refused a redirect that downgrades or leaves http(s)", headers, fp)
+                req.full_url, code, "refused a redirect that leaves https", headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -571,8 +571,10 @@ _opener = urllib.request.build_opener(_HttpsOnlyRedirects)
 
 
 def _request(url: str, accept: str = "*/*"):
-    if urlsplit(url).scheme not in ("http", "https"):
-        raise ValueError("the index address must be http:// or https://")
+    # audiobind-F08: the checksum comes from the same place as the asset, so it means something only over
+    # an authenticated transport. A plain-http INDEX_URL saved before this check is refused here.
+    if urlsplit(url).scheme != "https":
+        raise ValueError("the index address must be https://")
     req = urllib.request.Request(url, headers={"User-Agent": f"audiobind/{__version__}", "Accept": accept})
     return _opener.open(req, timeout=60)
 
@@ -595,7 +597,8 @@ def _resolve_source() -> dict:
     payload = json.loads(_read_small(override or DEFAULT_RELEASES_API, "application/vnd.github+json"))
     releases = payload if isinstance(payload, list) else [payload]
     for release in releases:
-        if not isinstance(release, dict) or release.get("draft"):
+        # audiobind-F08: a prerelease is the publisher's test build, not a release to install unattended
+        if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
             continue
         assets = {a.get("name"): a for a in release.get("assets") or [] if isinstance(a, dict)}
         gz, sha = assets.get(ASSET_NAME), assets.get(ASSET_NAME + ".sha256")

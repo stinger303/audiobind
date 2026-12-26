@@ -272,15 +272,16 @@ def _index_enabled(raw: str) -> str:
 
 
 def _index_url(raw: str) -> str:
-    """INDEX_URL: blank = the default releases API; else one http(s) address with no login in it.
-    Never echoes the value."""
+    """INDEX_URL: blank = the default releases API; else one https address with no login in it.
+    Never echoes the value. Plain http is refused (audiobind-F08): the checksum is fetched from the same
+    place as the asset, so over http anyone on the path could replace both."""
     text = raw.strip()
     if not text:
         return ""
     if len(text) > 500 or any(ord(ch) <= 32 or ord(ch) == 127 for ch in text):
-        raise RuntimeError("INDEX_URL is not valid: use one http:// or https:// address on one line")
-    if not text.lower().startswith(("http://", "https://")):
-        raise RuntimeError("INDEX_URL is not valid: start with http:// or https://")
+        raise RuntimeError("INDEX_URL is not valid: use one https:// address on one line")
+    if not text.lower().startswith("https://"):
+        raise RuntimeError("INDEX_URL is not valid: start with https://")
     return text
 
 

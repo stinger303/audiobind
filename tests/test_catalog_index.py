@@ -18,6 +18,8 @@ import sqlite3
 import tempfile
 import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -705,6 +707,51 @@ class TestRefresh(IndexCase):
         with self.assertRaises(ValueError):
             catalog_index._request("ftp://example.invalid/meta.sqlite.gz")
 
+    def test_plain_http_is_refused_before_a_request(self):
+        """audiobind-F08: the checksum travels with the asset, so plain http lets a man in the middle
+        swap both. Refused even when the address was saved as a setting before the startup check."""
+        with mock.patch.object(catalog_index._opener, "open") as opened:
+            with self.assertRaises(ValueError):
+                catalog_index._request("http://mirror.invalid/x/meta.sqlite.gz")
+        opened.assert_not_called()
+        with mock.patch.object(CONFIG, "index_url", "http://mirror.invalid/x/meta.sqlite.gz"), \
+                mock.patch.object(catalog_index._opener, "open") as opened:
+            result = catalog_index.refresh(force=True)
+        self.assertEqual(result["outcome"], "failed", result)
+        self.assertIn("https://", result["message"])
+        opened.assert_not_called()
+
+    def test_a_redirect_to_plain_http_is_refused(self):
+        handler = catalog_index._HttpsOnlyRedirects()
+        req = urllib.request.Request("https://github.invalid/dl/meta.sqlite.gz")
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            handler.redirect_request(req, None, 302, "Found", {}, "http://cdn.invalid/meta.sqlite.gz")
+        refused.exception.close()
+        self.assertIsNotNone(
+            handler.redirect_request(req, None, 302, "Found", {}, "https://cdn.invalid/meta.sqlite.gz"))
+
+    def test_a_prerelease_is_skipped_for_the_newest_full_release(self):
+        """audiobind-F08: the releases list is newest first; a prerelease above the stable release is
+        the publisher's test build and is never what gets installed."""
+        stable = "https://example.invalid/stable/meta.sqlite.gz"
+        test_build = "https://example.invalid/pre/meta.sqlite.gz"
+
+        def release(tag, url, **flags):
+            return {"tag_name": tag, **flags, "assets": [
+                {"name": "meta.sqlite.gz", "size": 10, "browser_download_url": url},
+                {"name": "meta.sqlite.gz.sha256", "size": 81, "browser_download_url": url + ".sha256"}]}
+
+        listing = json.dumps([release("data-v3-rc", test_build, prerelease=True, draft=False),
+                              release("data-v2-draft", test_build, draft=True),
+                              release("data-v1", stable, prerelease=False, draft=False)]).encode()
+        with mock.patch.object(catalog_index, "_read_small", return_value=listing):
+            src = catalog_index._resolve_source()
+        self.assertEqual((src["gz_url"], src["tag"]), (stable, "data-v1"))
+        only_pre = json.dumps([release("data-v3-rc", test_build, prerelease=True)]).encode()
+        with mock.patch.object(catalog_index, "_read_small", return_value=only_pre):
+            with self.assertRaises(ValueError):
+                catalog_index._resolve_source()
+
 
 # ------------------------------------------------------------------------------- the switch is off
 class TestOff(IndexCase):
@@ -965,7 +1012,8 @@ class TestConfigValues(unittest.TestCase):
         self.assertEqual(config._index_url(""), "")
         self.assertEqual(config._index_url(" https://example.invalid/a/meta.sqlite.gz "),
                          "https://example.invalid/a/meta.sqlite.gz")
-        for bad in ("ftp://x", "example.invalid/x", "https://a b", "https://x\ny", "https://" + "a" * 600):
+        for bad in ("ftp://x", "example.invalid/x", "https://a b", "https://x\ny", "https://" + "a" * 600,
+                    "http://example.invalid/a/meta.sqlite.gz", "HTTP://example.invalid/releases"):
             with self.assertRaises(RuntimeError, msg=bad):
                 config._index_url(bad)
 
