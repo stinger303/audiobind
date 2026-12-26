@@ -17,6 +17,7 @@ to any other host. See docs/ip-updater.md.
 from __future__ import annotations
 
 import json
+import math
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -82,7 +83,7 @@ def decide(observed: str, expected: str, home_ip: str, last_updated_at: float | 
         if age < 0:
             return REFUSE, "the last update is dated in the future (clock change?) - waiting rather than updating twice"
         if age < MIN_INTERVAL:
-            wait = int((MIN_INTERVAL - age) // 60) + 1
+            wait = math.ceil((MIN_INTERVAL - age) / 60)
             return REFUSE, f"the allowed IP was changed {int(age // 60)} min ago - at most one change an hour (wait {wait} min)"
     return UPDATE, f"the egress IP moved from {pinned} to {seen} - the allowed IP should follow it"
 

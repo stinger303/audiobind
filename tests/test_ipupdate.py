@@ -84,6 +84,13 @@ class TestDecide(unittest.TestCase):
         self.assertEqual(outcome, REFUSE)
         self.assertIn("at most one change an hour", why)
 
+    def test_wait_rounds_the_remaining_seconds_up_to_whole_minutes(self):
+        # 2026-12-24-support-14: at exactly 59 min the update is eligible in one minute, not two
+        for age, wait in ((3540, 1), (3599, 1), (3539, 2), (3480, 2), (1, 60), (0.5, 60), (1800, 30)):
+            outcome, why = decide(NEW, PINNED, HOME, NOW - age, NOW)
+            self.assertEqual(outcome, REFUSE, age)
+            self.assertIn(f"(wait {wait} min)", why, age)
+
     def test_future_last_update_refuses(self):
         outcome, why = decide(NEW, PINNED, HOME, NOW + 60, NOW)
         self.assertEqual(outcome, REFUSE)
