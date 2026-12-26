@@ -13613,10 +13613,10 @@ class Handler(BaseHTTPRequestHandler):
     def _auth_status(self, path: str) -> int:
         """0 when the request may proceed, else 401 (not signed in), 429 (locked out) or
         SETUP_NEEDED (no account exists yet)."""
+        if path in ASSETS:  # P4: public static code (the login page needs its stylesheet), never data
+            return 0  # audiobind-F03: decided before the credentials read, so assets never take the lock
         clean = path.rstrip("/")
         creds = self.state.get_credentials()
-        if path in ASSETS:  # P4: public static code (the login page needs its stylesheet), never data
-            return 0
         if creds is None and not CONFIG.auth_token:
             return 0 if clean in self.SETUP_EXEMPT else self.SETUP_NEEDED
         if clean in self.AUTH_EXEMPT or clean == self.HEALTH_PATH:

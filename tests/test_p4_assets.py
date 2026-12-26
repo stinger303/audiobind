@@ -71,6 +71,31 @@ class AssetRegistryTests(unittest.TestCase):
         self.assertEqual(gzip.decompress(first), asset.body)
 
 
+class AssetAuthNoLockTests(unittest.TestCase):
+    """audiobind-F03: a static asset is public, so deciding that must not read the credentials row
+    (a SELECT under the global State lock) on every stylesheet and script request."""
+
+    def handler(self, state):
+        h = web.Handler.__new__(web.Handler)  # no socket: _auth_status only needs state and headers
+        h.state = state
+        h.headers = {}
+        return h
+
+    def test_an_asset_is_allowed_without_reading_the_credentials(self):
+        state = mock.Mock()
+        state.get_credentials.side_effect = AssertionError("credentials read for a static asset")
+        for path in web.ASSETS:
+            self.assertEqual(self.handler(state)._auth_status(path), 0, path)
+        state.get_credentials.assert_not_called()
+
+    def test_a_non_asset_still_reads_the_credentials(self):
+        state = mock.Mock()
+        state.get_credentials.return_value = None
+        with mock.patch.object(CONFIG, "auth_token", ""):
+            self.assertEqual(self.handler(state)._auth_status("/"), web.Handler.SETUP_NEEDED)
+        state.get_credentials.assert_called_once_with()
+
+
 class AssetRouteTests(LiveServerCase):
     def get(self, path, accept="", cookie=None, method="GET"):
         conn = http.client.HTTPConnection("127.0.0.1", CONFIG.web_port, timeout=10)
