@@ -250,7 +250,7 @@ have up to 20.
 | Scope | What it can do |
 |---|---|
 | **read** | every `GET` under `/api/`: the library, state, series, wishlist, watcher status, search |
-| **write** | everything `read` does, plus the actions that change the library, the controls (pause, resume, scan, sort, dry run) and the settings, including the wishlist, series and the connection tests |
+| **write** | everything `read` does, plus the actions that change the library, the controls (pause, resume, scan, sort, dry run) and the settings, including the wishlist, series and the connection tests (except the Audiobookshelf test, which takes an address from the request and so is the signed-in owner's only) |
 
 Neither scope can change the account, list, make or revoke credentials, read the Settings → Account
 panel (`/api/settings-panel?tab=account`: your username and the credential list), or reach anything else the

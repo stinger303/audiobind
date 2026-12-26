@@ -11053,7 +11053,10 @@ ROUTE_SCOPES = {
     # (to a URL / token the request may carry), so a read credential does not get them
     **dict.fromkeys(WATCHER_TEST_ROUTES, "write"),
     HARDCOVER_TEST_ROUTE: "write",
-    ABS_TEST_ROUTE: "write",
+    # audiobind-F14: the only test that calls an address the request types, and it answers which of
+    # "could not reach" / "answered 404" / "refused that token" happened - with a leaked write token
+    # that maps the internal network from inside the container. It is the Settings button, so owner only.
+    ABS_TEST_ROUTE: auth_mod.OWNER,
     OVERVIEW_CHECK_ROUTE: "write",
 }
 #: GET paths that are not plain reads

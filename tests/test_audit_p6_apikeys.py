@@ -228,6 +228,22 @@ class ScopeTests(ApiKeyCase):
         self.assertEqual(self.code(token, "/api/credentials/revoke", {"id": key.key_id}), 403)
         self.assertEqual([k.key_id for k in self.state.list_api_keys()], [key.key_id])
 
+    def test_no_credential_can_point_the_abs_test_at_an_address(self):
+        """audiobind-F14: the ABS test calls whatever URL the body names and reports reachability - an
+        internal-network probe for a leaked token. Credentials get 403 and nothing is called out."""
+        target = {"url": "http://10.0.0.5:22", "token": "x"}
+        with mock.patch("audiobind.absscan.check", return_value=(False, "Could not reach")) as check:
+            for scope in ("write", "read"):
+                status, body = self.request("/api/abs/test", target, headers=bearer(self.make(scope, scope)))
+                self.assertEqual(status, 403, scope)
+                self.assertIn("owner", body["error"])
+                self.assertEqual(self.code(self.make(scope + "2", scope), "/api/abs/test", {}), 403, scope)
+            check.assert_not_called()
+            # the signed-in owner's Settings button still tests
+            self.assertEqual(self.request("/api/abs/test", target)[0], 400)
+            check.assert_called_once_with("http://10.0.0.5:22", "x")
+        self.assertEqual(web.route_scope("POST", "/api/abs/test"), auth_mod.OWNER)
+
     def test_a_route_nobody_classified_is_refused_to_credentials(self):
         token = self.make("w", "write")
         self.assertEqual(self.request("/api/some-new-route", {}, headers=bearer(token))[0], 403)
