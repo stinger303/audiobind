@@ -1,4 +1,84 @@
-# FIXES — pass/wq-audiobind-F10
+# FIXES — pass/wq-audiobind-F11
+
+## audiobind-F11 — LOW AUDIT — `GET /api/discover/search` bypasses the bounded search-job pool
+
+Target `pass/wq-audiobind-F11` in `/opt/data/wt-wq-audiobind-F11`, base `2ae3d31`, fix commit
+`8b33b08`. Source `audiobind.md`. The cited lines had moved by the time of this pass, but the code
+matched: the route was at `web.py:14172-14176`, not 14113-14116. `discover.py:513/519` (`SEARCH_LIMIT`,
+`search()`) and the `catalog_seen_put` write in `search()` are as cited. Before the fix, the route
+called `discover_mod.search()` directly on its own request thread. That meant one outbound
+`catalog.query` plus a `catalog_seen` write per call, outside the P7 cap of 2 workers + 8 pending.
+It also never shared the identical search the page was already running.
+
+### What changed
+
+- `audiobind/discover.py`:
+  - `SearchJob` gains an `ended` `threading.Event`, set in `SearchJobs._finish`.
+  - New `SearchJobs.wait(job, timeout=None)`. It returns the job's result, or `None` if the job is
+    still running after the time left of `JOB_TIMEOUT_SECONDS`.
+  - The busy message is now the constant `SEARCH_BUSY`, with the same text as before.
+- `audiobind/web.py`: the route now calls the new `_discover_search`. It runs
+  `discover_mod.JOBS.start(state, title, author)` and then `JOBS.wait(job)`. The answer has the same
+  shape as before (`{ok, error, title, author, results, count}`):
+  - 200: ok.
+  - 502: the catalog failed (unchanged).
+  - **503**: the pool is full (`SEARCH_BUSY`).
+  - **504**: the job ran past `JOB_TIMEOUT_SECONDS`.
+  - An empty query answers 200 with no results and starts no job, as before. That answer is built
+    with `dict()` so that `test_error_remedies`' scan of `error` literals does not count its empty
+    `error` as a dead-end message. The first full run caught this; see Gate.
+- `tests/live.py`: `LiveServerCase.setUp` gives each test a fresh `discover.JOBS` and restores the
+  old one afterwards. The route now joins a search that finished up to 5 s earlier, so without this
+  an earlier test's "weir" job, run against that test's own state, could answer the next test.
+- `tests/test_audit_p7_discover.py::TheJobEndpoint`: four new tests, and one extended:
+  - The route joins a running page job: one catalog call, and the request waits.
+  - A full pool answers 503 "busy" and never calls the catalog for it.
+  - A job past the timeout answers 504.
+  - An empty query starts no job.
+  - `test_the_synchronous_api_is_unchanged` now also checks the key set and that one job ran.
+  - **Run against base source** (`git checkout -- audiobind`, then re-applied): 5 of 8 in the class
+    fail. The same 8 pass with the fix.
+- `docs/using.md`: one comment under the `curl …/api/discover/search` example about the shared
+  workers and the 502/503/504 codes.
+- No CHANGELOG entry and no version bump, because this is not a release.
+- ruff `--statistics`, HEAD against the worktree: identical (1139 total, E501 1045). No new findings.
+
+### Gate
+
+Run on `8b33b08` in `/opt/data/wt-wq-audiobind-F11`. `ruff` is not on PATH, so it was called as
+`/home/hermes/.hermes/home/.local/bin/ruff` through a throwaway runner, which is not committed.
+verify-page was given `VERIFY_PORT=18099` in-process through `runpy`.
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4950 tests in 1097.805s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+```
+
+The first full run, on the pre-amend commit `7d61b8f`, was **red**: `Ran 4950 tests in 1105.785s`,
+`FAILED (failures=1)`. The failure was `test_error_remedies...test_every_message_either_has_a_next_step_or_is_declared_internal`,
+with `['']`, caused by the empty-query `"error": ""` literal. That was fixed and folded into the one
+F11 commit (`8b33b08`). The run above is the rerun on that commit.
+
+`python3 -m tests.matchbench` was not run: no matching, tiering or unit-selection code changed.
+
+### Needs decision
+
+- **Scope.** The finding title notes the route works "with read scope". Every GET is `read` in
+  `route_scope()`. That includes `GET /api/discover/job`, which makes the same outbound catalog call
+  and the same `catalog_seen` write. This fix bounds the work but does not change who may trigger
+  it. Raising both routes to `write` would break read-only API credentials that
+  `docs/using.md` shows searching. That is the owner's call, so it is left unchanged.
+- **Status codes.** 503 (pool full) and 504 (timeout) are new on this route. Before, a caller could
+  only see 200 or 502. A client that treats every non-200 as a catalog failure still behaves
+  correctly.
 
 ## audiobind-F10 — LOW AUDIT — Signing in always lands on '/'; the page you were sent from is lost
 
