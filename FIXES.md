@@ -1,3 +1,76 @@
+# FIXES — pass/wq-2026-12-24-support-14
+
+## 2026-12-24-support-14 — LOW NIT — The IP updater overstates the wait at exact minute boundaries
+
+Target `pass/wq-2026-12-24-support-14` in `/opt/data/wt-wq-2026-12-24-support-14`, base `106517f`,
+fix commit `ef52dc9`. Source `review-2026-12-24-support-08b374b.md`. The cited lines
+(`audiobind/ipupdate.py` 80-86) were checked at base and the evidence text matches.
+
+### The problem, at base
+
+`decide()` worked out the refusal's wait as `int((MIN_INTERVAL - age) // 60) + 1`. That adds a
+minute whenever the remaining seconds are an exact multiple of 60. At exactly 59 min (`age` 3540 s,
+60 s left) the message said "wait 2 min", but the update is allowed after one.
+
+### What changed
+
+- `audiobind/ipupdate.py`: `wait = math.ceil((MIN_INTERVAL - age) / 60)`, plus `import math`.
+  The remaining time is always above 0 on this branch (`age < MIN_INTERVAL`), so the wait is never
+  0 min. Nothing else changed: the refusal rule, the "changed N min ago" text and MIN_INTERVAL are
+  as they were.
+- `tests/test_ipupdate.py`: new test
+  `TestDecide.test_wait_rounds_the_remaining_seconds_up_to_whole_minutes`. It covers ages of
+  3540 s → 1 min, 3599 s → 1, 3539 s → 2, 3480 s → 2, 1 s → 60, 0.5 s → 60 and 1800 s → 30.
+- No doc change: `docs/ip-updater.md` does not quote the wait text.
+
+### Test fails before, passes after
+
+With the code change reverted (test kept):
+
+```
+AssertionError: '(wait 1 min)' not found in 'the allowed IP was changed 59 min ago - at most one change an hour (wait 2 min)' : 3540
+Ran 1 test in 0.001s
+FAILED (failures=1)
+```
+
+With the fix: `python3 -m unittest tests.test_ipupdate` → `Ran 63 tests in 3.539s` / `OK`.
+
+### Gate, run on `ef52dc9`
+
+Run by `/tmp/gate_wq-2026-12-24-support-14.py`, a runner that executes the brief's three commands
+in this worktree, with VERIFY_PORT=18099 set in the child environment. Full log:
+`/tmp/gate_wq-2026-12-24-support-14.log`.
+
+```
+===== suite: python3 -m unittest discover -s tests -q
+Ran 4922 tests in 1088.281s
+
+OK
+===== exit 0
+
+===== verify-page: python3 docs/verify-page.py   (VERIFY_PORT=18099)
+...
+FAILURES: none
+===== exit 0
+
+===== ruff: ruff check --select E9,F63,F7,F82 .
+All checks passed!
+===== exit 0
+```
+
+The suite's run includes the match bench, which printed `GATE: PASS` with a baseline of
+`0 decision change(s), 0 regression(s)`. No matching code was touched.
+
+`ruff check --statistics .` (AGENTS.md DoD 4): 0 invalid-syntax. E501 is 1046, below the
+1132 baseline. The fix line is shorter than the line it replaces and the new test lines are under
+110 columns.
+
+### Needs decision
+
+Nothing.
+
+---
+
 # FIXES — pass/wq-audiobind-F01
 
 ## audiobind-F01 — MED AUDIT — A queued "Use this ASIN" decision lives only in memory and can be silently lost
