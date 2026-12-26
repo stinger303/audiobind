@@ -1,4 +1,96 @@
-# FIXES — pass/wq-audiobind-F09
+# FIXES — pass/wq-audiobind-F10
+
+## audiobind-F10 — LOW AUDIT — Signing in always lands on '/'; the page you were sent from is lost
+
+Target `pass/wq-audiobind-F10` in `/opt/data/wt-wq-audiobind-F10`, base `127a1ce`, fix commit
+`79d3246`. Source `audiobind.md`. The cited lines matched at base:
+
+- `web.py:13722-13723` (`_auth_refused`): a signed-out page GET always answered
+  `303 Location: /login`, so the path and query were dropped (the brief's 13700-13701 is the method's
+  head).
+- `web.py:13795` area (`_handle_login`): a form sign-in always answered `303 Location: /`.
+
+### What changed
+
+- `audiobind/web.py`:
+  - New `safe_next(value)`. It accepts only a local path plus query. It refuses scheme or host
+    (`https://…`, `//host`), any backslash (`/\host`), any control, space or non-ASCII character,
+    and anything over 2048 characters. The control-character check matters because browsers strip
+    tabs and newlines, which turns `/\t/host` into `//host`, and the value is also written into a
+    `Location` header. It also refuses `/login`, `/logout`, `/setup` and `/api/…`, so the form never
+    loops onto itself. Anything refused becomes `/`.
+  - New `login_location(target)`, which returns `/login?next=<urlencoded path+query>`. It returns
+    plain `/login` for the root page or a refused target.
+  - `_auth_refused`: a signed-out page GET now redirects to `login_location(self.path)`, using the
+    full request target with its query. Expired sessions take the same path.
+  - `GET /login` reads `?next=` and passes it to `render_login(next_path=…)`. The page then carries
+    `<input type="hidden" name="next">`, escaped with `_attr`, but only when `next` is safe and not
+    `/`.
+  - `POST /login` reads `next` from the form. It runs `safe_next` again and never trusts the value
+    as sent. A failed attempt shows the form again with `next` still in it. A successful form
+    sign-in redirects there. JSON sign-in still answers `{"ok":true}`.
+- Tests:
+  - New `tests/test_account_web.py::ReturnToTests` (6 tests):
+    - `/series`, `/settings?tab=watcher` and `/?status=review&q=dune%20messiah` each make the full
+      round trip: redirect, hidden field, sign in, return.
+    - An expired session keeps the page.
+    - The root page still uses bare `/login` and a bare `/`.
+    - A wrong password keeps `next`.
+    - 14 hostile values all fall back to `/`, both in `safe_next` and end to end: none appears in
+      the form, and none is followed after sign-in.
+    - A quote or `<script>` inside a local `next` is escaped, not injected.
+  - Against base `web.py` (isolated `git archive` copy), 5 of the 6 fail (5 failures, 15 errors
+    across subtests). The root-page test passes on base too; it guards against a regression.
+  - Updated four tests that pinned a bare `/login` for a non-root page: `test_p4_assets`
+    (`/series`), `test_wishlist` (discover/wishlist pages), `test_wizard_shell` and
+    `test_wizard_step4` (wizard steps). They now expect the `next` form.
+- `docs/verify-page.py:848`: the wizard's signed-out check now expects
+  `/login?next=%2Fsetup%2Fdownloading`.
+- `docs/install.md` › Signing in: a new "Back to where you were" bullet.
+- No CHANGELOG entry or version bump, because this is not a release.
+- ruff, full statistics, base `127a1ce` against the fix: identical. E501 stays at 1046 and no new
+  finding appears.
+
+### Gate
+
+Run on `79d3246` in `/opt/data/wt-wq-audiobind-F10`. `ruff` is not on PATH here, so it was called
+as `~/.hermes/home/.local/bin/ruff`, and verify-page was given `VERIFY_PORT=18099` in-process.
+Runner `/tmp/wq-audiobind-F10_gate.py`, log `/tmp/wq-audiobind-F10_gate.log`:
+
+```
+HEAD 79d3246
+$ python3 -m unittest discover -s tests -q
+Ran 4946 tests in 1109.163s
+OK
+rc 0 (1111s)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+FAILURES: none
+rc 0
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+rc 0
+```
+
+On stderr, verify-page again printed the `ALLOWED_HOSTS is not set` notice and
+`watcher test (tracker) failed: AssertionError`. As in F04/F05, the second line is the log from the
+deliberate 502 watcher-test check, not a failure. Its stdout ends with `FAILURES: none`.
+
+The first gate run, on the pre-amend `76187ef`, went red. The suite had 4946 tests, OK. verify-page
+reported `FAILURES: ['wizard: signed out, the page goes to the sign-in']`, because
+`docs/verify-page.py:848` pinned a bare `/login` for `/setup/downloading`. That check now expects
+`/login?next=%2Fsetup%2Fdownloading`. It was folded into the fix commit, keeping one commit for
+the finding, and the whole gate above was re-run on the amended sha.
+
+Suite count: 4940 (F09) + 6 new `ReturnToTests` = 4946.
+
+### Left for the owner (not a decision, a follow-up)
+
+- The in-page `fetch` 401 handlers still go to bare `/login`. There are about 30
+  `location.href = '/login'` sites in `web.py`, including `NAV_SCRIPT`, and `test_ui_a1` pins that
+  literal. So a page that is already open and whose session ends during use still lands on `/`
+  after signing in. The finding cites only the server redirect, so this pass changes only that. The
+  same fix on the client would be `'/login?next=' + encodeURIComponent(location.pathname +
+  location.search)` in those handlers.
 
 ## audiobind-F09 — LOW AUDIT — A manual action that lands on the waiting list ends in a silent reload; the queue position is thrown away
 
