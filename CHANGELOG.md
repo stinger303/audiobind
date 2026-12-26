@@ -9,6 +9,53 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+### Safer credential handling
+
+- `/api/abs/test` is owner-only, so an API credential can no longer turn it into an internal-network probe.
+- Hardcover and Audiobookshelf token clients no longer pick up a proxy from the environment, and the
+  Audiobookshelf token is bound to its saved address.
+- Audiobookshelf response bodies are capped at 2 MiB, and an Audiobookshelf address carrying a login,
+  query or fragment is refused.
+- The catalogue index download takes only https and skips prereleases, and an interrupted index
+  installation is finished from its journal.
+
+### Faster pages
+
+- Static assets (CSS and JS) are recognised before the credentials read, so every asset request no
+  longer takes the shared database lock.
+- Cover thumbnails scale at most two at a time, niced, and the thumbnail cache prunes once per 100.
+- `GET /api/discover/search` runs in the bounded search-job pool instead of a free thread.
+
+### Matching and library correctness
+
+- Series positions are compared only when both sides state one, a series walk cut short by a failed
+  page counts as incomplete, and a pick Audnex contradicts is held at LOW when no corroborated rival
+  takes its place.
+- A grouped unit's own part folders are resolved and weighed, and conflicting ASINs are held.
+- A book whose disc or entry cannot be listed, or whose parts skip a number, is held.
+- Authors can be recovered from library paths.
+- A queued "Use this ASIN" choice is saved on the request thread, and an abandoned owner pin keeps its
+  hold across the embedded-tag retry.
+- Ingest groups part folders within each download only, and a lone named part set guesses from its
+  part stem rather than its wrapper.
+- A legacy delete refuses a folder holding another unit's audio.
+- Conversions exit on the recorded outcome rather than the match tier, and ffprobe output is trusted
+  only from exit 0.
+- A mistyped boolean or AUTO_CONVERT value is rejected at startup, an unreadable library root fails
+  the scan instead of reporting an empty library, and formula-leading text cells in audit.csv are
+  neutralised.
+- The IP updater requires an explicit Success from dynamicSeedbox.php and rounds its wait up to whole
+  minutes.
+- A series cache refresh commits in one transaction, and catalog_seen expires on read so a fresher
+  series listing wins.
+
+### Small UI fixes
+
+- An open window makes the page behind it inert, and row action menu items show the accent focus ring.
+- Signing in returns to the page the user was sent from.
+- A manual action that lands on the waiting list names the place in line.
+- The Audiobookshelf "could not reach" message names the VPN only when a tunnel is in this namespace.
+
 ## [0.26.16] - 2026-12-23
 
 ### A pre-order is coming soon, not missing
