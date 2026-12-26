@@ -1,3 +1,98 @@
+# FIXES — pass/wq-audiobind-F07
+
+## audiobind-F07 — LOW AUDIT — The row action menu (which holds Delete) has a nearly invisible keyboard focus indicator
+
+Target `pass/wq-audiobind-F07` in `/opt/data/wt-wq-audiobind-F07`, base `7901b80`, fix commit
+`3d5a93f`. Source `audiobind.md`. The cited lines matched at base. `web.py` 485-486 was the
+`.ab-menu button:hover, .ab-menu button:focus-visible` rule: a `--ab-veil-05` background plus
+`outline:none`. Line 110 is `--ab-surface2:#1c1d1f`, the menu's background. Line 158 is
+`--ab-veil-05:rgba(255,255,255,.05)`. A focused item was a 5% white wash on a near-black panel with no
+ring. The menu is arrow-key driven and holds Delete.
+
+### What changed
+
+- `audiobind/web.py` (STYLES): `outline:none` is gone. The shared hover/focus rule keeps its
+  background and text colour. A new rule
+  `.ab-menu button:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:-2px}`
+  is the same 2px accent ring used for ranges (`input[type=range]`) and selects (`.ab-fsel`). The
+  ring is inset (-2px) because the items are stacked 1px apart inside the menu's 6px padding. An
+  outset ring would draw over the item next to it. The same pattern is used for `.ab-rail-item` and
+  `tr.urow`. The Delete item (`.ab-menu-danger`) only changes background, so it gets the ring too.
+- `tests/test_ui_a1.py`: new test `TestFocusIsVisible.test_row_menu_items_show_a_focus_ring`. It
+  checks that the menu ring rule exists. It also scans every STYLES rule whose selector contains
+  `:focus` and fails on any `outline:none`. Before this fix, the menu rule was the only match. The
+  unfocused `input[type=range]{...outline:none}` base rule is not a `:focus` selector, so the scan
+  does not flag it.
+
+### Fails before, passes after
+
+Before the fix, the new test failed in the worktree:
+
+```
+AssertionError: '.ab-menu button:focus-visible{outline:2px solid var(--ab-accent-bright)' not found in '\n:root {...
+```
+
+A scan of base STYLES found one focus rule that removes its outline:
+
+```
+'.ab-menu button:hover, .ab-menu button:focus-visible' -> background:var(--ab-veil-05);color:var(--ab-text);
+  outline:none
+```
+
+After the fix, `python3 -m unittest tests.test_ui_a1 tests.test_queue_hygiene` (the second file
+covers the row menu markup) gave `Ran 78 tests in 4.669s` / `OK`.
+
+### Gate (on `3d5a93f`)
+
+The runner was `/tmp/wq-audiobind-F07-20261225-gate.py`. ruff is not on PATH in this sandbox, so
+the runner calls `~/.local/bin/ruff`. The full log is `/tmp/wq-audiobind-F07-20261225-gate.log`.
+
+```
+HEAD 3d5a93f audiobind-F07: row action menu items show the accent focus ring
+
+$ python3 -m unittest discover -s tests -q
+Ran 4933 tests in 1093.927s
+
+OK
+[exit 0]
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+...
+FAILURES: none
+[exit 0]
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+[exit 0]
+
+$ ruff check --statistics .
+1046	E501 	[ ] line-too-long
+  26	I001 	[*] unsorted-imports
+  20	F401 	[*] unused-import
+  16	B905 	[ ] zip-without-explicit-strict
+  15	UP031	[ ] printf-string-formatting
+   4	F541 	[*] f-string-missing-placeholders
+   2	UP032	[*] f-string
+   2	B023 	[ ] function-uses-loop-variable
+   2	W292 	[*] missing-newline-at-end-of-file
+   2	UP037	[*] quoted-annotation
+   2	F811 	[*] redefined-while-unused
+   2	B007 	[ ] unused-loop-control-variable
+   1	E741 	[ ] ambiguous-variable-name
+Found 1140 errors.
+[exit 1]
+```
+
+The test count is 4933: F06's 4932 plus this one test. There are zero `invalid-syntax` findings.
+`--statistics` exits 1 only because of cosmetic drift, which is tracked and not fixed. All 13 added
+lines are 106 characters or fewer, under the 110 limit, so this change adds no E501. The matchbench
+did not run: no matching, tiering or unit-selection code changed.
+
+### Needs decision
+
+None. No browser exists in this sandbox, so nobody has looked at the rendered ring. The check is the
+CSS assertion plus `verify-page.py`. A visual check on a throwaway build is optional.
+
 # FIXES — pass/wq-audiobind-F06
 
 ## audiobind-F06 — LOW AUDIT — The ABS "could not reach" message tells every user they are behind a VPN namespace
