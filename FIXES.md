@@ -1,3 +1,89 @@
+# FIXES — pass/wq-audiobind-F13
+
+## audiobind-F13 — LOW AUDIT — Cover thumbnails run ffmpeg synchronously on request threads with no concurrency cap or nice, and every new thumb re-lists the cache
+
+Target `pass/wq-audiobind-F13` in `/opt/data/wt-wq-audiobind-F13`, base `ddfdc3c`, fix commit
+`e3868f1`. Source `audiobind.md`. The cited code was confirmed at HEAD before editing:
+
+- `covers._scale` (`covers.py:335-342`) ran `ffmpeg` with no cap and no `nice`.
+- `thumb_for` (`:384`, `:396`) called it inline and then called `_prune_thumbs()` (`:403`) after
+  **every** new thumbnail. `_prune_thumbs()` lists and stats the whole `cover-thumbs` folder.
+- The `/cover` route (`web.py:_send_cover`) calls `thumb_for` on the request thread.
+
+A first Series visit (216 covers) could start about 216 full-priority ffmpegs at once, and each of
+them listed the cache again.
+
+### What changed
+
+- `audiobind/covers.py`:
+  - `_SCALE_SLOTS = threading.BoundedSemaphore(THUMB_SCALE_SLOTS)`, with `THUMB_SCALE_SLOTS = 2`.
+    `thumb_for` takes a slot with a **non-blocking** acquire and releases it in `finally`, so an
+    exception from `_scale` still frees the slot.
+  - When both slots are taken, `thumb_for` raises the new `ThumbBusy` right away and does not wait.
+    A busy request is not recorded in `_THUMB_FAILED`, so the next request scales the picture.
+  - `_scale` now prefixes `nice -n <effective "nice">`. That is the same setting and the same form as
+    `encode._nice_prefix`. A `nice` of 0, or a value that cannot be read, gives no prefix.
+  - The new `_prune_due()` counts new thumbnails under `_THUMB_LOCK`. `_prune_thumbs()` now runs for
+    the first new thumbnail after a start, so a folder already over the limit is trimmed, and then
+    once per `THUMB_PRUNE_EVERY = 100`. The folder can reach at most `MAX_THUMBS + 99` = 4099 files
+    before a prune, against 4000 before.
+- `audiobind/web.py`, `_send_cover`: on `ThumbBusy` it sends the **original** with
+  `Cache-Control: no-store` and no ETag.
+  - **This differs from the brief**, which said "return None and serve the original". A plain
+    `None` would go out with the asin route's `private, max-age=86400`. The browser would then keep
+    the full-size artwork under the `&w=96` URL for a day, which is the 132 MB Series page the
+    thumbnails were added to fix. With `no-store`, the next visit asks again and gets the thumbnail.
+  - Real failures still fall back to the original with the cache headers they had before.
+- `tests/test_cover_thumbs.py`: 6 new tests.
+  - `TestThumbLimits`:
+    - With both slots held, the request is busy, `_scale` is not called, and no failure is recorded.
+    - Of 6 threads, at most 2 scale at once. The other 4 get `ThumbBusy` and return while the two
+      slow scales are still running. Every slot is released at the end.
+    - The slot is released when `_scale` raises.
+    - The ffmpeg command starts `nice -n 10` at nice 10 and has no prefix at nice 0.
+    - Over 7 new thumbnails with `THUMB_PRUNE_EVERY=3`, the cache is listed 3 times. A thumbnail
+      that is already on disk does not list it.
+  - `TestCoverRouteBusy`: with both slots held, `/cover?asin=…&w=96` and `/cover?path=Book&w=96`
+    return 200 with the original bytes, `no-store` and no ETag.
+  - **Against base** (a `git archive` of `ddfdc3c` with only the new test file copied in, through
+    `/tmp/f13_wq_audiobind_prefail.py`): `Ran 16 tests`, `FAILED (failures=1, errors=5)`. All 6 new
+    tests fail, and the 10 existing tests pass.
+- No doc covers thumbnails, so no doc changed. No CHANGELOG entry and no version bump, because this
+  is not a release.
+- `ruff --statistics`: 1139 total, 1045 E501, the same as F11's and F12's recorded figures.
+
+### Gate
+
+Run on `e3868f1` through a throwaway runner (`/tmp/f13_wq_audiobind_gate.py`, not committed), with
+`/home/hermes/.hermes/home/.local/bin/ruff` and `VERIFY_PORT=18099` in the child's environment.
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4967 tests in 1161.711s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+```
+
+verify-page also prints `watcher test (tracker) failed: AssertionError` on stderr. That line is
+expected output from a stubbed tracker check, as in earlier gate runs.
+`python3 -m tests.matchbench` was not run: no matching, tiering or unit-selection code changed.
+
+### Needs decision
+
+- **The numbers are a judgement call**: 2 slots and a prune every 100. Neither has been measured
+  on Tower. With 2 slots, the first Series visit gets about 2 thumbnails and about 214 originals
+  (uncached). The thumbnails then fill in over later visits as free slots allow. If the owner would
+  rather have a short blocking wait, or warm the thumbnails on the series worker, that is a design
+  change and was not done here.
+- No real ffmpeg or `nice` binary was run in a test. The command was checked through a patched
+  `subprocess.run`. `nice` is already used on the conversion path in the same image.
+
 # FIXES — pass/wq-audiobind-F12
 
 ## audiobind-F12 — LOW AUDIT — the delete confirm (and the Discover book window) is `aria-modal` but does not trap focus
