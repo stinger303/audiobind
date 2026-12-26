@@ -27,6 +27,9 @@ TIMEOUT = 5.0
 #: Authorization onto whatever host a redirect names. A redirect off the configured origin is refused
 #: (CrossOriginRedirect, an HTTPError) before any second request is made.
 _opener = urllib.request.build_opener(SameOriginRedirects)
+#: audiobind-F04: the most bytes an ABS answer may carry. A library list is a few KB; a wrong address
+#: that streams a large file must not be read into memory. A bigger body is not an ABS answer.
+MAX_BODY = 2 * 1024 * 1024
 
 
 def _saved() -> tuple[str, str]:
@@ -55,8 +58,8 @@ def _call(url: str, token: str, method: str = "GET") -> dict | list | None:
         "Accept": "application/json",
     })
     with _opener.open(request, timeout=TIMEOUT) as response:
-        body = response.read()
-    if not body:
+        body = response.read(MAX_BODY + 1)
+    if not body or len(body) > MAX_BODY:
         return None
     try:
         return json.loads(body)

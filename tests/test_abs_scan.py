@@ -213,6 +213,32 @@ class TestButtonResponseShapeTests(unittest.TestCase):
         self.assertEqual(self.check_with(b'[{"id": "l1", "name": "Books"}]'),
                          (True, "Connected. Libraries: Books"))
 
+    def test_an_oversize_answer_is_not_read_whole_and_is_not_success(self):
+        """audiobind-F04: a wrong address streaming a huge body must not be read into memory."""
+        pad = b"x" * (3 * 1024 * 1024)  # a valid library list, padded past any sane ABS answer
+        body = b'{"libraries": [{"id": "l1", "name": "Books"}], "pad": "' + pad + b'"}'
+        sizes = []
+
+        class Capped(_Response):
+            def read(self, size=-1):
+                sizes.append(size)
+                return super().read(size)
+
+        with mock.patch.object(absscan._opener, "open", side_effect=lambda *a, **k: Capped(body)):
+            works, message = absscan.check()
+        self.assertFalse(works, message)
+        self.assertIn("not with an Audiobookshelf library list", message)
+        self.assertTrue(sizes and all(size is not None and size >= 0 for size in sizes), sizes)
+        self.assertTrue(all(size <= absscan.MAX_BODY + 1 for size in sizes), sizes)
+
+    def test_an_answer_at_the_cap_is_still_read(self):
+        name = b"B" * 100
+        body = b'{"libraries": [{"id": "l1", "name": "' + name + b'"}], "pad": "'
+        body += b"x" * (absscan.MAX_BODY - len(body) - 2) + b'"}'
+        self.assertEqual(len(body), absscan.MAX_BODY)
+        works, message = self.check_with(body)
+        self.assertTrue(works, message)
+
 
 class AbsTestRouteTests(LiveServerCase):
     """F07: a body that was already refused is the end of the request - not a test call with the token."""
