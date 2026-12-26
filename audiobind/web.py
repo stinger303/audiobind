@@ -1501,6 +1501,28 @@ function abModalOpen() {
   const modal = document.getElementById('ab-modal');
   return abHoldReload || !!(modal && !modal.hidden);
 }
+// F12: aria-modal only asks a screen reader to stay in the dialog, and the Tab handlers below only see a
+// Tab pressed inside the page - Tab back from the address bar, a screen reader's browse mode or find-in-page
+// still reached the page behind the permanent-delete confirm. While a window is open, everything outside it
+// is made inert: walking up from the window to <body>, every sibling at each level. The Discover book window
+// and the wishlist confirm sit INSIDE <main>, so inerting <main> alone would disable them too. Topmost first:
+// the confirm (#ab-modal) can open over the book window. Every open and close calls this, and a close calls
+// it BEFORE handing focus back, because focus() on an inert element does nothing.
+const AB_MODAL_IDS = ['ab-modal', 'ab-disc-book', 'ab-bookwin'];
+let abInerted = [];
+function abInertSync() {
+  abInerted.forEach(el => { el.inert = false; });
+  abInerted = [];
+  const top = AB_MODAL_IDS.map(id => document.getElementById(id)).find(el => el && !el.hidden);
+  for (let el = top; el && el.parentElement && el !== document.body; el = el.parentElement) {
+    Array.from(el.parentElement.children || []).forEach(sib => {
+      // the toast stays live: "deleting permanently..." is said while the confirm is still open
+      if (sib === el || sib.inert || sib.tagName === 'SCRIPT' || sib.id === 'ab-toast') return;
+      sib.inert = true;
+      abInerted.push(sib);
+    });
+  }
+}
 function abPlaceLocked() {
   const el = document.activeElement;
   return abModalOpen() || !!document.querySelector('dialog[open]') ||
@@ -1979,6 +2001,7 @@ function abOpenDeleteModal(trigger, note) {
   confirmBtn.dataset.deletes = '1';
   confirmBtn.dataset.revision = '';
   modal.hidden = false;
+  if (typeof abInertSync === 'function') abInertSync();  // F12
   document.getElementById('ab-modal-cancel').focus();
   // an answer for a window that was closed, or reopened for another book, is not for this one
   const current = () =>
@@ -2052,6 +2075,7 @@ function abModalCancel() {
   if (abLegacyChoice) { abLegacyChoice('stop'); return; }
   if (abDeleteBusy) return;
   document.getElementById('ab-modal').hidden = true;
+  if (typeof abInertSync === 'function') abInertSync();  // F12: before focus goes back
   if (abDeleteTrigger) abDeleteTrigger.focus();
 }
 
@@ -2094,6 +2118,7 @@ function abModalConfirm() {
     .then(result => {
       if (result.stopped) {
         document.getElementById('ab-modal').hidden = true;
+        if (typeof abInertSync === 'function') abInertSync();  // F12
         btn.disabled = false;
         btn.textContent = label;
         busy(false);
@@ -2253,6 +2278,7 @@ function abOpenBook(row, ev, tab) {
   if (abBookOpen()) abCloseBook(true);
   abBookReturn = row;
   win.hidden = false;
+  if (typeof abInertSync === 'function') abInertSync();  // F12
   document.body.classList.add('ab-book-on');
   const close = win.querySelector('.ab-bookwin-close');
   if (close) close.focus();
@@ -2380,6 +2406,7 @@ function abCloseBook(keepFocus) {
   abBookSeq += 1;  // an answer still on its way is for a window nobody is looking at
   body.textContent = '';
   win.hidden = true;
+  if (typeof abInertSync === 'function') abInertSync();  // F12: before focus goes back
   document.body.classList.remove('ab-book-on');
   const back = abBookReturn;
   abBookReturn = null;
@@ -6218,11 +6245,13 @@ function abAsk(trigger, title, lines, confirmLabel, cancelLabel) {
   const cancel = document.getElementById('ab-modal-cancel');
   cancel.textContent = cancelLabel || 'Cancel';
   modal.hidden = false;
+  if (typeof abInertSync === 'function') abInertSync();  // F12
   cancel.focus();
   return new Promise(resolve => {
     abAskDone = answer => {
       abAskDone = null;
       modal.hidden = true;
+      if (typeof abInertSync === 'function') abInertSync();  // F12: before focus goes back
       resolve(answer);
       if (trigger && trigger.isConnected && trigger.focus) trigger.focus();
     };
@@ -6559,6 +6588,7 @@ function abDiscBook(el) {
   const seq = ++abBookSeq;
   abBookSay(body, 'Loading\\u2026', 'ab-bkm-wait');
   modal.hidden = false;
+  if (typeof abInertSync === 'function') abInertSync();  // F12
   const close = document.getElementById('ab-disc-book-close');
   if (close) close.focus();
   fetch('/api/discover/book?asin=' + encodeURIComponent(asin) + '&origin=' + origin)
@@ -6584,6 +6614,7 @@ function abDiscBookClose() {
   if (!modal || modal.hidden) return;
   abBookSeq++;
   modal.hidden = true;
+  if (typeof abInertSync === 'function') abInertSync();  // F12: before focus goes back
   const back = abBookBack;
   abBookBack = null;
   if (back && back.isConnected && back.focus) back.focus();
@@ -8455,12 +8486,14 @@ function abAbsAsk() {
     ' Books whose new folder already exists are skipped, never overwritten.';
   document.getElementById('ab-modal-confirm').textContent = 'Move and rename';
   document.getElementById('ab-modal').hidden = false;
+  if (typeof abInertSync === 'function') abInertSync();  // F12
   document.getElementById('ab-modal-cancel').focus();
 }
 function abModalCancel() {
   if (document.getElementById('ab-modal-confirm').disabled) return;
   document.getElementById('ab-abs-preview').disabled = false;
   document.getElementById('ab-modal').hidden = true;
+  if (typeof abInertSync === 'function') abInertSync();  // F12: before focus goes back
   if (abAbsTrigger) abAbsTrigger.focus();
 }
 function abModalConfirm() {
@@ -8479,6 +8512,7 @@ function abModalConfirm() {
     btn.disabled = false;
     document.getElementById('ab-abs-preview').disabled = false;
     document.getElementById('ab-modal').hidden = true;
+    if (typeof abInertSync === 'function') abInertSync();  // F12: before focus goes back
     document.getElementById('ab-abs-preview').focus();
   };
   abAbsPost({dry_run: false, confirm: true, plan_id: planId}).then(out => {
