@@ -1914,6 +1914,13 @@ its audio.`)) return;
         abToast(out.res.message);
       }
       if (action === 'redownload' || action === 'dismiss_publication_quarantine') { setTimeout(() => location.reload(), 1600); return; }
+      // audiobind-F09: every slot is busy and the book is on the waiting list - say where it stands,
+      // or the reload below lands on a page that never said it is waiting
+      if (out.res.queued) {
+        const pos = Number(out.res.position) || 0;
+        const where = out.res.waiting || (pos > 1 ? (pos - 1) + ' ahead' : 'next in line');
+        abToast('Waiting to start - ' + where);
+      }
       // wait for the book to actually move before reloading, so a refusal is not silent
       abSettleUnit(body.path, () => location.reload());
     })
@@ -11017,8 +11024,13 @@ WAITING_ROWS_SHOWN = 20
 
 def waiting_position_label(position: int) -> str:
     """"Waiting to convert · 2 ahead" for a 1-based place on the waiting list; first in line says so."""
+    return "Waiting to convert \u00b7 " + waiting_ahead_label(position)
+
+
+def waiting_ahead_label(position: int) -> str:
+    """"2 ahead" for a 1-based place on the waiting list; first in line is "next in line"."""
     ahead = position - 1
-    return "Waiting to convert \u00b7 " + ("next in line" if ahead == 0 else f"{ahead} ahead")
+    return "next in line" if ahead == 0 else f"{ahead} ahead"
 
 
 def waiting_rows(state, waiting: list[dict]) -> str:
@@ -15131,7 +15143,9 @@ class Handler(BaseHTTPRequestHandler):
                     logging.getLogger("audiobind").exception("could not save the chosen ASIN for %s", rel)
             logging.getLogger("audiobind").info("manual %s for %s is waiting (position %d)",
                                                 started_action, rel, value)
+            # audiobind-F09: "waiting" is the strip's own wording, so the toast and the row agree
             self._send(200, json.dumps({"ok": True, "queued": True, "position": value,
+                                        "waiting": waiting_ahead_label(value),
                                         "action": started_action, "unit": rel}).encode(),
                        "application/json")
             return
