@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -87,6 +88,41 @@ def libraries(saved: tuple[str, str] | None = None) -> list[dict]:
 #: is answered there. Anything else (a different machine) means opening outbound access in Gluetun.
 VIA_HOST = ("This container shares the VPN's network namespace, which blocks the LAN. For "
             "Audiobookshelf on this same NAS use http://172.17.0.1:<its port>.")
+#: audiobind-F06: what every unreachable address is told. A typo'd host, a stopped ABS or a wrong port
+#: are the usual causes; VIA_HOST is added only when the VPN namespace is really there.
+UNREACHABLE = "Check the address and port, and that Audiobookshelf is running."
+#: where the kernel lists this network namespace's interfaces (a test points it elsewhere)
+_NET = "/sys/class/net"
+#: ARPHRD_NONE: the link type of a tun device (OpenVPN, wireguard-go) and of a kernel WireGuard interface
+_TUNNEL_TYPE = "65534"
+
+
+def _in_vpn_namespace() -> bool:
+    """True when a VPN tunnel interface is visible here, i.e. the container shares the VPN's network.
+
+    audiobind-F06: ``network_mode: "service:gluetun"`` puts gluetun's tun0/wg0 in this namespace; a
+    container on its own network (no VPN, or TRACKER_PROXY through gluetun's proxy) has none. Unknown
+    (no /sys, unreadable) is False - the VPN sentence is a diagnosis, so it needs evidence. The link
+    type decides, never the name: the kernel's IPIP device ``tunl0`` (type 768) sits in every
+    namespace once the ipip module is loaded, VPN or not.
+    """
+    try:
+        names = os.listdir(_NET)
+    except OSError:
+        return False
+    for name in names:
+        try:
+            with open(os.path.join(_NET, name, "type"), encoding="ascii") as handle:
+                if handle.read().strip() == _TUNNEL_TYPE:
+                    return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def unreachable_hint() -> str:
+    """The next step after a connection failure: always the generic check, plus VIA_HOST in the VPN."""
+    return UNREACHABLE + (" " + VIA_HOST if _in_vpn_namespace() else "")
 
 
 def _same_address(a: str, b: str) -> bool:
@@ -130,7 +166,7 @@ def check(url: str = "", token: str = "") -> tuple[bool, str]:
             return False, "Audiobookshelf refused that token."
         return False, f"Audiobookshelf answered {exc.code}."
     except Exception:  # noqa: BLE001 - a failed test is a sentence, not a traceback
-        return False, ("Could not reach " + redact_url(base) + ". " + VIA_HOST)
+        return False, ("Could not reach " + redact_url(base) + ". " + unreachable_hint())
     # 2026-12-17-support-14: _call turns an empty or non-JSON body into None, so a proxy's HTML
     # login page (HTTP 200) used to read as "connected, no libraries". Only a library list counts.
     items = _library_list(found)
@@ -158,7 +194,7 @@ def request_scan() -> str:
         return f"Audiobookshelf answered {exc.code}."
     except Exception as exc:  # noqa: BLE001 - a courtesy call never breaks a conversion
         log.debug("Audiobookshelf scan: could not list libraries: %s", exc)
-        return "Could not reach Audiobookshelf. " + VIA_HOST
+        return "Could not reach Audiobookshelf. " + unreachable_hint()
     if not found:
         return "Audiobookshelf has no libraries to scan."
     scanned = 0

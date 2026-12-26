@@ -145,6 +145,13 @@ the daemon" drops the next step for that button only, and the test fails on it.
 guessing at addresses. It now names the docker-bridge form and says the LAN is blocked, and the
 tile's hint carries a worked example (`http://172.17.0.1:13378`).
 
+**audiobind-F06:** that VPN sentence was then told to everyone, so a typo'd host, a stopped ABS or a
+wrong port on a plain install got a confident, wrong diagnosis. Every failure now says "Check the
+address and port, and that Audiobookshelf is running."; the VPN sentence is added only when a tun or
+WireGuard interface (link type 65534 in `/sys/class/net`) is in the container's own namespace, which
+is what `network_mode: "service:gluetun"` gives it. `TRACKER_PROXY` (option B) leaves no such
+interface. The name is not used: the kernel's IPIP device `tunl0` exists without any VPN.
+
 **Rule:** when a check can fail for an environmental reason, the message says what to try instead.
 "Could not reach" is not a diagnosis.
 
