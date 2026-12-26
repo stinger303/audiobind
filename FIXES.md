@@ -1,3 +1,108 @@
+# FIXES — pass/wq-audiobind-F06
+
+## audiobind-F06 — LOW AUDIT — The ABS "could not reach" message tells every user they are behind a VPN namespace
+
+Target `pass/wq-audiobind-F06` in `/opt/data/wt-wq-audiobind-F06`, base `6c09fcb`, fix commit
+`1664045`. Source `audiobind.md`. The cited `absscan.py` lines 79-80 / 116-117 / 141-142 had moved
+down by F04/F05. At base they are the `VIA_HOST` constant (88-89) and its two users: `check()`'s
+connection-failure branch (133) and `request_scan()`'s (161). `docker-compose.yml` 44-50 is the VPN
+section: option A `network_mode: "service:gluetun"`, option B `TRACKER_PROXY`.
+
+### What changed
+
+- `audiobind/absscan.py`:
+  - New `UNREACHABLE` = "Check the address and port, and that Audiobookshelf is running." Every
+    connection failure now ends with it.
+  - New `_in_vpn_namespace()`. It returns True only when `/sys/class/net` lists an interface whose
+    `type` is 65534 (ARPHRD_NONE). That is a tun device (OpenVPN, wireguard-go) or a kernel
+    WireGuard interface, which option A puts in Audiobind's namespace. Option B and a plain install
+    have none. A missing or unreadable `/sys` counts as no evidence, so the VPN sentence is left out.
+  - New `unreachable_hint()` builds `UNREACHABLE` plus `VIA_HOST` when the tunnel is there. Both
+    failure branches use it. `VIA_HOST` itself is unchanged.
+  - The link type decides, never the name. My first version also matched `tun*`/`wg*` names. This
+    sandbox has `tunl0`, the kernel's IPIP device (type 768), which exists whenever the ipip module
+    is loaded, so that version wrongly reported a VPN. Name matching was removed.
+- New `tests/test_abs_unreachable_hint.py`, 4 tests. They patch `_NET` to a temporary directory,
+  `_saved`, and an opener that raises `URLError`.
+  - A plain namespace (`lo`, `eth0`, `tunl0` 768, `sit0` 776, a `bonding_masters` file) gets the
+    generic step from both `check()` and `request_scan()`. Neither message contains "VPN" or
+    `172.17.0.1`.
+  - No interface list at all is treated the same way.
+  - `tun0`, `wg0` and an oddly named `vpn9`, all type 65534, each add `VIA_HOST`.
+  - `VIA_HOST` still names `172.17.0.1`.
+- `docs/known-issues.md`: an F06 paragraph under "A Test button that only says could not reach".
+
+`TRACKER_PROXY` is not part of the check. The brief's example was "TRACKER_PROXY unset and …".
+A container can share gluetun's namespace and still set `TRACKER_PROXY=http://127.0.0.1:8888`, and
+its LAN is still blocked. The tunnel interface is the measured fact; the proxy setting is not.
+
+### Fails before, passes after
+
+The runner was `/tmp/audiobind-F06-before.py`. It made a `git archive HEAD` copy (base code) and
+ran a probe with the opener raising `URLError`, in this sandbox's real namespace
+(`eth0`, `lo`, `tunl0`: no VPN).
+
+```
+-- BEFORE (HEAD)
+check(): Could not reach http://abs.local:13378. This container shares the VPN's network namespace, which blocks the LAN. For Audiobookshelf on this same NAS use http://172.17.0.1:<its port>.
+request_scan(): Could not reach Audiobookshelf. This container shares the VPN's network namespace, which blocks the LAN. For Audiobookshelf on this same NAS use http://172.17.0.1:<its port>.
+-- AFTER (worktree)
+check(): Could not reach http://abs.local:13378. Check the address and port, and that Audiobookshelf is running.
+request_scan(): Could not reach Audiobookshelf. Check the address and port, and that Audiobookshelf is running.
+```
+
+On the base copy, the new test file gives `Ran 4 tests` / `FAILED (errors=4)`. Those are
+AttributeErrors on `_NET`: the hook does not exist there, so this result is weaker evidence than the
+probe above.
+
+Run after the fix, the new test file together with `test_error_remedies`, `test_abs_scan` and
+`test_abs_url_credentials` gives `Ran 38 tests in 2.794s` / `OK`.
+
+### Gate, run on `1664045`
+
+Runner: `/tmp/audiobind-F06-gate.py`, outside the worktree. `VERIFY_PORT` was set in the child's env.
+
+```
+$ python3 -m unittest discover -s tests -q
+----------------------------------------------------------------------
+Ran 4932 tests in 1096.398s
+
+OK
+[exit 0]
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+[exit 0]
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+[exit 0]
+
+$ ruff check audiobind/absscan.py tests/test_abs_unreachable_hint.py
+All checks passed!
+[exit 0]
+```
+
+The suite count is 4932, which is 4928 at F05 plus the 4 new tests. verify-page printed
+`watcher test (tracker) failed: AssertionError` on stderr again. As in F04/F05, that is the page
+check's fake watcher being logged, not a check failure. `ruff check --statistics .` reports 1140 in
+total and no invalid-syntax. The two changed Python files are clean.
+
+### Needs decision
+
+- **The Settings tile hint makes the same claim, statically.** At `audiobind/web.py` ~9076 the
+  `abs_url` hint says "Audiobind sits inside the VPN container, whose firewall blocks the LAN". It
+  also uses `http://172.17.0.1:13378` as the placeholder, and every install sees both. These are
+  outside the cited lines, and page/golden tests check this copy, so I did not change them. Two
+  options for the owner: make the hint conditional on the same `_in_vpn_namespace()`, or reword it
+  as "if Audiobind shares a VPN container's network …".
+- Detection assumes the VPN is a tun or WireGuard interface. A VPN sidecar that tunnels some other
+  way (for example a SOCKS-only client with no tun device) will not get the VPN sentence. Such a
+  user still gets "Check the address and port …", which is no longer wrong, only less specific.
+
 # FIXES — pass/wq-audiobind-F05
 
 ## audiobind-F05 — LOW AUDIT — The Hardcover bearer token goes through plain `urlopen` (redirects followed with Authorization, env proxies honoured)
