@@ -88,7 +88,9 @@ _last_call = 0.0
 #: handler copies Authorization onto whatever host a redirect names. A redirect off API_URL's origin
 #: is refused (CrossOriginRedirect, an HTTPError, so its status comes back like any other) before a
 #: second request is made.
-_opener = urllib.request.build_opener(SameOriginRedirects)
+#: audiobind-F05: ``ProxyHandler({})`` - the token never goes through an HTTP(S)_PROXY/ALL_PROXY taken
+#: from the environment. Only an explicit, configured route may carry a credential (as tracker_route).
+_opener = urllib.request.build_opener(SameOriginRedirects, urllib.request.ProxyHandler({}))
 
 
 def _transport(body: bytes, token: str, timeout: float) -> tuple[int, bytes]:

@@ -90,6 +90,10 @@ asked" in the panel and is retried on the next scan. Requests are spaced 1.1 s a
 API clients to stay under 60 a minute). **Save and test** saves what you typed, then makes one
 request with the token; it works even while the toggle is off.
 
+Hardcover and Audiobookshelf requests carry a token, so they never use a proxy from the environment
+(`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`): they always connect directly, and a redirect to another
+host, scheme or port is refused instead of followed.
+
 ## Enhanced matching (Settings > Library)
 
 A local copy of a community recording index (CC0, rebuilt daily). **Evidence only:** for a book the

@@ -26,7 +26,9 @@ TIMEOUT = 5.0
 #: AUDIT-TOP5-4: every request carries the ABS token, and urllib's default redirect handler copies
 #: Authorization onto whatever host a redirect names. A redirect off the configured origin is refused
 #: (CrossOriginRedirect, an HTTPError) before any second request is made.
-_opener = urllib.request.build_opener(SameOriginRedirects)
+#: audiobind-F05: ``ProxyHandler({})`` - ABS is usually plain http:// on the LAN, so a proxy taken from
+#: HTTP_PROXY/ALL_PROXY in the environment would see the token in clear. Env proxies are never used.
+_opener = urllib.request.build_opener(SameOriginRedirects, urllib.request.ProxyHandler({}))
 #: audiobind-F04: the most bytes an ABS answer may carry. A library list is a few KB; a wrong address
 #: that streams a large file must not be read into memory. A bigger body is not an ABS answer.
 MAX_BODY = 2 * 1024 * 1024
