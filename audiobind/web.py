@@ -482,8 +482,8 @@ button.ab-kebab:hover, button.ab-kebab[aria-expanded="true"]{color:var(--ab-text
 .ab-menu[hidden]{display:none}
 .ab-menu button{display:flex;width:100%;height:auto;padding:6px 8px;border:none;border-radius:5px;
   background:none;color:var(--ab-text2);font-size:14px;font-weight:400;text-align:left}
-.ab-menu button:hover, .ab-menu button:focus-visible{background:var(--ab-veil-05);color:var(--ab-text);
-  outline:none}
+.ab-menu button:hover, .ab-menu button:focus-visible{background:var(--ab-veil-05);color:var(--ab-text)}
+.ab-menu button:focus-visible{outline:2px solid var(--ab-accent-bright);outline-offset:-2px}
 .ab-menu button.ab-menu-danger{color:var(--ab-red)}
 .ab-menu button.ab-menu-danger:hover, .ab-menu button.ab-menu-danger:focus-visible{background:var(--ab-red-soft)}
 

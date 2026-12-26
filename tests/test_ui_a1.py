@@ -162,6 +162,18 @@ class TestFocusIsVisible(unittest.TestCase):
         self.assertNotRegex(css, r"\.ab-search:focus\{outline:none")
         self.assertNotRegex(css, r"\.ab-rail-item:focus-visible\{outline:none")
 
+    def test_row_menu_items_show_a_focus_ring(self):
+        # audiobind-F07: the row action menu (it holds Delete) is arrow-key driven, but its focus
+        # state was a 5% white veil on --ab-surface2 with outline:none, so the focused item was
+        # nearly invisible. It must carry the same accent ring as ranges and selects.
+        import re
+        css = web.STYLES
+        self.assertIn(".ab-menu button:focus-visible{outline:2px solid var(--ab-accent-bright)", css)
+        for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
+            sel, body = m.group(1), m.group(2)
+            if ":focus" in sel:
+                self.assertNotRegex(body, r"outline:\s*none", f"focus rule hides its ring: {sel.strip()}")
+
 
 class TestWishlistButtonsNameTheBook(unittest.TestCase):
     ROW = {"asin": "B005EHN61O", "title": 'Dune "Deluxe" <1>', "status": "not_found", "added_at": 1.0,
