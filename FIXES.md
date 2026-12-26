@@ -1,4 +1,79 @@
-# FIXES — pass/wq-2026-12-24-support-14
+# FIXES — pass/wq-audiobind-F03
+
+## audiobind-F03 — LOW AUDIT — Every request (static assets included) runs a credentials SELECT under the global State lock
+
+Target `pass/wq-audiobind-F03` in `/opt/data/wt-wq-audiobind-F03`, base `7aef7c7`, fix commit
+`4fbafe7`. Source `audiobind.md`. I checked the cited `audiobind/web.py` lines against base, and
+they match. `Handler._auth_status` called `self.state.get_credentials()` before its
+`if path in ASSETS: return 0`. The cited `state.py` 2213-2218 had drifted: `get_credentials` is at
+`audiobind/state.py:2245`. It runs a `SELECT … FROM credentials` inside `with self._lock`.
+
+### The problem, at base
+
+Every hashed `/assets/…` stylesheet and script request took the global State lock and read the
+credentials row, then threw the result away, because assets are public. A page load fetches 3-4 of
+them. Each one waited behind any long State write, such as a scan or conversion bookkeeping.
+
+### What changed
+
+- `audiobind/web.py` `_auth_status`: the `ASSETS` short-circuit is now the first statement. It sits
+  before `clean = …` and `creds = self.state.get_credentials()`. Nothing else moved. Every non-asset
+  path still reads the credentials row on each request, so a password change or account reset
+  still takes effect at once.
+- `tests/test_p4_assets.py`: new `AssetAuthNoLockTests`, with two tests:
+  - `test_an_asset_is_allowed_without_reading_the_credentials` runs every path in `web.ASSETS`
+    against a mock State whose `get_credentials` raises. Each must return 0, with no call.
+  - `test_a_non_asset_still_reads_the_credentials` checks that `/` with no account and no
+    AUTH_TOKEN still reads the row once and returns `SETUP_NEEDED`.
+- No doc change: no doc describes the order of the auth checks.
+
+### Test fails before, passes after
+
+Base `web.py` (`HEAD~1`) with the new test, run on a `git archive` copy in
+`/tmp/wq-audiobind-F03-before-copy` (runner `/tmp/wq-audiobind-F03-2026-12-25-before.py`):
+
+```
+  File "/tmp/wq-audiobind-F03-before-copy/audiobind/web.py", line 13617, in _auth_status
+    creds = self.state.get_credentials()
+AssertionError: credentials read for a static asset
+Ran 2 tests in 0.002s
+FAILED (failures=1)
+```
+
+With the fix: `python3 -m unittest tests.test_p4_assets` gives `Ran 20 tests in 7.373s` / `OK`.
+
+### Gate, run on `4fbafe7`
+
+The runner `/tmp/wq-audiobind-F03-2026-12-25-gate.py` runs the brief's three commands in this
+worktree, with VERIFY_PORT=18099 set in the child environment. Full log:
+`/tmp/wq-audiobind-F03-gate.log`.
+
+```
+HEAD 4fbafe7 audiobind-F03: decide static assets before the credentials read in _auth_status
+===== ruff: ruff check --select E9,F63,F7,F82 .
+All checks passed!
+===== ruff exit=0
+===== verify-page: python3 docs/verify-page.py
+FAILURES: none
+===== verify-page exit=0
+===== suite: python3 -m unittest discover -s tests -q
+Ran 4924 tests in 1097.484s
+
+OK
+===== suite exit=0
+```
+
+4924 = the previous branch's 4922 + the 2 new tests. Matchbench was not run: matching, tiering and
+unit selection are untouched.
+
+### Needs decision (owner)
+
+- **The credentials-row cache (the finding's "optionally cache") is not implemented.** `/cover`,
+  pages and the API still do one locked SELECT per request, because they need `creds.version` to
+  check the session. A cache would have to be cleared on every credentials write: password change,
+  username change, reset and setup. If one of those writes were missed, a revoked session or
+  password would keep working. That trade-off is the owner's call, so only the safe part, the
+  asset reorder, is in this pass.
 
 ## 2026-12-24-support-14 — LOW NIT — The IP updater overstates the wait at exact minute boundaries
 
