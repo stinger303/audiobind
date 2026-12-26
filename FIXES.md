@@ -1,3 +1,88 @@
+# FIXES — pass/wq-audiobind-F14
+
+## audiobind-F14 — LOW AUDIT — A write-scope API credential turns `/api/abs/test` into an internal-network probe
+
+Target `pass/wq-audiobind-F14` in `/opt/data/wt-wq-audiobind-F14`, base `851b403`, fix commit
+`bc8a958`. Source `audiobind.md`. The cited code was confirmed at HEAD before editing. The line
+numbers had drifted from the brief:
+
+- `absscan.check` (`absscan.py:142-178`) takes a typed `url` and `token` and calls
+  `<url>/api/libraries` with them. Its answer tells four outcomes apart: "Could not reach",
+  "answered <code>", "refused that token" and "not an Audiobookshelf library list".
+- `_handle_abs_test` (`web.py:14434`) passes the body's `url` and `token` straight through.
+- `ROUTE_SCOPES` (`web.py:11053-11056`) gave `ABS_TEST_ROUTE` the `"write"` scope.
+
+A leaked `write` credential could therefore POST any `http://10.x.x.x:<port>` and read back whether
+it is up and what it answers. The calls come from inside the container's network namespace.
+
+### What changed
+
+- `audiobind/web.py`, `ROUTE_SCOPES`: `ABS_TEST_ROUTE` is now `auth_mod.OWNER`. The signed-in session
+  (and the deprecated password Bearer) still tests. Any API credential gets **403** with the usual
+  "Only the signed-in owner can do this" error, and no outbound call is made.
+  - Why owner-only and not "credentials may only test what is saved": a `write` credential can
+    already save `abs_url`/`abs_token` through `/api/settings`. So "save, then test the saved value"
+    would still be the same probe. Owner-only removes the reachability answer completely.
+  - The other connection tests stay at `write`. The watcher tests (`test-qbit`, `test-tracker`,
+    `check-ip`, `test-session`) use only saved values, and Hardcover goes to a fixed host. The ABS
+    test is the only one that calls an address the request names.
+- `tests/test_audit_p6_apikeys.py`: new
+  `ScopeTests.test_no_credential_can_point_the_abs_test_at_an_address`.
+  - `write` and `read` credentials get 403, both with a typed `http://10.0.0.5:22` and with an
+    empty body. `absscan.check` is never called.
+  - The owner session still reaches `check` once, with the typed values.
+  - `route_scope("POST", "/api/abs/test")` is `OWNER`.
+- `docs/install.md`, the credential scope table: the `write` row now says the Audiobookshelf
+  connection test is owner-only.
+
+### Proof the test fails before and passes after
+
+With the one line put back to `ABS_TEST_ROUTE: "write"` in the tree:
+
+```
+    self.assertEqual(status, 403, scope)
+AssertionError: 400 != 403 : write
+Ran 1 test in 0.531s
+FAILED (failures=1)
+```
+
+With the fix, `python3 -m unittest tests.test_audit_p6_apikeys tests.test_abs_scan -q` gave
+`Ran 50 tests in 16.124s` and `OK`.
+
+### Gate (on `bc8a958`; runner `/tmp/wq_audiobind_F14_gate.py`, log `/tmp/wq_audiobind_F14_gate.log`)
+
+```
+===== suite: python3 -m unittest discover -s tests -q
+Ran 4968 tests in 1144.962s
+OK
+===== suite exit 0
+===== verify-page: python3 docs/verify-page.py   (VERIFY_PORT=18099)
+FAILURES: none
+===== verify-page exit 0
+===== ruff: ruff check --select E9,F63,F7,F82 .
+All checks passed!
+===== ruff exit 0
+```
+
+`ruff check --statistics .` gave 1045 E501, 26 I001, 20 F401, 16 B905, 15 UP031, 4 F541, 2 each of
+UP032, B023, W292, UP037, F811 and B007, and 1 E741: 1139 in total. There are **0 invalid-syntax**
+findings. No added line is longer than 110 characters, so this commit adds no E501. This commit
+touches only an assignment, a comment, a test method and a docs row, and adds no imports or zips.
+The stat counts were not compared against a base run.
+
+`tests.matchbench` was not run, because nothing in matching, tiering or unit selection changed.
+
+### Needs decision (owner)
+
+- **Credentials can still save connection targets.** A `write` credential can POST `/api/settings`
+  with a new `qbit_url` (or tracker settings) and then call `/api/watcher/test-qbit`. That test
+  reports whether the saved client answered, so it is the same reachability oracle one step
+  removed. It needs a settings write, which is visible in Settings and breaks the owner's watcher.
+  Whether settings that name an outbound address should become owner-only for credentials is a
+  product call, so it was not changed here.
+- Scripts that used a `write` credential to run the Audiobookshelf test will now get 403. The only
+  in-repo caller is the Settings button, which uses the session.
+
 # FIXES — pass/wq-audiobind-F13
 
 ## audiobind-F13 — LOW AUDIT — Cover thumbnails run ffmpeg synchronously on request threads with no concurrency cap or nice, and every new thumb re-lists the cache
