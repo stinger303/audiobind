@@ -1,3 +1,119 @@
+# FIXES — pass/wq-audiobind-F08
+
+## audiobind-F08 — LOW AUDIT — The opt-in catalog index trusts a third-party GitHub repo, takes prereleases, and checks only a checksum from the same release
+
+Target `pass/wq-audiobind-F08` in `/opt/data/wt-wq-audiobind-F08`, base `7e80db6`, fix commit
+`8d33645`. Source `audiobind.md`. The cited lines matched at base:
+
+- `catalog_index.py:55`: `DEFAULT_RELEASES_API` points at `api.github.com/repos/Kodestar/audiosilo-meta`.
+- `catalog_index.py:588-605` (`_resolve_source`): it skipped `draft` but not `prerelease`. A
+  prerelease at the top of the newest-first list was installed. The `.sha256` comes from the same
+  release as the asset.
+- `catalog_index.py:719-722`: the install step, which swaps in whatever passed the checksum.
+- `config.py:258-284` (`_index_url`): it accepted `http://`. `_request` and the redirect handler
+  also allowed plain http, refusing only an https→http downgrade.
+
+Over plain http the checksum proves nothing. Anyone on the path can replace the asset and its
+`.sha256` together.
+
+### What changed
+
+- `audiobind/config.py` `_index_url`: `INDEX_URL` must start with `https://`. This is checked at
+  startup and again when Settings > Library saves the Index address, because the settings save uses
+  the same check.
+- `audiobind/catalog_index.py` `_request`: any address that is not `https` is refused before a
+  request is made. This catches an `http://` override saved before this change, which never passes
+  the startup check. It also catches `http` asset links inside a releases list. In both cases
+  refresh fails with "the index address must be https://" and the existing index is kept.
+- `_HttpsOnlyRedirects`: a redirect may only go to `https`.
+- `_resolve_source`: releases with `"prerelease": true` are skipped, as drafts already were. A list
+  that holds only prereleases gives "no release lists meta.sqlite.gz with its .sha256".
+- `docs/configuration.md` (`INDEX_URL` row): https only, prereleases skipped. It also states that
+  the checksum guards against a broken download, not against whoever controls the release.
+- `tests/test_catalog_index.py`:
+  - new `test_plain_http_is_refused_before_a_request`: covers `_request` and a full `refresh()`
+    with an http `CONFIG.index_url`; the opener is never called.
+  - new `test_a_redirect_to_plain_http_is_refused`.
+  - new `test_a_prerelease_is_skipped_for_the_newest_full_release`: the list is prerelease, then
+    draft, then stable. The stable release is chosen, and a prerelease-only list is refused.
+  - `test_url` extended with `http://…` and `HTTP://…`.
+
+### Fails before, passes after
+
+I put the base source back (`git checkout HEAD -- audiobind`, with the new tests in place), then
+ran `python3 -m unittest tests.test_catalog_index -q`:
+
+```
+FAIL: test_url (tests.test_catalog_index.TestConfigValues.test_url)
+FAIL: test_a_prerelease_is_skipped_for_the_newest_full_release (tests.test_catalog_index.TestRefresh.test_a_prerelease_is_skipped_for_the_newest_full_release)
+FAIL: test_plain_http_is_refused_before_a_request (tests.test_catalog_index.TestRefresh.test_plain_http_is_refused_before_a_request)
+Ran 83 tests in 11.137s
+FAILED (failures=3)
+```
+
+With the fix applied again: `Ran 83 tests in 10.928s` / `OK`. The redirect test passes at base
+too, because base already refused https→http. It guards the narrower rule.
+
+### Gate (on `8d33645`)
+
+`python3 -m unittest discover -s tests -q` (run in the background; the tail of the output):
+
+```
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 4936 tests in 1110.332s
+
+OK
+
+[exited with code 0]
+```
+
+The lines above the tail are the usual log noise from watcher and qBittorrent tests (backoff,
+connection refused, ResourceWarning on HTTPError). None of it is a failure.
+
+`VERIFY_PORT=18099 python3 docs/verify-page.py`, with VERIFY_PORT set in-process via runpy. The
+last lines:
+
+```
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+```
+
+`ruff check --select E9,F63,F7,F82 .` (`~/.local/bin/ruff`, called through python3 subprocess):
+
+```
+All checks passed!
+```
+
+`ruff check --statistics .` on the whole tree: 1140 findings (1046 E501, 26 I001, 20 F401,
+16 B905, 15 UP031, 4 F541, …), with 0 invalid-syntax. On the three changed Python files, base
+`7e80db6` and HEAD give the same per-file counts: catalog_index.py 0/0, config.py 13/13,
+test_catalog_index.py 0/0. This change adds no findings.
+
+The match bench was not run. Matching, tiering and unit selection did not change. Only how the
+index file is fetched changed.
+
+### Needs decision
+
+- **Authenticity of the index itself.** https protects the transport. It does not protect against
+  whoever controls `Kodestar/audiosilo-meta`, or a mirror's publisher. They can still publish any
+  `meta.sqlite.gz` and a matching `.sha256`. The options, each needing the owner's choice:
+  1. Pin a signing key (for example minisign or ssh-keygen `-Y verify`) and verify a detached
+     signature. Stdlib-only rules out a crypto library, so this means shelling out to a tool
+     shipped in the image, or a new dependency. Both are hard stops.
+  2. Pin the expected digest per release in audiobind's own release. This loses unattended updates.
+  3. Move the default to a repo the owner controls.
+  4. Keep the third-party repo as an accepted risk. The index is evidence only: one unverified
+     Match-tab line, and it never changes a grade or what converts. It is still a 2 GB SQLite file
+     opened by the app, though `validate()` schema-checks it first.
+
+  Nothing was guessed here. The default repo and the checksum model are unchanged.
+- **`http://` mirrors.** An owner who runs an http-only LAN mirror now gets a startup error
+  (env) or a failed refresh (saved setting). This is intended. If such a mirror exists, it needs
+  TLS or a decision to allow it.
+
 # FIXES — pass/wq-audiobind-F07
 
 ## audiobind-F07 — LOW AUDIT — The row action menu (which holds Delete) has a nearly invisible keyboard focus indicator
