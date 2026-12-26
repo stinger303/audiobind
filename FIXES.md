@@ -1,3 +1,107 @@
+# FIXES — pass/wq-audiobind-F05
+
+## audiobind-F05 — LOW AUDIT — The Hardcover bearer token goes through plain `urlopen` (redirects followed with Authorization, env proxies honoured)
+
+Target `pass/wq-audiobind-F05` in `/opt/data/wt-wq-audiobind-F05`, base `8b061ba`, fix commit
+`f7aa916`. Source `audiobind.md`. Cited: `audiobind/hardcover.py` 91-103 and `audiobind/absscan.py`
+25-28. Both resolve at base to each module's `_opener = urllib.request.build_opener(...)` and, in
+hardcover, the `_transport` that uses it.
+
+### What was already fixed, and what was not
+
+The finding has two halves. The **redirect** half had already landed before this pass. Hardcover's
+fix was 2026-12-23-matching-6 and ABS's was AUDIT-TOP5-4. Both openers were built with
+`SameOriginRedirects`, and `tests/test_hardcover_redirect.py` and
+`tests/test_audit_top5_abs_redirect.py` cover it. I did not touch it.
+
+The **env-proxy** half was still open. `build_opener` adds a default `ProxyHandler()` unless one is
+passed. That handler reads `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` when the module is imported.
+So any proxy set in the container's environment received every Hardcover and ABS request, `Bearer`
+token included. ABS is usually plain `http://` on the LAN, so such a proxy would see the ABS token
+in clear text.
+
+### What changed
+
+- `audiobind/hardcover.py` and `audiobind/absscan.py`: `_opener` is now
+  `urllib.request.build_opener(SameOriginRedirects, urllib.request.ProxyHandler({}))`. This is the
+  shape the brief expects. It means no proxy at all for these two token clients; tracker traffic
+  keeps its explicit `TRACKER_PROXY` route through `tracker_route.build_opener`, unchanged. Each
+  line has a comment.
+- `docs/configuration.md` (end of "Hardcover evidence"): a paragraph saying that both clients
+  connect directly, ignore env proxies, and refuse cross-origin redirects.
+- New `tests/test_token_clients_no_env_proxy.py`, 2 tests. Each starts a fresh interpreter, because
+  the env proxies are captured at import. In it, `http_proxy`/`https_proxy`/`all_proxy` point at a
+  local recorder and `no_proxy` is cleared. Then it sends one Hardcover POST, or one ABS
+  `/api/libraries` GET, to a second local server. Each test asserts that the proxy saw nothing and
+  that the API saw exactly one request carrying `Bearer <token>`.
+
+### Test fails before, passes after
+
+The base openers came from `git checkout HEAD~1 -- audiobind/hardcover.py audiobind/absscan.py`.
+After the run the files were restored with `git checkout HEAD -- …`.
+
+```
+== BEFORE (base openers)
+FAIL: test_audiobookshelf_ignores_env_proxies (...)
+AssertionError: Lists differ: [['GET', 'http://127.0.0.1:37613/api/libra[40 chars]90']] != []
+FAIL: test_hardcover_ignores_env_proxies (...)
+AssertionError: Lists differ: [['POST', 'http://127.0.0.1:35291/v1/graph[38 chars]90']] != []
+Ran 2 tests in 0.510s
+FAILED (failures=2)
+== AFTER (fix)
+Ran 2 tests in 0.495s
+
+OK
+```
+
+At base, the proxy received the full request with the token (`…90` is the token's tail).
+
+Related files together (`test_token_clients_no_env_proxy`, `test_hardcover_redirect`,
+`test_hardcover`, `test_abs_scan`): `Ran 70 tests in 7.304s` / `OK`.
+
+### Gate, run on `f7aa916`
+
+Runner: `.f05-gate.py`, untracked in the worktree and deleted after the pass. `VERIFY_PORT` was set
+in the child's env.
+
+```
+$ python3 -m unittest discover -s tests -q          (rc=0, 1105 s)
+----------------------------------------------------------------------
+Ran 4928 tests in 1103.418s
+
+OK
+$ VERIFY_PORT=18099 python3 docs/verify-page.py     (rc=0)
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+$ ruff check --select E9,F63,F7,F82 .               (rc=0)
+All checks passed!
+```
+
+verify-page again printed `watcher test (tracker) failed: AssertionError` on stderr. As in F04, that
+is the logged warning from `web.py:15550` for the page check's fake watcher. It is not a check
+failure.
+
+`ruff check --statistics .`: 1046 E501, 26 I001, 20 F401, 16 B905, 4 F541, and no invalid-syntax. That
+matches F04's numbers. Across the changed files, the only findings are the 3 E501 lines in
+`hardcover.py` that are also in the base copy (now 2 lines further down). The new test file is
+clean.
+
+### Needs decision
+
+- **Behaviour change for anyone who reaches the internet only through an env proxy.** A container
+  that relied on `HTTPS_PROXY` to reach `api.hardcover.app` will now get "Hardcover could not be
+  asked (unreachable)". The same goes for an ABS that is reachable only through a proxy. The brief
+  names `ProxyHandler({})`, so I implemented that. For Hardcover the risk was smaller than for ABS:
+  `API_URL` is https, so an env proxy only sees a CONNECT tunnel, not the token. If the owner wants
+  an opt-in proxy for these clients, that needs an explicit setting, like `TRACKER_PROXY`. I did not
+  add one.
+- Other clients still use env proxies through the default handler: `catalog.py`
+  (`_json_opener` / `_image_opener`), `catalog_index.py`, and the download clients under
+  `clients/`. The download clients carry the qBittorrent/Deluge credentials. They are outside this
+  finding's cited lines, so I left them alone.
+
 # FIXES — pass/wq-audiobind-F04
 
 ## audiobind-F04 — LOW AUDIT — The Audiobookshelf client reads response bodies without a size cap
