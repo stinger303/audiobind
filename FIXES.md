@@ -1,5 +1,65 @@
 # FIXES — pass/wq-audiobind-F14
 
+## 2026-12-25-ux-2 — HIGH UX — The scan summary reports previewed books as converted
+
+Target `pass/wq-2026-12-25-ux-2` in `/opt/data/wt-wq-2026-12-25-ux-2`, base `9a0e352`, fix commit
+`8923b9b`. Source `review-2026-12-25-ux-d9fa97c.md`. I confirmed the cited code at HEAD before editing.
+The `web.py` lines had moved: the toast is `abScanSummary`, now at `web.py:2942`.
+
+**Root cause.** In a dry run, `pipeline.nothing_written` records `rec("ready", note="dry run - nothing
+written")` (`pipeline.py:1717`). That is the only place a scan writes `"ready"`. `daemon.scan_once`
+counted `status in ("converted", "ready")` as `converted`, stored that in `runs.converted`, and the
+toast printed it as "N converted". So a first scan in preview mode said "3 converted" when the
+output folder was empty.
+
+**What changed.**
+- `daemon.py`: a new `"converted"` row counts as converted. A new `"ready"` row counts as
+  **planned** and is never added to converted. The `scan_once` result and the `scan done:` log line
+  now carry `planned`.
+- `state.py`: the `runs` table gets `planned INTEGER NOT NULL DEFAULT 0`, with a migration in
+  `_migrate` for databases that already exist (older runs read 0). `finish_run(..., planned=0)`
+  stores it. The keyword default keeps the existing 5-argument callers working
+  (`tests/seed-demo.sh`, `test_first_run_polish`).
+- `web.py` `abScanSummary`: when `lr.planned` is set, the toast adds "N planned (dry run - nothing
+  written)". For example: *Scan finished in 12 s - 3 new books, nothing converted, 3 planned (dry
+  run - nothing written)*.
+- `docs/using.md`: the Scan-for-new-books row describes the dry-run wording.
+
+**Tests (red before, green after).** `tests/test_fix_ux2_dry_run_summary.py` is new and has 3 tests,
+and `tests/test_scan_on_arrival.py::test_the_summary_wording` gained 2 cases. I ran them against the
+unfixed source by setting the `audiobind/` changes aside with the tests kept: `FAILED (failures=2,
+errors=2)`. The key failure was `converted` 3 != 1: two dry-run books were counted as converted. With
+the fix: `Ran 28 tests ... OK`.
+
+**Gate (run on `8923b9b`):**
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4971 tests in 1304.900s
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py     # run in-process via runpy, port 18099
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+```
+
+None of the lines this commit adds is longer than 110 characters, so it adds no E501. I did not run
+`tests.matchbench` because nothing in matching, tiering or unit selection changed.
+
+**Left for the owner (not decided here):**
+- `nothing_written` also records `"ready"` / "dry run - nothing written" when `convert_unit` returns
+  `None` for reasons that are not a dry run: `CONTROL.deleting(...)`, or the book was removed while
+  it waited for the encoder. Such a book now counts as "planned (dry run)" in the summary, which is
+  still never "converted", but the note and the count give the wrong reason. Fixing that changes
+  what the pipeline records, which is outside this finding.
+- A book that was already published by Audiobind (`"already in your library - Audiobind made this
+  file"`) is recorded `"converted"` and still counts as converted in the summary. Whether that
+  should be a third count ("already in library") is a wording decision for the owner.
+
 ## audiobind-F14 — LOW AUDIT — A write-scope API credential turns `/api/abs/test` into an internal-network probe
 
 Target `pass/wq-audiobind-F14` in `/opt/data/wt-wq-audiobind-F14`, base `851b403`, fix commit
