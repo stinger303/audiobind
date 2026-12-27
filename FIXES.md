@@ -1,5 +1,70 @@
 # FIXES — pass/wq-audiobind-F14
 
+## 2026-12-25-ux-3 — HIGH UX — Recovery instructions for a cut-down download point to a missing button
+
+Target `pass/wq-2026-12-25-ux-3` in `/opt/data/wt-wq-2026-12-25-ux-3`, base `d6fc0a6`, fix commit
+`dad2f03`. Source `review-2026-12-25-ux-d9fa97c.md`. I confirmed the cited text at HEAD before
+editing. `provenance.py:315-324` and `docs/using.md:415-418` matched. The `web.py` lines had moved:
+the Wishlist row's Retry and Re-queue buttons are in `_wishlist_row_html`, now at `web.py:7316-7327`.
+
+**Root cause.** `provenance.abridged_hold_note` (AB-EDITION-GUARD) ended with "Delete the file and
+Retry to fetch the full reading." A held download's Wishlist row stays `downloaded` and carries this
+note as its second line (AB-WISHLIST-HELD). That row offers **Re-queue**; **Retry** shows only for
+`not_found` / `error`. Removing the book in Audiobind keeps its files in the watch folder and the
+torrent seeding, so Re-queue on its own can send a second copy beside the cut-down one.
+
+**What changed.**
+- `provenance.py`: `cut_down_recovery(client="")` gives the steps. First remove this torrent and its
+  files in the download client (`watcher.client_label()`: qBittorrent, Deluge, Transmission or
+  rTorrent). It says that removing the book in Audiobind keeps the files in the watch folder and the
+  torrent seeding. Then press Re-queue on the Wishlist row, which without the first step can send a
+  second copy. Both versions of the note (`signal` "length" and "label") end with it. The book and
+  its Wishlist row show the same note, so they give the same steps.
+- `docs/using.md`: the cut-down paragraph gives the same steps and says why the row offers Re-queue,
+  not Retry.
+
+**Tests (red before, green after).** In `tests/test_edition_abridged.py` I replaced the old "Delete
+the file and Retry" checks with `assert_recovery`. It checks that the note names the client, says
+the files stay in the watch folder and the torrent keeps seeding, names Re-queue on the Wishlist row,
+and contains no "Retry". I added two tests. `test_the_action_names_the_download_client_the_watcher_uses`
+checks the note says Deluge when Deluge is the configured client.
+`test_every_action_the_held_wishlist_row_names_is_a_button_on_that_row` renders the held `downloaded`
+row and checks it has a Re-queue button, no `abRetry` and no "Retry". With the old `provenance.py`
+and the new tests: `Ran 23 tests ... FAILED (failures=7)`. With the fix:
+`tests.test_edition_abridged tests.test_wishlist_held tests.test_provenance`, `Ran 90 tests ... OK`.
+
+**Gate:**
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4973 tests in 1323.580s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py     # run in-process via runpy, port 18099
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .               # ruff 0.17.4 from ~/.local/bin (not on PATH)
+All checks passed!
+```
+
+The suite ran on `29c2400`. I then amended that commit to `dad2f03`, which only reorders one import
+in the new test (`watcher, web`, I001). After the amend, `tests.test_edition_abridged` is OK and ruff
+reports no E501, F401 or I001 findings in `provenance.py` or the test file, the same as at base.
+I did not run `tests.matchbench`: only note text changed, nothing in matching, tiering or unit
+selection.
+
+**Left for the owner (not decided here):**
+- Books held before this change keep the old "Delete the file and Retry" note, and so do their
+  Wishlist rows. A normal scan skips decided rows (`prefetch.already_decided`), so the note is only
+  rewritten by a forced rescan of that book. I did not migrate stored notes.
+- The `CHANGELOG.md` entry for AB-EDITION-GUARD still quotes the old wording. I left it because it
+  is release history.
+- Re-queue searches the tracker again and can find the same cut-down torrent. This finding did not
+  change how the watcher picks a torrent.
+
 ## 2026-12-25-ux-2 — HIGH UX — The scan summary reports previewed books as converted
 
 Target `pass/wq-2026-12-25-ux-2` in `/opt/data/wt-wq-2026-12-25-ux-2`, base `9a0e352`, fix commit
