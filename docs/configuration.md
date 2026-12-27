@@ -124,6 +124,12 @@ section shows the chosen client's fields, its label, and a **Save and test** but
 what you typed, logs in, asks for the version and logs out. A value saved on the page wins over the
 container's. The passwords are never shown again once saved.
 
+Each password is tied to the address it was saved with (scheme, host, port and path; `scgi://host:port`
+for rTorrent). Change a client's address without typing its password again and the saved password is
+**not sent** to the new address: the field reads "not set" and the test says to type the password again.
+Moving back to the original address uses it again. The setup guide's own loopback retry
+(`127.0.0.1:<same port>`) keeps the password, because Audiobind chose that address itself.
+
 | Client | Address | Needs |
 |---|---|---|
 | qBittorrent | `QBIT_URL` | `QBIT_USER`, `QBIT_PASS`; the category's save path is the watch folder |

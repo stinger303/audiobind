@@ -206,10 +206,19 @@ def make_ip_transport(route: TrackerRoute):
                                      tracker.resolve_user_agent(settings["tracker_user_agent"]))
 
 
+def _settings(*names: str) -> list[str]:
+    """2026-12-26-web-2: several watcher settings read from ONE published snapshot, so a Save landing
+    between two reads never pairs a new client address with the password bound to the old one."""
+    values = effective_values(names)
+    return [str(values[name] or "") for name in names]
+
+
 def make_qbit(url: str | None = None) -> qbit.QbitClient:
     """The qBittorrent client for the saved settings; ``url`` tries the same login at another address
-    (the setup guide's one retry on this container's own loopback) without saving anything."""
-    return qbit.QbitClient(qbit_url() if url is None else url, _setting("qbit_user"), _setting("qbit_pass"))
+    (the setup guide's one retry on this container's own loopback) without saving anything. The password
+    is the one bound to the saved address ("" while it is withheld, 2026-12-26-web-2)."""
+    saved, user, password = _settings("qbit_url", "qbit_user", "qbit_pass")
+    return qbit.QbitClient(saved if url is None else url, user, password)
 
 
 def client_kind() -> str:
@@ -258,11 +267,11 @@ def make_client() -> DownloadClient:
 
     try:
         if kind == "deluge":
-            return DelugeClient(_setting("deluge_url"), _setting("deluge_pass"))
+            return DelugeClient(*_settings("deluge_url", "deluge_pass"))
         if kind == "transmission":
-            return TransmissionClient(_setting("transmission_url"), _setting("transmission_user"),
-                                      _setting("transmission_pass"))
-        return RTorrentClient(_setting("rtorrent_url"), _setting("rtorrent_user"), _setting("rtorrent_pass"))
+            return TransmissionClient(*_settings("transmission_url", "transmission_user",
+                                                 "transmission_pass"))
+        return RTorrentClient(*_settings("rtorrent_url", "rtorrent_user", "rtorrent_pass"))
     except ClientError as exc:
         return _Unusable(DOWNLOAD_CLIENTS[kind], exc)
 
@@ -461,6 +470,13 @@ def probe_qbit_report(url: str | None = None) -> dict:
     qbit_only = url is not None and client_kind() == "qbittorrent"
     if client_kind() == "qbittorrent" and not (url if qbit_only else qbit_url()).strip():
         report["message"] = "Add the qBittorrent address above and test again"
+        return report
+    kind = client_kind()
+    if _config.secret_withheld("qbit_pass" if kind == "qbittorrent" else f"{kind}_pass"):
+        # 2026-12-26-web-2: the saved password was given for another address - nothing is sent anywhere
+        report["message"] = (f"The saved {label} password was entered for a different address. Type the "
+                             "password again for this address and save, then test again")
+        report["kind"] = "auth"
         return report
     try:
         client = make_qbit(url) if qbit_only else make_client()

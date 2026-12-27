@@ -1135,12 +1135,52 @@ def abs_address(url) -> str:
     return origin + path
 
 
+def client_address(url) -> str:
+    """2026-12-26-web-2: a download client's address as a password binding compares it: ``abs_address``
+    for http(s), and ``scgi://host:port`` for rTorrent's SCGI port (which has no default port, so one
+    without a port is ""); "" when it has no readable host."""
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(str(url or "").strip())
+        scheme, host, port = parts.scheme.lower(), (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        return ""
+    if scheme != "scgi":
+        return abs_address(url)
+    if not host or not port:
+        return ""
+    if ":" in host:
+        host = f"[{host}]"
+    return f"scgi://{host}:{port}"
+
+
+#: 2026-12-26-web-2: each download client's password, tied to the client address it was saved with:
+#: {"origin": <client_address>, "fp": sha256 of the password}. A write credential could save a new
+#: address alone (a blank password box keeps the stored one) and press Test, which logged in there.
+CLIENT_PASS_BINDINGS = {
+    "qbit_pass": "qbit_url",
+    "deluge_pass": "deluge_url",
+    "transmission_pass": "transmission_url",
+    "rtorrent_pass": "rtorrent_url",
+}
+
 #: secret -> (the address it is bound to, the meta row, its slot in the effective map, how an address
 #: is compared). A secret is only ever sent to the address it was saved with.
 _SECRET_BINDINGS = {
     "tracker_session": ("tracker_url", SESSION_BINDING_META, _BINDING_SLOT, tracker_origin),
     "abs_token": ("abs_url", ABS_TOKEN_BINDING_META, _ABS_BINDING_SLOT, abs_address),
+    **{secret: (url_key, f"{secret}_binding", f"~{secret}_binding", client_address)
+       for secret, url_key in CLIENT_PASS_BINDINGS.items()},
 }
+
+
+def secret_withheld(key: str) -> bool:
+    """2026-12-26-web-2: a bound secret is held (saved or from the container) but withheld, because its
+    address setting now points somewhere other than where it was given for."""
+    overrides = _EFFECTIVE
+    raw = _raw_value(key, overrides)
+    return bool(str(raw or "").strip()) and not str(_bound_secret(key, raw, overrides) or "").strip()
 
 
 def _session_fingerprint(session: str) -> str:
@@ -1173,7 +1213,7 @@ def _bound_session(session, overrides: dict):
     return _bound_secret("tracker_session", session, overrides)
 
 
-def _binding_write(key: str, written: dict, before: dict, after: dict) -> dict:
+def _binding_write(key: str, written: dict, before: dict, after: dict, follow=()) -> dict:
     url_key, meta, slot, address = _SECRET_BINDINGS[key]
     if not any(name in written for name in (url_key, key)):
         return {}
@@ -1183,6 +1223,10 @@ def _binding_write(key: str, written: dict, before: dict, after: dict) -> dict:
         return {meta: None} if slot in before else {}
     new_origin = address(_raw_value(url_key, after))
     if key in written:
+        origin = new_origin
+    elif key in follow and str(_bound_secret(key, _raw_value(key, before), before) or "").strip():
+        # the server itself moved the address (the setup guide's loopback retry) and the secret was
+        # deliverable at the old one: it goes along. A withheld secret never follows.
         origin = new_origin
     else:
         binding = before.get(slot)
@@ -1196,7 +1240,7 @@ def _binding_write(key: str, written: dict, before: dict, after: dict) -> dict:
     return {meta: {"origin": origin, "fp": _session_fingerprint(secret)}}
 
 
-def session_binding_write(written: dict) -> dict:
+def session_binding_write(written: dict, follow=()) -> dict:
     """The meta rows to store in the SAME transaction as ``written`` ({setting key: value, or None for
     "back to the container value"}) so the tracker session stays tied to the origin it was given for,
     and the Audiobookshelf token to the ABS address (2026-12-24-support-3). Call it after set_effective,
@@ -1205,7 +1249,11 @@ def session_binding_write(written: dict) -> dict:
     - a secret in the write (typed, cleared or reset) is bound to the address it is saved with;
     - a write that leaves the secret alone keeps its binding; a secret that was never bound (saved
       before this rule, or the container's) is bound to the address it has been sent to until now - so
-      a write that moves the address elsewhere withholds it until a fresh one is typed."""
+      a write that moves the address elsewhere withholds it until a fresh one is typed;
+    - the secrets named in ``follow`` move with an address the server chose itself, when they were
+      deliverable before the write (2026-12-26-web-2: never for an address a request typed).
+
+    The same rule binds each download-client password to that client's address (2026-12-26-web-2)."""
     if not any(key in written or url_key in written
                for key, (url_key, *_rest) in _SECRET_BINDINGS.items()):
         return {}
@@ -1214,7 +1262,7 @@ def session_binding_write(written: dict) -> dict:
     after.update({key: _saved_value(key, value) for key, value in written.items() if value is not None})
     rows = {}
     for key in _SECRET_BINDINGS:
-        rows.update(_binding_write(key, written, before, after))
+        rows.update(_binding_write(key, written, before, after, follow))
     return rows
 
 

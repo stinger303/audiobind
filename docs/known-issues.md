@@ -168,6 +168,17 @@ once, so a Save mid-scan never posts one server's library ids with another's tok
 **Rule:** a secret is only ever sent to the address it was saved with. A new secret that pairs with an
 address goes in `config._SECRET_BINDINGS`, not in a check of its own.
 
+## A write credential could redirect the download-client password
+
+**Fixed (2026-12-26-web-2).** A `write` API credential may save settings and run the connection tests.
+Saving `qbit_url` alone (a blank password box keeps the stored password) and pressing Test made
+`make_qbit()` pair the new address with the saved password, and `login()` posted it there. The four
+download-client passwords (`qbit_pass`, `deluge_pass`, `transmission_pass`, `rtorrent_pass`) are now in
+`config._SECRET_BINDINGS`, each bound to its own client address. A password whose address moved is
+withheld: nothing is sent and the test says to type it again. The watcher reads the address and
+password from one settings snapshot. The setup guide's loopback save moves the binding with it
+(`session_binding_write(..., follow=)`), and only when the password was deliverable before.
+
 ## The conversion error had no screen
 
 **Fixed.** The advice text said "View conversion error" and no such view existed. The message was

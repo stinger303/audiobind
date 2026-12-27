@@ -593,11 +593,17 @@ class TestOffSwitch(unittest.TestCase):
 
     def test_settings_come_through_the_effective_config_getter(self):
         values = {**SETTINGS, "tracker_session": "m", "qbit_user": "u", "qbit_pass": "p", "qbit_url": "http://qbt:9"}
-        with mock.patch.object(watcher, "effective_val", side_effect=lambda name: values.get(name, "")) as getter:
+        # 2026-12-26-web-2: make_qbit reads address, user and password from ONE snapshot (effective_values)
+        with mock.patch.object(watcher, "effective_val",
+                               side_effect=lambda name: values.get(name, "")) as getter, \
+                mock.patch.object(watcher, "effective_values",
+                                  side_effect=lambda names: {n: values.get(n, "") for n in names}) as snapshot:
             self.assertTrue(watcher.configured())
             self.assertEqual(watcher.disabled_reason(), "")
             self.assertEqual(watcher.make_qbit().url, "http://qbt:9")
         self.assertTrue({"tracker_session", "qbit_user", "qbit_pass", "qbit_url"} <= {c.args[0] for c in getter.call_args_list})
+        self.assertIn(("qbit_url", "qbit_user", "qbit_pass"),
+                      [tuple(c.args[0]) for c in snapshot.call_args_list])
 
     def test_no_thread_and_no_network_when_the_session_is_unset(self):
         w = watcher.Watcher()
