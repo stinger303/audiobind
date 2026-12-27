@@ -1,5 +1,92 @@
 # FIXES — pass/wq-audiobind-F14
 
+## 2026-12-25-ux-5 — HIGH UX — Convert can ignore the ASIN the operator just pasted
+
+Target `pass/wq-2026-12-25-ux-5` in `/opt/data/wt-wq-2026-12-25-ux-5`, base `72d1b09`, fix commit
+`fe16a77`. Source `review-2026-12-25-ux-d9fa97c.md`. I confirmed the cited text at HEAD. The
+narrator-conflict advice is at `advice.py:387-399`, and the Convert click is in `abUnitAction` at
+`web.py:1892-1898`. The `web.py:1861-1875` lines are `abSettleUnit`, the poll that runs after it.
+
+**Root cause.** The ASIN box in the book window is read only by **Choose the exact Audible
+edition** (`set_asin`), which saves the override. **Convert** posts `{action: 'force', path}` and
+nothing else, so it encodes with the edition already saved. The advice said "paste its ASIN, then
+press Convert" in six places: the narrator conflict, no catalog match, the generic hold, NONE,
+COLLECTION and LOW. Following it converted the book with the previous match. The confirmation named
+the book but not the edition, so there was no chance to notice.
+
+**What changed.**
+- `web.py` JS: new `abAsinPending(scope)` compares the box with the saved ASIN (`data-saved-asin`),
+  ignoring spaces and case. New `abAsinTyped` runs on `input` in the box. While an ASIN is pending,
+  it turns off every `button[data-force]` in the window, and their tooltip names the ASIN and says
+  to apply it first. If **Convert** is pressed with one pending anyway, nothing is sent: a toast
+  says to press Choose the exact Audible edition, which gets the focus.
+- `web.py` confirmation: it reads "Convert “Title” anyway with the Audible edition B0… (“Match
+  title”, read by Narrator)?". The label comes from new `edition_label(unit, data)`. It shows the
+  saved ASIN, plus a title and narrator only when the recorded match is for that same ASIN, so it
+  never borrows another edition's details. The book window's Convert and the row **⋮** menu's
+  Convert both carry `data-edition`.
+- `advice.py`: the six lines now say to paste the ASIN and press **Choose the exact Audible
+  edition**. "Press Convert to keep {asin}" and the other press-Convert options for the existing
+  match are unchanged.
+- `docs/using.md`: the Match tab bullet says a pasted ASIN takes effect only through Choose the
+  exact Audible edition, that Convert is off while one is pending, and that the confirmation names
+  the edition. The Not on Audible paragraph adds the Choose step.
+
+**Tests (red before, green after).** New `tests/test_ux5_convert_uses_saved_edition.py`, 10 tests:
+- 4 node-harness tests run the real `abAsinPending`, `abAsinTyped` and `abUnitAction`:
+  - an unapplied ASIN sends nothing, shows no confirmation, shows the toast and focuses Choose;
+  - typing turns Convert off, and typing the saved ASIN back (case and spaces aside) turns it on
+    again with its old tooltip;
+  - the confirmation names the edition and posts the same `force` body as before;
+  - the row menu (no ASIN box) still confirms and names the edition.
+- 3 test `edition_label`, 2 test the rendered book window and kebab markup, and 1 checks that none
+  of the five advice cases says "ASIN … then press Convert".
+
+With the new test on `72d1b09`'s `audiobind/` (`git checkout HEAD~1 -- audiobind`, then restored):
+`Ran 10 tests ... FAILED (failures=6, errors=8)`. With the fix, it passes together with
+`test_ux4_no_catalog_convert`, `test_narrator_hold_advice`, `test_advice`, `test_advice_short_reason`
+and `test_f09_queued_toast`: `Ran 58 tests ... OK`.
+
+**Gate** (runner `/tmp/wq-2026-12-25-ux-5-gate.py`, log `/tmp/wq-2026-12-25-ux-5-gate.log`):
+
+```
+HEAD fe16a77
+
+$ python3 -m unittest discover -s tests -q
+Ran 4988 tests in 1318.291s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .               # ruff from ~/.local/bin (not on PATH)
+All checks passed!
+```
+
+The first gate run (on `5c763ef`) was red: `Ran 4988 tests ... FAILED (failures=1)`. The failure
+was `test_advice_names_real_buttons.test_every_press_names_a_real_button`. It allows "press X" only
+for labels in `BOOK_BUTTONS`, and that list had no "Choose the exact Audible edition", because the
+old copy said "Open Choose…", never "press". The button is real: the ASIN row's
+`>Choose the exact Audible edition</button>`. I added it to `BOOK_BUTTONS`, asserted its
+`</button>` exists in `test_the_labels_exist_on_the_page`, and amended the fix commit to
+`fe16a77`. The run above is the rerun on `fe16a77`.
+
+The stderr lines "watcher test (…) failed" in the suite and verify-page are stubbed failures that
+those tests trigger on purpose (as in ux-4). `ruff check` on `advice.py` and the new test is clean.
+No line added to `web.py` is longer than 110. I did not run `tests.matchbench`: only UI behaviour
+and copy changed, nothing in matching, tiering or unit selection.
+
+**Needs decision (owner):**
+- The server does not check anything for `force`. A stale page (another tab saved a different ASIN)
+  would still name the ASIN it was rendered with. One option is for Convert to send the edition it
+  names, and for the server to refuse when the saved ASIN differs. That changes the API, so I left
+  it for you.
+- On a Not on Audible book (no saved ASIN), the confirmation has no edition to name. It keeps the
+  ux-4 line "A book with no Audible entry is not converted - paste its ASIN first".
+
 ## 2026-12-25-ux-4 — HIGH UX — Convert promises a folder-name fallback that cannot run
 
 Target `pass/wq-2026-12-25-ux-4` in `/opt/data/wt-wq-2026-12-25-ux-4`, base `8ea29a6`, fix commit
