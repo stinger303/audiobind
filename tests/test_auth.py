@@ -179,6 +179,42 @@ class AuthLiveTests(LiveServerCase):
         self.assertIn(b"--ab-bg", inline_assets(body.decode()).encode())  # the app's dark theme
         self.assertEqual(self.raw("/favicon.svg")[0] in (200, 404), True)
 
+    def _assert_icon_not_library(self, path, method="GET"):
+        """2026-12-26-web-1: an exempt icon path, however spelled, is the icon (or 404), never the page."""
+        req = urllib.request.Request(self.base + path, method=method)
+        try:
+            with OPENER.open(req, timeout=10) as resp:
+                status, headers, body = resp.status, resp.headers, resp.read()
+        except urllib.error.HTTPError as exc:
+            status, headers, body = exc.code, exc.headers, exc.read()
+            exc.close()
+        self.assertIn(status, (200, 404), path)
+        self.assertNotIn("text/html", headers.get("Content-Type", ""), path)
+        self.assertNotIn(b"Author/Book", body, path)
+        self.assertNotIn(b"<html", body.lower(), path)
+
+    def test_trailing_slash_on_icon_never_serves_the_library(self):
+        CONFIG.auth_token = TOKEN
+        for path in ("/favicon.svg/?status=all", "/icon.svg/", "/favicon.svg//", "/icon.svg/?view=list"):
+            self._assert_icon_not_library(path)
+            self._assert_icon_not_library(path, method="HEAD")
+
+    def test_trailing_slash_on_icon_never_serves_the_library_before_setup(self):
+        CONFIG.auth_token = ""  # no account and no token: the setup-pending exemptions
+        for path in ("/favicon.svg/?status=all", "/icon.svg/"):
+            self._assert_icon_not_library(path)
+
+    def test_unhandled_public_path_is_404_not_the_library(self):
+        from audiobind import web
+
+        CONFIG.auth_token = TOKEN
+        exempt = web.Handler.AUTH_EXEMPT + ("/public-probe",)
+        with mock.patch.object(web.Handler, "AUTH_EXEMPT", exempt), \
+                mock.patch.object(web.Handler, "SETUP_EXEMPT", exempt + ("/setup", web.Handler.HEALTH_PATH)):
+            status, _, body = self.raw("/public-probe/?status=all")
+        self.assertEqual(status, 404)
+        self.assertNotIn(b"Author/Book", body)
+
     # -- login flow ------------------------------------------------------------------------
 
     def test_login_sets_strict_httponly_cookie_and_grants_access(self):

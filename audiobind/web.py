@@ -14164,7 +14164,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith(ASSET_PREFIX):
             self._send_asset(path)
             return
-        if path in ("/favicon.svg", "/icon.svg"):
+        # 2026-12-26-web-1: the path _auth_status exempted (trailing slashes stripped), never the raw one
+        if path.rstrip("/") in ("/favicon.svg", "/icon.svg"):
             icon = ICON_PATH
             if icon.exists():
                 self._send(200, icon.read_bytes(), "image/svg+xml")
@@ -14314,6 +14315,11 @@ class Handler(BaseHTTPRequestHandler):
         if path.rstrip("/") == "/api" or path.startswith("/api/"):
             # an API client asked for something that does not exist: JSON, never the page shell
             self._send(404, b'{"error":"That is not here any more. Reload the page."}', "application/json")
+            return
+        if path.rstrip("/") in self.SETUP_EXEMPT:
+            # 2026-12-26-web-1: a path let through without sign-in that no handler above answered is a
+            # 404 - never the library page, which carries titles, authors, paths and counts
+            self._send(404, b"not found", "text/plain")
             return
         body = render(self.state, status, params.get("q", ""), params.get("view", ""), params.get("book", ""),
                       _page_number(params.get("page")), params.get("series", ""), params.get("source", ""))
