@@ -1810,6 +1810,10 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         f"  {audit.confidence:6} {audit.hours:>6.2f}h {unit.n_files:>3}f  "
         f"{audit.match.product.title if audit.match.product else '-'}"
     )
+    if force and not audit.match.product and not audit.catalogue_unreachable:
+        # 2026-12-25-ux-4: Convert anyway skips the checks, not the catalog entry - with nothing to
+        # label the book with, it stays wherever the branches below put it
+        log("  not converted: Convert needs an Audible entry - paste this book's ASIN first")
 
     if audit.catalogue_unreachable:
         log(f"  retry later: {audit.catalogue_unreachable}")

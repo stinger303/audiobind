@@ -151,6 +151,11 @@ A book graded Low says why, and the reason ends *graded LOW, not converted autom
 press **Convert** and the book is converted, that ending becomes *graded LOW, converted because
 you asked*. The reason itself (the runtime gap, the collection, the series evidence) stays on the row.
 
+**Convert** skips the checks, not the catalog entry. A book Audible returned nothing for (**Not on
+Audible**) has nothing to label it with, so pressing **Convert** leaves it in Review and the log says
+*Convert needs an Audible entry*. Find the book on Audible and paste its ASIN with **Use this ASIN**,
+or leave it in Review. The folder name alone is never used as the book's metadata.
+
 The status page is also the control panel:
 
 | Button | What it does |

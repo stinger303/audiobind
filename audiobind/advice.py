@@ -103,8 +103,8 @@ GROUP_REASONS = {
     ),
     "not_on_audible": (
         "Review",
-        "We couldn't find these books on Audible. Paste the right ASIN, or convert them with "
-        "the folder name.",
+        "We couldn't find these books on Audible. Converting needs an Audible entry, so paste "
+        "the right ASIN for each one - or leave it here in Review.",
     ),
     "collection": (
         "Review",
@@ -453,8 +453,9 @@ def _explain_base(
         if confidence == "NONE":
             return (
                 "We couldn't find this book on Audible, so there's nothing trustworthy to label it with.",
-                "Find it on Audible and paste its ASIN, then press Convert. Or press Convert "
-                "now to go with the folder name.",
+                "Converting needs an Audible entry to label the book with - it can't go ahead on "
+                "the folder name alone. Find the book on Audible, paste its ASIN and press Convert, "
+                "or leave it here in Review.",
             )
         if confidence == "COLLECTION":
             return (

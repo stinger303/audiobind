@@ -1893,6 +1893,7 @@ function abUnitAction(btn, action) {
     if (!confirm('Convert \\u201c' + abBookTitle(el.dataset.path) + '\\u201d anyway?\\n\\n' +
                  'This skips the checks that flagged the book (such as confidence or runtime) and ' +
                  'starts encoding it. If it was already converted it is encoded again. ' +
+                 'A book with no Audible entry is not converted - paste its ASIN first. ' +
                  'Encoding can take a long time.')) return;
     note = 'queued - converting…';
   } else if (action === 'replace') {
