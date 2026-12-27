@@ -1875,6 +1875,29 @@ function abSettleUnit(path, done) {
   setTimeout(poll, 500);
 }
 
+// 2026-12-25-ux-5: only Choose the exact Audible edition saves the ASIN box; Convert sends the book
+// path alone and encodes with the edition already saved. An ASIN typed or pasted but not yet applied
+// is named here, and while one is pending Convert is off.
+function abAsinPending(scope) {
+  const input = scope && scope.querySelector ? scope.querySelector('input[data-asin]') : null;
+  if (!input) return '';
+  const typed = String(input.value || '').trim().toUpperCase();
+  const saved = String(input.getAttribute('data-saved-asin') || '').trim().toUpperCase();
+  return typed && typed !== saved ? typed : '';
+}
+function abAsinTyped(input) {
+  const scope = input.closest('section.dd') || input.closest('[data-path]');
+  if (!scope) return;
+  const pending = abAsinPending(scope);
+  scope.querySelectorAll('button[data-force]').forEach(b => {
+    if (b.dataset.idleTitle === undefined) b.dataset.idleTitle = b.title;
+    b.disabled = !!pending;
+    b.title = pending
+      ? 'Press Choose the exact Audible edition to apply ' + pending + ' first - Convert uses the ' +
+        'edition already saved.'
+      : b.dataset.idleTitle;
+  });
+}
 function abUnitAction(btn, action) {
   const el = btn.closest('[data-path]');
   if (!el) return;
@@ -1890,7 +1913,18 @@ function abUnitAction(btn, action) {
     }
     note = 'setting ASIN ' + body.asin + ' - re-checking…';
   } else if (action === 'force') {
-    if (!confirm('Convert \\u201c' + abBookTitle(el.dataset.path) + '\\u201d anyway?\\n\\n' +
+    // 2026-12-25-ux-5: Convert encodes with the edition already saved, never with the box
+    const pending = abAsinPending(el);
+    if (pending) {
+      abToast('Press Choose the exact Audible edition to apply ' + pending + ' first. ' +
+              'Convert uses the edition already saved, not the one in the box.');
+      const choose = el.querySelector('.ab-pinrow button[data-enter]');
+      if (choose) choose.focus();
+      return;
+    }
+    const edition = ((btn && btn.dataset) || {}).edition || '';
+    if (!confirm('Convert \\u201c' + abBookTitle(el.dataset.path) + '\\u201d anyway' +
+                 (edition ? ' with the Audible edition ' + edition : '') + '?\\n\\n' +
                  'This skips the checks that flagged the book (such as confidence or runtime) and ' +
                  'starts encoding it. If it was already converted it is encoded again. ' +
                  'A book with no Audible entry is not converted - paste its ASIN first. ' +
@@ -4854,7 +4888,23 @@ INGEST_BADGE = (
 )
 
 
-def kebab_menu(unit) -> str:
+def edition_label(unit, data=None) -> str:
+    """2026-12-25-ux-5: the Audible edition Convert will use, for its confirmation: the saved ASIN,
+    and the title and narrators recorded for it when the recorded match is that same ASIN."""
+    asin = str(getattr(unit, "asin", "") or "").strip()
+    if not asin:
+        return ""
+    match = (data or {}).get("match") if isinstance(data, dict) else None
+    match = match if isinstance(match, dict) else {}
+    if str(match.get("asin") or "").strip().upper() != asin.upper():
+        return asin
+    title = str(match.get("title") or "").strip()
+    narrators = "; ".join(str(n) for n in (match.get("narrators") or []) if n)
+    bits = [b for b in (f"“{title}”" if title else "", f"read by {narrators}" if narrators else "") if b]
+    return asin + (" (" + ", ".join(bits) + ")" if bits else "")
+
+
+def kebab_menu(unit, data=None) -> str:
     """The row's one action menu (LIBRARY-REDESIGN: hidden until the row is hovered or focused).
 
     Exactly the actions that already exist: check match, convert, use this ASIN, delete. Opening
@@ -4874,6 +4924,7 @@ def kebab_menu(unit) -> str:
         "the confidence. An ASIN you set is kept. It still follows your auto-convert rules.\">"
         "Check match</button>"
         '<button type="button" role="menuitem" data-act="force" data-on-click="abMenuPick(this)" '
+        f'data-edition="{_attr(edition_label(unit, data))}" '
         'title="Convert this book even though the automatic checks flagged it.">Convert</button>'
         '<button type="button" role="menuitem" data-act="asin" data-on-click="abMenuPick(this)" '
         'title="Open the book to paste the exact Audible edition (its ASIN).">Use this ASIN</button>'
@@ -11416,9 +11467,10 @@ def render_detail(state, unit) -> str:
     actions = (
         '<div class="ab-pinrow">'
         + '<span class="ab-pinlab">Paste the ASIN, the code for this edition on Audible.</span>'
-        + '<input data-asin value="{av}" placeholder="ASIN, e.g. B005EHN61O" '
+        + '<input data-asin value="{av}" data-saved-asin="{av}" placeholder="ASIN, e.g. B005EHN61O" '
         'aria-label="ASIN, the code for this edition on Audible" '
         'autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" '
+        'data-on-input="abAsinTyped(this)" '
         'data-on-keydown="abEnterClicks(event,this)">'.format(av=_attr(unit.asin or ""))
         + asin_btn
         + lock_chip("asin", "asin" in locked)
@@ -11498,7 +11550,9 @@ def render_detail(state, unit) -> str:
         "rules. An ASIN you set is kept.\" "
         "data-on-click=\"abUnitAction(this,'recheck')\">Check match</button>"
         '<button type="button" class="warn" title="Convert this book even though the automatic checks '
-        "flagged it.\" data-on-click=\"abUnitAction(this,'force')\">Convert</button>"
+        'flagged it." data-force '
+        f'data-edition="{_attr(edition_label(unit, data))}" '
+        "data-on-click=\"abUnitAction(this,'force')\">Convert</button>"
         '<button type="button" title="Paste the exact Audible edition (its ASIN) for this book." '
         'data-on-click="abUseAsin(this)">Use this ASIN</button>'
         + replace_button
@@ -11854,7 +11908,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             f'<td class="ab-statuscell">{status_pill(unit.status)}{replacement_tag(unit.path)}</td>'
             f'{why_cell}'
             f'<td class="ab-match"{match_attr}>{match_html}</td>'
-            f'<td class="ab-actcol">{kebab_menu(unit)}</td></tr>'
+            f'<td class="ab-actcol">{kebab_menu(unit, detail_data)}</td></tr>'
         )
 
     # P7: no book window is built here. The page holds one empty dialog; opening a row fetches that book's

@@ -88,7 +88,10 @@ Clicking a book (or Enter on a focused row) opens its window: cover, status, mat
   conversion failed or was interrupted.
 - **Match** - how it was matched, and where you change that: the match evidence and the runtime
   comparison, the ASIN box, the other editions with **Use this edition**, and the **Metadata**
-  overrides. Decide which edition to use here.
+  overrides. Decide which edition to use here. A pasted ASIN takes effect only when you press
+  **Choose the exact Audible edition**: **Convert** always uses the edition already saved. While
+  the box holds an ASIN you haven't applied, **Convert** is turned off. Its confirmation names
+  the edition it will use (ASIN, title and narrator).
 - **Files** - your source files and what the conversion made (or will make), and the
   **Publication quarantine** section when one applies.
 - **History** - what Audiobind keeps about the book: its status and since when, the last message,
@@ -153,7 +156,8 @@ you asked*. The reason itself (the runtime gap, the collection, the series evide
 
 **Convert** skips the checks, not the catalog entry. A book Audible returned nothing for (**Not on
 Audible**) has nothing to label it with, so pressing **Convert** leaves it in Review and the log says
-*Convert needs an Audible entry*. Find the book on Audible and paste its ASIN with **Use this ASIN**,
+*Convert needs an Audible entry*. Find the book on Audible, paste its ASIN with **Use this ASIN** and press
+**Choose the exact Audible edition**,
 or leave it in Review. The folder name alone is never used as the book's metadata.
 
 The status page is also the control panel:

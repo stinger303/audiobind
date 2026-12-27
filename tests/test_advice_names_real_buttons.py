@@ -40,7 +40,10 @@ class VocabularyTests(unittest.TestCase):
 #: 2026-12-17-ux-12: the labels a book's recovery copy may tell someone to press - the detail window's
 #: action row and row menu (Convert, Check match, Use this ASIN, Re-download) and the Library toolbar's
 #: scan button. "Retry now", "Convert anyway" and "Scan now" are not on a library book's screen.
-BOOK_BUTTONS = ("Convert", "Check match", "Scan for new books", "Use this ASIN", "Re-download")
+#: 2026-12-25-ux-5: "Choose the exact Audible edition" is the Match tab's ASIN-row button, the only
+#: control that applies a pasted ASIN, so copy that says to paste one names it.
+BOOK_BUTTONS = ("Convert", "Check match", "Scan for new books", "Use this ASIN", "Re-download",
+                "Choose the exact Audible edition")
 OLD_LABELS = ("Retry now", "Convert anyway", "Scan now", "scan again")
 
 
@@ -99,6 +102,7 @@ class RecoveryCopyNamesTheScreensButtons(unittest.TestCase):
             self.assertIn(label, PAGE, f"{label} is named in the advice but is not a control")
         self.assertIn(">Check match</button>", PAGE)
         self.assertIn(">Convert</button>", PAGE)
+        self.assertIn(">Choose the exact Audible edition</button>", PAGE)
         self.assertIn('"Scan for new books"', PAGE)
 
     def test_no_explanation_names_an_old_button(self):

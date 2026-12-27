@@ -381,7 +381,7 @@ def _explain_base(
         return (
             f"{note[0].upper()}{note[1:]}. Nothing in the catalog looked like this folder's title, "
             "so no other book's title was put on it.",
-            "Find the book on Audible and paste its ASIN, then press Convert.",
+            "Find the book on Audible, paste its ASIN and press Choose the exact Audible edition.",
         )
 
     conflict = narrator_conflict(note, detail) if status == "held" else {}
@@ -394,15 +394,14 @@ def _explain_base(
             f"Your files are read by {mine}{where}, but the Audible edition we found, {asin}, is "
             f"read by {theirs}. A different narrator means a different recording, so this is a "
             "question of which edition you have - the runtime is not what held it.",
-            f"Open Choose the exact Audible edition and pick the one read by {mine}, or paste its "
-            f"ASIN, then press Convert. Sure your copy is the one read by {theirs}? Press Convert "
-            f"to keep {asin}.",
+            f"Paste the ASIN of the edition read by {mine} and press Choose the exact Audible edition. "
+            f"Sure your copy is the one read by {theirs}? Press Convert to keep {asin}.",
         )
 
     if status == "held":
         options = (
             "Sure the files are complete? Press Convert. Wrong edition in the "
-            "catalog? Paste the right ASIN, then press Convert."
+            "catalog? Paste the right ASIN and press Choose the exact Audible edition."
         )
         bad, total = _unreadable(note, detail)
         if bad:
@@ -454,19 +453,19 @@ def _explain_base(
             return (
                 "We couldn't find this book on Audible, so there's nothing trustworthy to label it with.",
                 "Converting needs an Audible entry to label the book with - it can't go ahead on "
-                "the folder name alone. Find the book on Audible, paste its ASIN and press Convert, "
-                "or leave it here in Review.",
+                "the folder name alone. Find the book on Audible, paste its ASIN and press Choose "
+                "the exact Audible edition, or leave it here in Review.",
             )
         if confidence == "COLLECTION":
             return (
                 "This folder looks like several books bundled together, not one title.",
                 "Split it into one folder per book and press Scan for new books - or set it "
-                "to one exact Audible entry with its ASIN and press Convert.",
+                "to one exact Audible entry: paste its ASIN and press Choose the exact Audible edition.",
             )
         if confidence == "LOW":
             return (
                 "The match we found isn't trustworthy - the folder name and the Audible entry disagree.",
-                "Paste the correct ASIN, then press Convert. Sure the title is right? "
+                "Paste the correct ASIN and press Choose the exact Audible edition. Sure the title is right? "
                 "Press Convert - it skips the check.",
             )
         low_tier = (tier or "high").lower()
