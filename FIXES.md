@@ -1,5 +1,80 @@
 # FIXES — pass/wq-audiobind-F14
 
+## 2026-12-25-ux-4 — HIGH UX — Convert promises a folder-name fallback that cannot run
+
+Target `pass/wq-2026-12-25-ux-4` in `/opt/data/wt-wq-2026-12-25-ux-4`, base `8ea29a6`, fix commit
+`757c9b5`. Source `review-2026-12-25-ux-d9fa97c.md`. I confirmed the cited text at HEAD.
+`advice.py:453-457` matched. The other cited lines had moved: the forced branch is now at
+`pipeline.py:1830` (`elif force and audit.match.product:`), the Convert confirm is at
+`web.py:1892-1897`, and the same promise is also in `GROUP_REASONS["not_on_audible"]`
+(`advice.py:104-107`).
+
+**Root cause.** Convert anyway converts only when the audit has a catalog product. An empty
+Audible search returns a `Match()` with no product (confidence NONE), so a forced check of that book
+skips the forced branch and ends in `rec("review")`. The row's status and note stay the same. But
+the review advice for NONE said "Or press Convert now to go with the folder name", and the
+"Not on Audible" group line said "or convert them with the folder name". No code path converts a
+book on its folder name alone, so following the advice repeated the same check.
+
+**What changed.**
+- `advice.py`: the NONE review advice now says converting needs an Audible entry and cannot go
+  ahead on the folder name alone. It says to find the book on Audible, paste its ASIN and press
+  Convert, or leave it in Review. The "Not on Audible" group line says the same.
+- `web.py`: the Convert confirm adds "A book with no Audible entry is not converted - paste its
+  ASIN first."
+- `pipeline.py`: a forced check that ends with no product logs "not converted: Convert needs an
+  Audible entry - paste this book's ASIN first". This only adds a log line. The branches after it
+  decide the status exactly as before. It stays quiet when the catalogue is unreachable, because an
+  outage says nothing about whether an entry exists.
+- `docs/using.md`: one paragraph after the Low-grade paragraph says Convert skips the checks, not the
+  catalog entry, and gives the two options.
+
+**Tests (red before, green after).** New `tests/test_ux4_no_catalog_convert.py`, 5 tests:
+- Three check the copy: the NONE advice, the group line and the Convert confirm block.
+- One runs `process_unit(force=True)` with a product-less NONE audit. It expects status `review`,
+  the new log line, no "forced by operator" line, and encode never called.
+- One guard checks that an unreachable catalogue does not get the new line.
+
+Against a `git archive` copy of `8ea29a6` with the new test: `Ran 5 tests ... FAILED (failures=4)`.
+The outage guard passes on both. With the fix, `tests.test_ux4_no_catalog_convert tests.test_advice`
+gives `Ran 19 tests ... OK`, and `tests.test_pipeline_lows` passes too (30 tests together).
+
+**Gate** (runner `/opt/data/briefs/tools/ux4_2026-12-25_gate.py`, log
+`/opt/data/briefs/tools/ux4_2026-12-25_gate.log`):
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 4978 tests in 1322.081s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .               # ruff from ~/.local/bin (not on PATH)
+All checks passed!
+```
+
+The gate ran on `7b99176`. I then amended that commit to `757c9b5`, which only wraps two lines in
+the new test (to avoid adding an E501). After the amend, the new test and `tests.test_advice` are OK.
+`ruff check` on the four touched files gives the same findings as base `8ea29a6`
+(`pipeline.py` E501 1/1, `web.py` E501 269/269, I001 1/1, UP032 1/1, UP037 1/1; runner
+`briefs/tools/ux4_2026-12-25_ruffdiff.py`). verify-page's stderr also shows "watcher test (tracker)
+failed: AssertionError". That is expected: `verify-page.py:714` stubs the tracker client to raise
+it. I did not run `tests.matchbench`: only copy and a log line changed, nothing in matching, tiering
+or unit selection.
+
+**Needs decision (owner):**
+- The Convert button still shows on a Not on Audible book, and after the press the toast says
+  "queued - converting…". The row's status and note do not change, so `abSettleUnit` times out after
+  15 s with no further toast. The log line and the confirm now explain it, but the browser cannot
+  tell this book apart from others. Disabling Convert there, or recording a distinct note, changes
+  the UI or stored state. That is beyond this finding, so I left it for you.
+- Rows already in Review keep no stale copy: the advice is computed when the page renders, so they
+  show the new text straight away.
+
 ## 2026-12-25-ux-3 — HIGH UX — Recovery instructions for a cut-down download point to a missing button
 
 Target `pass/wq-2026-12-25-ux-3` in `/opt/data/wt-wq-2026-12-25-ux-3`, base `d6fc0a6`, fix commit
