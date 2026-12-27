@@ -1,5 +1,102 @@
 # FIXES — pass/wq-audiobind-F14
 
+## 2026-12-26-web-1 — HIGH SECURITY — A trailing slash on a public icon URL bypasses sign-in
+
+Target `pass/wq-2026-12-26-web-1` in `/opt/data/wt-wq-2026-12-26-web-1`, base `f5349b8`, fix commit
+`aa4f270`. Source `review-2026-12-26-web-2a6c08f.md`. I confirmed the cited code at HEAD:
+`_auth_status` exempts `path.rstrip("/")` against `AUTH_EXEMPT`/`SETUP_EXEMPT` (`web.py:13758-13762`).
+But `do_GET` matched the icon on the raw path, `if path in ("/favicon.svg", "/icon.svg")`
+(`web.py:14167`). So `/favicon.svg/?status=all` got through without sign-in, missed the icon
+handler, and fell through to `render(self.state, ...)`, the full library page.
+
+**Root cause.** Authorization and dispatch used two different spellings of the path. Also, nothing
+stopped an exempt path that no handler answered from reaching the library page.
+
+**What changed** (`audiobind/web.py`, `do_GET` only):
+- The icon route matches `path.rstrip("/")`, the same normalized path auth exempted. `/favicon.svg/`
+  and `/icon.svg//` now serve the icon (or `404 no icon`), with or without sign-in.
+- Defence in depth: just before the library-page fallback, a path whose normalized form is in
+  `SETUP_EXEMPT` (a superset of `AUTH_EXEMPT` plus `/setup` and `/healthz`) answers `404 not found`
+  as text/plain. A public route added later without a handler cannot serve library data. HEAD goes
+  through `do_GET`, so it is covered too.
+- I checked the other exempt routes for the same mismatch and found none. `/login` and `/setup`
+  are dispatched on `rstrip("/")`. GET `/logout` gets 405 from `_refuse_get_on_post_only`, which
+  also strips. `/healthz` is dispatched by `startswith`. `do_POST` normalizes once and uses that for
+  both auth and dispatch, and ends in a JSON 404.
+
+**Tests (red before, green after).** In `tests/test_auth.py`, `AuthLiveTests`, 3 new tests on a live
+server holding a library unit `Author/Book`:
+- `test_trailing_slash_on_icon_never_serves_the_library`: signed out with auth on, GET and HEAD of
+  `/favicon.svg/?status=all`, `/icon.svg/`, `/favicon.svg//` and `/icon.svg/?view=list`. Each must
+  be 200 or 404, not text/html, with no `<html` and no `Author/Book` in the body.
+- `test_trailing_slash_on_icon_never_serves_the_library_before_setup`: the same checks with no
+  account and no token (the setup-pending exemptions).
+- `test_unhandled_public_path_is_404_not_the_library`: patches a handler-less `/public-probe` into
+  both exempt lists, and asserts GET `/public-probe/?status=all` is 404 with no library data.
+
+Run against `f5349b8`'s code (a `git archive HEAD` copy with only the new `tests/test_auth.py` added;
+runner `/tmp/wq_2026_12_26_web_1_failbefore.py`):
+
+```
+FAIL: test_trailing_slash_on_icon_never_serves_the_library
+AssertionError: 'text/html' unexpectedly found in 'text/html; charset=utf-8' : /favicon.svg/?status=all
+FAIL: test_trailing_slash_on_icon_never_serves_the_library_before_setup
+AssertionError: 'text/html' unexpectedly found in 'text/html; charset=utf-8' : /favicon.svg/?status=all
+FAIL: test_unhandled_public_path_is_404_not_the_library
+AssertionError: 200 != 404
+Ran 3 tests in 1.624s
+FAILED (failures=3)
+```
+
+With the fix: `python3 -m unittest tests.test_auth tests.test_favicon tests.test_account_web -q` →
+`Ran 121 tests in 56.512s OK`.
+
+**Gate** on `aa4f270` (runner `/tmp/wq_2026_12_26_web_1_gate.py`, log `/tmp/wq-2026-12-26-web-1-gate.txt`):
+
+```
+HEAD aa4f270
+
+$ python3 -m unittest discover -s tests -q
+exit 0 (1347s)
+Ran 4991 tests in 1344.186s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+exit 0 (2s)
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .   # /home/hermes/.hermes/home/.local/bin/ruff, HEAD aa4f270
+exit 0
+All checks passed!
+```
+
+Gate history, as it happened:
+- The first gate run, on the pre-amend commit `89198fa`, was stopped about 2 minutes in, before any
+  results. One added docstring was 112 characters, over the 110 limit. I shortened it (no change
+  in behaviour) and amended to `aa4f270`.
+- The `aa4f270` run passed the suite and verify-page. Then the runner crashed on its ruff step: it
+  built a doubled `~/.hermes/home/.hermes/home/.local/bin/ruff` path (FileNotFoundError), so ruff
+  never ran. I ran that step alone on the same `aa4f270` with
+  `/tmp/wq_2026_12_26_web_1_ruff.py`, which is the ruff block above.
+
+The stderr lines "watcher test (…) failed" and "the tracker could not be reached" are stubbed
+failures that those tests trigger on purpose. No added line is over 110 characters (the longest is
+109). I did not run `tests.matchbench`: only HTTP routing changed, nothing in matching, tiering or
+unit selection.
+
+**Needs decision (owner):**
+- The new fallback returns a plain-text `404 not found` for an exempt path that no handler answered.
+  If you want one 404 body format across the server (HTML for pages, JSON for `/api`), that is a
+  separate choice. I did not pick one.
+- Other GET routes still match on the raw path (`startswith("/cover")`, `startswith("/api/units")`,
+  `startswith("/settings")`, `path in ("/series", "/series/")`). None of them is exempt, so all of
+  them still require sign-in and none can bypass it. Moving every dispatch to one normalized path
+  would be a wider refactor than this finding needs.
+
 ## 2026-12-25-ux-5 — HIGH UX — Convert can ignore the ASIN the operator just pasted
 
 Target `pass/wq-2026-12-25-ux-5` in `/opt/data/wt-wq-2026-12-25-ux-5`, base `72d1b09`, fix commit
