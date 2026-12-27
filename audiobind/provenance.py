@@ -306,7 +306,10 @@ def abridged_hold_note(blocked: dict) -> str:
     AB-EDITION-GUARD-B: ``signal`` says what is known. "length": the edition is materially shorter than
     the pin, and the note says "cut-down reading" with both numbers - never "abridged", which nothing
     said. "label" (or a detail stored before pass B, which has no signal): the catalogue or the title
-    calls that edition abridged."""
+    calls that edition abridged.
+
+    2026-12-25-ux-3: the action is :func:`cut_down_recovery` - the same steps the Wishlist row shows
+    (it carries this note) and docs/using.md give."""
     label = _label(blocked.get('from_title', ''), blocked.get('from_asin', ''))
     asin, title = blocked.get('asin', ''), blocked.get('title', '')
     hours = float(blocked.get('hours') or 0)
@@ -316,12 +319,24 @@ def abridged_hold_note(blocked: dict) -> str:
         return (f"{label} - that edition is {from_hours:.2f}h and this file is {file_hours:.2f}h. "
                 f"The only edition this file fits is \"{title}\" ({asin}) at {hours:.2f}h against the "
                 f"{from_hours:.2f}h this book is listed at - a cut-down reading, not another edition of "
-                f"the same book, so it was not re-pinned to {asin}. Delete the file and Retry to fetch "
-                "the full reading.")
+                f"the same book, so it was not re-pinned to {asin}. " + cut_down_recovery())
     return (f"{label} - that edition is {from_hours:.2f}h and this file is {file_hours:.2f}h. The only "
             f"edition that fits is \"{title}\" ({asin}) at {hours:.2f}h, which the catalogue labels "
             f"abridged, so this download looks like a cut-down reading and was not re-pinned to {asin}. "
-            "Delete the file and Retry to fetch the full reading.")
+            + cut_down_recovery())
+
+
+def cut_down_recovery(client: str = "") -> str:
+    """2026-12-25-ux-3: how to replace a held cut-down download with the full reading. A held download's
+    Wishlist row is ``downloaded``, so it offers Re-queue (Retry is only for not found / error rows).
+    Removing the book in Audiobind deletes nothing from the watch folder and leaves the torrent seeding,
+    so the copy has to go in the download client first, or Re-queue fetches a second one beside it.
+    ``client``: the download client's name; "" = the one the watcher is set to use."""
+    client = client or watcher.client_label()
+    return (f"To fetch the full reading, first remove this torrent and its files in {client}: removing "
+            f"the book in Audiobind keeps the files in the watch folder and the torrent seeding in "
+            f"{client}. Then press Re-queue on its Wishlist row - without that first step, Re-queue can "
+            "send a second copy beside this one.")
 
 
 def narrator_conflict_note(file_narrator: str, asin: str, catalog_narrators) -> str:

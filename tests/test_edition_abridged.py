@@ -4,7 +4,8 @@ Live case, measured 2026-12-08: ingest:David Baldacci - Divine Justice, one file
 pinned the unabridged B002V8KKTK (11.55 h); the rip was the abridged reading, so the only edition that
 fit was B002V0Q7SG (5.97 h, Audible format_type "abridged"), and AB-EDITION-RESOLVE moved the pin onto
 it. The book was published as the abridgement. Now the pin stays, the editions are listed, the row is
-held by the runtime gate and the note says to delete the file and fetch the full reading.
+held by the runtime gate and the note says how to fetch the full reading (2026-12-25-ux-3: remove the
+torrent and its files in the download client, then Re-queue - the held row offers no Retry).
 
 AB-EDITION-GUARD-B: catalog.search never asks Audible for format_type, so on live data every candidate
 arrives unlabelled and plainly titled; the guard decides by length (matching.is_short_edition). World War
@@ -222,6 +223,17 @@ class TestLengthDecides(MatchingCase):
         self.assertEqual(matching._cut_down_signal(pick, pin), "")
 
 
+def assert_recovery(case, note, client="qBittorrent"):
+    """2026-12-25-ux-3: the note's action names the download client, the files that stay and Re-queue
+    - never Retry, which a held download's ``downloaded`` Wishlist row does not offer."""
+    for figure in (f"first remove this torrent and its files in {client}",
+                   "keeps the files in the watch folder and the torrent seeding",
+                   "press Re-queue on its Wishlist row", "a second copy"):
+        case.assertIn(figure, note)
+    case.assertNotIn("Retry", note)
+    case.assertNotIn("Delete the file", note)
+
+
 class TestNoteAndProduct(unittest.TestCase):
     def test_the_note_names_both_lengths_both_asins_and_the_action(self):
         note = provenance.abridged_hold_note({
@@ -230,7 +242,8 @@ class TestNoteAndProduct(unittest.TestCase):
         })
         for figure in (FULL, SHORT, "11.55h", "5.97h", "5.98h", "abridged"):
             self.assertIn(figure, note)
-        self.assertTrue(note.endswith("Delete the file and Retry to fetch the full reading."))
+        assert_recovery(self, note)
+        self.assertTrue(note.endswith(provenance.cut_down_recovery()))
 
     BLOCKED = {"from_asin": FULL, "from_title": "Divine Justice", "from_hours": 11.55,
                "asin": SHORT, "title": "Divine Justice", "hours": 5.97, "file_hours": 5.98, "author": AUTHOR}
@@ -243,7 +256,7 @@ class TestNoteAndProduct(unittest.TestCase):
         self.assertNotIn("abridged", note.lower())
         self.assertNotIn("label", note.lower())
         self.assertEqual(note.count(SHORT), 2)
-        self.assertTrue(note.endswith("Delete the file and Retry to fetch the full reading."))
+        assert_recovery(self, note)
 
     def test_the_label_note_says_the_catalogue_labels_it_abridged(self):
         note = provenance.abridged_hold_note({**self.BLOCKED, "signal": "label"})
@@ -251,9 +264,32 @@ class TestNoteAndProduct(unittest.TestCase):
                        "cut-down reading"):
             self.assertIn(figure, note)
         self.assertEqual(note.count(SHORT), 2)
-        self.assertTrue(note.endswith("Delete the file and Retry to fetch the full reading."))
+        assert_recovery(self, note)
         # a detail stored by pass A has no signal: it was a label, and reads as one
         self.assertEqual(provenance.abridged_hold_note(self.BLOCKED), note)
+
+    def test_the_action_names_the_download_client_the_watcher_uses(self):
+        # 2026-12-25-ux-3: the torrent is removed in the client the watcher sent it to, not always qBittorrent
+        with mock.patch.object(provenance.watcher, "client_kind", return_value="deluge"):
+            for signal in ("length", "label"):
+                note = provenance.abridged_hold_note({**self.BLOCKED, "signal": signal})
+                assert_recovery(self, note, client="Deluge")
+                self.assertNotIn("qBittorrent", note)
+
+    def test_every_action_the_held_wishlist_row_names_is_a_button_on_that_row(self):
+        # 2026-12-25-ux-3: the held download's row is ``downloaded`` and carries the book's note as its
+        # second line (AB-WISHLIST-HELD). It said "Retry", which that row never shows; it names Re-queue
+        from audiobind import watcher, web
+        for signal in ("length", "label"):
+            note = provenance.abridged_hold_note({**self.BLOCKED, "signal": signal})
+            html = web._wishlist_row_html({
+                "asin": FULL, "title": "Divine Justice", "status": "downloaded", "added_at": 1.0,
+                "authors": [AUTHOR], "note": f"{watcher.HELD_NOTE}\n{note}",
+            })
+            self.assertIn("press Re-queue on its Wishlist row", html)
+            self.assertIn('data-on-click="abRequeue(this)">Re-queue</button>', html)
+            self.assertNotIn("abRetry(this)", html)
+            self.assertNotIn("Retry", html)
 
     def test_from_audible_reads_format_type_and_defaults_to_empty(self):
         labelled = Product.from_audible({"asin": SHORT, "format_type": "abridged"})
@@ -287,8 +323,9 @@ class TestScanHolds(ProvenanceCase):
         self.assertEqual(row.asin, FULL)
         self.assertEqual(self.state.get_asin_override(KEY), FULL)
         self.assertEqual(self.encode_calls, [])
-        for figure in (FULL, SHORT, "11.55h", "5.97h", "5.98h", "Retry to fetch the full reading"):
+        for figure in (FULL, SHORT, "11.55h", "5.97h", "5.98h"):
             self.assertIn(figure, row.note)
+        assert_recovery(self, row.note)
         detail = json.loads(row.detail)["match"]
         self.assertEqual(detail["edition_abridged"]["asin"], SHORT)
         self.assertNotIn("edition_resolved", detail)
@@ -305,9 +342,9 @@ class TestScanHolds(ProvenanceCase):
         self.assertEqual(detail["edition_abridged"]["asin"], SHORT)
         self.assertEqual(detail["edition_abridged"]["signal"], "length")
         self.assertNotIn("edition_resolved", detail)
-        for figure in (FULL, SHORT, "5.97h against the 11.55h", "5.98h", "cut-down reading",
-                       "Retry to fetch the full reading"):
+        for figure in (FULL, SHORT, "5.97h against the 11.55h", "5.98h", "cut-down reading"):
             self.assertIn(figure, row.note)
+        assert_recovery(self, row.note)
         self.assertNotIn("abridged", row.note.lower())
 
     def test_an_unlabelled_fit_of_comparable_length_resolves_and_stores_no_edition_abridged(self):
