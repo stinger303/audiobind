@@ -33,9 +33,16 @@ class _Entry:
 
 
 class _Listing:
+    """Stand-in for os.scandir's iterator; os.walk drives it with next(), not just for."""
+
     def __init__(self, path, bad_entries):
         self._it = REAL_SCANDIR(path)
         self._bad = bad_entries
+        self._entries = self._walk()
+
+    def _walk(self):
+        for entry in self._it:
+            yield _Entry(entry) if os.path.abspath(entry.path) in self._bad else entry
 
     def __enter__(self):
         return self
@@ -47,8 +54,10 @@ class _Listing:
         self._it.close()
 
     def __iter__(self):
-        for entry in self._it:
-            yield _Entry(entry) if os.path.abspath(entry.path) in self._bad else entry
+        return self
+
+    def __next__(self):
+        return next(self._entries)
 
 
 def flaky_scandir(unlistable=(), bad_entries=()):
