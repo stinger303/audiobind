@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS runs (
     seen        INTEGER,
     converted   INTEGER,
     held        INTEGER,
-    failed      INTEGER
+    failed      INTEGER,
+    planned     INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS series_cache (
@@ -480,6 +481,10 @@ class State:
                 "AND output IS NULL AND detail=''",
                 (PIN_SOURCE_DOWNLOAD,),
             )
+        # 2026-12-25-ux-2: a dry-run pass plans books without writing them; "converted" counts only
+        # books actually published. Runs from before this column recorded no planned count.
+        if "planned" not in {row[1] for row in self.connection.execute("PRAGMA table_info(runs)")}:
+            self.connection.execute("ALTER TABLE runs ADD COLUMN planned INTEGER NOT NULL DEFAULT 0")
         # 0.18: the watcher's bookkeeping on each wishlist row
         existing = {row[1] for row in self.connection.execute("PRAGMA table_info(wishlist)")}
         for name, ddl in (
@@ -1149,11 +1154,14 @@ class State:
             cursor = self.connection.execute("INSERT INTO runs (started_at) VALUES (?)", (time.time(),))
             return int(cursor.lastrowid)
 
-    def finish_run(self, run_id: int, seen: int, converted: int, held: int, failed: int) -> None:
+    def finish_run(self, run_id: int, seen: int, converted: int, held: int, failed: int,
+                   planned: int = 0) -> None:
+        """``converted`` = books published this pass; ``planned`` = books a dry run would have
+        written (recorded "ready", nothing on disk)."""
         with self._lock:
             self.connection.execute(
-                "UPDATE runs SET finished_at=?, seen=?, converted=?, held=?, failed=? WHERE id=?",
-                (time.time(), seen, converted, held, failed, run_id),
+                "UPDATE runs SET finished_at=?, seen=?, converted=?, held=?, failed=?, planned=? WHERE id=?",
+                (time.time(), seen, converted, held, failed, planned, run_id),
             )
 
     def last_run(self, *, finished_only: bool = False) -> dict | None:

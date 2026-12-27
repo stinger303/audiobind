@@ -354,7 +354,14 @@ class TestScript(unittest.TestCase):
         out.none = run({});
         out.one = run({seen: 1, converted: 1});
         out.long = run({finished_at: 185, seen: 3, held: 1, failed: 2});
+        out.dry = run({seen: 3, planned: 3});
+        out.mixed = run({seen: 3, converted: 1, planned: 2});
         """)
+        # 2026-12-25-ux-2: a dry run's plan is never reported as converted
+        self.assertEqual(out["dry"], "Scan finished in 12 s - 3 new books, nothing converted, "
+                                     "3 planned (dry run - nothing written)")
+        self.assertEqual(out["mixed"], "Scan finished in 12 s - 3 new books, 1 converted, "
+                                       "2 planned (dry run - nothing written)")
         self.assertEqual(out["none"], "Scan finished in 12 s - nothing new, nothing converted")
         self.assertEqual(out["one"], "Scan finished in 12 s - 1 new book, 1 converted")
         self.assertEqual(out["long"],

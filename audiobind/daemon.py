@@ -180,7 +180,7 @@ def scan_once(state: State, force: bool = False) -> dict:
     units = skip_legacy_keys(state, units)
     CONTROL.begin_scan(len(units))
     try:
-        seen = converted = held = failed = 0
+        seen = converted = planned = held = failed = 0
         for index, unit in enumerate(units):
             if CONTROL.paused:
                 log.info("paused - stopping before the next book")
@@ -231,8 +231,11 @@ def scan_once(state: State, force: bool = False) -> dict:
             CONTROL.scan_tick(index + 1)
             current = state.get(unit.state_key)
             status = current.status if current else ""
-            if status in ("converted", "ready") and before != status:
+            # 2026-12-25-ux-2: "ready" is a dry run's plan (nothing written), never a conversion
+            if status == "converted" and before != status:
                 converted += 1
+            elif status == "ready" and before != status:
+                planned += 1
             elif status == "held":
                 held += 1
             elif status == "failed":
@@ -240,11 +243,12 @@ def scan_once(state: State, force: bool = False) -> dict:
     finally:
         CONTROL.end_scan()
 
-    state.finish_run(run_id, seen, converted, held, failed)
+    state.finish_run(run_id, seen, converted, held, failed, planned)
     state.heartbeat()
-    log.info("scan done: %d new, %d converted, %d held, %d failed", seen, converted, held, failed)
+    log.info("scan done: %d new, %d converted, %d planned (dry run), %d held, %d failed",
+             seen, converted, planned, held, failed)
     resolve_wishlist(state)
-    return {"seen": seen, "converted": converted, "held": held, "failed": failed}
+    return {"seen": seen, "converted": converted, "planned": planned, "held": held, "failed": failed}
 
 
 def resolve_wishlist(state: State) -> None:

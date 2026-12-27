@@ -2948,6 +2948,8 @@ function abScanSummary(lr) {
   const found = lr.seen || 0, converted = lr.converted || 0;
   const parts = [found ? found + (found === 1 ? ' new book' : ' new books') : 'nothing new',
                  converted ? converted + ' converted' : 'nothing converted'];
+  // a dry run plans books and writes nothing: never counted as converted (2026-12-25-ux-2)
+  if (lr.planned) parts.push(lr.planned + ' planned (dry run - nothing written)');
   if (lr.held) parts.push(lr.held + ' held');
   if (lr.failed) parts.push(lr.failed + ' failed');
   return 'Scan finished in ' + took + ' - ' + parts.join(', ');
