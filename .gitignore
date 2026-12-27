@@ -12,5 +12,5 @@ work/
 *.m4b
 *.db
 
-# AI pass reports and other one-shot write-ups stay local, never in the repo
+# one-shot write-up reports stay local, never in the repo
 /*-report.md

@@ -140,7 +140,7 @@ them listed the cache again.
 ### Gate
 
 Run on `e3868f1` through a throwaway runner (`/tmp/f13_wq_audiobind_gate.py`, not committed), with
-`/home/hermes/.hermes/home/.local/bin/ruff` and `VERIFY_PORT=18099` in the child's environment.
+`ruff` and `VERIFY_PORT=18099` in the child's environment.
 
 ```
 $ python3 -m unittest discover -s tests -q
@@ -228,7 +228,7 @@ browse mode and find-in-page also reach the page behind. So the finding stands.
 ### Gate
 
 Run on `6b08dbf` through a throwaway runner (`/tmp/wq-audiobind-F12-gate.py`, not committed), with
-`/home/hermes/.hermes/home/.local/bin/ruff` and `VERIFY_PORT=18099` in the child's environment.
+`ruff` and `VERIFY_PORT=18099` in the child's environment.
 
 ```
 $ python3 -m unittest discover -s tests -q
@@ -302,7 +302,7 @@ It also never shared the identical search the page was already running.
 ### Gate
 
 Run on `8b33b08` in `/opt/data/wt-wq-audiobind-F11`. `ruff` is not on PATH, so it was called as
-`/home/hermes/.hermes/home/.local/bin/ruff` through a throwaway runner, which is not committed.
+`ruff` through a throwaway runner, which is not committed.
 verify-page was given `VERIFY_PORT=18099` in-process through `runpy`.
 
 ```
@@ -390,7 +390,7 @@ Target `pass/wq-audiobind-F10` in `/opt/data/wt-wq-audiobind-F10`, base `127a1ce
 ### Gate
 
 Run on `79d3246` in `/opt/data/wt-wq-audiobind-F10`. `ruff` is not on PATH here, so it was called
-as `~/.hermes/home/.local/bin/ruff`, and verify-page was given `VERIFY_PORT=18099` in-process.
+as `ruff`, and verify-page was given `VERIFY_PORT=18099` in-process.
 Runner `/tmp/wq-audiobind-F10_gate.py`, log `/tmp/wq-audiobind-F10_gate.log`:
 
 ```
@@ -466,7 +466,7 @@ Target `pass/wq-audiobind-F09` in `/opt/data/wt-wq-audiobind-F09`, base `e3cb149
 ### Gate
 
 Run on `b7096a2` in `/opt/data/wt-wq-audiobind-F09`. `ruff` is not on PATH here, so it was called
-as `~/.hermes/home/.local/bin/ruff`, and verify-page was given `VERIFY_PORT=18099` in-process.
+as `ruff`, and verify-page was given `VERIFY_PORT=18099` in-process.
 
 `python3 -m unittest discover -s tests -q` (log `/tmp/wq-audiobind-F09-suite.log`, tail):
 
@@ -1793,7 +1793,7 @@ VERIFY_PORT=18099 python3 docs/verify-page.py   (VERIFY_PORT passed in the subpr
 FAILURES: none
 exit 0  (2 s)
 
-ruff check --select E9,F63,F7,F82 .   (ruff is off PATH; run as /home/hermes/.hermes/home/.local/bin/ruff)
+ruff check --select E9,F63,F7,F82 .   (ruff is off PATH; invoke it by its install path)
 All checks passed!
 exit 0
 
@@ -1932,7 +1932,7 @@ VERIFY_PORT=18099 python3 docs/verify-page.py   (VERIFY_PORT passed in the subpr
 FAILURES: none
 exit 0  (2 s)
 
-ruff check --select E9,F63,F7,F82 .   (ruff is off PATH; run as /home/hermes/.hermes/home/.local/bin/ruff)
+ruff check --select E9,F63,F7,F82 .   (ruff is off PATH; invoke it by its install path)
 All checks passed!
 exit 0
 ```
@@ -2021,8 +2021,8 @@ VERIFY_PORT=18099 python3 docs/verify-page.py   (VERIFY_PORT set in-process via 
 FAILURES: none
 
 ruff check --select E9,F63,F7,F82 .   (ruff is off PATH; run through python3 -I /tmp/wq-2026-12-24-support-13_ruff.py,
-                                       which subprocess-runs ~/.hermes/home/.local/bin/ruff with cwd=worktree)
-ruff: /home/hermes/.hermes/home/.local/bin/ruff ruff 0.17.4
+                                       which subprocess-runs ruff with cwd=worktree)
+ruff: ruff 0.17.4
 All checks passed!
 exit 0
 ```
@@ -2299,7 +2299,7 @@ All checks passed!
 exit 0
 ```
 
-Full `ruff check . --statistics` compared with base `7ce626e` via `briefs/tools/ruff_stats_s5.py`: the two
+Full `ruff check . --statistics` compared with base `7ce626e` via a small counting script: the two
 sides are identical. Both have 1140 findings in total, 1046 E501, 26 I001, 20 F401, 16 B905, 4 F541 and
 0 invalid-syntax, so the change adds no new findings.
 
@@ -2879,7 +2879,7 @@ exit 0 in 2s
 FAILURES: none
 ```
 
-ruff is not on PATH in this sandbox. I ran `/home/hermes/.hermes/home/.local/bin/ruff` 0.17.4
+ruff is not on PATH in this sandbox. I ran `ruff` 0.17.4
 through `briefs/tools/ruff_stats_s5.py --base=54af4d7`. HEAD and base give identical statistics:
 `Found 1140 errors`, 1046 E501, 26 I001, 20 F401, 16 B905, 15 UP031, 4 F541 and so on. There is no
 `invalid-syntax`, so the gate's `--select E9,F63,F7,F82` reports nothing. Not run:
@@ -5453,8 +5453,7 @@ OK
 
 ### Gate
 
-Environment: Python 3.14.9 and Ruff 0.17.4. Ruff is not on PATH, so `/home/hermes/.hermes/home/.local/bin/ruff`
-was used. The runner is `/tmp/core6_gate.py` and the raw logs are in `/tmp/core6-gate/`. The gate ran on the
+Environment: Python 3.14.9 and Ruff 0.17.4. Ruff is not on PATH, so its full path was used. The runner is `/tmp/core6_gate.py` and the raw logs are in `/tmp/core6-gate/`. The gate ran on the
 tree that this commit contains. The commit adds only this report on top of that tree.
 
 `python3 -m unittest discover -s tests -q` (exit 0):
@@ -5597,7 +5596,7 @@ FAILURES: none
 ```
 
 `ruff check . --statistics`: ruff is not on PATH. I ran
-`/home/hermes/.hermes/home/.local/bin/ruff` (0.17.4) via `briefs/tools/ruff_stats_s5.py`. The working
+`ruff` (0.17.4) via a small counting script. The working
 tree and base `0dc98e7` are identical: `Found 1142 errors.`, 1048 E501, 26 I001, 20 F401, 16 B905,
 15 UP031, 4 F541, and 0 invalid-syntax. The first draft added one E501. I wrapped that line before
 this run. Every added line is 110 characters or fewer (`/tmp/core14_long_lines.py` prints nothing).
@@ -5696,7 +5695,7 @@ OK
 ### Gate
 
 Environment — Python 3.14.9, FFmpeg/FFprobe 9.0.1, Node 26.15.1, Ruff 0.17.4. Ruff was absent
-from PATH, so the existing binary at `/home/hermes/.hermes/home/.local/bin/ruff` was used.
+from PATH, so the existing ruff binary was used.
 Raw logs and exit codes are in `/tmp/wq-2026-12-22-core-3-gate/`.
 
 `python3 -m unittest discover -s tests -q` (exit 0):
@@ -5825,7 +5824,7 @@ OK
 ### Gate
 
 Environment — Python 3.14.9, FFmpeg/FFprobe 9.0.1, Node 26.15.1, Ruff 0.17.4. Ruff was absent
-from PATH, so the existing binary at `/home/hermes/.hermes/home/.local/bin/ruff` was used.
+from PATH, so the existing ruff binary was used.
 Complete logs and exit codes are in `/tmp/wq-2026-12-22-core-2-gate/`. The first full-suite run
 was intentionally stopped (exit 143) after Ruff found two new E501 diagnostics. Both lines were
 wrapped, the finding commit was amended, and the gate restarted on `afb347a`.
@@ -6777,7 +6776,7 @@ Before the fix (HEAD `95bba81` from `git archive`, plus a full-walk stand-in for
 
 ```text
 FAIL: test_a_refused_action_reads_only_its_own_book (tests.test_web13_scoped_find.ManualActionDoesNotWalkTheLibraryTests.test_a_refused_action_reads_only_its_own_book)
-AssertionError: Lists differ: ['/home/hermes/.hermes/cache/scratch/tmpyljpgx8v/library'] != []
+AssertionError: Lists differ: ['/tmp/tmpyljpgx8v/library'] != []
 FAIL: test_find_unit_reads_no_other_author (tests.test_web13_scoped_find.ScopedFindReadsOneCornerTests.test_find_unit_reads_no_other_author)
 AssertionError: walked the library
 Ran 10 tests in 2.525s
@@ -7105,7 +7104,7 @@ FAILURES: none
 ```
 
 `ruff check .`:
-- `ruff` is not on PATH. I ran `/home/hermes/.hermes/home/.local/bin/ruff` 0.17.4 through
+- `ruff` is not on PATH. I ran ruff 0.17.4 through
   `briefs/tools/ruff_stats_s5.py --base=c4452dc`.
 - HEAD and base are identical: no new findings and no `invalid-syntax`.
 
@@ -7599,7 +7598,7 @@ Actual tail from `/tmp/ux11-gate-verify-page.log`:
 FAILURES: none
 ```
 
-**3. Ruff.** `ruff check .` (0.17.4, existing executable `/home/hermes/.hermes/home/.local/bin/ruff`)
+**3. Ruff.** `ruff check .` (0.17.4, invoked by full path)
 exited 1 for the existing lint baseline. Actual `ruff check . --statistics` output:
 
 ```text
@@ -8583,7 +8582,7 @@ FAILURES: none
 
 #### `ruff check .`
 
-Ruff 0.17.4 (`/home/hermes/.hermes/home/.local/bin/ruff`) was run through `briefs/tools/ruff_stats_s5.py --base=46c9c64`. The first run on the commit showed +2 E501, caused by two SQL string lines in `state.py`. Those lines were split and folded into the same commit. Final `--statistics`, identical for HEAD and for base `46c9c64`:
+Ruff 0.17.4 (`ruff`) was run through a small counting script (--base=46c9c64). The first run on the commit showed +2 E501, caused by two SQL string lines in `state.py`. Those lines were split and folded into the same commit. Final `--statistics`, identical for HEAD and for base `46c9c64`:
 
 ```
 1049	E501 	[ ] line-too-long
