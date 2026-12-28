@@ -253,6 +253,7 @@ body{
 @keyframes ab-rot{to{transform:rotate(360deg)}}
 #ab-scanlive{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ab-amber);}
 #ab-scanlive[hidden]{display:none;}
+#ab-pausednote[hidden]{display:none}
 
 button, .btn{display:inline-flex;align-items:center;gap:6px;position:relative;
   height:30px;padding:0 12px;background:var(--ab-veil-02);
@@ -3029,13 +3030,17 @@ function abScanUI(scan, label, running) {
   }
   if (re) re.disabled = true;
 }
-function abScanIdle() {
+function abScanIdle(paused) {
+  // 2026-12-25-ux-10: paused, the loop drops a scan request (paused_tick clears it), so both
+  // buttons stay disabled as the server renders them and the note points at Resume
   const live = document.getElementById('ab-scanlive');
   const btn = document.getElementById('ab-scanbtn');
   const re = document.getElementById('ab-recheckbtn');
+  const note = document.getElementById('ab-pausednote');
   if (live) live.hidden = true;
-  if (btn && btn.disabled) { btn.disabled = false; btn.textContent = 'Scan for new books'; }
-  if (re) re.disabled = false;
+  if (btn && btn.disabled) { btn.disabled = !!paused; btn.textContent = 'Scan for new books'; }
+  if (re) re.disabled = !!paused;
+  if (note) note.hidden = !paused;
 }
 function abAuthed(r) {
   if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
@@ -3136,7 +3141,8 @@ function tick() {
     abScanFinishedToast(d);
     abMarkEncoding(d);
     const scanning = !!(d.scan && d.scan.scanning);
-    if (scanning) { abScanUI(d.scan, d.scan_label, d.running); abPatchRail(d.rail); } else abScanIdle();
+    if (scanning) { abScanUI(d.scan, d.scan_label, d.running); abPatchRail(d.rail); }
+    else abScanIdle(!!d.paused);
     const active = scanning || !!d.running || !!(d.waiting && d.waiting.length) || moved;
     const bar = document.getElementById('ab-qfill');
     if (!bar) return active ? 'active' : 'idle';
@@ -3500,6 +3506,7 @@ PAGE = """<!doctype html>
     {recheck_button}
     {pause_button}
     {stop_button}
+    {paused_note}
     <div class="ab-preview-control">{dry_button}{dry_note}</div>
     <span id="ab-scanlive" hidden><span class="ab-spin"></span><span id="ab-scanlive-text">Scanning&hellip;</span></span>
     <span class="ab-spacer"></span>
@@ -12017,6 +12024,10 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         'editions list and the chapters. Books still follow the auto-convert rules." '
         "data-on-click=\"act('recheck')\"{di2}>Re-match all&hellip;</button>"
     ).format(di2=" disabled" if (paused or scanning) else "")
+    # 2026-12-25-ux-10: why both are disabled while paused; the status poll shows and hides it
+    paused_note = (
+        '<span class="ab-note" id="ab-pausednote"{h}>Paused - press Resume to scan or re-match.</span>'
+    ).format(h="" if paused else " hidden")
     pause_button = (
         '<button class="btn" title="Finish the book that is encoding, then stop converting '
         'until you press Resume." data-on-click="act(\'resume\')">Resume</button>'
@@ -12135,6 +12146,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         first_run=_first_run_checklist(state, total) if first_run else "",
         pause_button=pause_button,
         stop_button=stop_button,
+        paused_note="" if first_run else paused_note,
         dry_button=dry_button,
         dry_note=dry_note,
         queue_strip=queue_strip,

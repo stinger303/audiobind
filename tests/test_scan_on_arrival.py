@@ -255,6 +255,17 @@ class TestLabels(unittest.TestCase):
             page = web.render(self.state)
         self.assertRegex(page, r'id="ab-scanbtn" disabled>Scanning 3 / 13&hellip;</button>')
 
+    def test_paused_renders_both_buttons_disabled_and_points_at_resume(self):
+        # 2026-12-25-ux-10: paused_tick() drops a scan request, so a paused page offers neither click
+        with mock.patch.object(type(CONTROL), "paused", new_callable=mock.PropertyMock, return_value=True):
+            page = web.render(self.state)
+        self.assertRegex(page, r'id="ab-scanbtn" disabled>Scan for new books</button>')
+        self.assertRegex(page, r'id="ab-recheckbtn"[^>]* disabled>Re-match all&hellip;</button>')
+        self.assertIn('<span class="ab-note" id="ab-pausednote">Paused - press Resume', page)
+        with mock.patch.object(type(CONTROL), "paused", new_callable=mock.PropertyMock, return_value=False):
+            page = web.render(self.state)
+        self.assertIn('id="ab-pausednote" hidden>', page, "running: the note is on the page, hidden")
+
     def test_the_csp_contract_holds_for_the_buttons(self):
         page = web.render(self.state)
         controls = page.split('aria-label="Controls"')[1].split("</section>")[0]
@@ -271,6 +282,7 @@ const mk = (extra) => Object.assign({hidden: false, disabled: false, textContent
 els['ab-scanlive'] = mk({hidden: true});
 els['ab-scanbtn'] = mk({textContent: %(idle)s});
 els['ab-recheckbtn'] = mk();
+els['ab-pausednote'] = mk({hidden: true});
 els['ab-scanlive-text'] = mk();
 const document = {getElementById: id => els[id] || null};
 const toasts = [];
@@ -315,6 +327,27 @@ class TestScript(unittest.TestCase):
         self.assertEqual(out["start"], "Scanning 0 / 0…")
         self.assertEqual(out["idle"], ["Scan for new books", False, False, True])
         self.assertRegex(out["running"][0], r"^Scanning \d+ / \d+…$")
+
+    def test_an_idle_poll_while_paused_keeps_both_buttons_disabled(self):
+        # 2026-12-25-ux-10: the first idle poll after Pause / Stop now used to enable both buttons,
+        # and a click then reloaded with no scan (paused_tick clears the request)
+        out = self.run_js("""
+        const btn = els['ab-scanbtn'], re = els['ab-recheckbtn'], note = els['ab-pausednote'];
+        btn.disabled = true; re.disabled = true;              // as the server renders a paused page
+        abScanIdle(true);
+        out.paused = [btn.textContent, btn.disabled, re.disabled, note.hidden];
+        abScanUI({scanning: true, done: 2, total: 5}, '', false);
+        abScanIdle(true);                                     // a pass that ends while paused
+        out.ended = [btn.textContent, btn.disabled, re.disabled, note.hidden];
+        abScanIdle(false);                                    // Resume pressed in another tab
+        out.resumed = [btn.textContent, btn.disabled, re.disabled, note.hidden];
+        """)
+        self.assertEqual(out["paused"], ["Scan for new books", True, True, False])
+        self.assertEqual(out["ended"], ["Scan for new books", True, True, False])
+        self.assertEqual(out["resumed"], ["Scan for new books", False, False, True])
+
+    def test_the_poll_hands_its_paused_flag_to_the_idle_patch(self):
+        self.assertIn("abScanIdle(!!d.paused)", function_source(web.SCRIPT, "tick"))
 
     def test_the_live_line_keeps_the_book_name_while_it_encodes(self):
         out = self.run_js("""

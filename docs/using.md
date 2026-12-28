@@ -170,7 +170,7 @@ The status page is also the control panel:
 | **Re-match all…** | the deliberate, slow re-audit: checks every book against Audible again, including ones already decided, and refreshes the match, the Other editions list and the chapters. It asks you to confirm first. Converted books are left alone, and a book that now passes your auto-convert rules starts converting |
 | **Pause after this book** | finishes the book in flight, then stops before starting another |
 | **Stop now** | aborts the conversion, including during source checks, output verification and preparation for publication. If publication has already started swapping files into place, that swap is finished safely. Resume to retry the stopped book |
-| **Resume** | continues, and scans immediately |
+| **Resume** | continues, and scans immediately. While paused, **Scan for new books** and **Re-match all…** stay disabled beside the note *Paused - press Resume to scan or re-match.* |
 | **Preview library conversions** | switches between deciding-only and writing. Persisted, so a restart keeps your choice; `DRY_RUN=true` always starts dry, whatever was saved (the switch can turn it off afterwards), while `DRY_RUN=false` leaves the saved choice in charge |
 
 Both toggles survive container restarts. Scripted equivalent (these change things, so the credential needs the
