@@ -1,4 +1,103 @@
-# FIXES — pass/wq-2026-12-25-ux-7
+# FIXES — pass/wq-2026-12-25-ux-8
+
+## 2026-12-25-ux-8 — MED UX — The watcher can say Ready while it is blocked
+
+Target `pass/wq-2026-12-25-ux-8` in `/opt/data/wt-wq-2026-12-25-ux-8`, base `722212a`, fix commit
+`7f6904b`. Source `review-2026-12-25-ux-d9fa97c.md`. The brief's `web.py` line numbers had drifted. At the
+base, the Ready line was at `web.py:8148-8154` (the cited `7767-7778` now points at the watcher form
+helpers), the guard banners were at `web.py:8041-8053`, and `overview.watching_tile` was at
+`overview.py:255-271` as cited. The evidence still held at the base.
+
+**Root cause.** The Watcher header made its own guess at whether a cycle would fetch anything. It printed
+*"Ready. Add a book: Discover books → Add to wishlist."* whenever `s["enabled"] and not s["paused"]`. The
+Watching tile, a few lines below, applied three holds in order: pause, the IP guard (`blocked`, or
+`unknown` after a check), and download preview. So with a blocked address the same page said both
+*"Stopped: the tracker would not see the allowed address."* and *"Ready."*. With preview on it said
+*Ready* even though nothing would be downloaded.
+
+**What changed** (`audiobind/overview.py`, `audiobind/web.py`):
+- New `overview.watch_hold(s)` returns `"paused"`, `"guard"`, `"preview"` or `None`. This is the single
+  rule. `watching_tile` now reads it instead of testing the conditions inline. Its wording and order are
+  unchanged.
+- The Watcher header reads the same `watch_hold`:
+  - nothing holds the watcher: the *Ready.* line, unchanged.
+  - IP guard: no *Ready.* line. Instead: *"Not fetching: stopped by the IP guard. Nothing on the wishlist
+    is searched or downloaded until you <fix>; the next cycle carries on by itself."* For `blocked`,
+    <fix> is: update "Only reach the tracker from one IP" to the address you really want, or start your
+    VPN container (or fix TRACKER_PROXY). For an `unknown` result after a check, <fix> is: check that
+    your VPN container is running and TRACKER_PROXY is right. Both wordings come from the existing guard
+    banner.
+  - preview on: *Ready.* is hidden and *"Not downloading: tracker download preview is on. Wanted books
+    are searched for and reported, never downloaded. Turn off Preview tracker downloads above to fetch
+    them."* is shown. The preview switch saves without a reload, so the page draws both lines and
+    `abWatcherDry` swaps them. The swap only happens when both elements exist.
+  - paused: unchanged. There is no Ready line, and the Status row says *Paused* beside the Resume
+    button.
+- One behaviour change in the tile: an `egress_guard` of `"blocked"` with no `egress_checked_at` now turns
+  the Watching tile amber. The guard banner already showed *Stopped* in that case, so the tile and the
+  header now agree. `watcher.status()` only reports `blocked` when an IP was seen, so in practice this
+  comes with a check time anyway.
+- No doc describes the Ready line (I grepped `docs/*.md` and `README.md`), so no doc was changed.
+
+**Tests:**
+- `tests/test_onboarding_copy.py` `TestWishlistTabHint`, 6 new tests:
+  - blocked: says Stopped, has no Ready line, the held line gives the blocked fix, and the tile agrees.
+  - an unverifiable guard after a check: the held line gives the VPN/TRACKER_PROXY fix.
+  - a guard not checked yet: still Ready.
+  - preview on: Ready is hidden and the preview line is shown.
+  - preview off: the preview line is drawn hidden.
+  - paused: none of the three lines.
+- `tests/test_watcher_tiles.py`: one new test, `test_watch_hold_is_the_one_rule_for_the_tile_and_the_header`
+  (precedence and each condition).
+- `tests/test_two_dry_runs.py`: the `abWatcherDry` node harness now stubs `ab-watch-ready` and
+  `ab-watch-preview-hold` and asserts that they swap on each saved state.
+
+Before the fix (the new test files on a `git archive 722212a` copy):
+`python3 -m unittest tests.test_onboarding_copy tests.test_watcher_tiles tests.test_two_dry_runs`
+
+```
+ERROR: test_watch_hold_is_the_one_rule_for_the_tile_and_the_header (tests.test_watcher_tiles.TestTileLogic...)
+FAIL: test_a_blocked_address_says_stopped_and_how_to_recover_not_ready (tests.test_onboarding_copy...)
+FAIL: test_a_guard_that_could_not_check_says_stopped_not_ready (tests.test_onboarding_copy...)
+FAIL: test_preview_off_draws_its_twin_hidden_for_the_switch (tests.test_onboarding_copy...)
+FAIL: test_preview_on_hides_ready_and_says_how_to_fetch (tests.test_onboarding_copy...)
+FAIL: test_settings_script_switches_preview_and_reports_the_saved_state (tests.test_two_dry_runs...)
+Ran 101 tests in 5.698s
+FAILED (failures=5, errors=1)
+```
+
+The not-checked-yet and paused tests pass at the base on purpose. They guard against over-correcting.
+After the fix the same command gives `Ran 101 tests in 5.659s` / `OK`.
+
+**Gate** (`python3 -I /opt/data/briefs/tools/wq_2026-12-25-ux-8_gate.py 7f6904b`, an isolated
+`git archive` copy, logs in `/opt/data/briefs/gates/wq-2026-12-25-ux-8-7f6904b/`):
+
+```
+gate for 7f6904b (isolated copy /opt/data/briefs/gates/wq-2026-12-25-ux-8-7f6904b/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5117 tests in 1148.674s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+The first gate run was on `880c106`, the same change before I wrapped 8 added lines that were over 110
+columns. It gave the same result (`Ran 5117 tests in 1159.722s` / `OK`, `FAILURES: none`, `All checks
+passed!`). After the amend, none of the added lines in `git diff 722212a 7f6904b` is over 110 columns, so
+the E501 baseline does not grow. `python3 -m tests.matchbench` was not run: no matching, tiering or
+unit-selection code changed.
+
+**Not checked:** there is no browser in this sandbox, so nothing was checked visually. The `hidden`
+toggle is covered by the node harness. `.ab-acct-who` sets no `display`, so `[hidden]` takes effect.
+
+**Needs decision:** none. Possibly for the owner, but outside this finding: *Download wishlist* (run one
+cycle now) stays enabled while the IP guard is blocking. The cycle would stop at the guard, as the
+review describes, so I left it alone.
 
 ## 2026-12-25-ux-7 — MED UX — A failed re-check can give the wrong reason for holding a book
 
