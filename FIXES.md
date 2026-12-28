@@ -1,4 +1,93 @@
-# FIXES — pass/wq-2026-12-27-core-1
+# FIXES — pass/wq-2026-12-27-core-2
+
+## 2026-12-27-core-2 — HIGH BUG — A replacement request can resolve against the old copy
+
+Target `pass/wq-2026-12-27-core-2` in `/opt/data/wt-wq-2026-12-27-core-2`, base `5777c0d`, fix commit
+`3a17be2`. Source `review-2026-12-27-core-e52eb13.md`. The cited lines resolve at the base:
+`watcher.py:935` is `units = _library_units(rows)` in `resolve_library`, and `:944` builds the
+`paths` list. The two quoted lines in the evidence are at 952 and 960.
+
+**Root cause.** Step 2 of `resolve_library` pairs a `downloaded` row with every unit under
+`ingest:<download_name>`. Steps 1 and 4 already ran a replacement row (`replaces` set) through
+`_without_replaced`, but step 2 used the full `paths` list. A fresh copy that downloads under the same
+name as the old copy therefore found the old copy's own converted `ingest:<name>` row. `_download_verdict`
+returned `in_library`, and the job was removed before the new files were audited. An adopted torrent
+that is still seeding hits the same problem: the old copy, or an earlier ingest of it, sits under that
+name.
+
+**What changed** (`audiobind/watcher.py`)
+- New `_fresh_download_units(units, row)`. It is applied in step 2 only, and only when the row has `replaces`:
+  - When the replaced key is one of the download's keys, it returns nothing. The new files land on
+    the old row, so the two cannot be told apart. That covers an exact `ingest:<name>` and one book of
+    a multi-book `ingest:<name>/…`. Steps 3–5 still run, and they already exclude the replaced path.
+  - Otherwise a unit counts only if its `updated_at` is later than the row's `checked_at`. `checked_at`
+    is stamped by every move to `downloading` (`checked=True` at watcher 1771/1791/1797, and in
+    `settle_tracker_handoff`). The move to `downloaded` leaves it alone, and `wishlist_set_note` writes
+    no timestamps. A unit saved before the grab is an old copy. `checked_at == 0` means no evidence,
+    so nothing counts.
+  - Ordinary rows are not changed.
+- The `resolve_library` docstring for step (2) now says this.
+- `docs/using.md` (Re-download paragraph): the current copy never counts as the fresh one, even under
+  the same folder name. If the fresh copy lands on the old entry, the job stays **downloaded**.
+
+**Test.** `tests/test_wishlist_held.py`, new class `TestReplacementByName` (5 tests):
+- `test_the_replaced_ingest_unit_never_satisfies_its_own_replacement`: the finding's own case.
+- `test_the_replaced_key_inside_a_multi_book_download_pairs_nothing`
+- `test_an_old_unit_under_the_name_needs_evidence_it_is_the_new_download`: the old unit is ignored;
+  after the re-audit a held note goes on the row, then the converted copy settles the job.
+- `test_a_replacement_with_no_grab_time_has_no_evidence`
+- `test_an_ordinary_row_still_pairs_by_name_whenever_the_unit_was_saved`: guards against regressions.
+
+The tests fail before the fix. `/tmp/wq-2026-12-27-core-2-base-check.py` runs the class against a copy of
+the tree with `watcher.py` taken from `HEAD` (`5777c0d`) at the time:
+
+```
+FAIL: test_a_replacement_with_no_grab_time_has_no_evidence (...)
+AssertionError: Lists differ: ['B002V8DH36'] != []
+FAIL: test_an_old_unit_under_the_name_needs_evidence_it_is_the_new_download (...)
+AssertionError: Lists differ: ['B002V8DH36'] != []
+FAIL: test_the_replaced_ingest_unit_never_satisfies_its_own_replacement (...)
+AssertionError: Lists differ: ['B002V8DH36'] != []
+FAIL: test_the_replaced_key_inside_a_multi_book_download_pairs_nothing (...)
+AssertionError: Lists differ: ['B002V8DH36'] != []
+Ran 5 tests in 0.107s
+FAILED (failures=4)
+```
+
+After the fix, `tests.test_wishlist_held` reports 32 tests OK, and `tests.test_audit_p3` +
+`tests.test_wishlist_held` together report 50 OK. The existing P3 success-path tests still settle,
+through step 1 (ASIN).
+
+**Gate** (`/tmp/wq-2026-12-27-core-2-gate.py`, log `/tmp/wq-2026-12-27-core-2-gate.log`, at HEAD `3a17be2`):
+
+```
+===== suite (exit 0, 1337 s)
+$ python3 -m unittest discover -s tests -q
+Ran 5026 tests in 1334.438s
+OK
+===== verify-page (exit 0, 2 s)       # VERIFY_PORT=18099
+FAILURES: none
+===== ruff (exit 0, 0 s)
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+```
+
+Matchbench was not run. Matching, tiering and unit selection did not change: this is wishlist
+pairing only.
+
+**Needs decision (owner)**
+- **A fresh copy landing on the old copy's own key never settles on its own.** If the replacement
+  downloads to the same `ingest:<name>` (or `ingest:<name>/<book>`) as the book it replaces, no step
+  will pair the row, so it stays `downloaded`. The UI's line ("kept until the new one has converted and
+  you confirm the swap") still holds, but nothing resolves the row when the swap is confirmed. Two
+  options: let the replaced key count after a re-audit, using `updated_at > checked_at` as the
+  evidence, or settle the row when the swap is confirmed. `updated_at` also moves on override, alternate
+  and unlock edits, so it is weak evidence for that one key. I did not guess which you want.
+- **Weak evidence for sibling units.** An owner edit (overrides, alternates, unlock) to an old sibling
+  unit after the grab bumps its `updated_at`, so the timestamp test would count it. That is narrow, and
+  it is still stricter than before.
+- **A recovered tracker handoff** stamps `checked_at` at recovery time. A unit that was audited
+  between the real grab and the recovery would not count, so the row stays `downloaded`. That fails safe.
 
 ## 2026-12-27-core-1 — HIGH BUG — Removing a wishlist row can let an incomplete torrent through ingest
 
