@@ -247,7 +247,10 @@ be stale by the time the service comes back. The one exception is **Use this ASI
 The chosen ASIN and its lock are saved when the request is queued, not when it starts. The owner's
 edition choice therefore survives a restart, a failed start, or a delete that claims the book first.
 Only the re-check itself is dropped. The next audit of that book, such as a Check match, uses the
-saved pin.
+saved pin. That waiting entry is held (`MANUAL_QUEUE.admit(..., hold=True)`) until the pin is saved
+under the book's writer, and only then may it start (2026-12-28-web-2). Before, a slot opening at that
+moment could run and finish the action first. The late save then undid a newer ASIN chosen in another
+tab, or put back a book that tab had deleted.
 
 **Accepted: two settings saves racing can leave a stale live limit.** Each save and each reset ends
 in `apply_manual_limits()`, which reads the effective "Books converting at once" and "Waiting list

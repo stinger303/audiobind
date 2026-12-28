@@ -115,6 +115,45 @@ class ManualBoundsLive(LiveServerCase):
         self.assertEqual(self.state.get_asin_override("Author/Two"), "B005EHN61O")
         self.assertNotIn("Author/Two", self.running)
 
+    def _late_queued_pin(self, other_tab):
+        """2026-12-28-web-2: a slot opens the moment Two is queued. Should the waiting action start,
+        run and give its claim up before the request thread saves the pin, ``other_tab`` acts on the
+        book (the claim is gone, so the page allows it) and the late save comes after it. Either way
+        ``other_tab`` runs once the action is over, so its result is what must stay."""
+        web.reset_manual_slots(1)
+        self.assertEqual(self.act("retry", "One")[0], 200)
+        self.assertTrue(self._wait(lambda: self.running == ["Author/One"]))
+        real_admit = web.MANUAL_QUEUE.admit
+        acted = []
+
+        def admit_then_free_a_slot(rel, *args, **kwargs):
+            verdict = real_admit(rel, *args, **kwargs)
+            if rel == "Author/Two" and verdict[0] == "queued":
+                self.gate.set()  # One finishes: the slot is free for Two
+                if self._wait(lambda: "Author/Two" in self.running
+                              and "Author/Two" not in CONTROL.queue_snapshot()["units"], timeout=1.5):
+                    other_tab()
+                    acted.append(True)
+            return verdict
+
+        with mock.patch.object(web.MANUAL_QUEUE, "admit", side_effect=admit_then_free_a_slot):
+            status, body = self.act("set_asin", "Two", asin="B005EHN61O")
+        self.assertEqual((status, body.get("queued")), (200, True), body)
+        self.assertTrue(self._wait(lambda: "Author/Two" in self.running
+                                   and not CONTROL.queue_snapshot()["units"]
+                                   and web.MANUAL_QUEUE.running() == 0))
+        if not acted:
+            other_tab()
+
+    def test_a_late_queued_pin_never_undoes_a_newer_choice(self):
+        self._late_queued_pin(lambda: self.state.set_asin_override("Author/Two", "B0NEWER001"))
+        self.assertEqual(self.state.get_asin_override("Author/Two"), "B0NEWER001")
+
+    def test_a_late_queued_pin_never_recreates_a_deleted_book(self):
+        self._late_queued_pin(lambda: self.state.delete("Author/Two"))
+        self.assertIsNone(self.state.get("Author/Two"))
+        self.assertNotIn("asin", self.state.locked_fields("Author/Two"))
+
     def test_set_asin_refused_when_the_waiting_list_is_full_and_not_saved(self):
         web.reset_manual_slots(1)
         web.MANUAL_QUEUE.configure(capacity=0)

@@ -12333,6 +12333,9 @@ class ManualQueue:
         #: (rel, action, start, token) - ``start(slot)`` launches the action and owns the slot from then
         #: on; ``token`` is the book's CONTROL claim (QD-FIX F2), released only under that token
         self._waiting: list[tuple[str, str, object, int | None]] = []
+        #: 2026-12-28-web-2: (rel, token) of waiting entries the request thread has not finished
+        #: setting up - the drainer never starts one until ``ready`` names it
+        self._held: set[tuple[str, int | None]] = set()
         self._drainer: threading.Thread | None = None
 
     # ------------------------------------------------------------------ settings
@@ -12353,11 +12356,16 @@ class ManualQueue:
             self._cond.notify_all()  # a raised limit starts waiting actions now, not at the next finish
 
     # ------------------------------------------------------------------ admission
-    def admit(self, rel: str, action: str, start, token: int | None = None) -> tuple[str, object]:
+    def admit(self, rel: str, action: str, start, token: int | None = None,
+              hold: bool = False) -> tuple[str, object]:
         """("run", slot): a slot is free and nobody is waiting - the caller starts the action itself.
         ("queued", position): placed on the waiting list, 1-based. ("full", capacity): refused.
         ("no_worker", None): the drainer thread could not start (QD-FIX F1), so the entry is taken
-        back off the list - left there, it would make every later request wait behind it forever."""
+        back off the list - left there, it would make every later request wait behind it forever.
+
+        ``hold`` (2026-12-28-web-2): a queued entry is not runnable until the caller calls ``ready``
+        with the same rel and token - the request thread's own write for it lands first, while the
+        book's claim is still its own, never after the action has run and given the claim up."""
         with self._cond:
             if not self._waiting and self._running < self._limit:
                 self._running += 1
@@ -12366,14 +12374,30 @@ class ManualQueue:
                 return "full", self._capacity
             entry = (rel, action, start, token)
             self._waiting.append(entry)
+            if hold:
+                self._held.add((rel, token))
             try:
                 self._ensure_drainer()
             except Exception:  # noqa: BLE001 - e.g. RuntimeError "can't start new thread"
                 logging.getLogger("audiobind").exception("the waiting list's worker thread could not start")
                 self._waiting.remove(entry)
+                self._held.discard((rel, token))
                 return "no_worker", None
             self._cond.notify_all()
             return "queued", len(self._waiting)
+
+    def ready(self, rel: str, token: int | None = None) -> None:
+        """2026-12-28-web-2: the held entry for ``rel`` / ``token`` may start now."""
+        with self._cond:
+            self._held.discard((rel, token))
+            self._cond.notify_all()
+
+    def _head_runnable(self) -> bool:
+        """The caller holds ``_cond``: the first waiting entry may start now."""
+        if not self._waiting or self._running >= self._limit:
+            return False
+        rel, _action, _start, token = self._waiting[0]
+        return (rel, token) not in self._held
 
     def waiting(self) -> list[dict]:
         """The waiting list in start order: [{"unit", "action", "position"}], position 1-based."""
@@ -12402,7 +12426,7 @@ class ManualQueue:
         log = logging.getLogger("audiobind")
         while True:
             with self._cond:
-                while not (self._waiting and self._running < self._limit):
+                while not self._head_runnable():
                     self._cond.wait()
                 rel, action, start, token = self._waiting.pop(0)
                 self._running += 1
@@ -12420,6 +12444,7 @@ class ManualQueue:
             for rel, _action, _start, token in self._waiting:
                 CONTROL.dequeue(rel, token)
             self._waiting.clear()
+            self._held.clear()
             self._running = 0
             self._generation += 1
             self._cond.notify_all()
@@ -15349,7 +15374,11 @@ class Handler(BaseHTTPRequestHandler):
             _launch_manual(state, rel, action, unit, asin, slot, token, wait=False)
 
         try:
-            verdict, value = MANUAL_QUEUE.admit(rel, started_action, start_later, token)
+            # 2026-12-28-web-2: a queued edition choice is held until its pin is saved below - else
+            # the drainer could run and finish it first, and the late write would undo a newer
+            # choice or recreate a book another tab deleted once the claim was gone
+            verdict, value = MANUAL_QUEUE.admit(rel, started_action, start_later, token,
+                                                hold=action == "set_asin")
         except BaseException:
             CONTROL.dequeue(rel, token)
             raise
@@ -15367,11 +15396,15 @@ class Handler(BaseHTTPRequestHandler):
                 # audiobind-F01: the owner's edition choice is saved now, not only when the action
                 # starts: a restart, a failed start or a delete winning the book would otherwise lose
                 # it with the waiting list. The worker writes it again under the book's writer.
+                # 2026-12-28-web-2: under the writer too, and before the held entry may start
                 try:
-                    state.set_asin_override(rel, asin)
-                    state.lock_fields(rel, {"asin"})
+                    with state.unit_writer(rel):
+                        state.set_asin_override(rel, asin)
+                        state.lock_fields(rel, {"asin"})
                 except Exception:  # noqa: BLE001 - still queued; the worker saves it when it starts
                     logging.getLogger("audiobind").exception("could not save the chosen ASIN for %s", rel)
+                finally:
+                    MANUAL_QUEUE.ready(rel, token)
             logging.getLogger("audiobind").info("manual %s for %s is waiting (position %d)",
                                                 started_action, rel, value)
             # audiobind-F09: "waiting" is the strip's own wording, so the toast and the row agree
