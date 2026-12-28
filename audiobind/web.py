@@ -1254,6 +1254,13 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .ab-disc-row[data-status] .ab-wl-acts{flex:1 1 calc(100% - 40px);margin-left:40px;flex-wrap:wrap;gap:8px}
   .ab-disc-row[data-status] button{height:auto;min-height:44px;padding:0 14px;font-size:14px}
   .ab-disc-genre{height:auto;min-height:44px;padding:0 16px;font-size:14px;border-radius:22px}
+  /* ux-14, the Discover book dialog (#ab-disc-book). Beside the 96 px cover and inside the 64 px kept
+     clear for Close, the title and its action had 54 px at 320 and broke into fragments. Here the cover
+     keeps the top line - the only line Close sits on - and the title, subtitle and action take the whole
+     width under it; the action button may wrap rather than run past the box. */
+  .ab-bk-head{flex-direction:column;gap:12px;margin-right:0}
+  .ab-bk-top{align-self:stretch}
+  .ab-bk-act .btn{max-width:100%;white-space:normal;height:auto;min-height:30px}
 }
 /* <=480 px (a 400 px phone): the filter bar is two columns, the view switcher an icon strip, the book
    window the whole screen */

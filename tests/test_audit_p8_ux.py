@@ -708,6 +708,56 @@ class WishlistRowsSurvivePhoneWidths(unittest.TestCase):
         self.assertIn(".ab-disc-panel{padding:10px}", phone)
 
 
+class DiscoverBookDialogSurvivesPhoneWidths(unittest.TestCase):
+    """2026-12-25-ux-14. At 320 the dialog's 40 px outer padding, 50 px of border and inner padding, the
+    64 px kept clear for Close, the 96 px cover and the 16 px gap left the title and Add to wishlist 54 px.
+    No browser here: the stylesheet arithmetic and the panel's structure are what can be checked."""
+
+    ITEM = {"asin": "B000000003", "title": "A Rather Long Discover Title " * 4, "subtitle": "Book One"}
+
+    @staticmethod
+    def px(declarations: str, name: str) -> int:
+        return int(re.search(r"(?:^|;)" + re.escape(name) + r":(\d+)(?:px)?(?:;|$)", declarations).group(1))
+
+    def test_on_a_phone_the_text_goes_under_the_cover_with_no_close_margin(self):
+        phone = WishlistRowsSurvivePhoneWidths.phone()
+        head = css_block(".ab-bk-head", phone)
+        self.assertIn("flex-direction:column", head)
+        self.assertIn("margin-right:0", head)
+        self.assertIn("align-self:stretch", css_block(".ab-bk-top", phone))
+        button = css_block(".ab-bk-act .btn", phone)
+        for rule in ("white-space:normal", "max-width:100%", "height:auto"):
+            self.assertIn(rule, button)
+        # the desktop header is unchanged: cover beside the text, Close's 64 px kept clear
+        desktop = css_block(".ab-bk-head")
+        self.assertIn("margin-right:64px", desktop)
+        self.assertNotIn("flex-direction", desktop)
+
+    def test_the_text_column_is_the_whole_content_width_at_320(self):
+        phone = WishlistRowsSurvivePhoneWidths.phone()
+        box = css_block(".ab-bkm-box")
+        outer = 2 * 20  # .ab-bkm padding
+        content = 320 - outer - 2 * 1 - 2 * 24
+        self.assertIn("padding:20px", css_block(".ab-bkm:not([hidden])"))
+        self.assertIn("padding:22px 24px", box)
+        head = css_block(".ab-bk-head", phone)
+        text = content - self.px(head, "margin-right")  # stacked: no cover, no gap beside the text
+        self.assertEqual(text, 230)
+        self.assertGreater(text, 54 * 4)
+        # Close (absolute, 14 px in from the box's right edge) shares only the cover's line, and the cover
+        # leaves it room there: 96 px of cover plus a ~60 px button fit in the content width
+        self.assertEqual(self.px(css_block(".ab-bk-cov"), "width"), 96)
+        self.assertLess(96 + 60 - (24 - 14), content)
+
+    def test_the_cover_comes_first_and_the_title_and_action_share_the_text_block(self):
+        with mock.patch.object(web.watcher_mod, "configured", return_value=True):
+            html = web._disc_book_panel(dict(self.ITEM), "search")
+        top = html[html.index('class="ab-bk-top"') :]
+        self.assertLess(html.index(" ab-bk-cov"), html.index('class="ab-bk-top"'))
+        for part in ('class="ab-bk-title"', 'class="ab-bk-sub"', 'class="ab-bk-act"', ">Add to wishlist<"):
+            self.assertIn(part, top[: top.index('class="ab-bk-facts"')])
+
+
 REFRESH_HARNESS = r"""
 const focused = [];
 const mkEl = (cls) => ({className: cls, textContent: '', tabIndex: 0, removed: false, children: [],
