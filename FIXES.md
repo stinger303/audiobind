@@ -1,4 +1,91 @@
-# FIXES — pass/wq-audiobind-F14
+# FIXES — pass/wq-2026-12-26-web-4
+
+## 2026-12-26-web-4 — HIGH BUG — A malformed metadata save erases existing corrections and locks
+
+Target `pass/wq-2026-12-26-web-4` in `/opt/data/wt-wq-2026-12-26-web-4`, base `40919fb`, fix commit
+`f43ff51`. Source `review-2026-12-26-web-2a6c08f.md`. The brief's `web.py` lines had moved: at HEAD the
+`set_meta` handler is at `web.py:14675-14676`. The `overrides.py:32-39` (`normalise`) and
+`state.py:1303-1314` (`set_overrides` / `save_overrides`) citations resolve as stated.
+
+**Root cause.** `set_meta` did `overrides_mod.normalise(payload.get("fields") or {})`. `normalise()`
+returns `{}` for anything that is not a dict, and it silently drops unknown keys. `save_overrides()` then
+stores exactly that dict as the whole correction set, and it unlocks every field in `before - custom`.
+So a body with no `fields`, `fields: []`, `fields: "..."`, `fields: {}` or `{"titel": ...}` answered
+`200 ok` while erasing every correction and lock. The next conversion would retag the book from the
+catalog. A non-text value was stored as its Python repr: `{"title": {"x": 1}}` saved the title `"{'x': 1}"`.
+
+**What changed**
+- `audiobind/overrides.py`: new `parse_submission(raw) -> (clean | None, reason)`. It refuses a `fields`
+  that is not an object or names none of `FIELDS`. It also refuses a known field whose value is not text
+  (`str` or `null`; `authors` may also be a list of strings). Otherwise it returns `normalise(raw)`. An
+  explicit `""` (or `null`) still clears that one field, which is how the editor hands a field back.
+- `audiobind/web.py` (`set_meta`): validates through `parse_submission()` and answers
+  `400 {"error": "... nothing was changed."}` before taking the writer claim or writing anything.
+- No change to `state.py`, the UI JS (`abSaveMeta` always sends all five boxes as strings) or any doc. No
+  doc describes this API body.
+
+**Tests.** `tests/test_overrides.py`, `TestConcurrentMetadataSaves`, two new tests:
+- `test_a_malformed_save_keeps_the_stored_corrections_and_locks`: 10 bodies (no `fields`, `null`, `[]`, a
+  list, a string, `{}`, unknown-only keys, a dict title, a list narrator, non-string authors). Each must be
+  a 400, and the stored overrides and locked fields must be unchanged.
+- `test_well_formed_saves_still_clear_and_set`: the editor's shape (all five boxes, emptied and `null`
+  boxes clear their field and unlock it) and an `authors` list still save with 200.
+
+Fails before. Both tests were run against HEAD-before-fix source (a `git archive` copy with only the new
+test file, runner `/tmp/wq-2026-12-26-web-4_before.py`). All 10 malformed subtests fail, for example:
+
+```
+FAIL: ... (body={'action': 'set_meta', 'path': 'Lewis/Moneyball'})
+AssertionError: 200 != 400 : {'ok': True, 'unit': 'Lewis/Moneyball', 'custom': [], 'locked': [], ...}
+FAIL: ... (body={... 'fields': {'title': {'x': 1}}})
+AssertionError: 200 != 400 : {'ok': True, ... 'locked': ['title'], 'overrides': {'title': "{'x': 1}", ...}}
+Ran 2 tests in 1.087s
+FAILED (failures=10)
+```
+
+The well-formed test passes at base too, so the fix does not change the editor's own behaviour.
+After the fix, `python3 -m unittest tests.test_overrides -q` ran 33 tests, `OK`.
+
+**Gate** (after `f43ff51`, runner `/tmp/wq-2026-12-26-web-4_gate.py`, output tails verbatim):
+
+```
+===== python3 -m unittest discover -s tests -q (exit 0)
+  _warnings.warn(self.warn_message, ResourceWarning)
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 5014 tests in 1335.722s
+
+OK
+===== VERIFY_PORT=18099 python3 docs/verify-page.py (exit 0)
+
+FAILURES: none
+ALLOWED_HOSTS is not set: the web UI answers to this machine ... (stderr, printed after stdout by the runner)
+watcher test (tracker) failed: AssertionError                    (stderr, an expected-failure fixture)
+===== ruff check --select E9,F63,F7,F82 . (exit 0)
+All checks passed!
+```
+
+`FAILURES: none` is the last line of verify-page's stdout. The runner appends stderr after stdout, so the
+two stderr lines come after it. Ruff statistics, base `40919fb` vs `f43ff51` (`/tmp/wq-2026-12-26-web-4_len.py`):
+`1045 E501 / Found 1137 errors` on both, so no new findings. The longest added line is 107 characters.
+`tests.matchbench` was not run: no matching, tiering or unit-selection code changed.
+
+**Needs decision (owner)**
+1. **A partial but well-formed save still replaces the full set.** `{"fields": {"title": "X"}}` stores
+   only the title. It clears and unlocks a stored narrator/series the body did not mention, because
+   `save_overrides()` treats the body as the complete correction set. The editor always sends all five
+   boxes, so the UI is not affected. Existing tests rely on these replace semantics (e.g.
+   `test_save_overrides_locks_unlocks_and_refuses_a_missing_row`). Deciding whether an omitted known
+   field should mean "keep" (merge) is your call. It is not changed here.
+2. **Unknown keys next to known ones are ignored, not refused.** `{"title": "X", "titel": "Y"}` saves the
+   title. The brief asked only for unknown-only bodies to be refused. Refusing any unknown key is a
+   one-line change in `parse_submission()` if you want it.
+3. **Numbers are refused now.** `{"series_index": 3}` used to save `"3"` and is now a 400 ("must be
+   text"). No caller in the repo sends one. Say if API clients should be allowed numbers for
+   `series_index`.
+
+Nothing was pushed, tagged, bumped or deployed.
+
 
 ## 2026-12-26-web-3 — HIGH SECURITY — Concurrent settings saves can defeat tracker and Audiobookshelf secret binding
 
