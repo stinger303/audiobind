@@ -179,6 +179,20 @@ withheld: nothing is sent and the test says to type it again. The watcher reads 
 password from one settings snapshot. The setup guide's loopback save moves the binding with it
 (`session_binding_write(..., follow=)`), and only when the password was deliverable before.
 
+## Two saves at once could pair a new secret with an old binding
+
+**Fixed (2026-12-26-web-3).** A save computed the secret bindings from the published settings before
+it took the database lock. An address-only save could bind the old session (one never bound, such as
+the container's), and then commit after another save had stored a new session for the original host.
+The stored binding then named the old session, and a fingerprint that disagreed let the new session
+through to the changed host. Every settings write now goes through `config.save_settings()`. It reads
+the settings and bindings, computes the rows and writes them inside one `State.meta_transaction()` (the
+lock and a `BEGIN IMMEDIATE`). A secret whose fingerprint disagrees with its binding is withheld, and a
+write that does not carry it never rebinds it. That includes a container value changed after it was
+bound: it is withheld until it is typed again or its setting is reset to the container value.
+
+**Rule:** a value computed from stored rows is written in the transaction that read them.
+
 ## The conversion error had no screen
 
 **Fixed.** The advice text said "View conversion error" and no such view existed. The message was

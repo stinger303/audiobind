@@ -208,7 +208,7 @@ def test_client(state, extra_details=()) -> dict:
     ``extra_details`` are appended to a successful answer (the folder the ingest reads, and the one-folder
     explanation)."""
     from . import watcher
-    from .config import WATCHER_TEXT_CHECKS, session_binding_write, set_effective
+    from .config import WATCHER_TEXT_CHECKS, save_settings, set_effective
 
     set_effective(state)
     first = watcher.client_url()
@@ -237,9 +237,8 @@ def test_client(state, extra_details=()) -> dict:
                 if stored:
                     # 2026-12-26-web-2: the password moves with this server-chosen address (only when it
                     # was deliverable at the saved one), in the same transaction as the address
-                    set_effective(state)
-                    binding = session_binding_write({"qbit_url": stored}, follow=("qbit_pass",))
-                    state.set_meta_many({"setting_qbit_url": stored, **binding})
+                    # (2026-12-26-web-3: computed from what that transaction reads)
+                    save_settings(state, {"qbit_url": stored}, follow=("qbit_pass",))
                     set_effective(state)
                     watcher.WATCHER.settings_changed(state)
                     answer["saved_url"] = stored

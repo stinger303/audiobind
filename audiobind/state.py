@@ -1180,15 +1180,32 @@ class State:
             )
 
     def set_meta_many(self, items: dict) -> None:
-        """Several meta values in ONE transaction: all of them are stored or none is."""
+        """Several meta values in ONE transaction: all of them are stored or none is. Inside
+        meta_transaction() they join that transaction."""
         with self._lock:
+            if self.connection.in_transaction:
+                # 2026-12-26-web-3: meta_transaction() is open (autocommit + the lock held: it is this
+                # thread's), so these rows commit with the reads they were computed from
+                self._put_meta(items)
+                return
             with self._txn():
-                for key, value in items.items():
-                    self.connection.execute(
-                        "INSERT INTO meta (key, value) VALUES (?,?) "
-                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                        (key, json.dumps(value)),
-                    )
+                self._put_meta(items)
+
+    def _put_meta(self, items: dict) -> None:
+        for key, value in items.items():
+            self.connection.execute(
+                "INSERT INTO meta (key, value) VALUES (?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, json.dumps(value)),
+            )
+
+    @contextmanager
+    def meta_transaction(self):
+        """2026-12-26-web-3: a read-then-write of meta rows from ONE snapshot. The lock and a BEGIN
+        IMMEDIATE transaction are held throughout, so no other thread or process can store a row between
+        the reads (get_meta_many) and the write (set_meta_many) made inside it."""
+        with self._lock, self._txn():
+            yield
 
     def get_meta(self, key: str, default=None):
         return self.get_meta_many((key,)).get(key, default)

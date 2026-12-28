@@ -1202,7 +1202,9 @@ def _bound_secret(key: str, secret, overrides: dict):
     if not str(secret or "").strip() or not isinstance(binding, dict) or not binding.get("origin"):
         return secret
     if binding.get("fp") != _session_fingerprint(secret):
-        return secret  # not the value that was bound (a container value never saved here)
+        # 2026-12-26-web-3: not the value that was bound, so nothing says where it was given for (two saves
+        # racing, or a container value changed since it was bound): withheld until one is typed or reset
+        return ""
     if address(_raw_value(url_key, overrides)) == binding["origin"]:
         return secret
     return ""
@@ -1230,8 +1232,9 @@ def _binding_write(key: str, written: dict, before: dict, after: dict, follow=()
         origin = new_origin
     else:
         binding = before.get(slot)
-        if (isinstance(binding, dict) and binding.get("origin")
-                and binding.get("fp") == _session_fingerprint(secret)):
+        if isinstance(binding, dict) and binding.get("origin"):
+            # the binding stands; a secret it does not match stays withheld (2026-12-26-web-3), never
+            # re-bound by a write that did not carry it
             return {}
         # never bound: tie it to where it has been going (or, set before any URL, to the first one)
         origin = address(_raw_value(url_key, before)) or new_origin
@@ -1240,7 +1243,7 @@ def _binding_write(key: str, written: dict, before: dict, after: dict, follow=()
     return {meta: {"origin": origin, "fp": _session_fingerprint(secret)}}
 
 
-def session_binding_write(written: dict, follow=()) -> dict:
+def session_binding_write(written: dict, follow=(), before=None) -> dict:
     """The meta rows to store in the SAME transaction as ``written`` ({setting key: value, or None for
     "back to the container value"}) so the tracker session stays tied to the origin it was given for,
     and the Audiobookshelf token to the ABS address (2026-12-24-support-3). Call it after set_effective,
@@ -1253,11 +1256,14 @@ def session_binding_write(written: dict, follow=()) -> dict:
     - the secrets named in ``follow`` move with an address the server chose itself, when they were
       deliverable before the write (2026-12-26-web-2: never for an address a request typed).
 
-    The same rule binds each download-client password to that client's address (2026-12-26-web-2)."""
+    The same rule binds each download-client password to that client's address (2026-12-26-web-2).
+    ``before`` is the override map the rows are computed from (default: the published one); a save
+    goes through save_settings(), which reads it inside the write's own transaction (2026-12-26-web-3)."""
     if not any(key in written or url_key in written
                for key, (url_key, *_rest) in _SECRET_BINDINGS.items()):
         return {}
-    before = _EFFECTIVE
+    if before is None:
+        before = _EFFECTIVE
     after = {key: value for key, value in before.items() if key not in written}
     after.update({key: _saved_value(key, value) for key, value in written.items() if value is not None})
     rows = {}
@@ -1266,12 +1272,29 @@ def session_binding_write(written: dict, follow=()) -> dict:
     return rows
 
 
+def save_settings(state, written: dict, follow=()) -> None:
+    """2026-12-26-web-3: store ``written`` ({setting key: value, or None for the container value}) with the
+    secret-binding rows it needs, computed from the database as it stands INSIDE the write's transaction.
+    Computed from the published map instead, an address-only save could bind an old secret, then commit
+    after another save had stored a new one, and the new secret would follow the address to another host.
+    The caller publishes the result with set_effective."""
+    with state.meta_transaction():
+        before = _stored_effective(state)
+        state.set_meta_many({**{f"setting_{key}": value for key, value in written.items()},
+                             **session_binding_write(written, follow, before=before)})
+
+
 def set_effective(state) -> None:
     """Refresh all effective overrides from the State DB."""
+    global _EFFECTIVE
+    _EFFECTIVE = _stored_effective(state)
+
+
+def _stored_effective(state) -> dict:
+    """The effective override map (settings and secret bindings) as the State DB holds it now."""
     metas = [meta for _url, meta, _slot, _address in _SECRET_BINDINGS.values()]
     stored = state.get_meta_many([f"setting_{key}" for key in SETTING_KEYS]  # one query, not one per key
                                  + metas)
-    global _EFFECTIVE
     effective = {
         key: _saved_value(key, stored[f"setting_{key}"])
         for key in SETTING_KEYS if stored.get(f"setting_{key}") is not None
@@ -1279,7 +1302,7 @@ def set_effective(state) -> None:
     for _url, meta, slot, _address in _SECRET_BINDINGS.values():
         if isinstance(stored.get(meta), dict):
             effective[slot] = stored[meta]
-    _EFFECTIVE = effective
+    return effective
 
 
 def effective_values(names):

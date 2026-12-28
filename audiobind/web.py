@@ -62,7 +62,7 @@ from .config import (
     effective_val,
     is_custom,
     normalise_session_paste,
-    session_binding_write,
+    save_settings,
     set_effective,
     setting_bounds,
     FIXED_BOUNDS,
@@ -15391,9 +15391,8 @@ class Handler(BaseHTTPRequestHandler):
             tracker_before = watcher_mod.tracker_effective_values()
             client_before = watcher_mod.client_effective_values()
             # 2026-12-20-core-2: the session's origin binding is stored in the same transaction
-            reset = {key: None for key in reset_keys}
-            self.state.set_meta_many({**{f"setting_{key}": None for key in reset_keys},
-                                      **session_binding_write(reset)})
+            # (2026-12-26-web-3: and computed from what that transaction reads)
+            save_settings(self.state, {key: None for key in reset_keys})
             set_effective(self.state)
             if any(key in INDEX_SETTING_KEYS for key in reset_keys):
                 catalog_index.reset()
@@ -15503,9 +15502,9 @@ class Handler(BaseHTTPRequestHandler):
         set_effective(self.state)
         tracker_before = watcher_mod.tracker_effective_values()
         client_before = watcher_mod.client_effective_values()
-        # one transaction: a reader never sees the new tracker address paired with the old session
-        self.state.set_meta_many({**{f"setting_{key}": value for key, value in validated.items()},
-                                  **session_binding_write(validated)})  # 2026-12-20-core-2
+        # one transaction: a reader never sees the new tracker address paired with the old session, and the
+        # binding is computed from what that transaction reads (2026-12-20-core-2, 2026-12-26-web-3)
+        save_settings(self.state, validated)
 
         set_effective(self.state)
         if any(key in INDEX_SETTING_KEYS for key in validated):
@@ -15813,8 +15812,7 @@ class Handler(BaseHTTPRequestHandler):
             # the old one - it is withheld until a fresh cookie is pasted for the new site
             written = {key: preset.values[key] for key in keys}
             tracker_before = watcher_mod.tracker_effective_values()
-            self.state.set_meta_many({**{f"setting_{key}": value for key, value in written.items()},
-                                      **session_binding_write(written)})
+            save_settings(self.state, written)  # 2026-12-26-web-3: binding from the write's own snapshot
             set_effective(self.state)
             # 2026-12-19-web-11: new endpoints get the same tracker-change handling as a Save - the backoff
             # resets, and the session verdict goes when an effective value changed
