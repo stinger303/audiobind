@@ -558,6 +558,56 @@ class TestWishlistTabHint(WebCase):
         self.configured(qbit_user="", qbit_pass="")  # configured, but nowhere to send a torrent
         self.assertNotIn("ab-watch-ready", self.watcher())
 
+    # 2026-12-25-ux-8: the header reads the Watching tile's hold, so it never says Ready beside "Stopped"
+    def with_status(self, **extra):
+        self.configured()
+        status = {**watcher.WATCHER.status(self.state), **extra}
+        with mock.patch.object(watcher.WATCHER, "status", return_value=status):
+            return html_mod.unescape(self.watcher())
+
+    def test_a_blocked_address_says_stopped_and_how_to_recover_not_ready(self):
+        panel = self.with_status(egress_guard="blocked", egress_reason="the tracker sees 1.2.3.4",
+                                 egress_ip="1.2.3.4", egress_expected="5.6.7.8",
+                                 egress_checked_at=1700000000.0)
+        self.assertIn("Stopped: the tracker would not see the allowed address.", panel)
+        self.assertNotIn("<b>Ready.</b>", panel)
+        self.assertNotIn('id="ab-watch-ready"', panel)
+        self.assertIn('<div class="ab-acct-who" id="ab-watch-held"><b>Not fetching: stopped by the IP '
+                      "guard.</b>", panel)
+        self.assertIn('until you update "Only reach the tracker from one IP" to the address you really want',
+                      panel)
+        self.assertIn("stopped by the IP guard, so nothing is searched", panel)  # the Watching tile agrees
+
+    def test_a_guard_that_could_not_check_says_stopped_not_ready(self):
+        panel = self.with_status(egress_guard="unknown", egress_reason="no answer",
+                                 egress_checked_at=1700000000.0)
+        self.assertNotIn('id="ab-watch-ready"', panel)
+        self.assertIn("check that your VPN container is running and TRACKER_PROXY is right", panel)
+
+    def test_a_guard_not_checked_yet_still_says_ready(self):
+        panel = self.with_status(egress_guard="unknown", egress_reason="not checked yet",
+                                 egress_checked_at=None)
+        self.assertIn('<div class="ab-acct-who" id="ab-watch-ready"><b>Ready.</b>', panel)
+        self.assertNotIn("ab-watch-held", panel)
+
+    def test_preview_on_hides_ready_and_says_how_to_fetch(self):
+        panel = self.with_status(watcher_dry_run=True)
+        self.assertIn('<div class="ab-acct-who" id="ab-watch-ready" hidden><b>Ready.</b>', panel)
+        self.assertIn('<div class="ab-acct-who" id="ab-watch-preview-hold"><b>Not downloading: tracker '
+                      "download preview is on.</b>", panel)
+        self.assertIn("Turn off Preview tracker downloads above to fetch them.", panel)
+
+    def test_preview_off_draws_its_twin_hidden_for_the_switch(self):
+        panel = self.with_status(watcher_dry_run=False)
+        self.assertIn('<div class="ab-acct-who" id="ab-watch-ready"><b>Ready.</b>', panel)
+        self.assertIn('id="ab-watch-preview-hold" hidden', panel)
+
+    def test_paused_shows_neither_line(self):
+        panel = self.with_status(paused=True, watcher_dry_run=True)
+        self.assertNotIn("ab-watch-ready", panel)
+        self.assertNotIn("ab-watch-preview-hold", panel)
+        self.assertNotIn("ab-watch-held", panel)
+
 # Pass 2 review build: the Settings page hides the acquisition source (web.ACQUISITION_HIDDEN). These tests
 # cover that code, which is kept intact, so they render it the way the one-line restore would.
 # tests/test_settings_tiles.py covers the hidden build.

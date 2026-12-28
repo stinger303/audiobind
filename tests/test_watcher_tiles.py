@@ -242,6 +242,20 @@ class TestTileLogic(unittest.TestCase):
         self.assertIn("stopped by the IP guard", overview.watching_tile(guard)["subtitle"])
         self.assertEqual(overview.watching_tile({**base, "configured": False})["status"], "red")
 
+    def test_watch_hold_is_the_one_rule_for_the_tile_and_the_header(self):
+        """2026-12-25-ux-8: pause, then the guard, then preview; a blocked address holds even unchecked."""
+        base = {"configured": True, "enabled": True}
+        self.assertIsNone(overview.watch_hold(base))
+        self.assertEqual(overview.watch_hold({**base, "paused": True, "egress_guard": "blocked"}), "paused")
+        both = {**base, "egress_guard": "blocked", "watcher_dry_run": True}
+        self.assertEqual(overview.watch_hold(both), "guard")
+        self.assertEqual(overview.watch_hold({**base, "egress_guard": "blocked"}), "guard")
+        unverified = {**base, "egress_guard": "unknown", "egress_checked_at": 1.0}
+        self.assertEqual(overview.watch_hold(unverified), "guard")
+        self.assertIsNone(overview.watch_hold({**base, "egress_guard": "unknown"}))
+        self.assertEqual(overview.watch_hold({**base, "watcher_dry_run": True}), "preview")
+        self.assertEqual(overview.watching_tile({**base, "egress_guard": "blocked"})["status"], "amber")
+
     def test_client_tile_states(self):
         qbit = {"download_client": "qbittorrent", "qbit_url": "http://qb:8080", "qbit_credentials": False}
         self.assertEqual(overview.client_tile(qbit)["status"], "red")

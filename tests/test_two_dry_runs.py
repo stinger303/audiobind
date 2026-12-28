@@ -232,9 +232,10 @@ const AB_FETCH_TIMEOUT_MS = 20000;
 const attrs = {'aria-pressed': 'false', 'data-on-click': INITIAL_CLICK};
 const btn = {disabled: false, setAttribute: (k, v) => { attrs[k] = v; },
              classList: {toggle: (k, v) => { btn.on = v; }}, on: false};
-const fb = {}, status = {hidden: true};
+const fb = {}, status = {hidden: true}, ready = {hidden: false}, held = {hidden: true};
 const document = {getElementById: id => ({'ab-watch-dry': btn, 'ab-watch-fb': fb,
-                                          'ab-watch-dry-status': status})[id]};
+                                          'ab-watch-dry-status': status, 'ab-watch-ready': ready,
+                                          'ab-watch-preview-hold': held})[id]};
 const calls = [];
 let reply = {ok: true, status: 200, body: {ok: true, watcher_dry_run: true}};
 globalThis.fetch = (url, init) => {
@@ -250,6 +251,8 @@ async function check() {
   assert.equal(attrs['aria-pressed'], 'true');
   assert.equal(btn.on, true);
   assert.equal(status.hidden, false);
+  assert.equal(ready.hidden, true);  // 2026-12-25-ux-8: no "Ready." while preview holds downloads
+  assert.equal(held.hidden, false);
   assert.equal(fb.className, 'ab-fb ab-good');
   assert.match(fb.textContent, /preview is on/i);
   reply.body.watcher_dry_run = false;
@@ -258,6 +261,8 @@ async function check() {
   assert.equal(attrs['aria-pressed'], 'false');
   assert.equal(btn.on, false);
   assert.equal(status.hidden, true);
+  assert.equal(ready.hidden, false);
+  assert.equal(held.hidden, true);
   assert.match(fb.textContent, /preview is off/i);
   reply = {ok: false, status: 503, body: {error: 'save failed'}};
   await click();

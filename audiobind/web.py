@@ -8145,12 +8145,25 @@ def render_watcher_section(state) -> str:
         "optional": ["Guard", "Address seen"],
     }
     grids = {tile: [(label, by_label[label]) for label in labels] for tile, labels in grids.items()}
+    # the same hold the Watching tile reads (overview.watch_hold), so "Ready." is never beside "Stopped"
     ready = ""
-    if s["enabled"] and not s["paused"]:
+    hold = overview_mod.watch_hold(s) if s["enabled"] else "disabled"
+    if hold in (None, "preview"):
+        # both lines are drawn and the preview switch shows one: it saves in place, without a reload
         nxt = (f" Next check {_html(time.strftime('%H:%M', time.localtime(float(s['next_cycle_at']))))}."
                if s["next_cycle_at"] else "")
-        ready = ('<div class="ab-acct-who" id="ab-watch-ready"><b>Ready.</b> Add a book: Discover books '
-                 f"&#8594; Add to wishlist.{nxt}</div>")
+        ready = (f'<div class="ab-acct-who" id="ab-watch-ready"{" hidden" if hold else ""}><b>Ready.</b> '
+                 f"Add a book: Discover books &#8594; Add to wishlist.{nxt}</div>"
+                 f'<div class="ab-acct-who" id="ab-watch-preview-hold"{"" if hold else " hidden"}>'
+                 "<b>Not downloading: tracker download preview is on.</b> Wanted books are searched for and "
+                 "reported, never downloaded. Turn off Preview tracker downloads above to fetch them.</div>")
+    elif hold == "guard":
+        fix = ('update "Only reach the tracker from one IP" to the address you really want, or start your '
+               "VPN container (or fix TRACKER_PROXY)" if s.get("egress_guard") == "blocked" else
+               "check that your VPN container is running and TRACKER_PROXY is right")
+        ready = ('<div class="ab-acct-who" id="ab-watch-held"><b>Not fetching: stopped by the IP guard.</b> '
+                 f"Nothing on the wishlist is searched or downloaded until you {fix}; the next cycle carries "
+                 "on by itself.</div>")
     can_run = s["enabled"] and not s["paused"] and not s["busy"]
     run_btn = (f'<button class="btn" type="button" id="ab-watch-run" '
                f'data-on-click="abWatcher(\'run\')"{"" if can_run else " disabled"} '
@@ -8843,6 +8856,10 @@ function abWatcherDry(on) {
       btn.title = 'Searches and reports what it would download, never downloads. Click to turn it ' +
                   (saved ? 'off' : 'on') + '.';
       status.hidden = !saved;
+      // the header's Ready line and its preview twin: only drawn while nothing else holds the watcher
+      const ready = document.getElementById('ab-watch-ready');
+      const held = document.getElementById('ab-watch-preview-hold');
+      if (ready && held) { ready.hidden = saved; held.hidden = !saved; }
       fb.className = 'ab-fb ab-good';
       fb.textContent = saved ? 'Tracker download preview is on: no downloads.'
                              : 'Tracker download preview is off: downloads allowed.';

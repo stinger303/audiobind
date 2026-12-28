@@ -252,6 +252,21 @@ def client_tile(s: dict) -> dict:
     return {"status": GREEN, "subtitle": f"{label} · {host} · {word} {name}"}
 
 
+def watch_hold(s: dict) -> str | None:
+    """Why a set-up, enabled watcher will still not download a wanted book: ``"paused"``, ``"guard"`` (the IP
+    guard saw a wrong address, or tried and could not check), ``"preview"`` (found, never downloaded), or
+    ``None`` when nothing holds it. The Watching tile and the Watcher header both read this, so the header
+    never says Ready while the tile, or the guard warning, says it is stopped."""
+    if s.get("paused"):
+        return "paused"
+    guard = s.get("egress_guard")
+    if guard == "blocked" or (guard == "unknown" and s.get("egress_checked_at")):
+        return "guard"
+    if s.get("watcher_dry_run"):
+        return "preview"
+    return None
+
+
 def watching_tile(s: dict) -> dict:
     """Settings > Watcher tile 4: the cadence and limits, and whether a cycle will actually run."""
     books, minutes = int(s.get("max_per_cycle") or 0), int(s.get("interval_min") or 0)
@@ -262,11 +277,12 @@ def watching_tile(s: dict) -> dict:
     if not s.get("enabled"):
         return {"status": RED, "subtitle": f"{lead} · off until the download client is set, so nothing is "
                                            "searched"}
-    if s.get("paused"):
+    hold = watch_hold(s)
+    if hold == "paused":
         return {"status": AMBER, "subtitle": f"{lead} · paused, so nothing is searched until you resume it"}
-    if s.get("egress_guard") in ("blocked", "unknown") and s.get("egress_checked_at"):
+    if hold == "guard":
         return {"status": AMBER, "subtitle": f"{lead} · stopped by the IP guard, so nothing is searched"}
-    if s.get("watcher_dry_run"):
+    if hold == "preview":
         return {"status": AMBER, "subtitle": f"{lead} · preview on, so books are found but never downloaded"}
     return {"status": GREEN, "subtitle": lead}
 
