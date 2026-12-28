@@ -67,13 +67,23 @@ def _inside(a: Path, b: Path) -> bool:
     return a == b or b in a.parents
 
 
-def _output_overlaps_library() -> bool:
+def _output_overlap() -> bool | None:
+    """Whether the output and library folders overlap; ``None`` when either root cannot be resolved (an
+    ``OSError``, or the ``RuntimeError`` Python 3.10-3.12 raise for a symlink loop), so the two were never
+    compared."""
     try:
         out = Path(CONFIG.output_root).resolve()
         lib = Path(CONFIG.library_root).resolve()
-    except OSError:
-        return False
+    except (OSError, RuntimeError):
+        return None
     return _inside(out, lib) or _inside(lib, out)
+
+
+def _output_overlaps_library() -> bool:
+    """True unless the output folder has been shown to lie outside the library folder (2026-12-26-web-11).
+    An unresolved root counts as overlapping, so nothing that asks this before writing writes a probe into a
+    folder that may be the read-only library."""
+    return _output_overlap() is not False
 
 
 def library_tile(books: int) -> dict:
@@ -86,7 +96,11 @@ def library_tile(books: int) -> dict:
     if not root.is_dir():
         return {"status": RED,
                 "subtitle": f"Output folder · {shown} · not found, so finished books have nowhere to go"}
-    if _output_overlaps_library():
+    overlap = _output_overlap()
+    if overlap is None:
+        return {"status": AMBER, "subtitle": f"Output folder · {shown} · could not be compared with the "
+                                             "library folder, so it is not tested until it can be"}
+    if overlap:
         return {"status": AMBER, "subtitle": f"Output folder · {shown} · overlaps the library folder, "
                                              "so nothing is converted until they are apart"}
     if not os.access(root, os.W_OK | os.X_OK):
@@ -360,8 +374,9 @@ def first_run_folders() -> dict:
     """The two folders a new install needs, as the first-run checklist and the guide's first step read them.
 
     ``{"library": {...}, "output": {...}}``, each ``{"ok", "why", "path"}``. ``why`` is ``"ok"`` or the one
-    thing that is wrong (library: ``missing`` / ``unreadable``; output: ``unset`` / ``overlap`` /
-    ``missing`` / ``unwritable``), so the page can say it in words. ``path`` is the folder the way the
+    thing that is wrong (library: ``missing`` / ``unreadable``; output: ``unset`` / ``uncompared`` (a root
+    could not be resolved, so nothing was written) / ``overlap`` / ``missing`` / ``unwritable``), so the
+    page can say it in words. ``path`` is the folder the way the
     person knows it.
 
     The library folder is only looked at. The output folder is tested the way the Settings > Library tile's
@@ -384,6 +399,8 @@ def first_run_folders() -> dict:
         why = "ok"
     elif _output_unset():
         why = "unset"
+    elif _output_overlap() is None:
+        why = "uncompared"
     elif _output_overlaps_library():
         why = "overlap"
     elif not Path(CONFIG.output_root).is_dir():
@@ -425,7 +442,13 @@ def check_library() -> dict:
     if _output_unset():
         return _result(False, RED, "No output folder is set, so there was nothing to test. "
                                    "Map the Output path in the container settings.")
-    if _output_overlaps_library():
+    overlap = _output_overlap()
+    if overlap is None:
+        return _result(False, AMBER, f"Did not test {folder} — it could not be compared with the library "
+                                     f"folder {CONFIG.library_root}, which Audiobind never writes to. Check "
+                                     "that both folders are mapped in the container settings, then press "
+                                     "Check again.")
+    if overlap:
         return _result(False, AMBER, f"Did not test {folder} — it overlaps the library folder "
                                      f"{CONFIG.library_root}, which Audiobind never writes to. Point the "
                                      "Output path at a separate folder.")

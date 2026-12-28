@@ -9688,6 +9688,8 @@ def _folder_rows(folders: dict | None = None) -> tuple[str, bool]:
                       WIZARD_OUTPUT_MISSING),
             "overlap": ("this folder and your library folder overlap. Audiobind never writes into your "
                         "library, so nothing is converted until they are apart.", WIZARD_OUTPUT_MISSING),
+            "uncompared": ("this folder could not be compared with your library folder, so it was not "
+                           "tested. Audiobind never writes into your library.", WIZARD_OUTPUT_MISSING),
             "missing": ("this folder was not found, so finished books have nowhere to go.",
                         WIZARD_OUTPUT_MISSING),
         }.get(out["why"], ("Audiobind cannot save a file in this folder, so every conversion would fail. It "
