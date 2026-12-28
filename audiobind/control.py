@@ -60,6 +60,11 @@ class Control:
         #: while the two still agree, so an old Stop cannot undo a newer Resume.
         self._mode_gen = 0
         self._stop_gen = 0
+        #: 2026-12-27-core-3: a conversion attempt is running (begin_unit .. end_unit), and a Stop
+        #: cancelled it. Recorded before the Stop terminates the attempt's ffmpeg and kept until the
+        #: attempt ends, so a Resume clearing _stop cannot make the killed process read as a failure.
+        self._attempt_active = False
+        self._attempt_cancelled = False
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
         #: None = use the DRY_RUN env default; True/False = the user chose in the web UI
@@ -160,6 +165,8 @@ class Control:
         """Set stop + hold as one new generation. Caller holds _mode_lock."""
         self._mode_gen += 1
         self._stop_gen = self._mode_gen
+        if self._attempt_active:
+            self._attempt_cancelled = True  # 2026-12-27-core-3: before anything is terminated
         self._stop.set()
         self._paused.set()
 
@@ -190,10 +197,17 @@ class Control:
 
     @property
     def stop_requested(self) -> bool:
-        return self._stop.is_set()
+        """A Stop is pending, or one cancelled the running attempt (2026-12-27-core-3: a Resume
+        clears the first but not the second - the attempt it killed still ends as stopped).
+
+        Lock-free on purpose: it is read inside state.publication_lock(), and change_stop holds
+        _mode_lock while it writes through State. _begin_stop sets the record before _stop."""
+        return self._attempt_cancelled or self._stop.is_set()
 
     def clear_stop(self) -> None:
-        self._stop.clear()
+        with self._mode_lock:
+            self._stop.clear()
+            self._attempt_cancelled = False
 
     # ---------------------------------------------------------------- current book
     @property
@@ -201,6 +215,9 @@ class Control:
         return bool(self.current_unit)
 
     def begin_unit(self, name: str, title: str = "") -> None:
+        with self._mode_lock:  # 2026-12-27-core-3: a new attempt, with no cancellation yet
+            self._attempt_active = True
+            self._attempt_cancelled = False
         self.current_unit = name
         self.current_title = title or ""
         self.progress = {}
@@ -289,6 +306,9 @@ class Control:
             return {"units": list(self._queue), "count": len(self._queue)}
 
     def end_unit(self) -> None:
+        with self._mode_lock:  # 2026-12-27-core-3: the attempt has exited; its record goes with it
+            self._attempt_active = False
+            self._attempt_cancelled = False
         self.current_unit = ""
         self.current_title = ""
         self.progress = {}
@@ -321,7 +341,7 @@ class Control:
     def attach_process(self, proc: subprocess.Popen) -> None:
         with self._lock:
             self._proc = proc
-        if self._stop.is_set():  # stop arrived between the check and the spawn
+        if self.stop_requested:  # stop arrived between the check and the spawn
             proc.terminate()
 
     def detach_process(self) -> None:
