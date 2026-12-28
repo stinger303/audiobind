@@ -25,7 +25,12 @@ The Settings page keeps its four tabs (**Library**, **Watcher**, **Account**, **
 tab. Each tile shows a dot and a word: green **Ready**, amber **Needs a look** (set, but a check failed or
 something needs attention) or red **Not set**. The line under the name says what the current state means
 for you. Tiles stay on the page and dim once they are ready. Open a tile to edit its fields there. Each
-tile has its own **Save**, which saves only that tile's fields. A tile whose value is set in the container
+tile has its own **Save**, which saves only that tile's fields. A **Save and test** button saves the same
+fields first, plus only what its test cannot run without, and the line above the button names it: the
+tracker's **Save and test tracker** also saves the Session tile's cookie name and value, which the search
+sends. Hardcover's **Save and test** and **Update index now** save only their own settings. Edits on other
+tiles and tabs stay unsaved, and the test's answer keeps the save's note (for example *unsaved changes
+remain*) in brackets after it. A tile whose value is set in the container
 has a **Check** button instead. **Save settings** at the bottom still saves every change on every tab.
 Edits made while a save is in progress stay unsaved until the next Save. This also applies to **Reset**
 and to the setup guide's tracker step. Automatic page reloads after saving are skipped while unsaved

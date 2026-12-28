@@ -178,7 +178,8 @@ class TestLibraryTab(SettingsCase):
     def test_a_tile_save_posts_only_its_own_settings(self):
         script = web.SETTINGS_SCRIPT
         self.assertIn("function abSaveTile(boxId)", script)
-        self.assertIn("return abSaveSettings(boxId + '-fb', false, only);", script)
+        self.assertIn("return abSaveSettings(boxId + '-fb', false, abTileKeys(boxId));", script)
+        self.assertIn("[...box.querySelectorAll('[data-setting]')].map(w => w.dataset.setting)", script)
         self.assertIn("if (only && !only.has(key)) return;", script)
 
 

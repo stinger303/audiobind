@@ -3316,11 +3316,16 @@ function abOvCheck(btn, tile) {
       out.textContent = 'Could not reach Audiobind - nothing was tested.';
     });
 }
+// The keys of the settings inside one tile (boxId, may be ''), plus any named in extra
+function abTileKeys(boxId, extra) {
+  const box = boxId ? document.getElementById(boxId) : null;
+  const only = new Set(box ? [...box.querySelectorAll('[data-setting]')].map(w => w.dataset.setting) : []);
+  (extra || []).forEach(key => only.add(key));
+  return only;
+}
 // A tile's own Save: the page's save, limited to the settings inside that tile (the rest stay as typed)
 function abSaveTile(boxId) {
-  const box = document.getElementById(boxId);
-  const only = new Set([...box.querySelectorAll('[data-setting]')].map(w => w.dataset.setting));
-  return abSaveSettings(boxId + '-fb', false, only);
+  return abSaveSettings(boxId + '-fb', false, abTileKeys(boxId));
 }
 // Scanning > Dry run: a state, flipped in place (no reload, so nothing typed elsewhere is lost)
 function abTileDry(btn) {
@@ -4164,8 +4169,9 @@ function abSaveSettings(fbId, quiet, only) {
         const key = mark.dataset.field;
         mark.hidden = res.body.custom.indexOf(key) === -1;
       });
-      // a clamp note stays until the next save: it says a value other than the typed one is in force
-      if (!notes.length) setTimeout(() => { fb.textContent = ''; fb.className = 'ab-fb'; }, 6000);
+      // a clamp note stays until the next save: it says a value other than the typed one is in force.
+      // quiet: the caller (a test) writes its answer on this line next, so nothing here may wipe it later
+      if (!notes.length && !quiet) setTimeout(() => { fb.textContent = ''; fb.className = 'ab-fb'; }, 6000);
       return true;
     })
     .catch(() => {
@@ -7781,8 +7787,9 @@ def _download_client_fields() -> str:
                "The label new torrents get (rTorrent: custom1, which ruTorrent shows as the label). Have the "
                "client move or save that label's downloads into Audiobind's watch folder. Set in the container "
                "as QBIT_CATEGORY, whichever client is chosen.")))
-        + '<p class="ab-setting-hint">Your changes are saved even if the test fails. The download client '
-        "test only reads connection details and adds nothing.</p>"
+        + '<p class="ab-setting-hint" id="ab-dc-test-saves">This tile\'s changes are saved even if the test '
+        "fails; changes on other tiles and tabs are not. The download client test only reads connection "
+        "details and adds nothing.</p>"
         + '<div class="ab-acct-row">'
         '<button class="btn" type="button" id="ab-dc-test" data-on-click="abWatchTest(\'qbit\', '
         '\'ab-dc-test-fb\')">'
@@ -7816,8 +7823,9 @@ def _watch_test_and_save() -> str:
     Download client tile's own Save and test, ab-dc-test.)"""
     return (
         '<div class="ab-acct-title">Test the tracker</div>'
-        '<div class="ab-acct-who">Your changes are saved even if the test fails. The tracker test searches '
-        "once for the title below.</div>"
+        '<div class="ab-acct-who" id="ab-watch-test-saves">This tile\'s changes, and the session cookie name '
+        "and value from the Session tile (the search sends them), are saved even if the test fails; changes "
+        "on other tiles and tabs are not. The tracker test searches once for the title below.</div>"
         + _watch_wrap_plain(
             "Search the tracker for",
             f'<input type="text" class="ab-in" id="ab-watch-test-query" maxlength="{watcher_mod.MAX_TEST_QUERY}" '
@@ -8259,7 +8267,8 @@ def _hardcover_section() -> str:
         "never the reason a book converts or is held.</div>"
         + _watch_select("hardcover_evidence", "Hardcover evidence", HARDCOVER_EVIDENCE_HINT, titlecase=True)
         + _watch_secret("hardcover_token", "Hardcover API token")
-        + '<p class="ab-setting-hint">Your changes are saved even if the test fails.</p>'
+        + '<p class="ab-setting-hint" id="ab-hc-test-saves">These two settings are saved even if the test '
+        "fails; nothing else on the page is.</p>"
         + '<div class="ab-acct-row">'
         '<button class="btn" type="button" id="ab-hc-test" '
         "data-on-click=\"abWatchTest('hardcover', 'ab-hc-test-fb', '/api/hardcover/test')\">Save and "
@@ -8331,6 +8340,8 @@ def _index_section() -> str:
                         hint=f"{INDEX_MAX_AGE_HINT} ({lo}-{hi}.)")
         + f'<p class="ab-setting-hint" id="ab-idx-status" data-active="{active}">'
         f"{_html(_index_status_text(st))}</p>"
+        + '<p class="ab-setting-hint" id="ab-idx-saves">Update index now saves these three settings first; '
+        "nothing else on the page.</p>"
         + '<div class="ab-acct-row">'
         '<button class="btn" type="button" id="ab-idx-update" data-on-click="abIndexUpdate()">'
         'Update index now</button>'
@@ -8422,7 +8433,9 @@ function abIndexUpdate() {
   btn.disabled = true;
   fb.className = 'ab-fb';
   fb.textContent = 'saving, then updating...';
-  abSaveSettings('ab-idx-fb', true).then(saved => {
+  // saves the three Enhanced matching settings only (not the rest of the Optional group or another tab)
+  abSaveSettings('ab-idx-fb', true, abTileKeys('', ['index_enabled', 'index_url', 'index_max_age_days']))
+    .then(saved => {
     if (!saved) { btn.disabled = false; return; }
     const init = {method:'POST', headers:{'Content-Type':'application/json'}, body: '{}'};
     return fetch('/api/index/refresh', init)
@@ -8766,8 +8779,17 @@ function abShowDetail(fbId, body) {
   }
   box.hidden = false;
 }
+// What each Save and test saves first: its own tile's settings plus the ones the test cannot run without,
+// which the hint beside its button names. Nothing on another tile or tab is saved by a test.
+const AB_TEST_SCOPE = {
+  // the tracker search sends the session cookie, which is on 2 Session
+  tracker: {box: 'ab-tile-tracker-body', extra: ['tracker_cookie_name', 'tracker_session']},
+  qbit: {box: 'ab-tile-client-body', extra: []},
+  hardcover: {box: '', extra: ['hardcover_evidence', 'hardcover_token']},
+};
 function abWatchTest(target, fbId, url) {
   fbId = fbId || 'ab-watch-test-fb';
+  const scope = AB_TEST_SCOPE[target] || {box: '', extra: []};
   url = url || ('/api/watcher/test-' + target);
   const fb = document.getElementById(fbId);
   const detail = document.getElementById(fbId + '-detail');
@@ -8779,8 +8801,10 @@ function abWatchTest(target, fbId, url) {
   }
   fb.className = 'ab-fb';
   fb.textContent = 'saving, then testing...';
-  abSaveSettings(fbId, true).then(saved => {
+  abSaveSettings(fbId, true, abTileKeys(scope.box, scope.extra)).then(saved => {
     if (!saved) return;
+    // the save's own words ("saved - <clamp note>", "... unsaved changes remain") stay beside the answer
+    const said = fb.textContent.startsWith('saved') ? fb.textContent : '';
     fb.className = 'ab-fb';
     fb.textContent = 'testing...';
     return fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)})
@@ -8792,7 +8816,8 @@ function abWatchTest(target, fbId, url) {
         // a connected qBittorrent whose folders are not proven right is amber, a proven problem is red
         const chain = res.body.chain || '';
         fb.className = 'ab-fb ' + (!res.ok ? 'ab-bad' : chain === 'problem' ? 'ab-bad' : chain === 'unknown' ? 'ab-warn' : 'ab-good');
-        fb.textContent = res.body.message || res.body.error || 'no answer';
+        fb.textContent = (res.body.message || res.body.error || 'no answer')
+          + (said ? ' (' + said + ')' : '');
         abShowDetail(fbId, res.body);
         // Test tracker records a verdict on the saved session too: keep the Session block honest
         if (target === 'tracker') return abRefreshSessionCard();
