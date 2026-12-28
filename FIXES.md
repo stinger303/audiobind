@@ -1,4 +1,86 @@
-# FIXES — pass/wq-2026-12-27-core-4
+# FIXES — pass/wq-2026-12-25-ux-10
+
+## 2026-12-25-ux-10 — MED UX — Polling re-enables scan controls while scanning is paused
+
+Target `pass/wq-2026-12-25-ux-10` in `/opt/data/wt-wq-2026-12-25-ux-10`, base `c6b1fce`, fix commit
+`b401cf2`. Source `review-2026-12-25-ux-d9fa97c.md`. The brief's `web.py` lines 2961-2967 had drifted
+at the base. The code it describes is `abScanIdle()`, then at `web.py:3032-3039`, called from `tick()`
+at `:3139`. `daemon.py:294-299` (`paused_tick`, which calls `CONTROL.clear_scan()`) matched as cited.
+
+**Root cause.** The server renders **Scan for new books** and **Re-match all…** disabled when
+`paused or scanning`. But every idle `/api/state` poll called `abScanIdle()`, which set
+`btn.disabled = false` and `re.disabled = false` without checking pause. So a few seconds after
+**Pause** or **Stop now**, both buttons looked available. A click queued a scan request, the page
+reloaded, and `paused_tick()` dropped the request. No scan ran and nothing said why.
+
+**What changed** (`audiobind/web.py`, `docs/using.md`)
+- `tick()` passes `!!d.paused` to `abScanIdle()`. `/api/state` already carried `paused` through
+  `CONTROL.describe()`, so the server side needed no change.
+- `abScanIdle(paused)`: while paused, both buttons stay disabled. The scan button still gets its
+  label back from `Scanning N / M…`. When the poll reports not paused (Resume pressed in another
+  tab), both are enabled as before.
+- A new note, `<span class="ab-note" id="ab-pausednote">Paused - press Resume to scan or
+  re-match.</span>`, is rendered in the Controls row. It is visible when paused and carries `hidden`
+  otherwise. The same poll shows or hides it, and the CSS has `#ab-pausednote[hidden]{display:none}`.
+  It is left out on the first-run page, which has neither button.
+- `docs/using.md`: the **Resume** row says both buttons stay disabled beside that note while paused.
+
+**Tests** (`tests/test_scan_on_arrival.py`, 3 new; the node harness gains an `ab-pausednote` stub)
+- `TestLabels.test_paused_renders_both_buttons_disabled_and_points_at_resume`: a paused render has
+  both buttons disabled and the note visible. A running render has the note present but `hidden`.
+- `TestScript.test_an_idle_poll_while_paused_keeps_both_buttons_disabled` (node): `abScanIdle(true)`
+  keeps both disabled and shows the note, including after a pass that ends while paused, and
+  `abScanIdle(false)` enables both and hides the note.
+- `TestScript.test_the_poll_hands_its_paused_flag_to_the_idle_patch`: `tick()` passes `d.paused`.
+
+Red before the fix: `audiobind/web.py` set aside, new tests kept, run on `tests.test_scan_on_arrival`:
+
+```
+FAIL: test_paused_renders_both_buttons_disabled_and_points_at_resume (tests.test_scan_on_arrival.TestLabels...)
+FAIL: test_an_idle_poll_while_paused_keeps_both_buttons_disabled (tests.test_scan_on_arrival.TestScript...)
+FAIL: test_the_poll_hands_its_paused_flag_to_the_idle_patch (tests.test_scan_on_arrival.TestScript...)
+Ran 28 tests in 0.432s
+FAILED (failures=3)
+```
+
+Green after: `Ran 28 tests in 0.424s` / `OK`. Neighbouring files that stub `abScanIdle` or read the
+Controls row also pass: `test_audit_p7_poll`, `test_one_state_poll`, `test_library_search_refresh`,
+`test_first_run_checklist`, `test_series_slots` (87 tests, OK), `test_library_redesign` and
+`test_web_table` (84 tests, OK), and `test_book_tabs_doc` and `test_csrf`, which read `using.md`
+(16 tests, OK).
+
+**Gate** on `b401cf2`, run in an isolated `git archive` copy by
+`/opt/data/briefs/tools/wq_2026-12-25-ux-10_gate.py`, logs in
+`/opt/data/briefs/gates/wq-2026-12-25-ux-10-b401cf2/`:
+
+```
+gate for b401cf2 (isolated copy /opt/data/briefs/gates/wq-2026-12-25-ux-10-b401cf2/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5039 tests in 1144.263s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+`ruff check --statistics` on the two changed files, at base `c6b1fce` and at `b401cf2`: 269 E501,
+2 I001, 1 UP032, 1 UP037 at both. No new findings. An earlier gate run on the pre-amend `6c5d995`
+(suite `Ran 5039 tests in 1157.059s` / `OK`, verify `FAILURES: none`, ruff gate `All checks
+passed!`) showed one new E501. That was the `tick()` line, which grew to 114 characters. It is split
+in `b401cf2`, and the gate above was re-run on that sha.
+
+**Matchbench.** Not run: nothing in matching, tiering or unit selection changed.
+
+**Needs decision / left for the owner**
+- No browser in the sandbox, so the note's placement in the Controls row was not seen rendered.
+  `docs/verify-page.py` renders the page. Worth one look on a throwaway build.
+- Out of scope, not changed: `POST /api/control` `scan` / `recheck` still answers `ok` while paused,
+  and the request is dropped by `paused_tick()`. A scripted caller gets no signal. Refusing it
+  (for example 409 "paused - resume first") would change the API contract, so that is the owner's call.
 
 ## 2026-12-27-core-4 — HIGH BUG — A paused watcher can still download and spend a credit
 
