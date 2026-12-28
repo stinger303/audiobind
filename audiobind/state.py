@@ -195,6 +195,12 @@ WISHLIST_RETRYABLE = frozenset({WISHLIST_NOT_FOUND, WISHLIST_ERROR})
 WISHLIST_SEARCHABLE = frozenset({WISHLIST_WANTED}) | WISHLIST_RETRYABLE
 #: the states past searching: only an explicit Re-queue (wishlist_requeue) moves them back to "wanted"
 WISHLIST_REQUEUEABLE = frozenset({WISHLIST_DOWNLOADING, WISHLIST_DOWNLOADED, WISHLIST_IN_LIBRARY})
+#: the states whose row has a torrent in the client that may already have written files
+WISHLIST_CLAIMING = frozenset({WISHLIST_DOWNLOADING, WISHLIST_DOWNLOADED})
+#: 2026-12-27-core-1: meta key of a torrent that left its wishlist row (removed, re-queued, moved on or
+#: replaced) before the client confirmed it complete. Ingest keeps watching it so its partial files are
+#: never published; provenance clears the key when the client reports the torrent complete.
+TRACKED_TORRENT_PREFIX = "ingest_torrent:"
 
 
 #: where a wishlist row's ``hours`` came from (RUNTIME-UNKNOWN). Only the first two are evidence: a
@@ -1210,6 +1216,29 @@ class State:
     def get_meta(self, key: str, default=None):
         return self.get_meta_many((key,)).get(key, default)
 
+    def get_meta_prefixed(self, prefix: str) -> dict:
+        """{key: decoded value} for every meta key starting with ``prefix`` (compared literally - no
+        LIKE wildcards), in ONE query."""
+        prefix = str(prefix)
+        with self._lock:
+            keys = [row["key"] for row in self.connection.execute(
+                "SELECT key FROM meta WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))]
+        return self.get_meta_many(keys)
+
+    def _track_torrent_locked(self, asin: str, keep: str = "") -> None:
+        """2026-12-27-core-1: called in the caller's transaction just before a write that can take this
+        row's torrent off the wishlist's books (the row is deleted, leaves downloading / downloaded, or
+        gets another hash). A torrent still in WISHLIST_CLAIMING with a hash is remembered under
+        TRACKED_TORRENT_PREFIX, so ingest goes on deferring its files until the client confirms it is
+        complete. ``keep``: the hash the row will carry next - the same torrent is not orphaned."""
+        row = self.connection.execute(
+            "SELECT status, torrent_hash FROM wishlist WHERE asin = ?", (asin,)).fetchone()
+        if row is None or row["status"] not in WISHLIST_CLAIMING:
+            return
+        digest = str(row["torrent_hash"] or "").strip().lower()
+        if digest and digest != str(keep or "").strip().lower():
+            self._put_meta({TRACKED_TORRENT_PREFIX + digest: asin})
+
     def get_meta_many(self, keys) -> dict:
         """{key: decoded value} for the keys that exist, in ONE query and one lock hold - the
         settings refresh that runs on every page and poll would otherwise be one per setting."""
@@ -1808,7 +1837,8 @@ class State:
         return [r["asin"] for r in rows]
 
     def wishlist_remove(self, asin: str) -> bool:
-        with self._lock:
+        with self._lock, self._txn():
+            self._track_torrent_locked(asin)  # an unfinished download outlives its row
             cursor = self.connection.execute("DELETE FROM wishlist WHERE asin = ?", (asin,))
         return cursor.rowcount > 0
 
@@ -1922,13 +1952,16 @@ class State:
                 self._record_snatch_hash_locked(digest)
             if status:
                 now = time.time()
-                self.connection.execute(
+                moved = self.connection.execute(
                     "UPDATE wishlist SET status = ?, note = ?, tracker_tid = ?, torrent_hash = ?, "
                     "updated_at = ?, checked_at = ?, wedge_spent = ?, wedge_at = ?, handoff_review = ? "
                     "WHERE asin = ? AND added_at = ? AND status = ?",
                     (status, note, intent["tid"], digest, now, now, bool(spent_at), spent_at,
                      int(review), asin, row["added_at"], WISHLIST_WANTED),
                 )
+                if status == WISHLIST_DOWNLOADING and moved.rowcount == 0 and str(digest or "").strip():
+                    # 2026-12-27-core-1: no row took the torrent - it is watched on its own until complete
+                    self._put_meta({TRACKED_TORRENT_PREFIX + str(digest).strip().lower(): asin})
             self.connection.execute("DELETE FROM tracker_handoffs WHERE asin = ?", (asin,))
 
     def wishlist_set_status(
@@ -1962,6 +1995,10 @@ class State:
                 return False
             if not wishlist_transition_ok(current, new):
                 return False
+            if new not in WISHLIST_CLAIMING or torrent_hash is not None:
+                # leaving downloading / downloaded, or taking another hash: the old torrent is watched
+                keep = (torrent_hash or "") if new in WISHLIST_CLAIMING else ""
+                self._track_torrent_locked(asin, keep=keep)
             sets = ["status = ?", "updated_at = ?"]
             params: list = [new, now]
             if new == WISHLIST_WANTED:
@@ -2085,6 +2122,7 @@ class State:
             row = self.connection.execute("SELECT status FROM wishlist WHERE asin = ?", (asin,)).fetchone()
             if row is None or row["status"] not in WISHLIST_REQUEUEABLE:
                 return False
+            self._track_torrent_locked(asin)  # the torrent it leaves behind is still watched
             self.connection.execute(
                 "UPDATE wishlist SET status = ?, misses = 0, checked_at = 0, handoff_review = 0, "
                 "updated_at = ?, note = ? WHERE asin = ?",
@@ -2140,6 +2178,7 @@ class State:
                 requeue = current in WISHLIST_REQUEUEABLE
                 stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
                 note = f"re-queued ({stamp})" if requeue else f"retry requested ({stamp})"
+                self._track_torrent_locked(asin)  # the torrent it leaves behind is still watched
                 moved = self.connection.execute(
                     "UPDATE wishlist SET status = ?, misses = 0, checked_at = 0, handoff_review = 0, "
                     "updated_at = ?, note = ? WHERE asin = ? AND status = ?",

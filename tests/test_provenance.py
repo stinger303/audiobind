@@ -593,6 +593,84 @@ class TestQbittorrentUnavailable(ProvenanceCase):
         self.assertEqual(self.state.get_asin_override(KEY), "")
 
 
+class TestIncompleteTorrentOutlivesItsWishlistRow(ProvenanceCase):
+    """2026-12-27-core-1: a torrent still downloading stays deferred after its wishlist row goes - the
+    row removed because another copy reached the library, or re-queued - until qBittorrent reports it
+    complete. Before the fix the next scan read only claiming rows and published the partial files."""
+
+    def another_copy_reaches_the_library(self):
+        self.state.save(UnitState(path="James Patterson/Private Vegas", status="converted",
+                                  title="Private Vegas", author="James Patterson", asin=ASIN,
+                                  output="/output/x.m4b"))
+        watcher.resolve_library(self.state)  # a scan runs it too; either way the row goes
+        self.assertIsNone(self.state.wishlist_get(ASIN))
+
+    def assert_deferred(self, client):
+        summary = self.scan_with(client)
+        self.assertIsNone(self.row(), "a partial download was ingested")
+        self.assertEqual(self.encode_calls, [])
+        return summary
+
+    def test_a_recorded_incomplete_path_stays_deferred_after_resolve_library_removes_the_row(self):
+        self.add_torrent(FOLDER)
+        self.want(status="downloading")
+        self.assert_deferred(FakeClient({H1: place(progress=0.4)}))  # the incomplete path is recorded
+        self.another_copy_reaches_the_library()
+        still = FakeClient({H1: place(progress=0.6)})
+        self.assert_deferred(still)
+        self.assertEqual(still.calls, [[H1]], "the orphaned torrent is still asked about, once")
+        for client in (FakeClient(), FakeClient(error=ClientError("unavailable"))):
+            self.assert_deferred(client)  # no answer about it is not a confirmation
+        self.scan_with(FakeClient({H1: place()}))
+        self.assertIsNotNone(self.row(), "a complete torrent is ingested again")
+        self.assertEqual(self.state.get_asin_override(KEY), "", "a torrent without a row pins nothing")
+        after = FakeClient({H1: place()})
+        self.scan_with(after)
+        self.assertEqual(after.calls, [], "a confirmed torrent is no longer watched")
+
+    def test_a_row_removed_before_any_scan_saw_its_torrent_still_defers(self):
+        self.add_torrent(FOLDER)
+        self.want(status="downloading")
+        self.assertTrue(self.state.wishlist_remove(ASIN))
+        self.assert_deferred(FakeClient({H1: place(progress=0.2)}))
+
+    def test_a_requeued_row_leaves_its_unfinished_torrent_deferred(self):
+        self.add_torrent(FOLDER)
+        self.want(status="downloading")
+        self.assertTrue(self.state.wishlist_requeue(ASIN))
+        self.assert_deferred(FakeClient({H1: place(progress=0.2)}))
+
+    def test_a_row_that_gets_another_torrent_keeps_the_first_one_watched(self):
+        self.add_torrent(FOLDER)
+        self.want(status="downloading")
+        self.assertTrue(self.state.wishlist_requeue(ASIN))
+        self.assertTrue(self.state.wishlist_set_status(ASIN, "downloading", torrent_hash=H2, expect="wanted"))
+        client = FakeClient({H1: place(progress=0.3), H2: place(folder="Elsewhere", progress=0.3)})
+        self.assert_deferred(client)
+        self.assertEqual(sorted(client.calls[0]), [H1, H2])
+
+    def test_a_handoff_whose_row_was_removed_watches_the_accepted_torrent(self):
+        self.add_torrent(FOLDER)
+        self.state.wishlist_add({"asin": ASIN, "title": "Private Vegas", "authors": ["James Patterson"]})
+        self.assertTrue(self.state.begin_tracker_handoff(ASIN, {"tid": "1"}))
+        self.assertTrue(self.state.wishlist_remove(ASIN))
+        self.state.settle_tracker_handoff(ASIN, "downloading", "sent", H1)
+        self.assert_deferred(FakeClient({H1: place(progress=0.2)}))
+
+    def test_a_finished_download_is_not_watched_after_its_row_moves_on(self):
+        self.add_torrent(FOLDER)
+        self.want()
+        self.scan_with(FakeClient({H1: place()}))
+        self.assertEqual(self.state.get_asin_override(KEY), ASIN)
+        self.another_copy_reaches_the_library()
+        client = FakeClient({H1: place()})
+        self.scan_with(client)
+        self.assertEqual(client.calls, [[H1]], "asked once, to confirm it is complete")
+        again = FakeClient({H1: place()})
+        self.scan_with(again)
+        self.assertEqual(again.calls, [])
+
+
 class TestStorage(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

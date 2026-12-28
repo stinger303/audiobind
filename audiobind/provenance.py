@@ -25,6 +25,10 @@ files the unit owns: it never pins the whole book alone, but two different ASINs
 files are the same conflict.
 
 Incomplete torrents are remembered by hash and relative path until the client confirms completion.
+2026-12-27-core-1: that holds after the wishlist row goes - removed because another copy reached the
+library, re-queued, or moved on. State records such a torrent (``TRACKED_TORRENT_PREFIX``) and every
+recorded incomplete path is read, so the torrent is still asked about in the same one request and its
+files stay deferred until qBittorrent reports it complete. A finished torrent without a row pins nothing.
 qBittorrent being down, unconfigured or answering badly gives an empty claim map and one log line;
 known incomplete paths stay deferred. A unit with no claim or known incomplete path behaves as before.
 """
@@ -37,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from . import ingest, watcher
-from .state import WISHLIST_DOWNLOADED, WISHLIST_DOWNLOADING
+from .state import TRACKED_TORRENT_PREFIX, WISHLIST_DOWNLOADED, WISHLIST_DOWNLOADING
 
 log = logging.getLogger("audiobind")
 
@@ -120,17 +124,23 @@ class Claims:
     def _read(self) -> dict[str, list[dict]]:
         rows = [r for r in self.state.wishlist_all()
                 if r["status"] in CLAIMING_STATES and (r.get("torrent_hash") or "").strip()]
-        if not rows:
-            return {}  # nothing was downloaded for the wishlist: no reason to ask qBittorrent anything
         hashes = {r["torrent_hash"].strip().lower() for r in rows}
-        keys = {digest: INCOMPLETE_PREFIX + digest for digest in hashes}
-        self.incomplete = {k: v for k, v in self.state.get_meta_many(keys.values()).items() if v}
+        # 2026-12-27-core-1: a torrent is watched until the client says it is complete, whether or not
+        # a wishlist row still names it - one that left its row, and every recorded incomplete path
+        recorded = {k: v for k, v in self.state.get_meta_prefixed(INCOMPLETE_PREFIX).items() if v}
+        tracked = {k[len(TRACKED_TORRENT_PREFIX):]: k
+                   for k, v in self.state.get_meta_prefixed(TRACKED_TORRENT_PREFIX).items() if v}
+        orphans = sorted(({k[len(INCOMPLETE_PREFIX):] for k in recorded} | set(tracked)) - hashes)
+        if not rows and not orphans:
+            return {}  # nothing was downloaded for the wishlist: no reason to ask qBittorrent anything
+        keys = {digest: INCOMPLETE_PREFIX + digest for digest in hashes | set(orphans)}
+        self.incomplete = recorded
         if watcher.client_kind() != "qbittorrent" or not watcher.qbit_url().strip():
             log.info("provenance: no qBittorrent address set - wishlist downloads are matched by name only")
             return {}
         client = watcher.make_client()
         try:
-            places = client.places([r["torrent_hash"] for r in rows])
+            places = client.places([r["torrent_hash"] for r in rows] + orphans)
         finally:
             try:
                 client.logout()
@@ -138,8 +148,8 @@ class Claims:
                 pass
         by_path: dict[str, list[dict]] = {}
         updates = {}
-        for row in rows:
-            digest = row["torrent_hash"].strip().lower()
+        watched = [(r["torrent_hash"].strip().lower(), r) for r in rows] + [(o, None) for o in orphans]
+        for digest, row in watched:
             place = places.get(digest)
             if not place:
                 continue  # keep any earlier incomplete observation until completion is confirmed
@@ -151,7 +161,9 @@ class Claims:
                 continue
             if self.incomplete.pop(key, None):
                 updates[key] = None
-            if rel:
+            if digest in tracked:
+                updates[tracked[digest]] = None  # complete: no longer watched on its own
+            if rel and row is not None:  # a torrent without a row is complete, but names no ASIN
                 by_path.setdefault(rel, []).append({"asin": row["asin"], "title": row["title"]})
         if updates:
             self.state.set_meta_many(updates)

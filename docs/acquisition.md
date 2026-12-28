@@ -25,7 +25,9 @@ separate downloads are never joined, even when their names read `Dune Part 1` an
 Files must be complete before they land in the folder (move them in when finished, or use the
 downloader's "completed" folder). For wishlist torrents whose paths qBittorrent reports, Audiobind
 defers incomplete downloads until the client reports 100% completion, then discovers their files
-again. Known incomplete paths remain deferred if the client is unavailable. Wishlist acquisition
+again. Known incomplete paths remain deferred if the client is unavailable. A torrent keeps being
+watched after its wishlist row is removed (another copy reached the library, or you removed it) or
+re-queued, until the client reports it complete. Wishlist acquisition
 (below) is optional.
 
 ## The wishlist watcher (private tracker)
