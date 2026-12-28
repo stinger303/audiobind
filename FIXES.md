@@ -1,4 +1,81 @@
-# FIXES — pass/wq-2026-12-26-web-4
+# FIXES — pass/wq-2026-12-26-web-5
+
+## 2026-12-26-web-5 — HIGH BUG — The string '"false"' confirms permanent deletion
+
+Target `pass/wq-2026-12-26-web-5` in `/opt/data/wt-wq-2026-12-26-web-5`, base `1817c3b`, fix commit
+`d0be657`. Source `review-2026-12-26-web-2a6c08f.md`. The brief cited `web.py:14417-14420`, but those
+lines had moved: at HEAD the check is in `_handle_unit` at `web.py:14480`. The revision check the
+review mentions (`if shown is not None`) is at `web.py:14897-14898`.
+
+**Root cause.** `_handle_unit` checked `if not payload.get("confirm")`. That is a truthiness test, so
+`"false"`, `"0"`, `"no"`, `1`, `1.0`, `[1]` and `{"x": 1}` all counted as a confirmation. The request
+then took the delete claim. With no `revision` in the body, the preflight revision check is skipped, so
+the published copy, the source and the row were deleted. The `dismiss_publication_quarantine` action
+in the same file already required `is not True`.
+
+**What changed**
+- `audiobind/web.py` (`_handle_unit`): the check is now `payload.get("confirm") is not True`. Anything
+  other than JSON `true` gets the same `400 {"error":"confirmation required"}` as before, and it is
+  refused before `CONTROL.begin_delete` is called.
+- The UI JS needed no change. `abDelete` already sends `confirm: true`, and so does
+  `docs/verify-page.py`. No test sent a non-boolean confirm for a delete (checked by grep). No doc
+  describes the delete body's `confirm`, so there was no doc change.
+
+**Test.** `tests/test_delete_revision.py`, new test
+`test_only_the_json_value_true_confirms_a_delete`. It sends 8 values (`"false"`, `"true"`, `"0"`,
+`"no"`, `1`, `[1]`, `{"x": 1}`, `1.0`) with no revision. Each one must get a 400 `confirmation required`,
+the row, the source file and the published file must all survive, and no delete claim may be held.
+
+It fails before the fix: all 8 subtests failed. The first one actually deleted the book:
+
+```
+FAIL: ... test_only_the_json_value_true_confirms_a_delete ... (confirm='false')
+AssertionError: 200 != 400 : {'ok': True, 'deleted': 'Author/Book', 'source_removed': True, 'source_kind': 'folder', 'source_kept': False, 'source_kept_reason': '', 'output': 'removed', 'output_kept_reason': ''}
+...
+Ran 8 tests in 4.004s
+FAILED (failures=8)
+```
+
+After the fix, `python3 -m unittest tests.test_delete_revision tests.test_p0_delete tests.test_delete_safety
+tests.test_delete_errors tests.test_claim_race_prod -q` ran 49 tests, `OK`.
+
+**Gate** (after `d0be657`, runner `/tmp/gate_2026-12-26-web-5.py`, output tails verbatim):
+
+```
+===== suite (rc=0, 1368s)
+$ python3 -m unittest discover -s tests -q
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 5015 tests in 1365.665s
+
+OK
+
+===== verify-page (rc=0, 2s)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+===== ruff (rc=0, 0s)
+$ ~/.hermes/home/.local/bin/ruff check --select E9,F63,F7,F82 .
+All checks passed!
+```
+
+That is 5015 tests, one more than web-4's 5014, which is the new test. `ruff` is not on PATH in this
+sandbox, so the runner calls the binary by its full path. This pass did not touch matching, tiering or
+unit selection, so matchbench was not required and was not run.
+
+**Needs decision (owner)**
+- **Should a delete require the revision?** The `revision` field is still optional. A body with
+  `"confirm": true` and no `revision` deletes without the preflight check (`web.py:14898`,
+  `if shown is not None`). The UI always sends one. Making it required would refuse any script or API
+  client that deletes without calling `/api/delete-preflight` first. That changes the API contract, so
+  it is left for the owner. This pass only closes the non-boolean confirm hole the brief asked for.
+
+Not done: no version bump, no CHANGELOG entry, no tag, push, merge, docker build, restart or deploy.
+
+---
 
 ## 2026-12-26-web-4 — HIGH BUG — A malformed metadata save erases existing corrections and locks
 
