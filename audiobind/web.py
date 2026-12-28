@@ -2435,6 +2435,12 @@ function abSynMoreState(box) {
   const body = box.querySelector('.ab-bw-syn-body');
   const more = box.querySelector('.ab-syn-more');
   if (!body || !more) return;
+  // 2026-12-26-web-10: a synopsis that lands while Overview is hidden measures 0 x 0, so measure
+  // again whenever its layout changes - the panel shown, the window resized, a late web font
+  if (!box.abSynSeen && typeof ResizeObserver === 'function') {
+    box.abSynSeen = new ResizeObserver(() => abSynMoreState(box));
+    box.abSynSeen.observe(body);
+  }
   if (!body.classList.contains('ab-clamped')) { more.hidden = true; return; }
   more.hidden = body.scrollHeight <= body.clientHeight + 4;
 }
@@ -2468,6 +2474,9 @@ function abBookTab(section, name, focus) {
     tab.tabIndex = on ? 0 : -1;
     const panel = document.getElementById(tab.getAttribute('aria-controls'));
     if (panel) panel.hidden = !on;
+    // 2026-12-26-web-10: the synopsis is measured once its panel is on screen, not only on arrival
+    const syn = on && panel && panel.querySelector('.ab-bw-syn');
+    if (syn) abSynMoreState(syn);
     if (on && focus) tab.focus();
   });
 }
