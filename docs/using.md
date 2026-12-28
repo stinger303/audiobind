@@ -454,7 +454,10 @@ Audiobind reaches the tracker through a VPN). Enable **"Allow session to set dyn
 Use the value MAM gives you and leave the browser cookies `mbsc` and `uid` in the browser.
 Paste the session value into **Settings > Watcher > Session cookie value** and press **Test**. Test sends the
 value you typed, once, without saving it; when it says *Signed in* the watcher's waiting time is cleared and
-the next cycle runs normally. Press **Save settings** to keep the value. A value under 24
+the next cycle runs normally. When the tracker cannot be reached, asks Audiobind to slow down (HTTP 429),
+has a problem of its own (5xx) or answers any other error, Test says what happened, that the session could
+not be checked, and what to do before pressing Test again - such an answer says nothing about the cookie
+either way. Press **Save settings** to keep the value. A value under 24
 characters is refused (a session cookie is one long value, usually a few hundred characters), so a
 half-copied paste is never saved. The Watcher's **Connection** row shows what the last real tracker request
 or Test showed - signed in, session rejected, or not checked yet - and never what the tracker sees of your address,

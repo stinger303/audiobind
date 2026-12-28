@@ -409,9 +409,14 @@ def _guard_refusal(state, verdict: str, observed: str) -> str:
             "Use a session created for this address before testing again.")
 
 
-def _settings_failure(exc, status: int) -> str:
+def _settings_failure(exc, status: int, proxy: bool = False, wait: float = 0.0) -> str:
     """The Settings page's Test, in plain words - the session-rejected sentence is the error's own, anything
-    else is built from the status alone (never from the tracker's text)."""
+    else is built from the status alone (never from the tracker's text).
+
+    A failure that is not the tracker judging the cookie (no connection, 429, 5xx, any other status) proves
+    nothing about the session either way, so it says what happened, that the session could not be checked,
+    and what to do before pressing Test again (2026-12-25-ux-12). ``wait`` is the backoff the next Test of
+    the saved cookie would meet (0 when none, or when the Test used a typed cookie on its own client)."""
     from . import tracker
 
     if isinstance(exc, tracker.TrackerAuthError):
@@ -419,15 +424,32 @@ def _settings_failure(exc, status: int) -> str:
     if status == 200:
         return ("The tracker answered, but not with search results. The session may have expired, or the "
                 "search settings are wrong.")
+    later = f"in {int(wait) + 1} seconds" if wait > 0 else "in a minute"
+    unchecked = "so the session could not be checked"
+    if exc is None:
+        return (f"The Test stopped before Audiobind could read an answer from your tracker, {unchecked}. "
+                f"Press Test again {later}.")
+    if not status:
+        where = (" through your tracker proxy" if proxy else "")
+        step = ("Check that the tracker proxy is running" if proxy else
+                "Check the tracker address and this container's internet connection")
+        return f"Audiobind could not reach your tracker{where}, {unchecked}. {step}, then press Test again."
+    slow = later if wait > 0 else "in a few minutes"
     if status == 429:
-        why = "it asked Audiobind to slow down (HTTP 429)"
-    elif status >= 500:
-        why = f"it had a problem of its own (HTTP {status})"
-    elif status:
-        why = f"it answered HTTP {status}"
-    else:
-        why = "it could not be reached"
-    return f"The tracker did not answer: {why}. This is not a sign-in problem."
+        return (f"Your tracker asked Audiobind to slow down (HTTP 429), {unchecked}. "
+                f"Press Test again {slow}.")
+    if status >= 500:
+        return (f"Your tracker had a problem of its own (HTTP {status}), {unchecked}. "
+                f"Press Test again {slow}.")
+    if status == 404:
+        return (f"Your tracker has nothing at the search path (HTTP 404), {unchecked}. "
+                "Check the search path, then press Test again.")
+    if status in (401, 403):
+        return (f"Your tracker turned the request away (HTTP {status}) without saying the session was "
+                f"rejected, {unchecked}. Check the tracker address and that the cookie was created for it, "
+                "then press Test again.")
+    return (f"Your tracker answered HTTP {status}, {unchecked}. Check the search settings, then press Test "
+            f"again {later}.")
 
 
 #: what a Test of a typed cookie that is not the saved one adds to its own answer (AB-SESSION-PROOF-3)
@@ -509,7 +531,9 @@ def _test_tracker(state, query: str, session: str, settings_page: bool) -> dict:
         sent = client.requests > before
         status = int(getattr(exc, "status", 0) or 0)
         if settings_page and sent:
-            message = _settings_failure(exc, status)
+            # a typed cookie ran on its own client, so its backoff does not hold up the next Test
+            message = _settings_failure(exc, status, bool(route.settings["tracker_proxy"]),
+                                        0.0 if unsaved else client.backoff.remaining())
         else:
             message = _tracker_failure(
                 status, sent, bool(route.settings["tracker_proxy"]), client.backoff.remaining())

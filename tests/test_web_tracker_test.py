@@ -168,24 +168,83 @@ class SignInPage(SessionTestCase):
 class TimedOut(SessionTestCase):
     answer = TimeoutError("timed out")
 
-    def test_not_a_sign_in_problem(self):
+    def test_the_session_could_not_be_checked(self):
+        # 2026-12-25-ux-12: no answer proves nothing about the cookie - say so, and give the connection step
         status, body = self.press()
         self.assertEqual(status, 502)
-        self.assertEqual(body["message"], "The tracker did not answer: it could not be reached. "
-                                          "This is not a sign-in problem." + FAILED_UNSAVED)
+        self.assertEqual(body["message"], "Audiobind could not reach your tracker, so the session could not "
+                                          "be checked. Check the tracker address and this container's "
+                                          "internet connection, then press Test again." + FAILED_UNSAVED)
+        self.assertNotIn("sign-in problem", body["message"])
         self.assertEqual(len(self.net.calls), 1)
         self.assertGreater(self.shared.backoff.remaining(), 0)
+
+    def test_through_the_proxy_the_step_is_the_proxy(self):
+        with mock.patch.object(CONFIG, "tracker_proxy", "http://127.0.0.1:9"):
+            status, body = self.press()
+        self.assertEqual(status, 502)
+        self.assertIn("could not reach your tracker through your tracker proxy, so the session could not be "
+                      "checked. Check that the tracker proxy is running", body["message"])
 
 
 class ServerError(SessionTestCase):
     answer = (503, {}, b"down")
 
-    def test_5xx_is_not_a_sign_in_problem(self):
+    def test_5xx_says_the_session_could_not_be_checked(self):
         status, body = self.press()
         self.assertEqual(status, 502)
-        self.assertIn("it had a problem of its own (HTTP 503). This is not a sign-in problem.",
-                      body["message"])
+        self.assertEqual(body["message"], "Your tracker had a problem of its own (HTTP 503), so the session "
+                                          "could not be checked. Press Test again in a few minutes."
+                         + FAILED_UNSAVED)
+        self.assertNotIn("sign-in problem", body["message"])
         self.assertGreater(self.shared.backoff.remaining(), 0)
+
+    def test_the_saved_cookie_names_the_backoff_the_next_test_meets(self):
+        self.shared.backoff.ok()
+        self.shared.transport = self.net
+        status, body = self.press("")
+        self.assertEqual(status, 502)
+        wait = int(self.shared.backoff.remaining()) + 1
+        self.assertGreater(wait, 1)
+        self.assertEqual(body["message"], "Your tracker had a problem of its own (HTTP 503), so the session "
+                                          f"could not be checked. Press Test again in {wait} seconds.")
+
+
+class SlowDown(SessionTestCase):
+    answer = (429, {}, b"slow down")
+
+    def test_429_says_the_session_could_not_be_checked(self):
+        status, body = self.press()
+        self.assertEqual(status, 502)
+        self.assertEqual(body["message"], "Your tracker asked Audiobind to slow down (HTTP 429), so the "
+                                          "session could not be checked. Press Test again in a few minutes."
+                         + FAILED_UNSAVED)
+        self.assertEqual(len(self.net.calls), 1)  # never retried
+
+
+class NoVerdictWording(unittest.TestCase):
+    """2026-12-25-ux-12: every failure that is not the tracker judging the cookie says the session could not
+    be checked, never that sign-in is fine."""
+
+    def test_every_non_auth_failure(self):
+        from audiobind import wizard
+
+        err = tracker.TrackerError("x")
+        cases = [(err, 0, False), (err, 0, True), (err, 429, False), (err, 503, False), (err, 404, False),
+                 (err, 403, False), (err, 400, False), (None, 0, False)]
+        for exc, status, proxy in cases:
+            with self.subTest(status=status, proxy=proxy, exc=exc):
+                text = wizard._settings_failure(exc, status, proxy)
+                self.assertIn("so the session could not be checked", text)
+                self.assertIn("press Test again", text.replace("Press Test", "press Test"))
+                self.assertNotIn("sign-in problem", text)
+                self.assertNotIn("did not answer", text)
+
+    def test_a_backoff_in_force_is_the_retry_time(self):
+        from audiobind import wizard
+
+        text = wizard._settings_failure(tracker.TrackerError("x"), 503, False, 41.2)
+        self.assertTrue(text.endswith("Press Test again in 42 seconds."), text)
 
 
 class Rendering(SessionTestCase):
