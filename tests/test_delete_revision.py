@@ -94,6 +94,19 @@ class DeleteNeedsTheRevisionThatWasShown(LiveServerCase):
     def test_an_empty_revision_is_not_a_confirmation(self):
         self.assert_nothing_deleted(*self.delete(""))
 
+    def test_only_the_json_value_true_confirms_a_delete(self):
+        # 2026-12-26-web-5: "false" is a truthy string; a client sending it, with no revision,
+        # deleted the published copy and the row. Anything but JSON true is refused up front.
+        for value in ("false", "true", "0", "no", 1, [1], {"x": 1}, 1.0):
+            with self.subTest(confirm=value):
+                status, body = self.post({"action": "delete", "path": REL, "confirm": value})
+                self.assertEqual(status, 400, body)
+                self.assertEqual(body.get("error"), "confirmation required")
+                self.assertIsNotNone(self.state.get(REL))
+                self.assertTrue((self.source / "01.mp3").exists())
+                self.assertEqual(self.output.read_bytes(), b"first conversion")
+        self.assertFalse(web.CONTROL.deleting(REL))  # refused before the delete claim was taken
+
     def test_seeing_the_recheck_notice_does_not_move_the_revision(self):
         row = self.state.get(REL)
         detail = json.loads(row.detail)

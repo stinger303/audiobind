@@ -14477,7 +14477,7 @@ class Handler(BaseHTTPRequestHandler):
         if action != "delete":
             self._handle_unit_action(rel, action, payload)
             return
-        if not payload.get("confirm"):
+        if payload.get("confirm") is not True:  # 2026-12-26-web-5: "false" is truthy; only JSON true
             self._send(400, b'{"error":"confirmation required"}', "application/json")
             return
         busy = CONTROL.begin_delete(rel)
