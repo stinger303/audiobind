@@ -1,4 +1,103 @@
-# FIXES — pass/wq-2026-12-25-ux-11
+# FIXES — pass/wq-2026-12-25-ux-12
+
+## 2026-12-25-ux-12 — MED COPY — The session test can claim a tracker error proves sign-in is fine
+
+Target `pass/wq-2026-12-25-ux-12` in `/opt/data/wt-wq-2026-12-25-ux-12`, base `352d5c2`, fix commit
+`3ac882e`. Source `review-2026-12-25-ux-d9fa97c.md`. `wizard.py:409-427` from the brief is
+`_settings_failure()` (`wizard.py:412-430` at the base). `web.py:15565-15579` was the review base's
+`target == "session"` branch of the watcher-test route. It only validates the typed value and calls
+`wizard.test_tracker(..., settings_page=True)`. The page's `abTestSession()` shows `message` as it
+comes. Neither builds the wording, so `web.py` is unchanged.
+
+**Root cause.** On the Settings page, every `TrackerError` that was not a `TrackerAuthError` and was
+not status 200 ended `The tracker did not answer: <why>. This is not a sign-in problem.` That covered
+a connection failure (status 0), HTTP 429, 5xx and any other status, including a 401/403 that
+`auth_rejection()` did not recognise. In none of these cases did Audiobind read an answer about the
+cookie, so the sentence gave a verdict on a session that was never verified. The generic
+`except Exception` path reused the same sentence.
+
+**What changed** (`audiobind/wizard.py`)
+- `_settings_failure(exc, status, proxy=False, wait=0.0)`. Every non-auth failure now says what
+  happened, adds `so the session could not be checked`, and gives the step before pressing Test
+  again:
+  - no answer: `Audiobind could not reach your tracker, so the session could not be checked. Check
+    the tracker address and this container's internet connection, then press Test again.` With a
+    tracker proxy it says `... through your tracker proxy ... Check that the tracker proxy is running`.
+  - 429: `Your tracker asked Audiobind to slow down (HTTP 429), so the session could not be checked.
+    Press Test again in a few minutes.`
+  - 5xx: `Your tracker had a problem of its own (HTTP 503), so the session could not be checked.
+    Press Test again in a few minutes.`
+  - 404: names the search path. An unexplained 401/403 says the tracker turned the request away
+    without saying the session was rejected, and names the address/cookie. Any other status names
+    the search settings.
+  - a non-tracker exception: `The Test stopped before Audiobind could read an answer from your
+    tracker, so the session could not be checked. Press Test again in a minute.`
+- A Test of the saved cookie runs on the watcher's shared client. Its backoff blocks the next Test,
+  so 429/5xx/other give that real time (`Press Test again in 42 seconds.`). A typed cookie runs on a
+  one-off client whose backoff does not carry over, so it gets the fixed wording (`wait=0`).
+- Unchanged: the session-rejected sentence (`TrackerAuthError`), the status-200 sentence, the step 4
+  wizard wording (`_tracker_failure`), and the appended `That cookie is not the one saved ...`.
+- `docs/using.md` (Session cookie paragraph) describes the new answer.
+
+**Tests** (`tests/test_web_tracker_test.py`). `TimedOut` and `ServerError` now assert the exact new
+sentences, and that `sign-in problem` is absent. New tests: the proxy step; a saved-cookie 503 that
+names the backoff time; `SlowDown` (429, one request, never retried); and `NoVerdictWording`. That
+class checks eight status/proxy/exception cases directly, plus the backoff time.
+
+Red before the fix (the fix commit's tests run with `audiobind/wizard.py` at the base, set aside
+with a tagged stash):
+
+```
+ERROR: test_a_backoff_in_force_is_the_retry_time (...NoVerdictWording...)
+ERROR: test_every_non_auth_failure (...NoVerdictWording...) (status=0, proxy=False, exc=TrackerError('x'))
+ERROR: test_every_non_auth_failure (...NoVerdictWording...) (status=0, proxy=True, exc=TrackerError('x'))
+ERROR: test_every_non_auth_failure (...NoVerdictWording...) (status=429, proxy=False, exc=TrackerError('x'))
+ERROR: test_every_non_auth_failure (...NoVerdictWording...) (status=503, proxy=False, exc=TrackerError('x'))
+ERROR: test_every_non_auth_failure (...NoVerdictWording...) (status=404, proxy=False, exc=TrackerError('x'))
+ERROR: test_every_non_auth_failure (...NoVerdictWording...) (status=403, proxy=False, exc=TrackerError('x'))
+ERROR: test_every_non_auth_failure (...NoVerdictWording...) (status=400, proxy=False, exc=TrackerError('x'))
+ERROR: test_every_non_auth_failure (...NoVerdictWording...) (status=0, proxy=False, exc=None)
+FAIL: test_5xx_says_the_session_could_not_be_checked (...ServerError...)
+FAIL: test_the_saved_cookie_names_the_backoff_the_next_test_meets (...ServerError...)
+FAIL: test_429_says_the_session_could_not_be_checked (...SlowDown...)
+FAIL: test_the_session_could_not_be_checked (...TimedOut...)
+FAIL: test_through_the_proxy_the_step_is_the_proxy (...TimedOut...)
+Ran 24 tests in 14.105s
+FAILED (failures=5, errors=9)
+```
+
+Green after: `python3 -m unittest tests.test_web_tracker_test` gives `Ran 24 tests in 14.124s` / `OK`.
+
+**Gate** on `3ac882e`, run in an isolated `git archive` copy by
+`/opt/data/briefs/tools/wq_2026-12-25-ux-12_gate.py`, logs in
+`/opt/data/briefs/gates/wq-2026-12-25-ux-12-3ac882e/`:
+
+```
+gate for 3ac882e (isolated copy /opt/data/briefs/gates/wq-2026-12-25-ux-12-3ac882e/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5056 tests in 1135.858s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+No added Python line is over 110 columns (checked over `git diff -U0`). The match bench was not run:
+nothing in matching, tiering or unit selection changed.
+
+**Left for the owner / Needs decision.**
+- Not changed, outside this finding: a status-200 failure on the Settings page still reads `The
+  session may have expired, or the search settings are wrong.` That includes `TrackerQueryRefused`,
+  which the client raises only after it has noted the session as good. The sentence hedges, so it
+  makes no false claim, but it could say the session works. Your call whether to word it apart.
+- No version bump, tag, push, merge, docker build, restart or live config write was done. Not checked
+  live: the Test against a real tracker (the sandbox has no tracker or browser). The wording is
+  covered by the fake-transport tests above.
+
 
 ## 2026-12-25-ux-11 — MED UX — A full credit window gives no time for the next available download
 
