@@ -1,4 +1,100 @@
-# FIXES — pass/wq-2026-12-27-core-2
+# FIXES — pass/wq-2026-12-27-core-3
+
+## 2026-12-27-core-3 — HIGH BUG — Resume can turn an operator stop into a permanent conversion failure
+
+Target `pass/wq-2026-12-27-core-3` in `/opt/data/wt-wq-2026-12-27-core-3`, base `e4587ce`, fix commit
+`87ddea8`. Source `review-2026-12-27-core-e52eb13.md`. The cited lines resolve at the base:
+- `control.py:100` is `resume()`, which calls `self._stop.clear()`.
+- `encode.py:1154` is `if CONTROL.stop_requested:`, checked before `if killed:`.
+- `pipeline.py:1690` is the generic `rec("failed", note=str(exc)[:300])`.
+- `prefetch.py:32` is `DECIDED`. It includes `"failed"`, so the scan that Resume requests skips the book.
+
+**Root cause.** Stop sets `_stop` and terminates the attached ffmpeg. Resume clears `_stop`. If Resume
+lands after the kill but before the encoder (or `_normalise_parts`) reads `stop_requested`, the encoder
+sees no stop and a SIGTERM exit. It raises `RuntimeError("ffmpeg was killed by SIGTERM ...")`, the
+pipeline records `failed`, and the book is never retried. The cancellation was held only in a flag that
+a later mode change could clear. Nothing recorded it on the conversion it had killed.
+
+**What changed** (`audiobind/control.py` only)
+- New `_attempt_active` and `_attempt_cancelled`. `begin_unit` opens an attempt with no cancellation,
+  and `end_unit` closes it and drops the record. `pipeline.convert_unit` already brackets every encode
+  with these two calls (`end_unit` is in its `finally`), and they are the only callers of
+  `encode.encode` / `attach_process`.
+- `_begin_stop` sets `_attempt_cancelled` when an attempt is active. It runs under `_mode_lock`,
+  before `_stop.set()` and before `_terminate(proc)`.
+- `stop_requested` is now `_attempt_cancelled or _stop.is_set()`. A Resume clears the flag but not the
+  record, so the killed attempt still raises `Stopped`. The pipeline records `interrupted` (not in
+  `DECIDED`), and the scan Resume requested retries the book. The core-10 generation check is
+  unchanged: `hold_after_stop` still lets the newer Resume win, and the daemon is not paused over it.
+- `stop_requested` takes no lock on purpose. It is read inside `state.publication_lock()`, and
+  `change_stop` holds `_mode_lock` while it writes through State.
+- `attach_process` checks `stop_requested`, so a process spawned in the gap is terminated too.
+  `clear_stop` (used only by tests) also drops the record.
+- A Stop and Resume made between attempts (during the audit, or while idle) do not cancel the next
+  attempt, because `begin_unit` starts it clean.
+- No doc change. `docs/using.md:172` already says "Resume to retry the stopped book", and the code now
+  does what that line says.
+
+**Test.** New file `tests/test_core3_stop_outlives_resume.py`, 6 tests:
+- `AttemptCancellationTests` (private `Control`): the record outlives a Resume until `end_unit`; it is
+  taken before `terminate()` runs; a Stop and Resume between attempts do not cancel the next one; a new
+  `begin_unit` starts clean.
+- `EncoderSeesTheStopAfterAResume`: the real `encode.encode`. The fake ffmpeg's `wait()` runs Stop then
+  Resume and exits with -15. Expects `Stopped`.
+- `PipelineRecordsTheStopNotAFailure` (`d1.PublishCase`, real `process_unit`): Stop and Resume inside
+  the encode. Expects the row to be `interrupted` and not in `DECIDED`, `paused` False, and
+  `stop_requested` False after the attempt ends.
+
+Red before the fix (`control.py` set aside with a tagged stash, test file present):
+
+```
+ERROR: test_a_resume_during_termination_still_raises_stopped_not_a_signal_failure (...)
+RuntimeError: ffmpeg was killed by SIGTERM while encoding, so nothing was converted. ...
+FAIL: test_a_stop_during_an_attempt_outlives_a_resume_until_the_attempt_ends (...)
+AssertionError: False is not true : Resume erased the Stop of the attempt it killed
+FAIL: test_the_record_is_taken_before_the_process_is_terminated (...)
+AssertionError: Lists differ: [False] != [True]
+FAIL: test_the_book_is_interrupted_and_retried_not_failed (...)
+AssertionError: 'failed' != 'interrupted'
+Ran 6 tests in 0.064s
+FAILED (failures=3, errors=1)
+```
+
+After the fix the file reports 6 OK. Together with `test_core10_stop_generation`, `test_control`,
+`test_audit_p2_controls`, `test_fix_b3_ffmpeg_signal` and `test_audit_fixes`, that is 71 tests OK.
+
+**Gate** (on `87ddea8`; runner `/tmp/wq-2026-12-27-core-3_gate.py`, log `/tmp/wq-2026-12-27-core-3_gate.log`)
+
+```
+$ python3 -m unittest discover -s tests -q -> exit 0 (1341s)
+----------------------------------------------------------------------
+Ran 5032 tests in 1338.516s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py -> exit 0
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .   (ruff 0.17.4) -> exit 0
+All checks passed!
+```
+
+`ruff check --statistics` on the tree: 1046 E501, 26 I001, 19 F401, 16 B905, 15 UP031, 4 F541, and 2
+each of UP032, B023, UP037, F811 and B007, plus 1 E741 and 1 W292 (1138 total). None of these are new.
+On the two changed files, ruff reports only `control.py:5` E501 and `control.py:504` UP032. Both lines
+were already there and this diff does not touch them. The new test file is clean.
+
+Matchbench was not run because matching, tiering and unit selection did not change.
+
+**Needs decision (owner)**
+- Nothing blocking. Semantics now in force: a Stop during a conversion always ends that conversion as
+  stopped (`interrupted`, retried), even if Resume is pressed before ffmpeg finishes dying. Resume
+  then starts the retry. If you would rather have a Resume pressed quickly let the original attempt
+  carry on, that is not possible once its ffmpeg has been killed, so this pass did not offer it.
+
+---
 
 ## 2026-12-27-core-2 — HIGH BUG — A replacement request can resolve against the old copy
 
