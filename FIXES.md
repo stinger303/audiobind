@@ -1,4 +1,123 @@
-# FIXES — pass/wq-2026-12-25-ux-14
+# FIXES — pass/wq-2026-12-25-ux-6
+
+## 2026-12-25-ux-6 — MED UX — A tile's Save and test commits edits from other tabs
+
+Target `pass/wq-2026-12-25-ux-6` in `/opt/data/wt-wq-2026-12-25-ux-6`, base `6d9dd46`, fix commit
+`1d8f298`. Source `review-2026-12-25-ux-d9fa97c.md`. The brief's `web.py:3973-3987` had drifted. At the
+base, the code it describes is `abWatchTest` (`web.py:8769-8805`, `abSaveSettings(fbId, true)` at 8782).
+`docs/using.md:27-30` resolved unchanged.
+
+**Root cause.** `abSaveSettings(fbId, quiet, only)` limits a save to the keys in `only`. A tile's own
+**Save** (`abSaveTile`) passes them. Every "save, then test" caller passed none, so each saved every
+changed field on the page, on every mounted tab, and every ticked **Clear** box:
+- `abWatchTest('tracker')`: **Save and test tracker** (Watcher > 1 Tracker)
+- `abWatchTest('qbit', 'ab-dc-test-fb')`: **Save and test** (Watcher > 3 Download client)
+- `abWatchTest('hardcover', ...)`: Hardcover's **Save and test** (Library > Optional)
+- `abIndexUpdate()`: **Update index now** (Library > Optional), the same save-first pattern
+
+As a result, testing the download client could commit an unfinished bitrate on the Library tab and a
+pending cookie Clear on 2 Session. The test's answer then replaced the save's feedback, including any
+"unsaved changes remain" or clamp note. There was a second effect: the quiet save still set its 6 s
+"clear the line" timer on the same feedback element, so a test that answered in under 6 s had its
+answer erased. The base run below shows the line ending up `''`.
+
+**What changed** (`audiobind/web.py`, `docs/using.md`):
+- `abTileKeys(boxId, extra)` (OVERVIEW_SCRIPT) returns the `data-setting` keys inside one tile plus any
+  extras named. `abSaveTile` now uses it, with the same behaviour.
+- `AB_TEST_SCOPE` (WATCHER_SCRIPT) says what each test saves first:
+  - tracker: the Tracker tile, plus `tracker_cookie_name` and `tracker_session`. The search sends
+    them, both are in `WATCHER_REQUIRED`, and both live on the Session tile. Without them,
+    `probe_tracker` answers "not set yet".
+  - download client: its own tile only (`probe_qbit_report` reads only the client settings).
+  - Hardcover: `hardcover_evidence` and `hardcover_token` only.
+  - `abIndexUpdate` saves only `index_enabled`, `index_url` and `index_max_age_days`.
+  - An unknown target saves nothing.
+- Each button's hint now names what it saves:
+  - tracker: "This tile's changes, and the session cookie name and value from the Session tile (the
+    search sends them), are saved even if the test fails; changes on other tiles and tabs are not."
+  - download client: "This tile's changes are saved even if the test fails; changes on other tiles
+    and tabs are not."
+  - Hardcover: "These two settings are saved even if the test fails; nothing else on the page is."
+  - index: "Update index now saves these three settings first; nothing else on the page."
+- The test's answer keeps the save's note in brackets, for example
+  `Connected - qBittorrent v5.0 (saved - unsaved changes remain)`.
+- `abSaveSettings` no longer sets the 6 s clear timer when `quiet`, because the caller writes its
+  answer to that line. Only the two callers above pass `quiet`.
+- `docs/using.md`, Settings tiles: says what each Save and test saves, that edits elsewhere stay
+  unsaved, and that the answer keeps the save's note.
+- Not touched: the setup guide's tests (`abWizardClientTest` / `abWizardTrackerTest`). They save
+  through their own form (`abWizSave`), not the page's fields.
+
+**Test** (new `tests/test_test_save_scope.py`, 7 tests, node harness, a fake DOM with one edit on every
+tile and tab plus a ticked Clear on `tracker_session`):
+- the download client test posts only `qbit_url`, and `clear` is empty;
+- the tracker test posts the Tracker tile and the cookie name, and clears `tracker_session`;
+- Hardcover posts its two settings only, and Update index now posts its index settings only;
+- the answer keeps `(saved - unsaved changes remain)` and survives every pending timer;
+- the tracker's extras equal `WATCHER_REQUIRED` minus the Tracker tile's own keys, and all of them are on
+  the Session tile, so a new required field cannot drop out of the save without failing the test;
+- every hint names what it saves.
+
+`tests/test_settings_tiles.py`: one assertion pinned the old `abSaveTile` text. It now pins the new
+call and the key collection.
+
+Red before / green after. `/tmp/wq_2026-12-25-ux-6_before.py` runs the new file against a `git archive`
+copy of the base `6d9dd46`. That copy gets inert `AB_TEST_SCOPE` / `abTileKeys` stubs, which the base's
+`abWatchTest` / `abIndexUpdate` never call, so only the harness can load:
+
+```
+FAIL: test_download_client_test_saves_only_its_tile
+AssertionError: {'settings': {'tracker_url': 'https://new.example', 'tra[279 chars]on']} != {'settings': {'qbit_url': 'http://b:8080'}, 'clear': []}
+FAIL: test_each_scoped_button_names_what_it_saves
+FAIL: test_hardcover_test_saves_only_its_two_settings
+FAIL: test_the_answer_keeps_the_save_note_and_is_not_wiped
+AssertionError: '' != 'Connected - qBittorrent v5.0 (saved - unsaved changes remain)'
+FAIL: test_the_tracker_extras_are_the_required_settings_on_the_session_tile
+FAIL: test_tracker_test_saves_its_tile_and_the_session_it_sends
+FAIL: test_update_index_saves_only_the_enhanced_matching_settings
+Ran 7 tests in 0.024s
+FAILED (failures=7)
+```
+
+After the fix: `python3 -m unittest tests.test_test_save_scope tests.test_settings_tiles tests.test_audit_b
+tests.test_watcher_tiles` → `Ran 61 tests in 1.344s` / `OK`. No added line is over 110 columns
+(`git diff -U0 6d9dd46 | grep -cE '^\+.{111}'` → `0`). The match bench was not run because nothing in
+matching, tiering or unit selection changed. There is no browser in this sandbox, so the proof is the
+node harness, not a click-through.
+
+**Gate** on `1d8f298`, run in an isolated `git archive` copy by
+`/opt/data/briefs/tools/wq_2026-12-25-ux-6_gate.py 1d8f298 6d9dd46`, logs in
+`/opt/data/briefs/gates/wq-2026-12-25-ux-6-1d8f298/`:
+
+```
+gate for 1d8f298 (isolated copy /opt/data/briefs/gates/wq-2026-12-25-ux-6-1d8f298/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5067 tests in 1138.114s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+`ruff check --statistics .` is identical on `1d8f298` and on the base `6d9dd46`: 1043 E501, 26 I001,
+19 F401, 16 B905, 14 UP031, 4 F541, and 1134 in total on both. No new E501 and zero syntax findings.
+An earlier gate run on the pre-amend sha `b2c0356` was stopped by hand before it finished, so it has
+no result. That sha added 5 lines over 110 columns, which were wrapped before the amend.
+
+**Needs decision**
+- The tracker test saves the Session tile's cookie name and value along with its own tile, because
+  the search cannot run without them, and the hint says so. If you would rather it never save outside
+  its own tile, take the two keys out of `AB_TEST_SCOPE.tracker`. The test would then search with the
+  *saved* session and fail "not set yet" until the Session tile is saved, and the hint would need to
+  say that instead. The two keys are also in the test that guards them.
+- Not saved by the tracker test: the allowed IP (`tracker_expected_egress_ip`, Optional). The egress
+  guard reads the saved value, so an unsaved allowed-IP edit does not affect the test. This is
+  unchanged from the base for the *saved* value, but the base would have saved a typed edit first.
+- No version bump, tag, push, merge, docker build or deploy.
 
 ## 2026-12-25-ux-14 — MED RESPONSIVE — Discover's book dialog squeezes the title and action into 54 pixels
 
