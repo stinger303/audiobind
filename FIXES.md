@@ -1,5 +1,136 @@
 # FIXES — pass/wq-audiobind-F14
 
+## 2026-12-26-web-2 — HIGH SECURITY — A write credential can redirect stored download-client passwords
+
+Target `pass/wq-2026-12-26-web-2` in `/opt/data/wt-wq-2026-12-26-web-2`, base `6ec07e6`, fix commit
+`15e6075`. Source `review-2026-12-26-web-2a6c08f.md`. Cited code confirmed at base: `ROUTE_SCOPES` gives
+`/api/settings` and every `WATCHER_TEST_ROUTES` entry to `write` (`web.py:11089`, `:11108`).
+`watcher.make_qbit()` built `QbitClient(qbit_url(), _setting("qbit_user"), _setting("qbit_pass"))`, and
+`QbitClient.login()` posts `username`/`password` to `self.url + "/api/v2/auth/login"`. A write key could save
+`{"qbit_url": "http://attacker:8080"}` alone, because a blank secret box keeps the stored one. A POST to
+`/api/watcher/test-qbit` then sent the owner's password there. Deluge, Transmission and rTorrent
+(`make_client()`) had the same shape.
+
+**Root cause.** The repo already had a rule for this: `config._SECRET_BINDINGS` sends a secret only to the
+address it was saved with. The tracker session (2026-12-20-core-2) and the ABS token (2026-12-24-support-3)
+used it. The four download-client passwords were never added.
+
+**What changed**
+- `audiobind/config.py`: `qbit_pass`, `deluge_pass`, `transmission_pass` and `rtorrent_pass` join
+  `_SECRET_BINDINGS` (new `CLIENT_PASS_BINDINGS`). Each is bound to its own client URL. The binding is a
+  meta row `<secret>_binding` = `{"origin", "fp"}`, written in the same transaction as the setting by the
+  existing `session_binding_write`. Every write path already calls that: Save, reset-to-container, and the
+  preset. A new `client_address()` compares addresses by scheme, host, port and path (via `abs_address`),
+  and as `scgi://host:port` for rTorrent SCGI. A password whose address moved is withheld (`""`) by
+  every effective getter, so the page shows "not set" and nothing sends it. Typing it again binds it to
+  the new address, and moving back uses it again. New `secret_withheld(key)`.
+- `audiobind/watcher.py`: `make_qbit()` and `make_client()` read address, user and password from one
+  published snapshot (`effective_values`). A Save landing between two reads can no longer pair a new
+  address with the old password. `probe_qbit_report()` answers "The saved <client> password was entered for a
+  different address. Type the password again…" (`kind: auth`) and sends nothing, not even the user name.
+- `audiobind/wizard.py`: the setup guide's loopback retry saves `127.0.0.1:<same port>` itself. It now writes
+  the URL and the binding in one transaction (`session_binding_write(..., follow=("qbit_pass",))`), so the
+  password moves with an address the server chose. It moves only if it was deliverable before (a
+  withheld password never follows). Without this the guide's own save would have locked the owner out.
+- Docs: `docs/configuration.md` (download-client section) and `docs/known-issues.md`.
+
+**Tests.** New `tests/test_client_pass_binding.py`, 17 tests. They go through the live server with a real
+`write` API credential (`ApiKeyCase`), and `QbitClient._post` is patched to record every URL and form.
+- `test_the_saved_password_is_not_posted_to_the_new_host`: the owner saves URL and password, and Test
+  posts the password to OLD. A write key then saves `qbit_url=EVIL` with a blank box. The stored value
+  is unchanged, Test answers "different address", and **zero requests** go out.
+- The watcher-cycle client, a container (env) password, re-typing, moving back, the same address spelled
+  differently, another port/scheme/path, reset to the container URL, and the page's "not set".
+- Deluge, Transmission and rTorrent SCGI are each withheld after an address move. Moving one client
+  leaves the others bound.
+- Loopback: the guide's saved `127.0.0.1` address keeps the password, and a withheld password does not
+  follow.
+- One snapshot: `make_qbit` does not read field by field.
+- `tests/test_watcher.py::TestOffSwitch::test_settings_come_through_the_effective_config_getter`
+  patched only `effective_val`. It now also patches `effective_values` and asserts the qBittorrent fields
+  are read through it (see the gate history).
+
+Fails before. The new file was run against base `6ec07e6` (a `git archive` copy, runner
+`/tmp/wq-2026-12-26-web-2_base_run.py`):
+
+```
+FAIL: test_a_container_password_is_not_sent_to_an_address_saved_on_the_page
+FAIL: test_a_reset_to_the_container_address_withholds_it_too
+FAIL: test_another_port_or_scheme_is_another_address
+FAIL: test_the_saved_password_is_not_posted_to_the_new_host
+FAIL: test_the_settings_page_says_not_set_rather_than_set
+FAIL: test_the_watcher_cycle_client_does_not_carry_it_either
+FAIL: test_address_and_password_come_from_the_same_published_map
+FAIL: test_deluge
+FAIL: test_rtorrent_scgi
+FAIL: test_transmission
+ERROR: test_shapes                                  (no config.client_address at base)
+ERROR: test_a_withheld_password_does_not_follow     (no follow= at base)
+Ran 17 tests in 9.115s
+FAILED (failures=10, errors=2)
+```
+
+The 5 that pass at base guard behaviour that must not change: re-typing, moving back, the same address
+spelled differently, one client's move leaving the others alone, and the loopback keeping the password.
+With the fix, the 19 neighbouring files (ABS and session binding, every client, settings, wizard steps
+1-4, preset, p6 API keys) plus the new one gave `Ran 368 tests in 146.014s OK`.
+
+**Gate** on `15e6075` (runner `/tmp/wq-2026-12-26-web-2_gate.py`, log `/tmp/wq-2026-12-26-web-2_gate.log`):
+
+```
+HEAD 15e6075
+
+$ python3 -m unittest discover -s tests -q
+Ran 5008 tests in 1349.062s
+
+OK
+===== exit 0 in 1351s
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+===== exit 0 in 2s
+
+$ ruff check --select E9,F63,F7,F82 .   # /home/hermes/.hermes/home/.local/bin/ruff
+All checks passed!
+===== exit 0 in 0s
+```
+
+ruff `--statistics`, base `6ec07e6` vs `15e6075`: E501 1045 → 1045, F401 20 → 19 (`watcher._config` is now
+used), total 1138 → 1137. No invalid-syntax findings. No new finding of any code.
+
+Gate history, as it happened:
+- The first full gate, on the pre-amend commit `dafc4ae`, was **red**: `Ran 5008 tests in 1338.885s`,
+  `FAILED (errors=1)`. The error was
+  `test_watcher.TestOffSwitch.test_settings_come_through_the_effective_config_getter`:
+  `QbitError: QBIT_URL is not an http(s) URL: ''`. That test patches `watcher.effective_val` alone, and
+  `make_qbit` now reads through `effective_values` (the one-snapshot read, on purpose). So the patched
+  values never reached it. verify-page and ruff were green on that run.
+- I updated the test to patch both getters (its intent, "settings come through the effective
+  getters", is kept and tightened). The first amend added one E501 in that test, which I split, and the
+  second amend gave `15e6075`. The gate above is the full rerun on `15e6075`, green.
+- Before committing, a ruff count found 3 lines over 110 characters that I had added. I wrapped them,
+  with no change in behaviour.
+
+**Needs decision (owner)**
+1. **A password with no address yet binds to the first address saved, by whoever saves it.** This is the
+   existing `_SECRET_BINDINGS` rule ("set before any URL, to the first one"), kept for the tracker and ABS
+   too. If `QBIT_PASS` comes from the container while `QBIT_URL` is empty, a write key could still save the
+   first address. Making that stricter (a fresh password, or owner-only, for the first address) changes the
+   setup flow for container-configured installs, so I left it as it is.
+2. **A write key can still re-point the download client with its own password.** The binding stops the
+   *saved* password from leaking. But `/api/settings` is `write`, so a key can save `qbit_url` + `qbit_user`
+   + `qbit_pass` of a server it controls. The watcher would then upload private-tracker `.torrent` files
+   (whose announce URLs usually carry the passkey) to that server, and the tracker URL could be moved
+   the same way. Making the connection settings (client URLs and logins, tracker fields) `OWNER`-only
+   for API credentials would close it, like `ABS_TEST_ROUTE` (audiobind-F14). That changes what a
+   `write` key may do, so it is your call.
+3. The client user names are not bound: they are not secrets, and moving the address withholds the
+   password, which is the part that matters.
+
+Nothing was pushed, tagged, merged, released or deployed. No version bump, no docker, no live config.
+
 ## 2026-12-26-web-1 — HIGH SECURITY — A trailing slash on a public icon URL bypasses sign-in
 
 Target `pass/wq-2026-12-26-web-1` in `/opt/data/wt-wq-2026-12-26-web-1`, base `f5349b8`, fix commit
