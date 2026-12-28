@@ -14673,7 +14673,13 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         if action == "set_meta":
-            clean = overrides_mod.normalise(payload.get("fields") or {})
+            # 2026-12-26-web-4: the save replaces every stored correction and unlocks each one
+            # it no longer carries, so a missing, non-object or unknown-only 'fields' is refused
+            # here rather than read as "clear everything"
+            clean, problem = overrides_mod.parse_submission(payload.get("fields"))
+            if clean is None:
+                self._send(400, json.dumps({"error": problem}).encode(), "application/json")
+                return
             # a human edit locks the field; a box emptied by hand hands it back to the catalog.
             # 2026-12-19-web-5: one transaction under the book's writer claim, so an overlapping
             # save cannot unlock this one's new correction and a deleted book is not re-created

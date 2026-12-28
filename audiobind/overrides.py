@@ -53,6 +53,32 @@ def normalise(raw) -> dict:
     return clean
 
 
+def parse_submission(raw) -> tuple[dict | None, str]:
+    """Validate the editor's ``fields`` object before a save replaces the stored corrections.
+
+    Returns ``(clean, "")`` or ``(None, reason)``. A save stores exactly what it is given and
+    unlocks every field missing from it, so a body that is not an object, names no known field,
+    or carries a value that is not text would otherwise read as "clear everything" and erase
+    the book's corrections and locks (2026-12-26-web-4). An explicit empty string still clears
+    that one field; ``null`` is accepted as the same thing.
+    """
+    if not isinstance(raw, dict):
+        return None, "'fields' must be an object of metadata fields; nothing was changed."
+    if not any(field in raw for field in FIELDS):
+        return None, ("'fields' names none of " + ", ".join(FIELDS) + "; nothing was changed.")
+    for field in FIELDS:
+        if field not in raw:
+            continue
+        value = raw[field]
+        if value is None or isinstance(value, str):
+            continue
+        if field == "authors" and isinstance(value, (list, tuple)) and all(
+                isinstance(item, str) for item in value):
+            continue
+        return None, f"'{field}' must be text; nothing was changed."
+    return normalise(raw), ""
+
+
 def custom_fields(data: dict) -> set[str]:
     """Which fields carry an override, for the "custom" marker in the UI."""
     return {field for field in FIELDS if (data or {}).get(field)}

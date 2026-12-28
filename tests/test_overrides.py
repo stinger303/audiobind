@@ -385,6 +385,45 @@ class TestConcurrentMetadataSaves(unittest.TestCase):
         self.assertIsNone(self.state.save_overrides("gone/book", {"title": "T"}, {"title"}))
         self.assertIsNone(self.state.get("gone/book"))
 
+    def test_a_malformed_save_keeps_the_stored_corrections_and_locks(self):
+        """2026-12-26-web-4: a body with no 'fields', a non-object, an unknown-only object or a
+        non-text value was a 200 that erased every correction and unlocked every field."""
+        stored = {"title": "Mine", "narrator": "Reader", "authors": ["A. Author"]}
+        self.state.save_overrides(self.REL, stored, set(stored))
+        bodies = [
+            {"action": "set_meta", "path": self.REL},
+            {"action": "set_meta", "path": self.REL, "fields": None},
+            {"action": "set_meta", "path": self.REL, "fields": []},
+            {"action": "set_meta", "path": self.REL, "fields": ["title", "Mine"]},
+            {"action": "set_meta", "path": self.REL, "fields": "title=Mine"},
+            {"action": "set_meta", "path": self.REL, "fields": {}},
+            {"action": "set_meta", "path": self.REL, "fields": {"titel": "typo", "asin": "B000000000"}},
+            {"action": "set_meta", "path": self.REL, "fields": {"title": {"x": 1}}},
+            {"action": "set_meta", "path": self.REL, "fields": {"narrator": ["R"]}},
+            {"action": "set_meta", "path": self.REL, "fields": {"authors": [1, 2]}},
+        ]
+        for body in bodies:
+            with self.subTest(body=body):
+                status, answer = self.post(body)
+                self.assertEqual(status, 400, answer)
+                self.assertIn("nothing was changed", answer["error"])
+                self.assertEqual(self.state.get_overrides(self.REL), stored)
+                self.assertEqual(self.state.locked_fields(self.REL), set(stored))
+
+    def test_well_formed_saves_still_clear_and_set(self):
+        """The editor's own shapes keep working: every box sent, an emptied box clears its
+        field, null clears too, and authors may be a list of names."""
+        self.state.save_overrides(self.REL, {"title": "Mine", "narrator": "Reader"}, {"title", "narrator"})
+        status, body = self.post({"action": "set_meta", "path": self.REL, "fields": {
+            "title": "New", "authors": "", "narrator": None, "series": "", "series_index": ""}})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.state.get_overrides(self.REL), {"title": "New"})
+        self.assertEqual(self.state.locked_fields(self.REL), {"title"})
+        status, body = self.post({"action": "set_meta", "path": self.REL,
+                                  "fields": {"authors": ["X", "Y"], "unknown": "ignored"}})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.state.get_overrides(self.REL), {"authors": ["X", "Y"]})
+
     def test_a_save_while_another_run_holds_the_book_is_refused(self):
         with self.state.unit_writer(self.REL):
             status, body = self.post({"action": "set_meta", "path": self.REL, "fields": {"title": "X"}})
