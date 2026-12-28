@@ -156,6 +156,28 @@ def _tracker_path(name: str, raw: str) -> str:
     return raw
 
 
+def _abt_url(raw: str) -> str:
+    try:
+        return _tracker_url(raw)
+    except RuntimeError as exc:
+        raise RuntimeError(str(exc).replace("TRACKER_URL", "ABT_URL")) from None
+
+
+def _abt_key(raw: str) -> str:
+    value = raw.strip()
+    if len(value) > 4096 or not all(c.isprintable() and not c.isspace() for c in value):
+        raise RuntimeError("ABT_APIKEY is not valid: use a single value without spaces")
+    return value
+
+
+def _abt_path(raw: str) -> str:
+    path = raw.strip() or "/download.php"
+    sample = path.replace("{id}", "1").replace("{apikey}", "key")
+    if sample.startswith("//") or not _PATH_RE.fullmatch(sample.replace("?", "&")):
+        raise RuntimeError("ABT_DOWNLOAD_PATH must start with / and use only {id} and {apikey} placeholders")
+    return path
+
+
 def _tracker_name(name: str, raw: str, allow_value: bool = False) -> str:
     """A parameter / cookie name setting ("" = unset); ``allow_value`` also accepts ``name=value``."""
     raw = raw.strip()
@@ -503,6 +525,10 @@ class Config:
     #: optional and empty by default; the watcher is off until the URL, both paths, the cookie's
     #: name and the session are set. The session cookie and the qBittorrent password are secrets -
     #: they are kept out of repr() so a log line or traceback can never print them.
+    abt_enabled: bool = False
+    abt_url: str = "https://usefultrash.net"
+    abt_apikey: str = field(default="", repr=False)
+    abt_download_path: str = "/download.php"
     tracker_url: str = ""
     tracker_search_path: str = ""
     tracker_search_method: str = "POST"
@@ -628,6 +654,10 @@ class Config:
             auth_token=_env("AUTH_TOKEN", ""),
             manual_workers=max(1, _env_int("MANUAL_WORKERS", 2)),
             max_connections=max(1, _env_int("MAX_CONNECTIONS", 64)),
+            abt_enabled=_env_bool("ABT_ENABLED", False),
+            abt_url=_abt_url(_env("ABT_URL", "https://usefultrash.net")),
+            abt_apikey=_abt_key(_env("ABT_APIKEY", "")),
+            abt_download_path=_abt_path(_env("ABT_DOWNLOAD_PATH", "")),
             tracker_url=_tracker_url(_env("TRACKER_URL", "")),
             tracker_search_path=_tracker_path("TRACKER_SEARCH_PATH", _env("TRACKER_SEARCH_PATH", "")),
             tracker_search_method=_tracker_method(_env("TRACKER_SEARCH_METHOD", "")),
@@ -770,12 +800,15 @@ ABS_SETTING_KEYS = ("abs_url", "abs_token")
 #: a 570 MB download back on is not something resetting the conversion settings should do or undo.
 INDEX_SETTING_KEYS = ("index_enabled", "index_url", "index_max_age_days")
 
+ABT_SETTING_KEYS = ("abt_enabled", "abt_url", "abt_apikey", "abt_download_path")
+
 SETTING_KEYS = (GENERAL_SETTING_KEYS + WATCHER_SETTING_KEYS + CLIENT_SETTING_KEYS + IPUPDATE_SETTING_KEYS
+                + ABT_SETTING_KEYS
                 + HARDCOVER_SETTING_KEYS + ABS_SETTING_KEYS + INDEX_SETTING_KEYS)
 
 #: settings whose value is never sent to a browser: not in a page, an attribute, a JSON answer or a log
 SECRET_SETTING_KEYS = frozenset({"tracker_session", "abs_token", "qbit_pass", "deluge_pass", "transmission_pass", "rtorrent_pass",
-                                 "hardcover_token"})
+                                 "hardcover_token", "abt_apikey"})
 
 SETTING_MAP: dict[str, str] = {
     "auto_convert": "auto_convert",
@@ -796,6 +829,7 @@ SETTING_MAP: dict[str, str] = {
     "manual_workers": "manual_workers",
     "manual_queue_max": "manual_queue_max",
     # the watcher's connection settings: the key is the Config attribute's own name
+    **{key: key for key in ABT_SETTING_KEYS},
     **{key: key for key in WATCHER_SETTING_KEYS},
     **{key: key for key in CLIENT_SETTING_KEYS},
     "ip_updater": "ip_updater",
@@ -826,6 +860,7 @@ SETTING_TYPES: dict[str, type] = {
     # the watcher's connection settings: text (validated on save), except the one number
     **{key: str for key in WATCHER_SETTING_KEYS if key != "watch_max_incomplete"},
     "watch_max_incomplete": int,  # torrents still downloading at which a cycle adds none; 0 = off
+    **{key: str for key in ABT_SETTING_KEYS},
     **{key: str for key in CLIENT_SETTING_KEYS},
     "ip_updater": str,  # one of IP_UPDATER_MODES
     "hardcover_evidence": str,  # one of HARDCOVER_EVIDENCE_MODES
@@ -850,6 +885,7 @@ SETTING_CHOICES: dict[str, tuple[str, ...]] = {
     "download_client": tuple(DOWNLOAD_CLIENTS),
     "ip_updater": IP_UPDATER_MODES,
     "hardcover_evidence": HARDCOVER_EVIDENCE_MODES,
+    "abt_enabled": ("off", "on"),
     "index_enabled": INDEX_ENABLED_MODES,
 }
 
@@ -972,6 +1008,9 @@ def _abs_url(raw) -> str:
 
 
 WATCHER_TEXT_CHECKS = {
+    "abt_url": ("Address", lambda raw: _from_startup_check("Address", _tracker_url, raw)),
+    "abt_download_path": ("Download path", lambda raw: _from_startup_check("Download path", _abt_path, raw)),
+    "abt_apikey": ("API key", lambda raw: _from_startup_check("API key", _abt_key, raw)),
     "tracker_url": ("Tracker URL", lambda raw: _from_startup_check("Tracker URL", _tracker_url, raw)),
     "tracker_session": ("Session cookie value", lambda raw: _session_shape(
         _from_startup_check("Session cookie value", _tracker_session, raw))),
@@ -1168,6 +1207,7 @@ CLIENT_PASS_BINDINGS = {
 #: secret -> (the address it is bound to, the meta row, its slot in the effective map, how an address
 #: is compared). A secret is only ever sent to the address it was saved with.
 _SECRET_BINDINGS = {
+    "abt_apikey": ("abt_url", "abt_apikey_binding", "~abt_apikey_binding", tracker_origin),
     "tracker_session": ("tracker_url", SESSION_BINDING_META, _BINDING_SLOT, tracker_origin),
     "abs_token": ("abs_url", ABS_TOKEN_BINDING_META, _ABS_BINDING_SLOT, abs_address),
     **{secret: (url_key, f"{secret}_binding", f"~{secret}_binding", client_address)
@@ -1334,6 +1374,8 @@ def _effective_value(name: str, overrides: dict):
         raw = overrides[setting_key]
         if setting_key == "runtime_delta":
             return raw / 100.0  # percentage -> float tolerance
+        if setting_key == "abt_enabled":
+            return raw == "on"
         if setting_key == "vip":
             return str(raw).strip().upper() == "YES"
         if setting_key in _SECRET_BINDINGS:
@@ -1382,6 +1424,10 @@ def setting_env(key: str):
     defaults = setting_env_defaults()
     if key in defaults:
         return defaults[key]
+    if key == "abt_enabled":
+        return "on" if CONFIG.abt_enabled else "off"
+    if key in ABT_SETTING_KEYS:
+        return getattr(CONFIG, key)
     if key == "ip_updater":
         return str(CONFIG.ip_updater or "off")
     if key == "hardcover_evidence":
