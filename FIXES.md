@@ -1,3 +1,108 @@
+# FIXES — pass/wq-2026-12-27-core-4
+
+## 2026-12-27-core-4 — HIGH BUG — A paused watcher can still download and spend a credit
+
+Target `pass/wq-2026-12-27-core-4` in `/opt/data/wt-wq-2026-12-27-core-4`, base `5c29c40`, fix commit
+`a8fa975`. Source `review-2026-12-27-core-e52eb13.md`. The cited lines resolve at the base:
+- `watcher.py:1285` is in `_cycle`. Its row loop (`:1323`) runs `if self._stop.is_set() or self.paused():`
+  once per row, before the search, and never again.
+- `watcher.py:1871` is `_one`'s adoption branch. `_adopt` (`:1723`) and `_one` (`:1909`) call
+  `client.download(..., lambda: CONTROL.watcher_dry_run)`, so preview was the only switch checked late.
+- `tracker.py:1243` is that preview check inside `_request`. It runs after `limiter.wait()` and the
+  route check, just before the transport sends the request.
+
+**Root cause.** Pause and shutdown were checked only before each row's search. A row's search,
+including every rung of its query ladder, then the tracker's spacing wait (`RateLimiter.wait`, at
+least `MIN_SPACING` seconds), all ran with the download already authorized. A pause saved in that
+window was ignored, and the download went out. With freeleech enabled, that request spends a credit.
+The adoption `.torrent` read went out the same way.
+
+**What changed**
+- `tracker.py`: new `TrackerDownloadHalted(TrackerError)`. `TrackerClient.download` and `_request`
+  take an optional `halt` callback. It is checked at the preview's position: after the spacing wait
+  and the route check, before `requests += 1` and the transport call. When it returns true, the
+  request is never sent. Other callers are unaffected (default `None`).
+- `watcher.py`: new `Watcher._halted(state)`, which is `self._stop.is_set() or self.paused(state)`.
+  It reads the persisted switch fresh, so a pause saved by another `Watcher` instance (or straight
+  into meta) is seen too. Both download sites pass it: the credit download in `_one` and the
+  adoption read in `_adopt`. It is passed positionally because existing test wrappers forward
+  `*args` only.
+- A halted credit download calls `settle_tracker_handoff(asin, None)`. That closes the handoff with
+  no credit recorded and leaves the row `wanted`. A halted adoption read returns before anything is
+  recorded. Both return the new summary key `halted` (`watcher.HALTED`), and the cycle loop breaks on
+  it, so no further row is searched. The cycle is not recorded as an error.
+- `docs/acquisition.md`: the **Pause watcher** sentence now says a pause or shutdown saved
+  mid-cycle stops the next download before it leaves.
+
+**Test.** `tests/test_watcher.py`, `TestCycle`, 4 new tests modelled on the existing preview-race
+tests. The real `TrackerClient` runs over the fake transport with a fake clock:
+- `test_pausing_while_waiting_for_a_download_sends_nothing`: `set_paused` runs inside the limiter
+  wait after the search. Expects 1 request (search only), `halted` 1, no error, both rows `wanted`
+  (the second is never searched), no handoff, 0 wedges spent, and nothing added to qBittorrent.
+- `test_a_pause_saved_elsewhere_is_read_fresh_before_the_download`: the same, but the pause is
+  written straight to `META_PAUSED`.
+- `test_stopping_while_waiting_for_a_download_sends_nothing`: `_stop.set()` in the wait.
+- `test_pausing_after_search_prevents_adoption_download`: snatched match, pause after the search.
+  Expects 1 request, 0 adopted, `halted` 1.
+
+Red before the fix. The runner `/tmp/wq-2026-12-27-core-4_failbefore.py` takes a `git archive HEAD`
+copy of the base source and adds the new test file:
+
+```
+FAIL: test_pausing_while_waiting_for_a_download_sends_nothing (...)
+AssertionError: 2 != 1 : searched only - the download was never sent
+FAIL: test_a_pause_saved_elsewhere_is_read_fresh_before_the_download (...)
+AssertionError: 2 != 1
+FAIL: test_stopping_while_waiting_for_a_download_sends_nothing (...)
+AssertionError: 2 != 1
+FAIL: test_pausing_after_search_prevents_adoption_download (...)
+AssertionError: 3 != 1 : the adoption .torrent read was never sent
+Ran 4 tests in 0.099s
+FAILED (failures=4)
+```
+
+Green after: `python3 -m unittest tests.test_watcher tests.test_watcher_uncertain_handoff -q` ->
+`Ran 63 tests ... OK`.
+
+**Gate** (on `a8fa975`; runner `/tmp/wq-2026-12-27-core-4_gate.py`, log `/tmp/wq-2026-12-27-core-4_gate.out`)
+
+```
+$ python3 -m unittest discover -s tests -q -> exit 0 (1344s)
+----------------------------------------------------------------------
+Ran 5036 tests in 1341.766s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py -> exit 0
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 . -> exit 0
+All checks passed!
+```
+
+The test count is 5036, which is core-3's 5032 plus the 4 new tests. `FAILURES: none` is the last
+stdout line of verify-page. The runner printed stdout before stderr, so the page's usual
+`ALLOWED_HOSTS` notice and its fake-tracker log line followed it in the log.
+
+`ruff check --statistics`: 1046 E501, 26 I001, 19 F401, 16 B905, 15 UP031, 4 F541, and 2 each of
+UP032, B023, UP037, F811 and B007, plus 1 E741 and 1 W292 (1138 total). These figures match the
+core-3 base exactly, so this diff adds no ruff findings.
+
+Matchbench was not run because matching, tiering and unit selection did not change.
+
+**Needs decision (owner)**
+- **Searches are not halted mid-ladder.** The halt guards only the download, the request that can
+  spend a credit. A pause saved during a row's search ladder still lets that row's remaining search
+  rungs run. No credit is at stake, but the tracker sees a few more searches after the pause. Should
+  searches honour a pause too? Doing that would mean passing `halt` to `search()`.
+- **The UI does not name a halted row.** The last-cycle line (`web.py` around 7285) lists known keys
+  only, so a cycle halted by a pause reads "N searched, 0 sent ...". That is accurate, but it does
+  not say a download was held back. Adding `("halted", "held back by pause/stop")` is a one-line
+  change, but it alters UI strings, so it is left to the owner.
+- **A pause after the request leaves cannot recall it.** Once `_request` has passed the halt check,
+  the download is in flight and is handled as before. If its outcome is uncertain, the credit is
+  counted and the row is held for review.
+
 # FIXES — pass/wq-2026-12-27-core-3
 
 ## 2026-12-27-core-3 — HIGH BUG — Resume can turn an operator stop into a permanent conversion failure
