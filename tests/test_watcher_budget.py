@@ -349,7 +349,8 @@ class TestMaySpend(unittest.TestCase):
         with mock.patch.object(CONFIG, "wedge_reserve", 0), mock.patch.object(CONFIG, "wedge_per_cycle", 1), \
                 mock.patch.object(CONFIG, "wedge_per_day", 3):
             b = watcher.Budget(spent_day=3)
-            self.assertEqual(b.may_spend(), (False, "3 freeleech credits spent in the last 24 hours"))
+            self.assertEqual(b.may_spend(), (False, "3 freeleech credits spent in the last 24 hours, the cap "
+                                             "for any rolling 24 hours"))
             b = watcher.Budget(spent_day=0)
             self.assertEqual(b.may_spend(), (True, ""))
             b.spent_cycle = 1

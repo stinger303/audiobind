@@ -1011,11 +1011,13 @@ class Budget:
     """What the account can afford this cycle: read from ONE qBittorrent request plus the ledger, never
     the tracker. Fails closed - when qBittorrent cannot be read, no freeleech credit is spent."""
 
-    def __init__(self, unsatisfied: int = 0, spent_day: int = 0, unknown: bool = False) -> None:
+    def __init__(self, unsatisfied: int = 0, spent_day: int = 0, unknown: bool = False,
+                 spends: list[float] | None = None) -> None:
         self.unsatisfied = unsatisfied
         self.spent_day = spent_day
         self.spent_cycle = 0
         self.unknown = unknown
+        self.spends = list(spends or [])  # when each credit in the rolling window was spent
 
     @property
     def at_limit(self) -> bool:
@@ -1028,13 +1030,58 @@ class Budget:
         if self.unknown:
             return False, f"{client_label()} is unreachable, so the freeleech credit budget cannot be checked"
         reserve, per_day, per_cycle = wedge_reserve(), wedge_per_day(), wedge_per_cycle()
+        # 2026-12-25-ux-11: the day is a rolling 24 hours, not a midnight reset - say so, and say when
+        # the window next frees a credit (or that the reserve leaves none to spend at all)
         if reserve > 0 and per_day > 0 and self.spent_day >= per_day - reserve:
-            return False, "keeping %d freeleech %s in reserve" % (reserve, "credit" if reserve == 1 else "credits")
+            keeping = "keeping %d freeleech %s in reserve" % (reserve, _credits(reserve))
+            if reserve >= per_day:
+                return False, (f"{keeping}, the whole cap of {per_day} per rolling 24 hours, so no credit is "
+                               "ever spent - lower the reserve or raise the daily cap in Settings > Watcher")
+            return False, (f"{keeping}: {self.spent_day} of the {per_day} allowed in any rolling 24 hours "
+                           f"spent{self._next_credit(per_day - reserve)}")
         if per_cycle > 0 and self.spent_cycle >= per_cycle:
-            return False, "%d freeleech %s already spent this cycle" % (self.spent_cycle, "credit" if self.spent_cycle == 1 else "credits")
+            return False, "%d freeleech %s already spent this cycle" % (
+                self.spent_cycle, _credits(self.spent_cycle))
         if per_day > 0 and self.spent_day >= per_day:
-            return False, "%d freeleech %s spent in the last 24 hours" % (self.spent_day, "credit" if self.spent_day == 1 else "credits")
+            spent = f"{self.spent_day} freeleech {_credits(self.spent_day)}"
+            return False, (f"{spent} spent in the last 24 hours, the cap for any rolling 24 hours"
+                           f"{self._next_credit(per_day)}")
         return True, ""
+
+    def _next_credit(self, cap: int) -> str:
+        """"; the next can be spent after <stamp>" from the ledger, or "" when the times are not known."""
+        at = next_credit_at(self.spends, cap)
+        return f"; the next can be spent after {_stamp(at)}" if at else ""
+
+
+def _credits(n: int) -> str:
+    return "credit" if n == 1 else "credits"
+
+
+CREDIT_WINDOW_S = 86400  # the per-day cap and the reserve count credits spent in any rolling 24 hours
+
+
+def credit_cap() -> int | None:
+    """Credits the ledger lets the watcher spend in any rolling 24 hours, after the reserve: None when
+    there is no daily cap (which also switches the reserve off), 0 when the reserve takes all of it."""
+    per_day, reserve = wedge_per_day(), wedge_reserve()
+    if per_day <= 0:
+        return None
+    return max(0, per_day - reserve)
+
+
+def next_credit_at(spends, cap: int | None, now: float | None = None) -> float | None:
+    """2026-12-25-ux-11: when the rolling window next lets a credit be spent - the moment enough of the
+    oldest spends in it turn 24 hours old. None when one can be spent now, when there is no daily cap,
+    when the reserve takes the whole cap (nothing ever frees), or when the spend times are not known."""
+    if cap is None or cap <= 0:
+        return None
+    now = time.time() if now is None else float(now)
+    live = sorted(float(t) for t in spends if float(t) >= now - CREDIT_WINDOW_S)
+    over = len(live) - cap
+    if over < 0:
+        return None
+    return live[over] + CREDIT_WINDOW_S
 
 
 class Watcher:
@@ -1458,7 +1505,8 @@ class Watcher:
     def _budget(self, state, holder: dict) -> Budget:
         """The account budget for this cycle: one qBittorrent read plus the ledger. A qBittorrent that
         cannot be read marks the budget unknown (no credit is spent; rows that need none go on)."""
-        spent_day = state.wedges_spent_since(time.time() - 86400)
+        spends = state.wedge_spend_times_since(time.time() - CREDIT_WINDOW_S)
+        spent_day = len(spends)  # the same rows wedges_spent_since counts, read once
         hashes = set(state.wishlist_snatch_hashes())
         client = make_client()
         try:
@@ -1466,7 +1514,7 @@ class Watcher:
         except Exception as exc:  # noqa: BLE001 - whatever went wrong, the budget cannot be trusted
             log.warning("wishlist watcher: could not read snatch state from %s (%s) - no freeleech "
                         "credit will be spent this cycle", client_label(), exc)
-            return Budget(spent_day=spent_day, unknown=True)
+            return Budget(spent_day=spent_day, unknown=True, spends=spends)
         finally:
             try:
                 client.logout()
@@ -1476,7 +1524,7 @@ class Watcher:
             1 for h in hashes
             if h in snatches and (snatches[h][0] < 1.0 or snatches[h][1] < 1.0)
         )
-        return Budget(unsatisfied=unsatisfied, spent_day=spent_day)
+        return Budget(unsatisfied=unsatisfied, spent_day=spent_day, spends=spends)
 
     def _unsatisfied_hold(self, summary: dict, budget: Budget) -> bool:
         """True when WATCH_MAX_UNSATISFIED snatches are still unsatisfied (progress or ratio below 1):
@@ -1961,6 +2009,7 @@ class Watcher:
         if use_credit and budget is not None:
             budget.spent_cycle += 1
             budget.spent_day += 1  # the day cap and reserve must see this cycle's spends too
+            budget.spends.append(intent["spent_at"])
         try:
             digest = qb.add_torrent(torrent, filename, category)
         except ClientError as exc:
@@ -2002,12 +2051,20 @@ class Watcher:
     def wedge_status(state) -> dict:
         """The wedge line's facts: ledger only, no network."""
         per_day = wedge_per_day()
-        spent = state.wedges_spent_since(time.time() - 86400)
+        now = time.time()
+        spends = state.wedge_spend_times_since(now - CREDIT_WINDOW_S)
+        spent = len(spends)
+        cap = credit_cap()
         return {
             "can_spend": bool(_setting("tracker_freeleech_param")),
             "spent_day": spent,
             "per_day": per_day,
             "left": max(0, per_day - spent) if per_day else None,
+            # 2026-12-25-ux-11: what can be spent now once the reserve is kept, and when the rolling
+            # window next frees a credit (None: one can be spent now, no cap, or the reserve takes it all)
+            "spendable": None if cap is None else max(0, cap - spent),
+            "next_at": next_credit_at(spends, cap, now),
+            "reserve_blocks": cap == 0,
             "reserve": wedge_reserve(),
             "per_cycle": wedge_per_cycle(),
             "max_unsatisfied": watch_max_unsatisfied(),

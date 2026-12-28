@@ -7269,12 +7269,26 @@ def _wedge_sentence(w: dict) -> str:
     """The wedge budget in one sentence (ledger only; shown only when a freeleech parameter is set)."""
     if not w.get("can_spend"):
         return "No freeleech parameter set, so no credits are ever spent."
+    # 2026-12-25-ux-11: the cap is a rolling 24 hours, not a midnight reset; say what can be spent once
+    # the reserve is kept, when the window next frees a credit, or that the reserve leaves none at all
     spent = int(w.get("spent_day") or 0)
-    text = f"Freeleech credits: {spent} spent in the last 24 hours"
-    if w.get("left") is not None:
-        text += f", {int(w['left'])} left of today's allowance"
-    if w.get("reserve"):
-        text += f", {int(w['reserve'])} kept in reserve"
+    per_day, reserve = int(w.get("per_day") or 0), int(w.get("reserve") or 0)
+    text = f"Freeleech credits: {spent} spent in the last 24 hours (a rolling window, not a midnight reset)"
+    if not per_day:
+        return text + (", no daily cap, so no reserve is kept." if reserve else ", no daily cap.")
+    if w.get("reserve_blocks"):
+        return text + (f"; the reserve of {reserve} takes the whole cap of {per_day}, so none is ever "
+                       "spent - lower the reserve or raise the daily cap in Watcher settings.")
+    if w.get("spendable") is None:  # a status without the rolling-window facts
+        text += f", {int(w.get('left') or 0)} left of the {per_day} allowed"
+        return text + (f", {reserve} kept in reserve." if reserve else ".")
+    spendable = int(w["spendable"])
+    text += f", {spendable} of {per_day} can be spent now"
+    if reserve:
+        text += f" ({reserve} kept in reserve)"
+    if not spendable and w.get("next_at"):
+        at = float(w["next_at"])
+        text += f"; next credit {_until(at)} ({time.strftime('%H:%M', time.localtime(at))})"
     return text + "."
 
 
@@ -10784,7 +10798,8 @@ MANUAL_QUEUE_HINT = ("How many more of your conversion requests may wait for a f
 
 WEDGE_HINTS = {
     "wedge_per_cycle": "Most freeleech credits one cycle may spend. 0 = no limit.",
-    "wedge_per_day": ("Most freeleech credits spent in any 24 hours. 0 = no daily limit, which also "
+    "wedge_per_day": ("Most freeleech credits spent in any rolling 24 hours (not a midnight reset): each "
+                      "credit counts until 24 hours after it was spent. 0 = no daily limit, which also "
                       "switches the reserve off."),
     "wedge_reserve": ("Keep this many of the daily allowance unspent, in case you want them. 0 = no reserve. "
                       "It is measured against the daily limit, so it only applies when a daily limit is set; "

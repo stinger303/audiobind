@@ -2028,6 +2028,15 @@ class State:
             ).fetchone()
         return int(row[0] or 0)
 
+    def wedge_spend_times_since(self, when: float) -> list[float]:
+        """2026-12-25-ux-11: when each credit counted by wedges_spent_since(``when``) was spent, oldest
+        first - the rolling window frees one credit as each of these turns 24 hours old."""
+        with self._lock:
+            rows = self.connection.execute(
+                "SELECT spent_at FROM credit_spends WHERE spent_at >= ? ORDER BY spent_at", (float(when),)
+            ).fetchall()
+        return [float(r[0]) for r in rows]
+
     def mark_wedge_spent(self, tid: str, at: float) -> None:
         """Record one credit spent on tracker torrent ``tid``: a ledger row, counted whatever happens
         to the wishlist row, plus the row's own marker (call after the row carries that tracker_tid)."""

@@ -161,7 +161,7 @@ the reserve, none). A freeleech credit is never refunded, so the watcher budgets
 | Setting | Variable | Default | Range | Meaning |
 |---|---|---|---|---|
 | Freeleech credits per cycle | `WEDGE_MAX_PER_CYCLE` | `1` | 0-10 | Most credits one cycle may spend |
-| Freeleech credits per day | `WEDGE_MAX_PER_DAY` | `3` | 0-50 | Most credits spent in any 24 hours |
+| Freeleech credits per day | `WEDGE_MAX_PER_DAY` | `3` | 0-50 | Most credits spent in any rolling 24 hours (not a midnight reset) |
 | Freeleech credits kept in reserve | `WEDGE_RESERVE` | `1` | 0-50 | Keep this many of today's allowance unspent, in case you want them |
 | Unsatisfied snatches allowed | `WATCH_MAX_UNSATISFIED` | `0` | 0-500 | A cycle adds nothing while this many torrents the watcher added are below 100% or below a 1.0 ratio |
 
@@ -170,7 +170,10 @@ torrents added or adopted by the watcher; the tracker is never asked. A torrent 
 while it is unsatisfied even after its book is converted, removed from the wishlist, or re-queued.
 Existing wishlist hashes are imported when the database opens. The site's own wedge count is not read,
 so the reserve is enforced against the ledger: the watcher stops spending once the last 24 hours reach
-the daily cap minus the reserve. **If qBittorrent cannot be read, no credit is spent that cycle** (books that are already
+the daily cap minus the reserve. The wishlist bar shows how many credits can be spent now; when none
+can, it shows when the oldest spend leaves the window ("next credit in 3h 12m (14:05)"), and a refused
+book's note gives the same time. A reserve at or above the daily cap means no credit is ever spent,
+and the bar says so. **If qBittorrent cannot be read, no credit is spent that cycle** (books that are already
 free still go through, and a torrent that is already free never touches the budget). This includes a
 successful HTTP response whose JSON is not a torrent list. A refused book stays wanted with the
 reason in its note. A torrent qBittorrent no longer has counts as satisfied. A dry run says what it
