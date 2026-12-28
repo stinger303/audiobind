@@ -293,7 +293,9 @@ class TestPersonBrowse(StateCase):
         self.assertEqual([r["asin"] for r in result["results"]], ["B0AAAAAAA1"])
         html = web._discover_results(result)
         self.assertIn("1 book by &#8220;Brandon Sanderson&#8221;, read by &#8220;Michael Kramer&#8221;", html)
-        self.assertIn("oldest first, first 1 of 4 catalog matches", html)
+        # a complete walk cut only by the filters is not "the first N": no cap note
+        self.assertIn('oldest first</span>', html)
+        self.assertNotIn("catalog matches", html)
 
     def test_language_filter_and_its_fallback(self):
         self.own("Mistborn", "Brandon Sanderson", ["Michael Kramer"], language="English")

@@ -7233,7 +7233,10 @@ def _discover_results(result: dict) -> str:
                 total = int(result.get("total") or 0)
             except (TypeError, ValueError):
                 total = 0
-            cap = f", first {n} of {total} catalog matches" if total > n else ""
+            # the note is for the 5-page cap only: when the filters shrink a complete walk, the list is
+            # that person's whole set, not "the first N"
+            cap = (f", first {n} of {total} catalog matches"
+                   if total > discover_mod.PERSON_PAGES * discover_mod.SEARCH_LIMIT else "")
             head = (f"{n} {_plural(n, 'book', 'books')} {asked}"
                     f'<span class="ab-disc-why">oldest first{cap}</span>')
         else:
