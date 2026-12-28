@@ -1,3 +1,98 @@
+# FIXES — pass/wq-2026-12-25-ux-7
+
+## 2026-12-25-ux-7 — MED UX — A failed re-check can give the wrong reason for holding a book
+
+Target `pass/wq-2026-12-25-ux-7` in `/opt/data/wt-wq-2026-12-25-ux-7`, base `e179e45`, fix commit
+`c789e8b`. Source `review-2026-12-25-ux-d9fa97c.md`. The brief's line numbers had drifted. At the base:
+- The banner is at `web.py:11497-11526`. The cited `web.py:11188-11216` no longer points at it.
+- `advice.short_reason`'s held branch is at `advice.py:219-239`.
+
+The evidence still held at the base.
+
+**Root cause.** The re-check banner made its own guess at why a book was held. It checked for a
+narrator conflict, and every other held row got *"Re-checked — still not a runtime match. This
+edition still disagrees with the catalog runtime."* A missing disc (`incomplete book: …`, held before
+any catalog lookup) is a different reason. So are an unsafe name, a catalog miss, an unreadable file
+and an unmeasured file. The row, the group and *Why it's paused* all read that reason from
+`advice.short_reason`, but the banner did not. The banner was also placed in the **Overview** panel,
+while a held book opens on **Match** (`NEEDS_MATCH_STATUSES`). So the two contradicting texts sat on
+different tabs.
+
+**What changed** (`audiobind/web.py`, `docs/using.md`, `tests/test_recheck_banner_reason.py`):
+- The held banner now calls `short_reason(...)`, the same call the row uses.
+  - `narrator_conflict` keeps its narrator wording.
+  - `runtime_short` / `runtime_long` / `runtime_gap` keep "still not a runtime match".
+  - `incomplete_book` → "a disc or part is still missing"; `unsafe_name` → "a file name is still
+    unsafe"; `no_catalog_match` → "still no catalog match"; `damaged_files` → "a source file still
+    can't be read"; `unmeasured` → "a file still can't be measured".
+  - Any future key gets "still held: <its row label>", never a runtime claim.
+- Placement: for a book that opens on Match (review, held), the banner renders at the top of the Match
+  panel, above *Why it's paused*. A failed book opens on Overview, so its banner stays there beside
+  *What Audiobind recorded*.
+- `docs/using.md` (book window section) describes the *Re-checked* line and where it appears.
+
+**Test** (`tests/test_recheck_banner_reason.py`, 7 tests): a missing disc is not called a runtime
+mismatch; each non-runtime hold names its own reason (4 subtests); a runtime hold keeps the runtime
+banner; the held banner is in the Match panel, not Overview, and comes before `class="explain"`; a
+review banner is on Match; a failed re-check's banner stays on Overview; no banner without a re-check.
+
+Before the fix (test file only, `web.py` at base), `python3 -m unittest tests.test_recheck_banner_reason`
+gave `Ran 7 tests`, `FAILED (failures=7)`. Those 7 failures, counting subtests, came from 4 test methods:
+- `test_a_missing_disc_is_not_called_a_runtime_mismatch`
+- `test_each_non_runtime_hold_names_its_own_reason`: unsafe name, no catalog match, unreadable, unmeasured
+- `test_the_held_banner_sits_with_the_explanation_on_match`
+- `test_a_review_banner_is_on_match_too`
+
+The 3 guard tests passed both before and after. That run used an earlier version of the test file,
+whose `panels()` helper had one line over 110 characters. Re-wrapping that line is the only change since.
+
+After the fix, `tests.test_recheck_banner_reason tests.test_narrator_hold_advice tests.test_detail_panel`
+gave `Ran 33 tests`, `OK`. The existing banner tests (`test_a_held_recheck_gets_the_edition_banner`,
+`test_a_runtime_recheck_keeps_the_runtime_banner`, `test_a_recheck_says_still_a_different_narrator`)
+pass unchanged.
+
+**Gate** on `c789e8b`, run in an isolated `git archive` copy with
+`python3 -I /opt/data/briefs/tools/wq_2026-12-25-ux-7_gate.py c789e8b`. The logs are in
+`/opt/data/briefs/gates/wq-2026-12-25-ux-7-c789e8b/`.
+
+```
+gate for c789e8b (isolated copy /opt/data/briefs/gates/wq-2026-12-25-ux-7-c789e8b/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5110 tests in 1162.867s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+`ruff check --statistics .` on `c789e8b` matches its parent `e179e45` exactly: `Found 1134 errors`,
+1043 E501, 26 I001, 19 F401, 16 B905, 4 F541, and no `invalid-syntax`.
+
+An earlier gate run on `f8b16ea` (the same fix before the test line was re-wrapped) was also green:
+`Ran 5110 tests`, `OK`, `FAILURES: none`, and ruff `All checks passed!`. It counted 1044 E501 against the
+parent's 1043, which caught the long line. That run was superseded, and the run above is the gate result
+for this pass.
+
+`python3 -m tests.matchbench` was not run: nothing in matching, tiering or unit selection changed.
+
+### Needs decision (owner)
+
+- **A failed re-check's banner stays on Overview.** The brief asks for the banner "on Match". For held
+  and review books that is done. A failed book opens on Overview, and its recorded error is shown
+  there, so the banner stays beside that error. Moving it, or opening failed books on Match, is your call.
+- **Not fixed, same pattern on other statuses** (outside this finding's scope):
+  - A re-checked *review* row always says "still not confident enough. ASIN … matches at <tier>". That
+    includes a NONE match ("matches at NONE") and a damaged-files review.
+  - A re-checked *failed* row that was an unmeasured refusal says "the conversion failed again", even
+    though ffmpeg never started.
+  - Both could be derived from `short_reason` the same way, if you want.
+
+---
+
 # FIXES — pass/wq-2026-12-28-web-2
 
 ## 2026-12-28-web-2 — HIGH BUG — A queued ASIN request can overwrite a newer edition choice or recreate a deleted book
