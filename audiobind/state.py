@@ -202,6 +202,11 @@ WISHLIST_CLAIMING = frozenset({WISHLIST_DOWNLOADING, WISHLIST_DOWNLOADED})
 #: never published; provenance clears the key when the client reports the torrent complete.
 TRACKED_TORRENT_PREFIX = "ingest_torrent:"
 
+#: 2026-12-26-web-12: the most words a library search may have. Each word is one more AND in the WHERE
+#: State._library_scope builds, and SQLite refuses an expression deeper than 1000 (SQLITE_MAX_EXPR_DEPTH),
+#: so a pasted wall of text was an OperationalError instead of a page. web.render checks this first.
+MAX_SEARCH_TERMS = 32
+
 
 #: where a wishlist row's ``hours`` came from (RUNTIME-UNKNOWN). Only the first two are evidence: a
 #: runtime of "unknown" origin is a number nobody can vouch for, so no gate reads it as one.
@@ -859,7 +864,10 @@ class State:
         """WHERE for a library selection: one ``status``, or any of ``statuses``; never the ``exclude``
         paths (books waiting for a manual conversion); every one of ``terms`` (already lower-cased,
         no whitespace) found in "title author path" - what web.search_matches tests; and, when given, the
-        one ``series`` and the one ``source`` ("library" or "ingest")."""
+        one ``series`` and the one ``source`` ("library" or "ingest"). More than MAX_SEARCH_TERMS
+        ``terms`` is a ValueError, raised before any SQL is built."""
+        if len(terms) > MAX_SEARCH_TERMS:
+            raise ValueError(f"a library search may have at most {MAX_SEARCH_TERMS} words, not {len(terms)}")
         clauses: list[str] = []
         params: list = []
         if series:

@@ -87,6 +87,7 @@ from . import pipeline as pipeline_mod
 from .pipeline import process_unit
 from .state import (
     LOCKABLE_FIELDS,
+    MAX_SEARCH_TERMS,
     PIN_SOURCE_DOWNLOAD,
     SOURCE_INGEST,
     SOURCE_LIBRARY,
@@ -12079,11 +12080,15 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     # builds a UnitState for the rows it shows, not for the library. Same rows, same order as filtering
     # state.all() and sort_units() here; a tie always breaks the same way (title, newest, path)
     sort_column, sort_dir = read_sort(state)
+    terms = search_terms(query)
+    # 2026-12-26-web-12: a search past MAX_SEARCH_TERMS words is refused, not run - SQLite cannot hold its
+    # WHERE (state._library_scope) - and the table's empty line says why instead of the page failing
+    too_many_words = len(terms) > MAX_SEARCH_TERMS
     scope = {
         "status": None if view in ("attention", "all") else view,
         "statuses": ATTENTION_STATUSES if attention else None,
         "exclude": queued,
-        "terms": search_terms(query),
+        "terms": terms,
         "source": source if source in (SOURCE_LIBRARY, SOURCE_INGEST) else None,
     }
     series = (series or "").strip()
@@ -12091,9 +12096,12 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     # web-15: no page past the whole library's last - the selection is never larger, so the offset stays a
     # row count SQLite can hold (?page=10**30 was a datatype mismatch); the selection's own last page is below
     page = min(max(1, int(page)), max(1, -(-total // MAX_ROWS)))
-    shown, units = state.library_page(**scope, series=series or None, sort=(sort_column, sort_dir),
-                                      status_order=STATUS_ORDER, tier_order=TIER_ORDER, limit=MAX_ROWS,
-                                      offset=(page - 1) * MAX_ROWS)
+    if too_many_words:
+        shown, units, page = 0, [], 1
+    else:
+        shown, units = state.library_page(**scope, series=series or None, sort=(sort_column, sort_dir),
+                                          status_order=STATUS_ORDER, tier_order=TIER_ORDER, limit=MAX_ROWS,
+                                          offset=(page - 1) * MAX_ROWS)
     pages = max(1, -(-shown // MAX_ROWS))
     if page > pages:  # the library shrank, or the address is old: the last page, not an empty one
         page = pages
@@ -12251,7 +12259,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         rows = "".join(row(u) for u in units)
     # the Series filter offers every series in the selection (status, search and source applied), not just
     # the ones on this page; a series the address names stays on the list even when nothing is in it
-    series_names = state.library_series(**scope)
+    series_names = [] if too_many_words else state.library_series(**scope)
     if series and series not in series_names:
         series_names = sorted([*series_names, series], key=str.lower)
     series_options = "".join(
@@ -12303,6 +12311,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         if first_run:
             empty = (f"No books found in {_html(str(CONFIG.library_root))} yet. If a scan has finished and this is "
                      "still empty, check the Library path in the container settings.")
+        elif too_many_words:
+            empty = (f"This search has {len(terms):,} words; a search can have at most {MAX_SEARCH_TERMS}. "
+                     "Shorten it and search again.")
         else:
             empty = "no books match this filter"
         rows = f'<tr class="ab-empty"><td colspan="{total_columns}">{empty}</td></tr>'
