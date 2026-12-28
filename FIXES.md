@@ -1,4 +1,82 @@
-# FIXES — pass/wq-2026-12-28-web-1
+# FIXES — pass/wq-2026-12-28-web-2
+
+## 2026-12-28-web-2 — HIGH BUG — A queued ASIN request can overwrite a newer edition choice or recreate a deleted book
+
+Target `pass/wq-2026-12-28-web-2` in `/opt/data/wt-wq-2026-12-28-web-2`, base `bfb8561`, fix commit
+`bdd94b1`. Source `review-2026-12-28-web-ecb5858.md`. The cited lines resolve at the base:
+- `web.py:12336-12344` is `ManualQueue.admit()`. It appends the entry and calls `self._cond.notify_all()`.
+- `state.py:1271-1278` is `set_asin_override`'s `INSERT INTO units ... ON CONFLICT(path) DO UPDATE`.
+
+**Root cause.** For a queued **Use this ASIN**, the request handler called `MANUAL_QUEUE.admit()`, which
+made the entry runnable at once. Only after that did it save the pin (audiobind-F01). This could happen:
+1. A slot frees right then, and the drainer starts the action.
+2. The worker writes the pin under the writer, the run finishes, and `CONTROL.dequeue` gives up the claim.
+3. Another tab can now choose a different ASIN or delete the book, because the claim is gone.
+4. The request thread resumes and runs `set_asin_override(rel, asin)` plus `lock_fields`. That restores
+   the old pin, or the upsert inserts a new `review` row for the deleted book.
+
+**What changed** (`audiobind/web.py`, `tests/test_manual_bounds.py`, `docs/known-issues.md`):
+- `ManualQueue.admit(..., hold=False)`: with `hold=True`, a queued entry's `(rel, token)` goes into
+  `self._held`. The drainer's wait condition is now `_head_runnable()`, which refuses to start a held
+  head entry. The new `ready(rel, token)` releases the hold and calls `notify_all`. `reset()` and the
+  `no_worker` path clear the hold too.
+- The `set_asin` request passes `hold=True`. On `queued`, it saves the pin and the `asin` lock together
+  inside `state.unit_writer(rel)`, then calls `MANUAL_QUEUE.ready(rel, token)` in a `finally`. If the
+  save fails (for example `WriterBusy`), the entry still starts, and the worker saves the pin under the
+  writer as before.
+- So the write always lands while the book's `CONTROL` claim is still this request's. Delete and a second
+  edition choice are refused until the action has run, and nothing is written after that.
+- Retry, Convert anyway and Re-check write nothing from the request thread, so they are not held.
+  The "run now" and "full" paths are unchanged.
+
+**Test** (`ManualBoundsLive`, 2 new tests that use the `_late_queued_pin` helper):
+- How the race is forced: the helper wraps `MANUAL_QUEUE.admit`. As soon as Two is queued, it frees the
+  only slot. If Two then runs and gives up its claim before the handler returns (the race), the wrapper
+  acts as the other tab right then. If not, it acts once Two has finished.
+- `test_a_late_queued_pin_never_undoes_a_newer_choice`: the other tab pins `B0NEWER001`, and that pin must stay.
+- `test_a_late_queued_pin_never_recreates_a_deleted_book`: the other tab deletes the row, and it must stay deleted.
+
+Before the fix (test file only, `web.py` at base), `python3 -m unittest tests.test_manual_bounds -v` gave
+`Ran 16 tests`, `FAILED (failures=2)`:
+- `AssertionError: 'B005EHN61O' != 'B0NEWER001'`: the late write restored the old pin.
+- `UnitState(path='Author/Two', status='review', ...) is not None`: the deleted book came back.
+
+After the fix, `tests.test_manual_bounds tests.test_queue_depth tests.test_queue_hygiene` gave `Ran 97 tests`, `OK`.
+
+**Gate** on `bdd94b1`, run in an isolated `git archive` copy with
+`python3 -I /opt/data/briefs/tools/wq_2026-12-28-web-2_gate.py bdd94b1`. The logs are in
+`/opt/data/briefs/gates/wq-2026-12-28-web-2-bdd94b1/`.
+
+```
+gate for bdd94b1 (isolated copy /opt/data/briefs/gates/wq-2026-12-28-web-2-bdd94b1/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5076 tests in 1184.031s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+`ruff check --statistics .` on `bdd94b1` matches base `bfb8561` exactly: `Found 1134 errors`, 1043 E501,
+26 I001, 19 F401, 16 B905, 4 F541, and no `invalid-syntax`. No line added in this pass is over 110 characters.
+
+An earlier gate run on `41bee3e` (the same fix before the docs note was amended in) was stopped about a
+minute in, before it produced any result. No processes from it were left running. The run above is the
+only gate result for this pass.
+
+Not run: `tests.matchbench`, because no matching, tiering or unit selection changed. No version bump,
+push, docker build or deploy.
+
+### Needs decision (owner)
+
+None. A note for the owner, which this pass does not change: if the request thread cannot take the
+book's writer (`WriterBusy`, for example while a scan holds it), the chosen ASIN is saved only when the
+queued action starts. That is the same as before audiobind-F01. A restart in that window still loses the
+choice, and the log line "could not save the chosen ASIN" records it.
 
 ## 2026-12-28-web-1 — HIGH SECURITY — Resetting a secret can send container credentials to a different server
 
