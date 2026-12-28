@@ -7,6 +7,17 @@ All notable changes to this project are documented here. This project follows
 > name its settings by their current `TRACKER_*` names. The client was generalized then, and the
 > older setting names remain accepted as deprecated aliases.
 
+## [Unreleased]
+
+### Discover books by author or narrator
+
+- A **From your library** dropdown above the Discover search form lists every author and narrator in
+  your library, each with its book count, most books first. Picking one shows all their books at once.
+- The search form has a **Narrator** box, and a search with no title (an author, a narrator, or both)
+  is a browse: that person's books oldest first, up to five catalog pages, only rows that really
+  credit them, and only editions in your library's language.
+- The search job, the API and the page URL all carry the narrator (`?title=&author=&narrator=`).
+
 ## [0.26.17] - 2026-12-27
 
 **Safer credential handling, faster pages, and stricter matching and library checks.**
