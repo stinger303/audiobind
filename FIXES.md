@@ -1,5 +1,128 @@
 # FIXES — pass/wq-audiobind-F14
 
+## 2026-12-26-web-3 — HIGH SECURITY — Concurrent settings saves can defeat tracker and Audiobookshelf secret binding
+
+Target `pass/wq-2026-12-26-web-3` in `/opt/data/wt-wq-2026-12-26-web-3`, base `7eeaf2f`, fix commit
+`22f2237`. Source `review-2026-12-26-web-2a6c08f.md`. The brief's lines had moved by HEAD. The cited code
+is at `web.py:15503-15508` (Save: `set_effective` → `session_binding_write(validated)` → `set_meta_many`),
+plus the same shape at `:15390-15396` (reset to container), `:15815` (tracker preset) and
+`wizard.py:239-242` (loopback save). The `return secret` on a fingerprint mismatch was at `config.py:1204-1205`.
+
+**Root cause.** `session_binding_write()` read `before = _EFFECTIVE`, the map published by the last
+`set_effective()`, outside any lock. `set_meta_many()` took `State._lock` and `BEGIN IMMEDIATE` only
+afterwards. Reproduced interleaving: the tracker session is the container's and was never bound. Save 1
+(`tracker_url` → B) computes `{origin: A, fp: fp(old)}`. Save 2 stores a fresh session with
+`{origin: A, fp: fp(fresh)}` and commits. Save 1 then commits url B with the binding for the OLD session.
+`_bound_secret()` saw `fp != fp(fresh)` and returned the fresh session, which went to host B.
+
+**What changed**
+- `audiobind/state.py`: new `State.meta_transaction()`. It holds the lock and one `BEGIN IMMEDIATE` around
+  a read-then-write, so no other thread or process can commit a meta row between the reads and the write.
+  `set_meta_many()` inside it joins that transaction (it checks `connection.in_transaction`: autocommit plus
+  the held RLock mean the open transaction belongs to this thread). The row write moved to `_put_meta()`.
+- `audiobind/config.py`: new `save_settings(state, written, follow=())`. It reads the settings and
+  binding rows inside `meta_transaction()` (`_stored_effective()`, split out of `set_effective()`). It
+  computes the binding rows from that snapshot (`session_binding_write(..., before=)`) and writes them with
+  the settings. `_bound_secret()` now returns `""` when the stored fingerprint disagrees with the secret.
+  `_binding_write()` leaves an existing binding alone when the write does not carry the secret, so it no
+  longer rebinds a mismatched secret to "where it has been going".
+- `audiobind/web.py` (Save, reset to container, tracker preset) and `audiobind/wizard.py` (loopback save)
+  all call `save_settings()`. The `set_meta_many` call each one makes is unchanged: one batch, the same
+  rows. So the existing single-write tests (`test_watcher_gui_settings`, `test_wizard_preset`,
+  `test_definitions`) still hold.
+- `docs/known-issues.md`: new entry "Two saves at once could pair a new secret with an old binding".
+
+**Tests.** New `tests/test_settings_binding_snapshot.py`, 4 tests:
+- `test_a_session_saved_mid_way_through_an_address_save_is_not_sent_to_the_new_host`: a real
+  `/api/settings` Save of `tracker_url` alone, with the container's never-bound session. A hook on
+  `watcher.tracker_effective_values` commits the other request's fresh session and its binding for the
+  original host. That point is after the Save read the published settings and before it writes. The test
+  asserts the stored binding is the fresh session's, that the tracker client sends no Cookie to the new
+  host, and that `secret_withheld()` is true. Moving back to the original host sends the fresh session.
+- `test_the_binding_is_computed_while_the_write_holds_the_database`: while the binding is computed, a
+  second thread's `set_meta_many` is still blocked after 0.3 s, and the connection is in a transaction.
+- `test_a_secret_that_is_not_the_bound_one_is_withheld_even_at_the_bound_address`: covers all six bound
+  secrets (`tracker_session`, `abs_token`, the four client passwords).
+- `test_a_write_that_does_not_carry_the_secret_never_rebinds_a_mismatched_one`: all six.
+
+Fails before. The new file was run against base `7eeaf2f` (a `git archive` copy, runner
+`/tmp/wq-2026-12-26-web-3_failbefore.py`):
+
+```
+FAIL:  test_a_session_saved_mid_way_through_an_address_save_is_not_sent_to_the_new_host
+       AssertionError: {'ori[39 chars]p': 'dbb838ee…'} != {'ori[39 chars]p': '163f427d…'}   (binding of the OLD session)
+FAIL:  test_a_secret_that_is_not_the_bound_one_is_withheld_even_at_the_bound_address  x6 keys
+       AssertionError: 'S-TWO' != ''
+ERROR: test_a_write_that_does_not_carry_the_secret_never_rebinds_a_mismatched_one  x6 (no before= at base)
+ERROR: test_the_binding_is_computed_while_the_write_holds_the_database (no config.save_settings at base)
+Ran 4 tests in 2.130s
+FAILED (failures=7, errors=7)
+```
+
+After the fix: `Ran 4 tests … OK`. The binding and settings modules were run before the commit:
+`test_session_origin_binding test_abs_token_binding test_client_pass_binding test_watcher_gui_settings
+test_wizard_preset test_definitions test_setup_checks`: `Ran 218 tests in 91.072s  OK`. The
+`OSError: disk full` traceback in that output is the server log of the existing
+`test_a_failed_store_leaves_nothing_behind`, which still passes. It now raises inside
+`meta_transaction()`, which rolls back.
+
+Lint: `ruff check --statistics tests/test_settings_binding_snapshot.py` is clean. No added line is over 110
+characters. The 14 E501 and 1 I001 in `audiobind/config.py` were there before.
+
+**Gate** (after commit `22f2237`, runner `/tmp/wq-2026-12-26-web-3_gate.py`, log
+`/tmp/wq-2026-12-26-web-3_gate.log`). `VERIFY_PORT=18099` was set in the runner's environment. The ruff
+step runs `~/.hermes/home/.local/bin/ruff check --select E9,F63,F7,F82 .` (ruff is not on PATH here).
+
+```
+===== suite
+$ python3 -m unittest discover -s tests -q
+----------------------------------------------------------------------
+Ran 5012 tests in 1348.260s
+
+OK
+--- exit 0 in 1350s
+
+===== verify-page
+$ python3 docs/verify-page.py
+  ok   asset wizard.9a3388f959a3eaaa.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+--- exit 0 in 2s
+
+===== ruff
+$ ruff check --select E9,F63,F7,F82 .
+ruff 0.17.4
+All checks passed!
+--- exit 0
+```
+
+The suite's stderr tail holds the usual expected log lines (wishlist watcher, `watcher test (…) failed`,
+ResourceWarnings from tests that raise HTTPError). None is a failure. The count is 5012, the previous
+pass's 5008 plus the 4 new tests.
+
+Matchbench was not run. Nothing in matching, tiering or unit selection changed.
+
+**Needs decision (owner)**
+- **A container secret changed after it was bound is now withheld.** Example: the owner rotates
+  `TRACKER_SESSION` (or `ABS_TOKEN`, or a client password) in the container template while a binding row
+  for the old value exists. Before this fix the new value was sent wherever the address pointed. Now
+  `_bound_secret()` withholds it, `secret_withheld()` is true, and the page shows it as not set. It is
+  usable again once it is typed on the page or its setting is reset to the container value, which
+  rebinds it to the current address. Withholding is the safe default the brief asks for. The other way
+  would trust a mismatch when both the secret and the address come from the container (no saved
+  override): a web request cannot write those, so they are the owner's own configuration. That trades
+  some safety for convenience, and the choice is the owner's. I did not check whether the page shows
+  "Reset to container value" for a setting that has no saved override. The `reset_keys` API accepts it
+  either way.
+- `session_binding_write()` is still public. The `before=` it now takes defaults to the published map,
+  for callers that only compute rows. Every write in the repo goes through `save_settings()`. A future
+  write path that called `session_binding_write()` and then `set_meta_many()` itself would bring the race
+  back. The `known-issues.md` rule says so, but nothing enforces it.
+
+Nothing was pushed, tagged, merged, deployed or restarted. There was no version bump. No live config
+or library data was touched.
+
 ## 2026-12-26-web-2 — HIGH SECURITY — A write credential can redirect stored download-client passwords
 
 Target `pass/wq-2026-12-26-web-2` in `/opt/data/wt-wq-2026-12-26-web-2`, base `6ec07e6`, fix commit
