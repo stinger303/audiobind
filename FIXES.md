@@ -1,4 +1,109 @@
-# FIXES — pass/wq-2026-12-25-ux-10
+# FIXES — pass/wq-2026-12-25-ux-11
+
+## 2026-12-25-ux-11 — MED UX — A full credit window gives no time for the next available download
+
+Target `pass/wq-2026-12-25-ux-11` in `/opt/data/wt-wq-2026-12-25-ux-11`, base `1299f6a`, fix commit
+`3fa7622`. Source `review-2026-12-25-ux-d9fa97c.md`. The brief's lines had drifted at the base: the
+wishlist sentence is `_wedge_sentence()` at `web.py:7268-7278`, the cycle label at `:7298`, and the
+rolling window is `time.time() - 86400` in `Watcher._budget()` (`watcher.py:1461`) and
+`Watcher.wedge_status()` (`:2005`). `Budget.may_spend()` is at `watcher.py:1025-1037`.
+
+**Root cause.** The ledger counts credits spent in a rolling 24 hours, but the bar said "N left of
+today's allowance", which suggests a midnight reset. Nothing said when the oldest spend would leave
+the window. The "left" count was `per_day - spent` and ignored the reserve. With cap 3, reserve 1 and
+2 spent, the bar said "1 left of today's allowance, 1 kept in reserve" while `may_spend()` refused.
+A reserve at or above the cap blocks every spend. Only the Settings hint said so; the bar and the
+book notes did not.
+
+**What changed**
+- `state.py`: `wedge_spend_times_since(when)` returns the `spent_at` of each `credit_spends` row
+  `wedges_spent_since(when)` counts, oldest first.
+- `watcher.py`: `CREDIT_WINDOW_S = 86400`. `credit_cap()` is the per-day cap minus the reserve
+  (None = no cap, 0 = the reserve takes it all). `next_credit_at(spends, cap, now)` is when enough
+  of the oldest spends turn 24 hours old for one more credit, or None.
+  `Budget` carries the window's spend times (`_budget()` reads them once, `spent_day = len(spends)`).
+  A spend made this cycle is appended too, so a later row in the same cycle gets the right time.
+  `may_spend()` wording:
+  - per-day cap: `2 freeleech credits spent in the last 24 hours, the cap for any rolling 24 hours;
+    the next can be spent after 2026-12-29 09:14`
+  - reserve floor: `keeping 1 freeleech credit in reserve: 2 of the 3 allowed in any rolling 24
+    hours spent; the next can be spent after ...`
+  - reserve at or above the cap: `keeping 3 freeleech credits in reserve, the whole cap of 3 per
+    rolling 24 hours, so no credit is ever spent - lower the reserve or raise the daily cap in
+    Settings > Watcher`
+
+  The note is stored text, so the time is absolute (`_stamp()`, the same format the note already
+  uses). The phrases older tests look for ("keeping N ... in reserve", "N freeleech credits spent
+  in the last 24 hours") are kept.
+- `wedge_status()` (shown on the bar and in `GET /api/watcher`) gains `spendable`, `next_at` and
+  `reserve_blocks`. `left` is unchanged for API callers.
+- `web.py` `_wedge_sentence()`: `Freeleech credits: 2 spent in the last 24 hours (a rolling window,
+  not a midnight reset), 0 of 3 can be spent now (1 kept in reserve); next credit in 21h 59m
+  (14:05).` A reserve that takes the cap reads `...; the reserve of 3 takes the whole cap of 2, so
+  none is ever spent - lower the reserve or raise the daily cap in Watcher settings.` With no daily
+  cap it reads `no daily cap` (and, if a reserve is set, `so no reserve is kept`, which is how
+  `may_spend()` behaves). The "skipped for credit budget" summary label is unchanged; the sentence
+  beside it now explains it.
+- `WEDGE_HINTS["wedge_per_day"]` and `docs/acquisition.md` say "rolling 24 hours (not a midnight
+  reset)". The docs also describe the bar's next-credit time and the reserve-at-cap case.
+
+**Tests.** `tests/test_watcher_credit_window.py` is new (13 tests). `next_credit_at` is tested on
+its own. Four full cycles check the notes: the per-day cap, the reserve floor, a spend this cycle,
+and a reserve at the cap. `wedge_status()` and the bar sentence are tested for a full window with a
+reserve, room left, a reserve that takes the cap, and no cap. The no-freeleech-parameter sentence is
+checked unchanged. `TestMaySpend.test_reasons_are_short_operator_sentences` now asserts the new
+per-day wording.
+
+Red before the fix (HEAD `1299f6a` in a `git archive` copy, the new and changed tests copied in):
+
+```
+ERROR: test_no_cap_or_a_reserve_that_takes_it_all_never_frees (...TestNextCreditAt...)
+ERROR: test_spends_outside_the_window_do_not_count (...TestNextCreditAt...)
+ERROR: test_the_oldest_spend_over_the_cap_sets_the_time (...TestNextCreditAt...)
+ERROR: test_full_window_with_reserve_shows_the_next_credit (...TestWedgeStatusAndBar...)
+ERROR: test_no_daily_cap_switches_the_reserve_off (...TestWedgeStatusAndBar...)
+ERROR: test_reserve_that_takes_the_cap_says_none_is_ever_spent (...TestWedgeStatusAndBar...)
+ERROR: test_room_left_shows_no_next_time (...TestWedgeStatusAndBar...)
+FAIL: test_a_spend_this_cycle_sets_the_next_time (...TestCreditWindowNotes...)
+FAIL: test_full_day_cap_names_the_rolling_window_and_the_next_time (...TestCreditWindowNotes...)
+FAIL: test_reserve_at_the_cap_says_nothing_is_ever_spent (...TestCreditWindowNotes...)
+FAIL: test_reserve_floor_names_the_next_time (...TestCreditWindowNotes...)
+FAIL: test_reasons_are_short_operator_sentences (tests.test_watcher_budget.TestMaySpend...)
+Ran 15 tests in 0.158s
+FAILED (failures=5, errors=7)
+```
+
+Green after: `test_watcher_credit_window`, `test_watcher_budget`, `test_adopt_snatched`,
+`test_d1_data_safety`, `test_watcher_uncertain_handoff` and `test_watcher` give `Ran 174 tests in
+8.127s` / `OK`.
+
+**Gate** on `3fa7622`, run in an isolated `git archive` copy by
+`/opt/data/briefs/tools/wq_2026-12-25-ux-11_gate.py`, logs in
+`/opt/data/briefs/gates/wq-2026-12-25-ux-11-3fa7622/`:
+
+```
+gate for 3fa7622 (isolated copy /opt/data/briefs/gates/wq-2026-12-25-ux-11-3fa7622/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5051 tests in 1136.878s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+On the five changed Python files, ruff (E501, F401, F841 plus the gate set) reports nothing on any
+added line. No added Python line is over 110 columns. The one long added line is a
+`docs/acquisition.md` table row, like the rows around it. The match bench was not run: nothing in
+matching, tiering or unit selection changed.
+
+**Left for the owner / Needs decision.** None. No version bump, tag, push, merge, docker build,
+restart or live config write was done. Not checked live: the bar on a real instance (no browser in
+the sandbox). `verify-page.py` renders the page and passes.
+
 
 ## 2026-12-25-ux-10 — MED UX — Polling re-enables scan controls while scanning is paused
 
