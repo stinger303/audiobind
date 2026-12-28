@@ -1,4 +1,79 @@
-# FIXES — pass/wq-2026-12-25-ux-6
+# FIXES — pass/wq-2026-12-28-web-1
+
+## 2026-12-28-web-1 — HIGH SECURITY — Resetting a secret can send container credentials to a different server
+
+Target `pass/wq-2026-12-28-web-1` in `/opt/data/wt-wq-2026-12-28-web-1`, base `4059ee5`, fix commit
+`7527e4c`. Source `review-2026-12-28-web-ecb5858.md`. The cited lines resolve at the base:
+`web.py:11111` (`"/api/settings": "write"`), `web.py:15460` (`save_settings(self.state, {key: None for key
+in reset_keys})`), `config.py:1222-1228` (`_binding_write`), `watcher.py:219-224` (`make_qbit`).
+
+**Root cause.** In `config._binding_write`, every secret named in the write, including a reset
+(`written[key] is None`), took `origin = new_origin`, the address saved at that moment. A reset restores the
+container's value (`QBIT_PASS`), so a `write` credential could do this:
+1. save `qbit_url=<its host>`, which withholds the stored password (2026-12-26-web-2);
+2. reset `qbit_pass`, which restores `QBIT_PASS` and binds it to `<its host>`;
+3. press Test, and `make_qbit()` logs in there with the container password.
+
+The same rule covered `tracker_session`, `abs_token`, `deluge_pass`, `transmission_pass` and
+`rtorrent_pass`. All of them go through `_SECRET_BINDINGS`.
+
+**What changed** (`audiobind/config.py`, `tests/test_client_pass_binding.py`, `docs/known-issues.md`):
+- In `_binding_write`, a reset binds the restored secret to the container's own address:
+  `address(setting_env(url_key))`. `_bound_secret` then withholds it wherever the effective address
+  differs. Moving the address back to the container's value, or resetting it too, sends it again.
+- If the container sets no address for that secret, it is bound to `_NO_ADDRESS` (`"-"`). No address
+  function returns that value, so the secret is withheld wherever an address is saved, until it is
+  typed again.
+- Typed, cleared, follow (setup-guide loopback) and address-only writes are unchanged.
+- The `session_binding_write` docstring now states the reset rule. `docs/known-issues.md` has a new entry.
+- `watcher.py` is unchanged. `make_qbit()` already reads the bound value from one snapshot.
+
+**Test** (`TestAResetRestoresTheContainerSecretForTheContainerAddress`, 7 tests). Run against the base
+`config.py` (fix stashed): `Ran 7 tests`, `FAILED (failures=5)`. These failed:
+- the write-key move-then-reset (it posted `QBIT_PASS` to the attacker host);
+- moving back to the container address after a reset;
+- withholding when the container has no address;
+- the tracker-session and ABS-token subtests.
+
+With the fix, all 7 pass. The 9 binding/reset test modules together (`test_client_pass_binding`,
+`test_session_origin_binding`, `test_abs_token_binding`, `test_saved_urls`, `test_reset_clears_backoff`,
+`test_watcher_gui_settings`, `test_session_proof`, `test_wizard_step2`, `test_connection_row`) gave
+`Ran 195 tests`, `OK`.
+
+**Gate** on `7527e4c`, in an isolated `git archive` copy
+(`python3 -I /opt/data/briefs/tools/wq_2026-12-28-web-1_gate.py 7527e4c`). The logs are in
+`/opt/data/briefs/gates/wq-2026-12-28-web-1-7527e4c/`.
+
+```
+gate for 7527e4c (isolated copy /opt/data/briefs/gates/wq-2026-12-28-web-1-7527e4c/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5074 tests in 1134.974s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+Not run: `tests.matchbench`, because no matching, tiering or unit selection changed. No version bump,
+push, docker build or deploy.
+
+### Needs decision (owner)
+
+1. **Reset when the container has no address.** The container sets the secret, e.g. `QBIT_PASS`, but
+   not its address (`QBIT_URL` is empty) and the address is saved on the page. A reset then leaves the
+   secret withheld until it is typed again. That is the safe reading of "withhold whenever the effective
+   address differs". The other option is to treat the first saved address as the container's, which a
+   write credential could choose. Owner: keep strict, or relax?
+2. **Pre-existing, not changed here: a secret that was never bound goes to the first address saved.**
+   Take a container secret with no container address and no binding yet. The first address saved
+   (`_binding_write`'s "never bound" branch, `address(before url) or new_origin`) receives it, and a
+   `write` credential can be the one saving it. That is the same problem as this finding, reached
+   without a reset. Closing it would also change a fresh install where the owner sets only the password
+   in the container and the URL on the page. Owner decision.
 
 ## 2026-12-25-ux-6 — MED UX — A tile's Save and test commits edits from other tabs
 
