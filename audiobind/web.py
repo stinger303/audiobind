@@ -3346,6 +3346,9 @@ function abOvCheck(btn, tile) {
 function abTileKeys(boxId, extra) {
   const box = boxId ? document.getElementById(boxId) : null;
   const only = new Set(box ? [...box.querySelectorAll('[data-setting]')].map(w => w.dataset.setting) : []);
+  if (boxId === 'ab-tile-tracker-body') {
+    for (const key of ['abt_url', 'abt_apikey', 'abt_download_path']) only.delete(key);
+  }
   (extra || []).forEach(key => only.add(key));
   return only;
 }
@@ -4186,6 +4189,10 @@ function abSaveSettings(fbId, quiet, only) {
         el.dataset.initial = saved;
         if (wrap.hasAttribute('data-reload')) reload = true;
       });
+      if (res.body.abt_key_set === false) {
+        const keyBox = document.querySelector('[data-setting="abt_apikey"] input[type=password]');
+        if (keyBox) keyBox.placeholder = 'not set';
+      }
       if (abSettingsDirty()) fb.textContent += ' - unsaved changes remain';
       if (reload && !quiet) {
         // the Watcher status, the "set here" marks and any clamped value are rendered by the server
@@ -8277,6 +8284,22 @@ def _watch_grid(rows: list[tuple[str, str]]) -> str:
     return '<dl class="ab-watch-grid">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl>"
 
 
+def _second_source() -> str:
+    if setting_effective("abt_enabled") != "on":
+        return ""
+    return (
+        '<section id="ab-second-source"><h3>ABTorrents</h3>'
+        + _watch_text("abt_url", "Address", hint="Use the scheme and host only.")
+        + _watch_secret("abt_apikey", "API key")
+        + _watch_text("abt_download_path", "Download path",
+                      hint="Optional placeholders are {id} and {apikey}. Downloads are unavailable.")
+        + _tile_save("ab-second-source")
+        + """<button class="btn" type="button" data-on-click="abWatchTest('abt','ab-second-test')">
+        Test</button> <span id="ab-second-test" class="ab-fb" role="status"></span>
+        <p>Test saves these fields and searches once for Dune by Frank Herbert.</p></section>"""
+    )
+
+
 def _watcher_tiles(s: dict, grids: dict[str, list[tuple[str, str]]], open_client: bool = False) -> str:
     """Settings > Watcher below the status header: 1 Tracker, 2 Session, 3 Download client, 4 Watching, then
     the one unnumbered Optional group. Every watcher setting is in exactly one of them; each tile has its own
@@ -8285,7 +8308,9 @@ def _watcher_tiles(s: dict, grids: dict[str, list[tuple[str, str]]], open_client
     "Add the qBittorrent address" link lands on a visible field."""
     bodies = {
         "tracker": (_watch_grid(grids.get("tracker", [])) + _watch_tracker_fields()
-                    + _tile_save("ab-tile-tracker-body") + _watch_test_and_save()),
+                    + _watch_select("abt_enabled", "Second source", "Save to show or hide its settings.")
+                    + _tile_save("ab-tile-tracker-body") + _watch_test_and_save()
+                    + _second_source()),
         "session": (_watch_grid(grids.get("session", [])) + _watch_session_fields()
                     + _tile_save("ab-tile-session-body")),
         "client": (_watch_grid(grids.get("client", [])) + _download_client_fields()
@@ -8978,6 +9003,7 @@ function abShowDetail(fbId, body) {
 // What each Save and test saves first: its own tile's settings plus the ones the test cannot run without,
 // which the hint beside its button names. Nothing on another tile or tab is saved by a test.
 const AB_TEST_SCOPE = {
+  abt: {box: 'ab-second-source', extra: []},
   // the tracker search sends the session cookie, which is on 2 Session
   tracker: {box: 'ab-tile-tracker-body', extra: ['tracker_cookie_name', 'tracker_session']},
   qbit: {box: 'ab-tile-client-body', extra: []},
@@ -11321,7 +11347,8 @@ STATUS_CHIP_LABELS = {
 }
 
 #: Settings > Watcher connection tests (POST only): path -> what is tested
-WATCHER_TEST_ROUTES = {"/api/watcher/test-qbit": "qbit", "/api/watcher/test-tracker": "tracker",
+WATCHER_TEST_ROUTES = {"/api/watcher/test-abt": "abt",
+                       "/api/watcher/test-qbit": "qbit", "/api/watcher/test-tracker": "tracker",
                        "/api/watcher/check-ip": "ip", "/api/watcher/test-session": "session"}
 #: Settings > Watcher > Where it looks: fill the tracker fields from the preset file (POST only)
 WATCHER_PRESET_ROUTE = "/api/watcher/preset"
@@ -15784,7 +15811,7 @@ class Handler(BaseHTTPRequestHandler):
                           ("region", str.lower), ("vip", str.upper), ("tracker_search_method", str.upper),
                           ("tracker_search_encoding", str.lower), ("download_client", str.lower),
                           ("ip_updater", str.lower), ("hardcover_evidence", str.lower),
-                          ("index_enabled", str.lower)):
+                          ("abt_enabled", str.lower), ("index_enabled", str.lower)):
             if key not in settings:
                 continue
             choices = setting_choices(key)
@@ -15876,6 +15903,8 @@ class Handler(BaseHTTPRequestHandler):
         # posts only the fields you changed
         custom = [key for key in SETTING_KEYS if is_custom(SETTING_MAP[key])]
         answer = {"ok": True, "custom": custom}
+        if "abt_url" in validated or "abt_apikey" in validated:
+            answer["abt_key_set"] = bool(setting_effective("abt_apikey"))
         if clamped:
             answer["clamped"] = {key: {"saved": validated[key], "message": message}
                                  for key, message in clamped.items()}
@@ -16099,7 +16128,10 @@ class Handler(BaseHTTPRequestHandler):
         payload = self._read_json()
         if payload is None:
             return
-        if target == "qbit":
+        if target == "abt":
+            from . import abtorrents
+            answer = abtorrents.test_saved(self.state)
+        elif target == "qbit":
             answer = watcher_mod.probe_qbit_report()
             watcher_mod.record_client_outcome(self.state, answer["ok"])  # the guide's end shows it
         elif target == "ip":
