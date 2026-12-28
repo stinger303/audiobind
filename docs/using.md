@@ -104,7 +104,9 @@ hover over or tab to the row.
 
 The window also has **Re-download**, which asks your tracker for a fresh copy of a book with an
 ASIN. It deletes nothing: the job goes on the **Wishlist** for the watcher, and your current copy stays
-until the new one has converted. Re-download needs downloading set up first. Without a configured
+until the new one has converted. Your current copy never counts as the fresh one, even when the new
+download has the same folder name. If the fresh copy lands on your current copy's own entry, the job
+stays **downloaded** until you settle it. Re-download needs downloading set up first. Without a configured
 watcher the button is off, and the window links to **Settings > Watcher**. Audiobind refuses the
 request instead of queuing a job that nothing would fetch.
 

@@ -243,6 +243,69 @@ class TestPairingRule(Case):
         self.assertEqual(WISHLIST_TRANSITIONS[WISHLIST_DOWNLOADED], frozenset({"in_library"}))
 
 
+class TestReplacementByName(Case):
+    """2026-12-27-core-2: a replacement row (``replaces``) downloading under the name its old copy came in
+    under must not be paired with that old copy's unit before the new files are audited."""
+
+    GRAB = 1_000_000.0  # the moment the replacement's torrent was grabbed (wishlist ``checked_at``)
+
+    def replacement(self, replaces, name=WWZ_NAME, grabbed=GRAB):
+        self.downloaded(name=name)
+        self.state.connection.execute("UPDATE wishlist SET replaces = ?, checked_at = ? WHERE asin = ?",
+                                      (replaces, grabbed, WWZ))
+
+    def stamp(self, path, when):
+        self.state.connection.execute("UPDATE units SET updated_at = ? WHERE path = ?", (when, path))
+
+    def test_the_replaced_ingest_unit_never_satisfies_its_own_replacement(self):
+        """The finding: the old copy is ``ingest:<name>``, converted; the fresh copy downloads as <name>."""
+        self.unit()  # the old copy, converted under the re-pinned ASIN and title
+        self.replacement(replaces=WWZ_KEY)
+        self.stamp(WWZ_KEY, self.GRAB + 60)  # even a row saved after the grab: it is the book replaced
+        self.assertEqual(watcher.resolve_library(self.state), [])
+        row = self.state.wishlist_get(WWZ)
+        self.assertEqual((row["status"], row["note"]), (WISHLIST_DOWNLOADED, watcher.DOWNLOADED_NOTE))
+
+    def test_the_replaced_key_inside_a_multi_book_download_pairs_nothing(self):
+        """The fresh box set lands on the old rows: a converted sibling cannot speak for the replaced book."""
+        self.unit(path="ingest:Box Set/Book 1", status="converted")
+        self.unit(path="ingest:Box Set/Book 2", status="converted", asin="B0OTHER000", title="Other")
+        self.replacement(replaces="ingest:Box Set/Book 2", name="Box Set")
+        self.stamp("ingest:Box Set/Book 1", self.GRAB + 60)
+        self.assertEqual(watcher.resolve_library(self.state), [])
+        self.assertEqual(self.state.wishlist_get(WWZ)["status"], WISHLIST_DOWNLOADED)
+
+    def test_an_old_unit_under_the_name_needs_evidence_it_is_the_new_download(self):
+        """The replaced book is a library row; ``ingest:<name>`` is an older copy from before the grab
+        (an adopted, still-seeding torrent). It counts only once a save after the grab says it was audited."""
+        self.unit(path="Brooks/World War Z", asin=WWZ_REPIN, title="World War Z: The Complete Edition")
+        self.unit()  # ingest:<name>, converted long ago
+        self.stamp(WWZ_KEY, self.GRAB - 3600)
+        self.replacement(replaces="Brooks/World War Z")
+        self.assertEqual(watcher.resolve_library(self.state), [], "saved before the grab: the old copy")
+        self.assertEqual(self.state.wishlist_get(WWZ)["status"], WISHLIST_DOWNLOADED)
+        self.unit(status="held", output="", note="pick one")  # the new files are audited
+        self.stamp(WWZ_KEY, self.GRAB + 60)
+        self.assertEqual(watcher.resolve_library(self.state), [])
+        self.assertEqual(self.state.wishlist_get(WWZ)["note"], "held - needs your decision\npick one")
+        self.unit(status="converted")
+        self.stamp(WWZ_KEY, self.GRAB + 120)
+        self.assertEqual(watcher.resolve_library(self.state), [WWZ], "the fresh copy is in the library")
+
+    def test_a_replacement_with_no_grab_time_has_no_evidence(self):
+        self.unit(path="Brooks/World War Z", asin=WWZ_REPIN, title="World War Z: The Complete Edition")
+        self.unit()
+        self.replacement(replaces="Brooks/World War Z", grabbed=0)
+        self.assertEqual(watcher.resolve_library(self.state), [])
+        self.assertEqual(self.state.wishlist_get(WWZ)["status"], WISHLIST_DOWNLOADED)
+
+    def test_an_ordinary_row_still_pairs_by_name_whenever_the_unit_was_saved(self):
+        self.downloaded()
+        self.unit()
+        self.stamp(WWZ_KEY, 1.0)
+        self.assertEqual(watcher.resolve_library(self.state), [WWZ])
+
+
 class FakeClient:
     """A download client with no ``places`` (Deluge, Transmission, rTorrent)."""
 

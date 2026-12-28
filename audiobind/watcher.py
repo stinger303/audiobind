@@ -847,6 +847,24 @@ def _download_units(state, name: str, paths: list[str]) -> list:
     return [unit for key in keys if (unit := state.get(key)) is not None]
 
 
+def _fresh_download_units(units: list, row: dict) -> list:
+    """2026-12-27-core-2: the units a replacement row's download name may pair with. The name a fresh
+    copy downloads under can be the one the old copy came in under, so ``ingest:<name>`` can still be
+    the old, converted row until the new files are audited. The book it replaces never counts: when its
+    key is one the download covers, the new files land on the old row and nothing here can tell them
+    apart, so the name pairs nothing (steps 3-5 still run). Every other unit counts only when it was
+    saved after this row's torrent was grabbed (``checked_at``, stamped by the move to downloading and
+    kept by the move to downloaded) - a unit saved before that is an old copy. No grab time, no
+    evidence: nothing counts. An ordinary row is never passed here."""
+    replaced = row.get("replaces") or ""
+    if any(u.path == replaced for u in units):
+        return []
+    grabbed = float(row.get("checked_at") or 0)
+    if grabbed <= 0:
+        return []
+    return [u for u in units if float(u.updated_at or 0) > grabbed]
+
+
 def _download_verdict(units: list) -> tuple[str, object]:
     """What a downloaded row's units say: ``("in_library", None)`` when every one is in the library,
     ``("held", unit)`` / ``("review", unit)`` for the first unit waiting on the owner (held before
@@ -912,7 +930,8 @@ def resolve_library(state) -> list[str]:
 
     AB-WISHLIST-HELD: a ``downloaded`` row is paired in this order - (1) a library unit with its ASIN;
     (2) the ingest unit its download became, ``ingest:<download_name>`` (a key that survives a re-pin
-    to another ASIN; only when the name was recorded); (3) a ``held`` / ``review`` unit with its ASIN;
+    to another ASIN; only when the name was recorded; for a replacement row never the book it replaces,
+    and only units saved after its torrent was grabbed - ``_fresh_download_units``); (3) a ``held`` / ``review`` unit with its ASIN;
     (4) a library unit with its title and first author; (5) a ``held`` / ``review`` unit with them.
     A unit in the library takes the row off; a ``held`` or ``review`` unit puts its state and its own
     note on the row (the status stays ``downloaded``); anything else leaves the row exactly as it is.
@@ -957,7 +976,10 @@ def resolve_library(state) -> list[str]:
             verdict = WISHLIST_IN_LIBRARY
         else:
             if row.get("download_name"):  # 2. the unit the download became (survives a re-pin)
-                verdict, unit = _download_verdict(_download_units(state, row["download_name"], paths))
+                found = _download_units(state, row["download_name"], paths)
+                if row.get("replaces"):  # 2026-12-27-core-2: never the old copy under the same name
+                    found = _fresh_download_units(found, row)
+                verdict, unit = _download_verdict(found)
             if not verdict and (pick := hold.owner(by_asin)):  # 3. the ASIN, waiting on the owner
                 verdict, unit = pick["status"], state.get(pick["path"])
             if not verdict and idx.owner(product):  # 4. title and first author, in the library
