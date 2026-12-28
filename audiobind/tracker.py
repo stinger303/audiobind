@@ -280,6 +280,7 @@ class Torrent:
     hours: float = 0.0
     #: the raw entry - freeleech_decision() reads the freeleech fields from it
     raw: dict = field(default_factory=dict, repr=False)
+    seeders: int = 0
 
     @property
     def is_audio(self) -> bool:
