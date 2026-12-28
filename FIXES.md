@@ -1,4 +1,100 @@
-# FIXES — pass/wq-2026-12-26-web-10
+# FIXES — pass/wq-2026-12-26-web-11
+
+## 2026-12-26-web-11 — MED BUG — A failed overlap check permits an output write probe
+
+Target `pass/wq-2026-12-26-web-11` in `/opt/data/wt-wq-2026-12-26-web-11`, base `e92f125`, fix commit
+`f93449d`. Source `review-2026-12-26-web-2a6c08f.md`. The cited `audiobind/overview.py:70-76` resolved at
+the base exactly as quoted: `_output_overlaps_library()` returned `False` on `OSError`, and
+`check_library()` went on to `os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)`.
+
+**Root cause.** "Could not resolve a root" was treated as "the folders are apart". Every caller that asks
+before writing (`check_library`, `_output_probe_ok` for the first-run page, `run_library_check` for the
+Check button) then wrote a probe without ever comparing the output folder with the read-only library. One
+realistic trigger: a relative root while the process's working directory has been deleted. `resolve()`
+raises `FileNotFoundError` while the absolute output folder stays accessible. Python 3.10-3.12 (the image
+runs `python:3.12-slim`) also raise `RuntimeError`, not `OSError`, for a symlink loop. The old code did
+not catch that, so the page crashed instead.
+
+**What changed:**
+- `audiobind/overview.py`:
+  - New `_output_overlap()` gives `True`, `False`, or `None` when either root cannot be resolved. It
+    catches `OSError` and `RuntimeError`.
+  - `_output_overlaps_library()` is now `_output_overlap() is not False`. An unresolved root counts as
+    overlapping (fails closed), so all three write paths skip the probe. `run_library_check` leaves the
+    memo alone because it writes nothing.
+  - `check_library()` and `library_tile()` say the folder "could not be compared with the library
+    folder" instead of claiming an overlap. Both stay amber.
+  - `first_run_folders()` gets a new output reason, `"uncompared"`.
+- `audiobind/web.py` (`_folder_rows`): adds the first-run sentence for `"uncompared"`. It uses the
+  existing `WIZARD_OUTPUT_MISSING` fix text.
+- `docs/using.md`: the Check button sentence now says it also refuses when the output folder cannot be
+  compared with the library.
+
+**Test:** new `tests/test_web_11_overlap_unresolved.py`. The library root is `Path("library")` and the
+cwd is deleted, so resolving really raises with no mock. `os.open` is wrapped to spy on it.
+- `test_the_library_root_really_cannot_be_resolved` checks the setup: resolve raises, the output is a
+  directory, the overlap is `None`, and the folders count as overlapping.
+- `test_check_button_writes_nothing_and_says_why` runs `run_library_check`: no `os.open`, the output
+  folder stays empty, the result is amber "could not be compared", and the memo stays empty.
+- `test_first_run_page_writes_nothing_and_says_why` runs `first_run_folders` and `web._folder_rows`: no
+  `os.open`, the reason is `"uncompared"`, and the row does not say "overlap.".
+- `test_tile_is_amber_and_does_not_claim_an_overlap`.
+- `SymlinkLoopSkipsTheProbe.test_runtime_error_counts_as_unresolved` uses a mocked `RuntimeError` from
+  `Path.resolve`, the same thing 3.12 raises for a symlink loop.
+
+Before the fix (the new test file copied into a `git archive e92f125` copy):
+
+```
+ERROR: test_runtime_error_counts_as_unresolved (...SymlinkLoopSkipsTheProbe...)
+AttributeError: module 'audiobind.overview' has no attribute '_output_overlap'
+ERROR: test_the_library_root_really_cannot_be_resolved (...UnresolvedRootSkipsTheProbe...)
+AttributeError: module 'audiobind.overview' has no attribute '_output_overlap'
+FAIL: test_check_button_writes_nothing_and_says_why (...UnresolvedRootSkipsTheProbe...)
+AssertionError: Expected 'open' to not have been called. Called 1 times.
+FAIL: test_first_run_page_writes_nothing_and_says_why (...UnresolvedRootSkipsTheProbe...)
+AssertionError: Expected 'open' to not have been called. Called 1 times.
+FAIL: test_tile_is_amber_and_does_not_claim_an_overlap (...UnresolvedRootSkipsTheProbe...)
+AssertionError: 'green' != 'amber'
+Ran 5 tests in 0.012s
+FAILED (failures=3, errors=2)
+```
+
+The two `Called 1 times` lines reproduce the finding. At the base, both the Check button and the first-run
+page wrote a probe while the library root was unresolved.
+
+After the fix, with the related files (`test_web_11_overlap_unresolved`, `test_overview_tiles`,
+`test_first_run_probe`, `test_first_run_checklist`): `Ran 71 tests in 1.804s`, `OK`.
+
+**Gate** for `f93449d`, run on an isolated `git archive` copy
+(`/opt/data/briefs/gates/wq-2026-12-26-web-11-f93449d/`, logs `suite.log`, `verify.log`, `ruff.log`,
+`summary.txt`):
+
+```
+$ python3 -m unittest discover -s tests -q
+  Ran 5130 tests in 1188.620s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py   (last stdout line)
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+verify-page's stderr carries server log lines after the verdict. One is `watcher test (tracker) failed:
+AssertionError`, which comes from its own "fails closed" tracker check. The same line appears on a base
+copy, so the gate reads the last stdout line. Full `ruff check --statistics` on the worktree: 1048 E501
+(baseline 1132), 0 invalid-syntax. The changed files add no line over 110 characters (overview.py 0 → 0,
+web.py 279 → 279, new test 0).
+
+Not run: `tests.matchbench`, because nothing in matching, tiering or unit selection changed. No browser
+check either, because the sandbox has no browser and the only UI change is one sentence of
+server-rendered text, which `_folder_rows` covers in the test.
+
+**Needs decision:** none. The pipeline's own startup check (`config.py`, `self.library_root.resolve()`
+before the nested-roots test) does not catch the error. An unresolved root there raises and stops
+startup, so it already fails closed. That is outside this finding and was not changed.
 
 ## 2026-12-26-web-10 — MED UX — Long descriptions can stay clipped after switching to Overview
 
