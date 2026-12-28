@@ -1,4 +1,126 @@
-# FIXES — pass/wq-2026-12-26-web-5
+# FIXES — pass/wq-2026-12-27-core-1
+
+## 2026-12-27-core-1 — HIGH BUG — Removing a wishlist row can let an incomplete torrent through ingest
+
+Target `pass/wq-2026-12-27-core-1` in `/opt/data/wt-wq-2026-12-27-core-1`, base `0263558`, fix commit
+`7bf3fdc`. Source `review-2026-12-27-core-e52eb13.md`. The cited lines resolve at the base:
+`watcher.py:938` is in `resolve_library`, where the `!= WISHLIST_DOWNLOADED` branch is at line 954
+and `state.wishlist_remove` at line 974. `provenance.py:121-122` is the `CLAIMING_STATES` filter in
+`Claims._read`, and `daemon.py:176` is the `claims.deferred(unit)` check.
+
+**Root cause.** `Claims._read` built its hash list only from wishlist rows in `downloading` /
+`downloaded`, and then loaded `ingest_incomplete:<hash>` records for those hashes only. Once a row
+left that set, its torrent was forgotten: the next scan stopped asking qBittorrent about it and also
+stopped reading the incomplete path it had already recorded. That happens when `resolve_library`
+removes the row because another copy reached the library, when the owner removes or re-queues it,
+or when a tracker handoff settles after its row is gone. `deferred()` then returned False and the
+files present so far went through matching and conversion.
+
+**What changed**
+- `audiobind/state.py`:
+  - New `WISHLIST_CLAIMING` and `TRACKED_TORRENT_PREFIX = "ingest_torrent:"`.
+  - New `get_meta_prefixed(prefix)`. It does a literal `substr` comparison, not `LIKE`, because `_` is
+    a wildcard there.
+  - New `_track_torrent_locked(asin, keep="")`. It runs inside the caller's transaction. When the row
+    is in downloading/downloaded and has a hash, it writes `ingest_torrent:<hash>`. It is called by:
+    - `wishlist_remove`, which now runs inside a transaction;
+    - `wishlist_set_status`, when the row leaves downloading/downloaded or takes a different hash;
+    - `wishlist_requeue`;
+    - the requeue branch of `wishlist_redownload`.
+  - `settle_tracker_handoff` now records the hash when its `downloading` UPDATE matches no row.
+- `audiobind/provenance.py` (`Claims._read`):
+  - It reads every truthy `ingest_incomplete:*` record and every tracked torrent. A torrent with no
+    claiming row is an "orphan".
+  - Orphans are added to the same single `places()` request, after the row hashes, so the existing
+    order and one-request tests still hold.
+  - An orphan's files stay deferred while it is incomplete, missing from the answer, or the client
+    is down. When qBittorrent reports it at 100%, both records are cleared.
+  - An orphan pins no ASIN, because no row names it.
+  - If there are no rows and no orphans, it still returns `{}` without contacting the client.
+- `docs/acquisition.md`: one sentence saying a torrent stays watched after its row is removed or
+  re-queued.
+
+**Test.** `tests/test_provenance.py`, new class `TestIncompleteTorrentOutlivesItsWishlistRow` (6 tests):
+- `test_a_recorded_incomplete_path_stays_deferred_after_resolve_library_removes_the_row`. This is the
+  case the review describes, going through the real `resolve_library`. It checks the orphan is still
+  queried once, and stays deferred while the client is incomplete, missing the torrent, or erroring.
+  Once the torrent is complete, the files are ingested with no pin and the torrent is no longer queried.
+- `test_a_row_removed_before_any_scan_saw_its_torrent_still_defers`
+- `test_a_requeued_row_leaves_its_unfinished_torrent_deferred`
+- `test_a_row_that_gets_another_torrent_keeps_the_first_one_watched`
+- `test_a_handoff_whose_row_was_removed_watches_the_accepted_torrent`
+- `test_a_finished_download_is_not_watched_after_its_row_moves_on`. A complete torrent is confirmed
+  once, then dropped.
+
+It fails before the fix. The runner `/tmp/wq-2026-12-27-core-1_base_check.py` runs the new test file
+against a `git archive` copy of `0263558`:
+
+```
+FAIL: test_a_finished_download_is_not_watched_after_its_row_moves_on (...)
+AssertionError: Lists differ: [] != [['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']]
+FAIL: test_a_handoff_whose_row_was_removed_watches_the_accepted_torrent (...)
+AssertionError: UnitState(path='ingest:Release.Group.Vegas.Nights.2014-GRP', status='review', ...) is not None : a partial download was ingested
+FAIL: test_a_recorded_incomplete_path_stays_deferred_after_resolve_library_removes_the_row (...)
+AssertionError: UnitState(path='ingest:Release.Group.Vegas.Nights.2014-GRP', status='review', ...) is not None : a partial download was ingested
+FAIL: test_a_requeued_row_leaves_its_unfinished_torrent_deferred (...) ... a partial download was ingested
+FAIL: test_a_row_removed_before_any_scan_saw_its_torrent_still_defers (...) ... a partial download was ingested
+FAIL: test_a_row_that_gets_another_torrent_keeps_the_first_one_watched (...) ... a partial download was ingested
+Ran 46 tests in 2.225s
+FAILED (failures=6)
+```
+
+After the fix, `python3 -m unittest tests.test_provenance tests.test_wishlist_tab tests.test_wishlist_held
+tests.test_watcher tests.test_adopt_snatched -q` ran 183 tests, `OK`.
+
+**Ruff.** `--select E9,F63,F7,F82` reports "All checks passed!". The diff adds no lines over 110
+characters. E501 counts are unchanged from the base: `state.py` 15 and 15, `provenance.py` 0 and 0,
+`test_provenance.py` 0 and 0. These came from `/tmp/wq-2026-12-27-core-1_longlines.py`.
+
+**Matchbench.** Not run. The change does not touch matching, tiering or unit selection. It only
+changes which ingest units are deferred.
+
+**Gate** (after `7bf3fdc`, runner `/tmp/wq-2026-12-27-core-1_gate.py`, output tails verbatim):
+
+```
+$ python3 -m unittest discover -s tests -q
+exit 0
+  _warnings.warn(self.warn_message, ResourceWarning)
+wishlist watcher: the tracker could not be reached (AssertionError); backing off 60s
+----------------------------------------------------------------------
+Ran 5021 tests in 1361.956s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+exit 0
+
+FAILURES: none
+ALLOWED_HOSTS is not set: the web UI answers to this machine and to private LAN addresses (like 192.168.1.10). Set ALLOWED_HOSTS to restrict it to exactly the names you list (for example ALLOWED_HOSTS=192.168.1.10,tower.local)
+watcher test (tracker) failed: AssertionError
+
+$ ruff check --select E9,F63,F7,F82 .
+exit 0
+All checks passed!
+```
+
+The runner joins stdout and then stderr. In the verify-page block, `FAILURES: none` is the last stdout
+line. The two lines after it are stderr log messages from that run: the ALLOWED_HOSTS notice and a
+mocked tracker test. They are not failures. The suite count rose from 5015 to 5021, which is the 6
+new tests.
+
+**Needs decision (owner)**
+- **A torrent removed from qBittorrent.** It keeps being deferred while its partial files stay in the
+  watch folder. This matches the existing behaviour for rows ("keep any earlier incomplete
+  observation until completion is confirmed"). The brief says "until the client confirms completion
+  or removal", but treating "missing from a successful answer" as removal would publish whatever
+  partial files are left. I did not guess which you want. Today the owner clears it by deleting the
+  leftover files or finishing the torrent. Each such torrent also stays in the one `places()`
+  request for every scan.
+- **Older installs.** A row removed before this fix, whose torrent was never observed incomplete,
+  left no record, so it cannot be recovered. Every recorded `ingest_incomplete:*` path is picked up
+  again, whether or not its row exists.
+- **Cleared records.** These are stored as JSON `null` (the existing `set_meta_many(None)` pattern)
+  and filtered on read, so a few dead meta rows build up. Pruning them is cosmetic.
 
 ## 2026-12-26-web-5 — HIGH BUG — The string '"false"' confirms permanent deletion
 
