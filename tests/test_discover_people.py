@@ -515,3 +515,29 @@ console.log(JSON.stringify({gone: img.classes.has('ab-gone'), timers: timers.len
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRowGenres(unittest.TestCase):
+    """Each Discover result row shows the book's two broadest genres after its ASIN, the full ladder on hover."""
+
+    def _item(self, genres):
+        return {"asin": "B004AM4KDC", "title": "Cascadia", "authors": ["Jay Lake"], "narrators": ["Wil Wheaton"],
+                "hours": 12.9, "series": "METAtropolis", "sequence": "2", "year": 2010, "genres": genres}
+
+    def test_the_two_broadest_genres_follow_the_asin(self):
+        html = web._disc_row(self._item(["Literature & Fiction", "Action & Adventure", "Mystery, Thriller & Suspense",
+                                         "Mystery"]), "search")
+        self.assertIn(
+            'ASIN B004AM4KDC &#183; <span title="Genres: Literature &amp; Fiction, Action &amp; Adventure, '
+            'Mystery, Thriller &amp; Suspense, Mystery">Literature &amp; Fiction &#183; Action &amp; Adventure</span>',
+            html,
+        )
+
+    def test_no_genres_adds_nothing(self):
+        html = web._disc_row(self._item([]), "search")
+        self.assertIn("ASIN B004AM4KDC", html)
+        self.assertNotIn("Genres:", html)
+
+    def test_a_repeated_or_blank_genre_is_not_shown_twice(self):
+        self.assertEqual(web._disc_genres({"genres": ["", "Fantasy", "Fantasy", "Epic"]}), ["Fantasy", "Epic"])
+        self.assertEqual(web._disc_genres({"genres": None}), [])

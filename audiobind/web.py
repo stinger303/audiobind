@@ -6953,6 +6953,18 @@ def _disc_upcoming_button(release: date) -> str:
     return f'<button class="btn" disabled title="Not on sale until {label}">Coming soon</button>'
 
 
+def _disc_genres(item: dict, limit: int = 2) -> list[str]:
+    """The book's broadest genre names (the ladder is root first), at most ``limit``, each escaped."""
+    out: list[str] = []
+    for raw in item.get("genres") or []:
+        name = str(raw or "").strip()
+        if name and name not in out:
+            out.append(name)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
     """One catalog book: cover, title, who wrote and reads it, the facts, and what you can do."""
     asin = str(item.get("asin") or "")
@@ -6975,6 +6987,13 @@ def _disc_row(item: dict, origin: str, seq_label: str = "") -> str:
     elif item.get("year"):
         facts.append(_html(str(item["year"])))
     facts.append(f"ASIN {_html(asin)}")
+    genres = _disc_genres(item)
+    if genres:
+        ladder = [str(g).strip() for g in (item.get("genres") or []) if str(g or "").strip()]
+        facts.append(
+            f'<span title="{_attr("Genres: " + ", ".join(ladder))}">'
+            + " &#183; ".join(_html(g) for g in genres) + "</span>"
+        )
     src = asin_cover_src(asin, THUMB_TILE)
     img = _cover_box(src, "ab-disc-cov", origin if asin else "")
     seq_html = f'<span class="ab-disc-seq">{seq_label}</span>' if seq_label else ""

@@ -17,6 +17,7 @@ All notable changes to this project are documented here. This project follows
   is a browse: that person's books oldest first, up to five catalog pages, only rows that really
   credit them, and only editions in your library's language.
 - The search job, the API and the page URL all carry the narrator (`?title=&author=&narrator=`).
+- Each result row shows the book's two broadest genres after the ASIN, with the full genre list on hover.
 
 ## [0.26.17] - 2026-12-27
 
