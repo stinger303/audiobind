@@ -103,7 +103,11 @@ Clicking a book (or Enter on a focused row) opens its window: cover, status, mat
   and what you pinned or locked.
 
 A book in **Review** or **Held** opens on **Match**, which is marked in red; any other book opens on
-**Overview**. Escape, the close button or a click outside closes it and
+**Overview**. After **Check match** or **Choose the exact Audible edition**, a book that still needs you
+reopens with a *Re-checked* line that names why it is still waiting - for example *a disc or part is
+still missing* or *still not a runtime match*. For a book in Review or Held that line sits above the
+explanation on **Match**; for a failed book it sits beside the recorded error on **Overview**. Escape,
+the close button or a click outside closes it and
 returns you to the row. The same four actions sit in each row's **⋮** menu, which appears when you
 hover over or tab to the row.
 

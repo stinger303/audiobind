@@ -11509,18 +11509,33 @@ def render_detail(state, unit) -> str:
                     "ASIN {a} matches at <b>{c}</b>, below your {t} "
                     "auto-convert setting."
                 ).format(a=_html(unit.asin or "the one you set"), c=unit.confidence or "?", t=tier)
-        elif unit.status == "held" and narrator_conflict(unit.note, data):
-            conflict = narrator_conflict(unit.note, data)
-            btxt = (
-                "<b>Re-checked &mdash; still a different narrator.</b> "
-                "Your files are read by {m}; {a} is read by {t}."
-            ).format(m=_html(conflict["file"]), a=_html(conflict["asin"]),
-                     t=_html(" and ".join(conflict["catalog"])))
         elif unit.status == "held":
-            btxt = (
-                "<b>Re-checked &mdash; still not a runtime match.</b> "
-                "This edition still disagrees with the catalog runtime."
-            )
+            # 2026-12-25-ux-7: the banner names the hold reason the row and the explanation use
+            # (advice.short_reason). A missing disc, an unsafe name or a catalog miss is held before
+            # any runtime comparison, so calling it "not a runtime match" contradicted the panel.
+            hold_key, hold_label = short_reason(unit.status, unit.confidence or "", unit.note, data)
+            if hold_key == "narrator_conflict":
+                conflict = narrator_conflict(unit.note, data)
+                btxt = (
+                    "<b>Re-checked &mdash; still a different narrator.</b> "
+                    "Your files are read by {m}; {a} is read by {t}."
+                ).format(m=_html(conflict["file"]), a=_html(conflict["asin"]),
+                         t=_html(" and ".join(conflict["catalog"])))
+            elif hold_key in ("runtime_short", "runtime_long", "runtime_gap"):
+                btxt = (
+                    "<b>Re-checked &mdash; still not a runtime match.</b> "
+                    "This edition still disagrees with the catalog runtime."
+                )
+            else:
+                held_words = {
+                    "incomplete_book": "a disc or part is still missing",
+                    "unsafe_name": "a file name is still unsafe",
+                    "no_catalog_match": "still no catalog match",
+                    "damaged_files": "a source file still can't be read",
+                    "unmeasured": "a file still can't be measured",
+                }
+                words = held_words.get(hold_key) or f"still held: {_html(hold_label.lower())}"
+                btxt = f"<b>Re-checked &mdash; {words}.</b>"
         else:
             btxt = "<b>Re-checked &mdash; the conversion failed again.</b>"
         banner = f'<div class="ab-rebanner">{btxt}</div>'
@@ -11788,9 +11803,14 @@ def render_detail(state, unit) -> str:
         'more</button>'
         "</div>"
     ).format(path=_attr(unit.path))
-    overview = conv_error + banner + synopsis + series_hook_html(series_view)
+    # 2026-12-25-ux-7: the re-check banner sits with the explanation it qualifies. A held or review
+    # book opens on Match, so it goes above "Why it's paused"; a failed one opens on Overview, beside
+    # the recorded error.
+    match_banner, overview_banner = (banner, "") if needs_match else ("", banner)
+    overview = conv_error + overview_banner + synopsis + series_hook_html(series_view)
     match = (
-        toprow
+        match_banner
+        + toprow
         + '<div class="ab-detail-match" tabindex="-1" aria-label="The Audible match">'
         + (evidence or block("The Audible match", decision))
         + index_line(data)
