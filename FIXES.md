@@ -1,3 +1,83 @@
+# FIXES — pass/wq-2026-12-26-web-10
+
+## 2026-12-26-web-10 — MED UX — Long descriptions can stay clipped after switching to Overview
+
+Target `pass/wq-2026-12-26-web-10` in `/opt/data/wt-wq-2026-12-26-web-10`, base `da14d0d`, fix commit
+`a21edf4`. Source `review-2026-12-26-web-2a6c08f.md`. The brief's line numbers had drifted. At the base,
+the cited `web.py:2310-2311` was at `web.py:2357-2358` (`abBookTab(...)` then `abLoadSynopsis(section)` in
+`abLoadBook`). The evidence held at the base. `abSynMoreState` set
+`more.hidden = body.scrollHeight <= body.clientHeight + 4` when the description arrived, and `abBookTab`
+only toggled `panel.hidden`.
+
+**Root cause.** A review or held book opens on Match, so the synopsis usually arrives while the Overview
+panel is hidden. A hidden element has no box, so both heights are 0 and Show more stays hidden. Nothing
+measured the synopsis again after that, so switching to Overview left a long description clipped with no
+way to expand it.
+
+**What changed** (`audiobind/web.py`, page script only):
+- `abBookTab`: when it shows a panel that contains a synopsis (`.ab-bw-syn`), it calls
+  `abSynMoreState` on it. The measurement happens after the panel is visible.
+- `abSynMoreState`: the first time it runs for a synopsis box, it attaches one `ResizeObserver` to the
+  synopsis body (only if `typeof ResizeObserver === 'function'`). That observer calls `abSynMoreState`
+  again. A layout change measures again: the panel appearing, a window resize or a late-loading font.
+  There is one observer per box (`box.abSynSeen`), not one per call. The observer goes away with the
+  window body when the book window closes.
+- No markup, CSS or server change. No user doc describes this button, so no doc changed.
+
+**Test:** new `tests/test_web_10_synopsis_measure.py`. It runs the real `abSynMoreState` and `abBookTab`
+in Node with a fake layout in which every height is 0 inside a hidden panel.
+- `test_show_more_appears_when_overview_is_shown` has no ResizeObserver. A book opens on Match and its
+  600px synopsis arrives (Show more hidden). Switching to Overview must show Show more.
+- `test_layout_changes_measure_again` adds a fake ResizeObserver. The body is observed exactly once. A
+  resize that makes the text fit hides Show more, and a resize that clips it again shows it.
+
+Before the fix (the base `abSynMoreState` and `abBookTab` swapped into `web.SCRIPT` in-process):
+
+```
+FAIL: test_layout_changes_measure_again (tests.test_web_10_synopsis_measure.SynopsisMeasuredWhenShown...)
+AssertionError: True is not false : {'while_hidden': True, 'after_switch': True, 'observes_body': False, 'after_widen': True, 'after_narrow': True, 'observers': 0}
+FAIL: test_show_more_appears_when_overview_is_shown (tests.test_web_10_synopsis_measure.SynopsisMeasuredWhenShown...)
+AssertionError: True is not false : Show more stayed hidden after switching to Overview
+Ran 2 tests in 0.044s
+FAILED (failures=2)
+```
+
+After the fix, the new file gives `Ran 2 tests`, `OK`. The neighbouring page-script tests
+(`test_audit_p1 test_library_redesign test_audit_p7_detail test_non_json_refusal` plus the new file) give
+`Ran 102 tests`, `OK`.
+
+**Gate** (runner `/opt/data/briefs/tools/wq_2026-12-26-web-10_gate.py a21edf4`, a `git archive` copy of
+the commit; logs in `/opt/data/briefs/gates/wq-2026-12-26-web-10-a21edf4/`):
+
+```
+gate for a21edf4 (isolated copy /opt/data/briefs/gates/wq-2026-12-26-web-10-a21edf4/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5125 tests in 1204.575s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+No line added in this pass is over 110 characters, so there are no new E501 findings. matchbench was not
+run: nothing here touches matching, tiering or unit selection. Not checked in a real browser: there is no
+Chromium or Playwright in this sandbox.
+
+**Needs decision (seen, not changed — outside this finding):** the button cannot collapse the text again
+after it has been expanded, and this behaviour predates this pass (since `2dab58f`). `abSynMore` removes
+the clamp, sets the label to **Show less**, then calls `abSynMoreState`. That function hides the button
+whenever the body is not clamped, so **Show less** is never seen. The new measurements keep that existing
+outcome rather than change it. The owner should decide whether expanding is meant to be one-way (then the
+"Show less" label is dead code) or whether Show less should stay visible.
+
+Nothing was pushed, merged, tagged, bumped or deployed.
+
+---
+
 # FIXES — pass/wq-2026-12-25-ux-9
 
 ## 2026-12-25-ux-9 — MED UX — The setup guide sends an unfinished installation to a missing Wishlist
