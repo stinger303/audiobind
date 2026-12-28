@@ -1,4 +1,84 @@
-# FIXES — pass/wq-2026-12-25-ux-13
+# FIXES — pass/wq-2026-12-25-ux-14
+
+## 2026-12-25-ux-14 — MED RESPONSIVE — Discover's book dialog squeezes the title and action into 54 pixels
+
+Target `pass/wq-2026-12-25-ux-14` in `/opt/data/wt-wq-2026-12-25-ux-14`, base `86584d7`, fix commit
+`95b2c24`. Source `review-2026-12-25-ux-d9fa97c.md`. The brief's `web.py:1091-1107` resolves at the base
+to the `.ab-bkm` / `.ab-bk-*` rules, unchanged.
+
+**Root cause.** The book dialog (`#ab-disc-book`, `_disc_book_panel`) had no phone rules. Its header
+`.ab-bk-head` is a row with `margin-right:64px`, kept clear for the absolutely placed **Close** on every line.
+At 320 px: 320 − 40 (`.ab-bkm` padding) − 2 (border) − 48 (`.ab-bkm-box` padding) − 64 (margin) − 96 (cover)
+− 16 (gap) = 54 px for the title, subtitle and action. The P8 phone rules only cover wishlist rows
+(`.ab-disc-row[data-status]`), not this header. `.btn{white-space:nowrap}` stopped **Add to wishlist**
+from wrapping, so it ran past its column.
+
+**What changed** (`audiobind/web.py`, in the first `@media(max-width:640px)` block after the P8
+wishlist rules, +7 lines, CSS only):
+- `.ab-bk-head{flex-direction:column;gap:12px;margin-right:0}`: the cover keeps the top line, and the
+  text goes under it at full width. **Close** only sits on that top line (top 14 px, about 30 px tall).
+  There the 96 px cover leaves it room, so the 64 px margin is dropped on the lines below. The text
+  column is now 230 px at 320 instead of 54.
+- `.ab-bk-top{align-self:stretch}`: the text block fills the column.
+- `.ab-bk-act .btn{max-width:100%;white-space:normal;height:auto;min-height:30px}`: the action can wrap
+  inside the box instead of running past it. It stays the normal 30 px tall when it fits on one line.
+- The desktop layout above 640 px is unchanged. The desktop `.ab-bk-head` still has `margin-right:64px`,
+  and the test asserts this.
+
+**Test** (`tests/test_audit_p8_ux.py`, new class `DiscoverBookDialogSurvivesPhoneWidths`, 3 tests):
+- the phone block stacks the header, drops the Close margin and lets the action wrap, and the desktop
+  rule is untouched;
+- the arithmetic at 320 works out from the real stylesheet values to a 230 px text column, and cover
+  plus Close fit on the top line;
+- the panel's HTML puts the cover before `.ab-bk-top`, and the title, subtitle and Add to wishlist sit
+  inside it, before the facts.
+
+Red before / green after. `/tmp/ux14_wq-2026-12-25-ux-14_failbefore.py` runs the new class against a
+`git archive` copy of the base (`86584d7`, before the commit) with the new test file:
+
+```
+FAIL: test_on_a_phone_the_text_goes_under_the_cover_with_no_close_margin (...)
+AssertionError: no rule for .ab-bk-head
+FAIL: test_the_text_column_is_the_whole_content_width_at_320 (...)
+AssertionError: no rule for .ab-bk-head
+Ran 3 tests in 0.003s
+FAILED (failures=2)
+```
+
+The third test is a structure guard that passes on both. After the fix:
+`python3 -m unittest tests.test_audit_p8_ux` → `Ran 61 tests in 0.689s` / `OK`.
+
+No browser in this sandbox, so there is no screenshot or DOM measurement. The proof is the stylesheet
+arithmetic above. No added line is over 110 columns (`git diff -U0 | grep -cE '^\+.{111}'` → `0`). The
+match bench was not run because nothing in matching, tiering or unit selection changed.
+
+**Gate** on `95b2c24`, run in an isolated `git archive` copy by
+`/opt/data/briefs/tools/wq_2026-12-25-ux-14_gate.py`, logs in
+`/opt/data/briefs/gates/wq-2026-12-25-ux-14-95b2c24/`:
+
+```
+gate for 95b2c24 (isolated copy /opt/data/briefs/gates/wq-2026-12-25-ux-14-95b2c24/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5060 tests in 1145.374s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+**For the owner**
+- No decision is needed. Before release, it is worth checking by eye at 320 and 390 px in a throwaway
+  build (no browser here). In particular: the Close button beside the cover, a long title with a
+  Knockoff badge, and the `Coming soon` button.
+- Not changed, outside this finding: the loading and error lines in the empty dialog
+  (`.ab-bkm-wait`, `.ab-bkm-err{margin:8px 40px 8px 0}`) also share the top line with Close. On phones
+  the 40 px error margin is slightly less than Close's ~50 px reach into the content. Nothing was
+  reported about it.
+- No version bump, tag, push, merge, docker build or deploy.
 
 ## 2026-12-25-ux-13 — MED DOC — First-run instructions understate what Delete can remove on a read-only mount
 
