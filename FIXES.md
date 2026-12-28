@@ -1,3 +1,91 @@
+# FIXES — pass/wq-2026-12-25-ux-9
+
+## 2026-12-25-ux-9 — MED UX — The setup guide sends an unfinished installation to a missing Wishlist
+
+Target `pass/wq-2026-12-25-ux-9` in `/opt/data/wt-wq-2026-12-25-ux-9`, base `d7e6eb9`, fix commit
+`26bc9b1`. Source `review-2026-12-25-ux-d9fa97c.md`. The brief's line numbers had drifted. At the base, the
+Done step's **Open your wishlist** button was at `web.py:10339` (the cited `9923-9925` now points at
+`_wizard_step3`), and the silent Library fallback for `/wishlist` and `/discover/wishlist` was at
+`web.py:14514-14518`. The evidence held at the base: the button was unconditional, and the route rendered
+`render(self.state, "", "")` (the Library) whenever `watcher.configured()` was false.
+
+**Root cause.** The wishlist only exists once every tracker setting in `WATCHER_REQUIRED` is set; the route
+already tested `watcher.configured()`. The Done step did not apply that test. It always offered **Open your
+wishlist**, even next to *"Not fetching yet."* and a *"still missing ..."* tracker line. Following the link
+then landed on the Library with nothing to say why.
+
+**What changed** (`audiobind/web.py`):
+- `_wizard_done`: the main button uses the route's own test, `watcher.configured()`. While the tracker is
+  unfinished it reads **Finish tracker setup** (`id="ab-wiz-tracker"`) and links to `?step=4`, where the
+  boxes are. Once the tracker settings are complete it is **Open your wishlist** as before.
+  `wizard.tracker_missing()` and `watcher.missing_settings()` both read `WATCHER_REQUIRED`, so the button
+  and the route cannot disagree.
+- New `render_wishlist_unavailable(state)`. `/wishlist` and `/discover/wishlist` without the tracker now
+  return a page titled **Wishlist not set up yet** instead of the Library. It uses the same rail, which still
+  has no Wishlist link. The page says *"The wishlist needs your tracker."*, explains why, names the step 4
+  boxes still empty (*"Still empty: Session cookie."*), says the library is not affected, and offers
+  **Finish tracker setup** (step 4) and **Back to the Library**. It reuses the Discover page script, whose
+  load hooks all check that their elements exist first, so nothing runs on this page.
+- Docs: `docs/acquisition.md` (Done screen) and `docs/using.md` (Wishlist tab) describe the new button
+  and page.
+- `docs/verify-page.py`: the check *"wizard: the end state renders, names what is missing and links on"*
+  used to require `href="/discover/wishlist"` on a Done page where the tracker is unfinished. That is the
+  bug itself. The check now requires **Finish tracker setup** to step 4 and no wishlist link.
+
+**Tests:**
+- `tests/test_wizard_step4.py` `TestTheEnd`, new
+  `test_an_unfinished_tracker_offers_finish_tracker_setup_not_the_wishlist`: with nothing set up, the page
+  has Finish tracker setup → step 4 and no wishlist link. After `complete()` it has Open your wishlist and
+  no Finish tracker setup.
+- `tests/test_wishlist_tab.py` `TestRoutes`: `test_wishlist_falls_back_to_the_library_page_without_mam` is
+  renamed `test_wishlist_without_mam_explains_the_prerequisite`. It now covers both paths and asserts the
+  heading, the explanation, the empty box and the step 4 link. The old "no Wishlist h1, no /wishlist link"
+  assertions are kept.
+
+Before the fix (the base `web.py` checked out over the fix commit, the two new tests only, then restored):
+
+```
+FAIL: test_wishlist_without_mam_explains_the_prerequisite (tests.test_wishlist_tab.TestRoutes...)
+AssertionError: b'<h1>Wishlist not set up yet</h1>' not found in b'<!doctype html>...
+FAIL: test_an_unfinished_tracker_offers_finish_tracker_setup_not_the_wishlist (tests.test_wizard_step4.TestTheEnd...)
+AssertionError: 'id="ab-wiz-tracker" href="/setup/downloading?step=4">Finish tracker setup</a>' not found in ...
+Ran 2 tests in 1.063s
+FAILED (failures=2)
+```
+
+After the fix: `python3 -m unittest tests.test_wishlist_tab tests.test_wizard_step4` gives `Ran 55 tests`,
+`OK`. The doc-reading tests (`test_book_tabs_doc test_csrf test_onboarding_copy test_search_category
+test_setup_checks`) give `Ran 190 tests`, `OK`.
+
+**Gate** (runner `/opt/data/briefs/tools/wq_2026-12-25-ux-9_gate.py 26bc9b1`, a `git archive` copy of the
+commit; logs in `/opt/data/briefs/gates/wq-2026-12-25-ux-9-26bc9b1/`):
+
+```
+gate for 26bc9b1 (isolated copy /opt/data/briefs/gates/wq-2026-12-25-ux-9-26bc9b1/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5118 tests in 1198.176s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+An earlier gate run on `6a1f36f` (the same fix without the `verify-page.py` update) had a green suite
+(`Ran 5118 tests`, `OK`) but verify-page failed:
+`FAILURES: ['wizard: the end state renders, names what is missing and links on']`. That is the stale
+assertion described above. It was fixed in the same commit, giving `26bc9b1`. Two earlier gate starts on
+`7c2c3a6` and `8f7af34` were stopped before finishing, to fold in the doc edits and to rewrap five lines
+that were over 110 characters. No line added in this pass is over 110 characters, so there are no new E501
+findings. matchbench was not run: nothing here touches matching, tiering or unit selection.
+
+**Needs decision:** none. Nothing was pushed, merged, tagged, bumped or deployed.
+
+---
+
 # FIXES — pass/wq-2026-12-25-ux-8
 
 ## 2026-12-25-ux-8 — MED UX — The watcher can say Ready while it is blocked
