@@ -21,7 +21,7 @@ except ImportError:
 KEYS_BY_TILE = {
     "tracker": ("tracker_url", "tracker_search_path", "tracker_search_body", "tracker_search_method",
                 "tracker_search_encoding", "tracker_search_category", "tracker_download_path",
-                "tracker_download_param", "tracker_freeleech_param", "tracker_user_agent"),
+                "tracker_download_param", "tracker_freeleech_param", "tracker_user_agent", "abt_enabled"),
     "session": ("tracker_cookie_name", "tracker_session"),
     "client": ("download_client", "qbit_url", "qbit_user", "qbit_pass", "qbit_category", "deluge_url",
                "deluge_pass", "transmission_url", "transmission_user", "transmission_pass", "rtorrent_url",

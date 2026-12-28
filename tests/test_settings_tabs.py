@@ -26,6 +26,7 @@ except ImportError:
 
 #: a configured watcher, so every watcher field (the pacing ones too) is on the page
 TRACKER = {
+    "abt_enabled": True,
     "tracker_url": "https://tracker.example", "tracker_search_path": "/search.json",
     "tracker_search_body": '{"q": "{{title}} {{author}}"}', "tracker_download_path": "/download.php",
     "tracker_cookie_name": "sid", "tracker_session": "TAB-SESSION", "qbit_user": "u", "qbit_pass": "TAB-PASS",

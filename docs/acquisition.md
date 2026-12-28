@@ -30,6 +30,13 @@ watched after its wishlist row is removed (another copy reached the library, or 
 re-queued, until the client reports it complete. Wishlist acquisition
 (below) is optional.
 
+## Second source
+
+The second source is off by default. In **Settings > Watcher > Tracker**, turn on **Second source**
+and save to show its fields. **Test** saves those fields and sends one audiobook search for *Dune*
+by Frank Herbert through the tracker proxy and outgoing IP checks. The watcher still uses only the
+original tracker. Automatic searches and downloads from the second source are unavailable.
+
 ## The wishlist watcher (private tracker)
 
 Optional, and off by default. Audiobind does not know which site it talks to: you tell it the

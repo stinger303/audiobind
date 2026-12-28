@@ -9,6 +9,9 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+- Settings > Watcher now offers a second source, off by default, with an origin-bound API key
+  and a one-search connection test. Automatic searches and downloads are unchanged.
+
 ### Discover books by author or narrator
 
 - A **From your library** dropdown above the Discover search form lists every author and narrator in
