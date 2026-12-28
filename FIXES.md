@@ -1,4 +1,72 @@
-# FIXES — pass/wq-2026-12-25-ux-12
+# FIXES — pass/wq-2026-12-25-ux-13
+
+## 2026-12-25-ux-13 — MED DOC — First-run instructions understate what Delete can remove on a read-only mount
+
+Target `pass/wq-2026-12-25-ux-13` in `/opt/data/wt-wq-2026-12-25-ux-13`, base `ecb5858`, fix commit
+`1a1322b`. Source `review-2026-12-25-ux-d9fa97c.md`. `web.py:12501-12506` from the brief is now
+`_delete_source_confirmation()` / `_delete_output_confirmation()` (`web.py:12640-12700` at the base).
+The UI was already right: on a read-only library it says `The source folder stays because the library
+is read-only.` and separately lists the verified output files it will delete. So `web.py` is unchanged.
+
+**Root cause.** The First run mount table in `docs/install.md:130` said `:ro rules out even Delete.`
+A read-only `/library` only protects the source. Delete still permanently removes the converted copy
+from `/output`, which is writable. `README.md:107-109` said Delete "removes the published output" but
+did not say that the `/output` copy is outside what `:ro` protects.
+
+**What changed**
+- `docs/install.md` First run table, `/library` row: `Nothing to scan. :ro protects the source, but
+  **Delete** can still permanently remove the converted copy from /output.`
+- `README.md` Delete paragraph: `:ro protects only the source: Delete keeps the source folder untouched
+  and tells you so, but it can still permanently remove the converted copy from the writable /output
+  and forgets the book (the source folder will reappear on the next scan ...)`.
+- Unchanged because they were already accurate: the Compose comment (`install.md:76`), the "Library
+  mount: your call" paragraph (`install.md:98-101`, "it still removes the output"), and README line 25
+  (that bullet is about source files only).
+
+**Test** (`tests/test_onboarding_copy.py`, `TestDocs.test_a_read_only_library_does_not_protect_the_converted_copy`).
+It checks that `rules out even Delete` is gone from install.md, that the `/library` table row has the
+new sentence, and that the README states the new wording (whitespace-normalised).
+
+Red before / green after. `/tmp/wq-2026-12-25-ux-13_prepost.py` runs the new test against the tree,
+then with `INSTALL`/`README` swapped for `git show HEAD:` (the base docs, before the commit):
+
+```
+after (tree): OK
+FAIL: test_a_read_only_library_does_not_protect_the_converted_copy (tests.test_onboarding_copy.TestDocs...)
+AssertionError: 'rules out even Delete' unexpectedly found in '# Audiobind: installation and first run ...
+Ran 1 test in 0.001s
+FAILED (failures=1)
+before (HEAD docs): FAIL
+```
+
+**Gate** on `1a1322b`, run in an isolated `git archive` copy by
+`/opt/data/briefs/tools/wq_2026-12-25-ux-13_gate.py`, logs in
+`/opt/data/briefs/gates/wq-2026-12-25-ux-13-1a1322b/`:
+
+```
+gate for 1a1322b (isolated copy /opt/data/briefs/gates/wq-2026-12-25-ux-13-1a1322b/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5057 tests in 1197.950s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+The longest added Python line is 103 columns (limit 110, checked over `git show HEAD -- tests/`). The
+match bench was not run because nothing in matching, tiering or unit selection changed.
+
+**Left for the owner / Needs decision.**
+- Nothing needs a decision. `templates/audiobind.xml` (a hard stop, read only) already says it
+  correctly. The Library path description ends `this disables source-delete (Delete then removes only
+  the output).` No template change is needed.
+- No version bump, tag, push, merge, docker build, restart or live config write was done. Not checked
+  in a browser: the sandbox has no browser, and verify-page rendered the UI.
+
 
 ## 2026-12-25-ux-12 — MED COPY — The session test can claim a tracker error proves sign-in is fine
 
