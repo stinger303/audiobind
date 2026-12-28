@@ -404,7 +404,9 @@ a note to turn it on. An unknown category in the address is ignored.
 
 The **Wishlist** tab (`/wishlist`, right below Discover books in the rail, watcher only) lists it with
 each book's state and when it was last checked; **Retry** and **Remove** act on one book. The number
-on the Wishlist tab is the wishlist size.
+on the Wishlist tab is the wishlist size. Opening `/wishlist` before the tracker settings are complete
+shows **Wishlist not set up yet**: it names the tracker boxes still empty and links to the setup guide's
+step 4 (**Finish tracker setup**).
 
 ![The Wishlist tab: each wanted book with its state, the last check and Retry / Remove](screenshot-wishlist.png)
 

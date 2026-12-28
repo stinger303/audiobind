@@ -373,6 +373,18 @@ class TestTheEnd(Step4Case):
         self.assertIn(f'href="{wizard.PATH}?step=4"', page)
         self.assertNotIn("What happens now", text)
 
+    def test_an_unfinished_tracker_offers_finish_tracker_setup_not_the_wishlist(self):
+        # 2026-12-25-ux-9: the wishlist does not exist until the tracker is set up, so the Done step's main
+        # button goes back to the boxes; once they are in, it opens the wishlist
+        page = self.done()
+        self.assertIn(f'id="ab-wiz-tracker" href="{wizard.PATH}?step=4">Finish tracker setup</a>', page)
+        self.assertNotIn("Open your wishlist", page)
+        self.assertNotIn('href="/discover/wishlist"', page)
+        self.complete()
+        page = self.done()
+        self.assertIn('id="ab-wiz-wishlist" href="/discover/wishlist">Open your wishlist</a>', page)
+        self.assertNotIn("Finish tracker setup", page)
+
     def test_everything_set_up_says_done_and_what_happens_next(self):
         self.complete()
         page = self.done()

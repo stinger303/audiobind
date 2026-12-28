@@ -929,7 +929,9 @@ check("wizard: step 4's Test sends nothing while a box is missing, and says whic
 done = get(WIZ + "?step=done")
 check("wizard: the end state renders, names what is missing and links on",
       'id="ab-wiz-summary"' in done and 'id="ab-wiz-title">Done</h2>' in done
-      and 'href="/discover/wishlist"' in done
+      # 2026-12-25-ux-9: the tracker is unfinished here, so the way on is step 4, not a wishlist not there yet
+      and f'id="ab-wiz-tracker" href="{WIZ}?step=4">Finish tracker setup</a>' in done
+      and 'href="/discover/wishlist"' not in done
       and 'href="/?status=all"' in done and f'href="{WIZ}?step=4"' in done)
 node_check("wizard end", done, "wizard-done.js")
 _site = __import__("codecs").decode("zlnabanzbhfr", "rot13")  # spelled indirectly: this file ships too

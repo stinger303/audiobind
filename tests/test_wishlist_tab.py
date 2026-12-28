@@ -142,12 +142,19 @@ class TestRoutes(LiveServerCase):
             self.assertEqual(status, 200)
             self.assertIn(b"<h1>Discover books</h1>", html)
 
-    def test_wishlist_falls_back_to_the_library_page_without_mam(self):
+    def test_wishlist_without_mam_explains_the_prerequisite(self):
+        # 2026-12-25-ux-9: a direct visit says the tracker comes first and links to it - not a silent Library
         with tracker_cfg(""):
-            status, html = self.request("/wishlist", raw=True, headers={})
-            self.assertEqual(status, 200)
-            self.assertNotIn(b"<h1>Wishlist</h1>", html)
-            self.assertNotIn(b'href="/wishlist"', html)
+            for path in ("/wishlist", "/discover/wishlist"):
+                status, html = self.request(path, raw=True, headers={})
+                self.assertEqual(status, 200)
+                self.assertNotIn(b"<h1>Wishlist</h1>", html)
+                self.assertNotIn(b'href="/wishlist"', html)
+                self.assertIn(b"<h1>Wishlist not set up yet</h1>", html)
+                self.assertIn(b"<b>The wishlist needs your tracker.</b>", html)
+                self.assertIn(b"Still empty: Session cookie.", html)
+                self.assertIn(b'id="ab-wl-setup" href="/setup/downloading?step=4">Finish tracker setup</a>',
+                              html)
 
 
 class TestAcquiredBooksLeave(Base):

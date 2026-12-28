@@ -9217,6 +9217,25 @@ def render_discover(state, tab: str = "search", title: str = "", author: str = "
                            top_right=_download_wishlist_button(state))
 
 
+def render_wishlist_unavailable(state) -> str:
+    """/wishlist and /discover/wishlist before the tracker is set up (2026-12-25-ux-9): the wishlist is the
+    list the watcher searches the tracker for, so it is not there yet. The page says so, names the step 4
+    boxes still empty, and links to them - it is not the Library page, which read as the wishlist having
+    gone."""
+    missing = wizard_mod.tracker_missing()
+    still = f" Still empty: {_html(', '.join(missing))}." if missing else ""
+    body = (
+        '<div class="ab-hintbox" id="ab-wl-unavailable" role="status">'
+        "<b>The wishlist needs your tracker.</b> "
+        "Your wishlist is the list of books Audiobind searches your tracker for, so it opens once the "
+        f"tracker settings are filled in.{still} Your library is not affected.</div>"
+        '<div class="ab-acct-row">'
+        f'<a class="btn ab-save" id="ab-wl-setup" href="{wizard_mod.PATH}?step=4">Finish tracker setup</a>'
+        '<a class="btn" id="ab-wl-library" href="/?status=all">Back to the Library</a></div>'
+    )
+    return _discover_shell(state, "Wishlist not set up yet", body, DISCOVER_PAGE_SRC)
+
+
 def _download_wishlist_button(state) -> str:
     """The top-bar button on Wishlist and Discover books: download the wishlist now. It is the same action
     as Settings > Watcher's button (a POST to /api/watcher with action=run), so the two can never disagree;
@@ -10387,6 +10406,14 @@ def _wizard_done(state) -> str:
                "Audiobind fetches nothing until every line marked as a problem is fixed. Everything you "
                "set up "
                "so far is saved.</div>")
+    # 2026-12-25-ux-9: the wishlist exists only once the tracker settings are all in (the route's own test);
+    # until then the button goes back to the boxes, never to a page that is not there
+    if watcher_mod.configured():
+        onward = ('<a class="btn ab-save" id="ab-wiz-wishlist" href="/discover/wishlist">'
+                  "Open your wishlist</a>")
+    else:
+        onward = (f'<a class="btn ab-save" id="ab-wiz-tracker" href="{wizard_mod.PATH}?step=4">'
+                  "Finish tracker setup</a>")
     return (
         '<h2 class="ab-wiz-title" id="ab-wiz-title">Done</h2>'
         f'<div class="ab-hintbox" id="ab-wiz-summary"><b>What is set up</b>'
@@ -10394,7 +10421,7 @@ def _wizard_done(state) -> str:
         + nxt
         + '<div class="ab-acct-row">'
         f'<a class="btn" id="ab-wiz-back" href="{wizard_mod.PATH}?step=4">Back</a>'
-        '<a class="btn ab-save" id="ab-wiz-wishlist" href="/discover/wishlist">Open your wishlist</a>'
+        + onward +
         '<a class="btn" id="ab-wiz-library" href="/?status=all">Back to the Library</a>'
         '<a class="btn" id="ab-wiz-settings" href="/settings?tab=watcher">Settings &rarr; Watcher</a></div>'
     )
@@ -14570,9 +14597,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, page.encode(), "text/html; charset=utf-8")
             return
         if path.rstrip("/") in ("/wishlist", "/discover/wishlist"):
-            # without the watcher there is no wishlist surface: fall back to the library page
+            # without the watcher there is no wishlist surface: say why and where to finish, never a silent
+            # Library page (2026-12-25-ux-9)
             if not watcher_mod.configured():
-                self._send(200, render(self.state, "", "").encode(), "text/html; charset=utf-8")
+                self._send(200, render_wishlist_unavailable(self.state).encode(), "text/html; charset=utf-8")
                 return
             self._send(200, render_discover(self.state, "wishlist").encode(), "text/html; charset=utf-8")
             return
