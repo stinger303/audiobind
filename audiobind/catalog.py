@@ -447,9 +447,26 @@ def query(
     a page needs to tell "nothing found" from "the catalog could not be reached". Goes
     through ``_get_json``, so the politeness gap, the backoff and the URL memo all apply.
     """
+    page = query_page(title=title, author=author, narrator=narrator, keywords=keywords, limit=limit)
+    return None if page is None else page[0]
+
+
+def query_page(
+    title: str = "",
+    author: str = "",
+    narrator: str = "",
+    keywords: str = "",
+    limit: int = 20,
+    page: int = 0,
+    sort: str = "Relevance",
+) -> tuple[list[Product], int] | None:
+    """One page of a Discover catalog search: (products, the catalog's total_results), None when the
+    request failed. ``page`` is 0-indexed (measured 2026-12-28: page=0 is the first rows) and is sent
+    only above 0, so page 0 asks exactly what ``query`` always asked; ``sort`` is the catalog's
+    ``products_sort_by`` ("ReleaseDate" lists oldest first). No search terms: ([], 0), no request."""
     params: dict = {
         "num_results": max(1, min(int(limit), QUERY_MAX_RESULTS)),
-        "products_sort_by": "Relevance",
+        "products_sort_by": str(sort or "Relevance"),
         # category_ladders is where the catalogue keeps genres (it sends no ``genres`` key at all)
         "response_groups": "product_desc,media,series,contributors,product_attrs,product_extended_attrs,"
                            "category_ladders",
@@ -459,14 +476,20 @@ def query(
         if str(value or "").strip():
             params[name] = str(value).strip()
     if len(params) == 4:  # nothing to search for
-        return []
+        return [], 0
+    if int(page) > 0:
+        params["page"] = int(page)
     try:
         data = _get_json(audible_base() + "?" + urllib.parse.urlencode(params))
     except InvalidProduct:
         return None
     if not isinstance(data, dict):
         return None
-    return [Product.from_audible(p) for p in (data.get("products") or []) if isinstance(p, dict)]
+    try:
+        total = max(0, int(data.get("total_results") or 0))
+    except (TypeError, ValueError):
+        total = 0
+    return [Product.from_audible(p) for p in (data.get("products") or []) if isinstance(p, dict)], total
 
 
 #: the catalog's largest page; a series listing walks at most SERIES_MAX_PAGES of them

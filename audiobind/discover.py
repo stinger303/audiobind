@@ -516,26 +516,75 @@ SEARCH_LIMIT = 50
 MAX_QUERY = 200
 
 
-def search(state, title: str = "", author: str = "", limit: int = SEARCH_LIMIT) -> dict:
+#: a person browse (no title, an author and/or a narrator) walks at most this many catalog pages of
+#: SEARCH_LIMIT rows, oldest first (docs/discover-by-person.md)
+PERSON_PAGES = 5
+UNREACHABLE = "The Audible catalog could not be reached - try again in a minute."
+
+
+def search(state, title: str = "", author: str = "", narrator: str = "", limit: int = SEARCH_LIMIT) -> dict:
     """One catalog search for the Search page / API: {"ok", "error", "results", ...}.
 
-    One throttled catalog request (catalog.query), single region: the store of the effective
-    ``region`` setting (catalog.audible_base). Results are remembered in catalog_seen so their
-    covers can be shown and a "Add to wishlist" click stores the catalog's own metadata.
+    With a title: one throttled catalog request (catalog.query), relevance order, series ordered.
+    With no title but an author and/or a narrator: a person browse (``_person_browse``), up to
+    PERSON_PAGES pages oldest first, credited rows only, plus ``total`` (the catalog's own count).
+    Single region: the store of the effective ``region`` setting (catalog.audible_base). Results are
+    remembered in catalog_seen so their covers can be shown and a "Add to wishlist" click stores the
+    catalog's own metadata.
     """
     title = _text(title, MAX_QUERY)
     author = _text(author, MAX_QUERY)
-    out = {"ok": True, "error": "", "title": title, "author": author, "results": []}
-    if not title and not author:
+    narrator = _text(narrator, MAX_QUERY)
+    out = {"ok": True, "error": "", "title": title, "author": author, "narrator": narrator, "results": []}
+    if not title and not author and not narrator:
         return out
-    products = catalog.query(title=title, author=author, limit=limit)
+    if not title:
+        return _person_browse(state, out, limit)
+    products = catalog.query(title=title, author=author, narrator=narrator, limit=limit)
     if products is None:
         out["ok"] = False
-        out["error"] = "The Audible catalog could not be reached - try again in a minute."
+        out["error"] = UNREACHABLE
         return out
     rows = series_order([product_dict(p) for p in products if p.asin])
     state.catalog_seen_put(rows)
     out["results"] = mark(state, rows)
+    return out
+
+
+def _person_browse(state, out: dict, limit: int) -> dict:
+    """Every book by ``out["author"]`` and/or read by ``out["narrator"]``: catalog pages 0.. sorted by
+    release date (oldest first), stopping at a short page, at total_results or after PERSON_PAGES. Kept:
+    rows that credit each named person at NAME_MATCH, in one of the library's languages (unless that
+    leaves none), once per ASIN, in catalog order (no series_order: the page buckets series itself)."""
+    people = [(field, out[field]) for field in ("author", "narrator") if out[field]]
+    terms = dict(people)
+    size = max(1, min(int(limit), catalog.QUERY_MAX_RESULTS))  # what one page can really hold
+    found: list[dict] = []
+    total = 0
+    for page in range(PERSON_PAGES):
+        answer = catalog.query_page(limit=size, page=page, sort="ReleaseDate", **terms)
+        if answer is None:
+            out["ok"] = False
+            out["error"] = UNREACHABLE
+            return out
+        products, total = answer
+        found.extend(product_dict(p) for p in products if p.asin)
+        # a short page is the last; so is the one that reaches total_results (0 = the catalog sent none)
+        if len(products) < size or (total and (page + 1) * size >= total):
+            break
+    credited = [r for r in found
+                if all(_credited({"kind": field, "seed": name}, r) for field, name in people)]
+    languages = {norm(lang) for lang in owned_signals(state, read_genres=False)["languages"]}
+    native = [r for r in credited if not r.get("language") or norm(r["language"]) in languages]
+    seen: set[str] = set()
+    rows = []
+    for row in native or credited:
+        if row["asin"] not in seen:
+            seen.add(row["asin"])
+            rows.append(row)
+    state.catalog_seen_put(rows)
+    out["results"] = mark(state, rows)
+    out["total"] = total
     return out
 
 
@@ -661,14 +710,16 @@ SEARCH_BUSY = "Audiobind is busy with other searches - try again in a moment."
 
 
 class SearchJob:
-    __slots__ = ("id", "key", "title", "author", "genre", "state", "result", "started", "finished", "ended")
+    __slots__ = ("id", "key", "title", "author", "narrator", "genre", "state", "result", "started",
+                 "finished", "ended")
 
-    def __init__(self, job_id: str, key: tuple[str, str, str], title: str, author: str, now: float,
-                 genre: str = ""):
+    def __init__(self, job_id: str, key: tuple[str, str, str, str], title: str, author: str, now: float,
+                 genre: str = "", narrator: str = ""):
         self.id = job_id
         self.key = key
         self.title = title
         self.author = author
+        self.narrator = narrator
         self.genre = genre  # a category key (GENRES) when this job browses one, else ""
         self.state = "running"  # running (queued or being searched) | done | error
         self.result: dict | None = None
@@ -709,18 +760,20 @@ class SearchJobs:
                 break
             del self._jobs[min(done, key=lambda j: j.finished).id]
 
-    def start(self, state, title: str, author: str, fresh: bool = False, genre: str = "") -> SearchJob:
+    def start(self, state, title: str, author: str, fresh: bool = False, genre: str = "",
+              narrator: str = "") -> SearchJob:
         """The job for this search: the one already running, one finished a moment ago (unless ``fresh``,
         a Retry), or a new one handed to a worker. ``genre`` (a category slug) runs that category instead
         of a title/author search: its key carries the category, so two categories never share a job and a
         repeated tap on one joins the running job. A slug that names no category is a finished error job -
-        the API refuses it before it gets here, and nothing here raises on it."""
-        title, author = query_text(title), query_text(author)
+        the API refuses it before it gets here, and nothing here raises on it. ``narrator`` is part of the
+        key, so two searches that differ only in it are two jobs; a category clears it."""
+        title, author, narrator = query_text(title), query_text(author), query_text(narrator)
         entry = None
         if genre:
             entry = genre_entry(genre)
-            title, author = (entry["label"] if entry else ""), ""
-        key = (title.casefold(), author.casefold(), entry["key"] if entry else "")
+            title, author, narrator = (entry["label"] if entry else ""), "", ""
+        key = (title.casefold(), author.casefold(), narrator.casefold(), entry["key"] if entry else "")
         now = self._clock()
         with self._lock:
             self._prune(now)
@@ -733,14 +786,15 @@ class SearchJobs:
                     return job
             self._seq += 1
             job = SearchJob(f"{self._seq:x}-{int(now * 1000):x}", key, title, author, now,
-                            entry["key"] if entry else "")
+                            entry["key"] if entry else "", narrator)
             self._jobs[job.id] = job
             if genre and entry is None:
-                self._finish(job, {"ok": False, "title": "", "author": "", "results": [], "genre": "",
-                                   "keyword": "", "error": "That category is not known."})
+                self._finish(job, {"ok": False, "title": "", "author": "", "narrator": "", "results": [],
+                                   "genre": "", "keyword": "", "error": "That category is not known."})
                 return job
             if sum(1 for j in self._jobs.values() if j.state == "running") > self._pending_max:
-                busy = {"ok": False, "title": title, "author": author, "results": [], "error": SEARCH_BUSY}
+                busy = {"ok": False, "title": title, "author": author, "narrator": narrator, "results": [],
+                        "error": SEARCH_BUSY}
                 if entry:
                     busy.update(genre=entry["key"], keyword=entry["keyword"])
                 self._finish(job, busy)
@@ -757,11 +811,12 @@ class SearchJobs:
 
     def _run(self, job: SearchJob, state) -> None:
         try:
-            result = genre_search(state, job.genre) if job.genre else search(state, job.title, job.author)
+            result = genre_search(state, job.genre) if job.genre else search(
+                state, job.title, job.author, narrator=job.narrator)
         except Exception:  # a worker must always end the job, or the page polls until its own timeout
             log.exception("discover search failed")
-            result = {"ok": False, "title": job.title, "author": job.author, "results": [],
-                      "error": "The search failed inside Audiobind - try again."}
+            result = {"ok": False, "title": job.title, "author": job.author, "narrator": job.narrator,
+                      "results": [], "error": "The search failed inside Audiobind - try again."}
             if job.genre:
                 result["genre"] = job.genre
         with self._lock:
@@ -790,7 +845,8 @@ class SearchJobs:
             if state == "running" and self._clock() - job.started > JOB_TIMEOUT_SECONDS:
                 state = "timeout"
             return {"id": job.id, "state": state, "title": job.title, "author": job.author,
-                    "genre": job.genre, "result": job.result if state in ("done", "error") else None}
+                    "narrator": job.narrator, "genre": job.genre,
+                    "result": job.result if state in ("done", "error") else None}
 
 
 JOBS = SearchJobs()
@@ -891,6 +947,41 @@ def owned_signals(state, read_genres: bool = True) -> dict:
         "genres": _top(genres, spell_g, TOP_GENRES),
         "languages": sorted(languages) or ["english"],
     }
+
+
+def _all(counter: Counter, spellings: dict) -> list[list]:
+    """Every tallied name as [most used spelling, count], by count then name (casefolded)."""
+    named = [[spellings[key].most_common(1)[0][0], count] for key, count in counter.items()]
+    return sorted(named, key=lambda nc: (-nc[1], nc[0].casefold()))
+
+
+def _a_person(name) -> bool:
+    """False for an empty narrator name and a non-person credit ("Full Cast", "various", ...)."""
+    text = " ".join(str(name or "").split())
+    return bool(text) and text.casefold() not in matching._NO_PERSON and norm(text) not in matching._NO_PERSON
+
+
+def library_people(state) -> dict:
+    """The Discover dropdown: every author and narrator of the library's titled books, as
+    {"authors": [[name, count], ...], "narrators": [...]} (plain lists: JSON-safe). One count per book
+    per person, the most used spelling kept, sorted by count then name, no cap. Never raises on a
+    malformed row - that row just adds nobody."""
+    authors, narrators = Counter(), Counter()
+    spell_a: dict = {}
+    spell_n: dict = {}
+    for row in state.series_rows():
+        try:
+            if not row.get("title"):
+                continue
+            author = series_mod.unit_author(row)
+            names_a = [author] if isinstance(author, str) and author.strip() else []
+            names_n = [n for n in _row_narrators(row) if isinstance(n, str) and _a_person(n)]
+        except Exception:  # noqa: BLE001 - one odd row must not take the Discover page down
+            log.debug("library_people: row skipped", exc_info=True)
+            continue
+        _tally(authors, spell_a, [" ".join(n.split()) for n in names_a])
+        _tally(narrators, spell_n, [" ".join(n.split()) for n in names_n])
+    return {"authors": _all(authors, spell_a), "narrators": _all(narrators, spell_n)}
 
 
 def _plan(signals: dict) -> list[dict]:

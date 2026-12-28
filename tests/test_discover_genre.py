@@ -255,8 +255,8 @@ class TheJobPath(JobsCase):
             typed = self.jobs.start(self.state, "Sci-Fi", "")  # a title that merely reads like the label
             self.assertIs(first, tapped_again)
             self.assertEqual(len({first.id, other.id, typed.id}), 3)
-            self.assertEqual(first.key[2], "sci-fi")
-            self.assertEqual((typed.key[2], other.key[2]), ("", "fantasy"))
+            self.assertEqual(first.key[3], "sci-fi")
+            self.assertEqual((typed.key[3], other.key[3]), ("", "fantasy"))
             self.spin(lambda: len(slow.calls) == 2)  # two workers: the third search waits its turn
             slow.release.set()
             for job in (first, other, typed):
@@ -496,7 +496,7 @@ class ThePageScript(unittest.TestCase):
 
     def test_a_category_asks_the_job_endpoint_for_the_slug_and_retry_keeps_it(self):
         out = self.run_harness("""
-abDiscRun('', '', false, 'sci-fi');
+abDiscRun('', '', '', false, 'sci-fi');
 await tick();
 say(0, {id: 'g1', state: 'error', error: 'The Audible catalog could not be reached - try again.'});
 await tick(); await tick();
@@ -510,7 +510,7 @@ console.log(JSON.stringify({requests}));
 
     def test_a_search_is_unchanged(self):
         out = self.run_harness("""
-abDiscRun('hail mary', 'weir', false);
+abDiscRun('hail mary', 'weir', '', false);
 await tick();
 console.log(JSON.stringify({requests}));
 """)

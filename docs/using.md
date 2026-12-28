@@ -339,7 +339,16 @@ curl -X POST -H "$AUTH" -H 'Content-Type: application/json' \
 **Discover books** (`/discover`) is one screen: a search box on top and, below it, the
 recommended books. Searching shows the results on the same page in place of the
 recommendations; clearing the query brings the recommendations back. The search form takes a
-title, with an optional author. Each result shows its cover, authors, narrators, runtime, series and release year.
+title, with an optional author and an optional narrator. Each result shows its cover, authors, narrators, runtime,
+series and release year.
+
+**From your library**, above the form, lists every author and narrator of the books in your library, each with
+its book count, most books first. Picking one fills that box and runs the search at once. A search with no
+title (an author, a narrator, or both) is a browse rather than one relevance query: it lists that person's books
+oldest first, up to five catalog pages (250 rows), only rows that really credit that person, and only editions in
+your library's languages (unless that would leave nothing). A series still shows as its own block, and the
+heading says when the catalog counts more matches than are shown. See
+[Discover by author or narrator](discover-by-person.md) for the details.
 Books already in your library are marked **In your library**: same ASIN, same title and
 author, or marked "I have this" on the Series page. **Add to wishlist** puts a book on your
 wishlist. That's all it does: nothing is downloaded, and no tracker is contacted. The

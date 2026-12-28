@@ -40,7 +40,7 @@ class Blocker:
         self.peak = 0
         self.lock = threading.Lock()
 
-    def __call__(self, state, title="", author="", limit=50):
+    def __call__(self, state, title="", author="", narrator="", limit=50):
         with self.lock:
             self.calls.append((title, author))
             self.running += 1
@@ -362,7 +362,7 @@ class ThePageScript(JobsCase):
 
     def test_a_search_polls_until_done_then_shows_the_results(self):
         out = self.run_harness("""
-abDiscRun('hail mary', 'weir', false);
+abDiscRun('hail mary', 'weir', '', false);
 await tick();
 say(0, {id: 'j1', state: 'running'});
 await tick(); await tick();
@@ -383,7 +383,7 @@ console.log(JSON.stringify({requests, mid, html: results.innerHTML, busy: result
     def test_prior_results_stay_while_a_new_search_runs(self):
         out = self.run_harness("""
 results.innerHTML = '<section>old results</section>';
-abDiscRun('dune', '', false);
+abDiscRun('dune', '', '', false);
 await tick();
 say(0, {id: 'j2', state: 'running'});
 await tick(); await tick();
@@ -401,7 +401,7 @@ console.log(JSON.stringify({mid, html: results.innerHTML, stale: results.classes
     def test_a_failure_says_so_with_retry_and_keeps_the_prior_results(self):
         out = self.run_harness("""
 results.innerHTML = '<section>old results</section>';
-abDiscRun('dune', '', false);
+abDiscRun('dune', '', '', false);
 await tick();
 say(0, {id: 'j3', state: 'error',
         error: 'The Audible catalog could not be reached - try again in a minute.'});
@@ -421,7 +421,7 @@ console.log(JSON.stringify({shown, requests}));
 
     def test_a_search_that_never_finishes_times_out_with_retry(self):
         out = self.run_harness("""
-abDiscRun('dune', '', false);
+abDiscRun('dune', '', '', false);
 await tick();
 say(0, {id: 'j4', state: 'running'});
 await tick(); await tick();
@@ -437,12 +437,12 @@ console.log(JSON.stringify({text: line.textContent, retry: line.children.some(c 
 
     def test_a_server_timeout_state_and_a_dead_connection_both_end_in_retry(self):
         out = self.run_harness("""
-abDiscRun('a', '', false);
+abDiscRun('a', '', '', false);
 await tick();
 say(0, {id: 'j5', state: 'timeout'});
 await tick(); await tick();
 const timeout = line.textContent;
-abDiscRun('b', '', false);
+abDiscRun('b', '', '', false);
 await tick();
 waiters[1].rej(new Error('network down'));
 await tick(); await tick();
@@ -455,9 +455,9 @@ console.log(JSON.stringify({timeout, down: line.textContent,
 
     def test_an_answer_for_a_search_you_moved_on_from_is_dropped(self):
         out = self.run_harness("""
-abDiscRun('first', '', false);
+abDiscRun('first', '', '', false);
 await tick();
-abDiscRun('second', '', false);
+abDiscRun('second', '', '', false);
 await tick();
 say(1, {id: 'b', state: 'done', html: '<section>second</section>'});
 await tick(); await tick();
@@ -469,7 +469,7 @@ console.log(JSON.stringify({html: results.innerHTML, requests}));
 
     def test_a_signed_out_answer_goes_to_the_login_page(self):
         out = self.run_harness("""
-abDiscRun('a', '', false);
+abDiscRun('a', '', '', false);
 await tick();
 say(0, {}, 401);
 await tick(); await tick();

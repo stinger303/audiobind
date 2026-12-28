@@ -116,7 +116,7 @@ class TestSearchMarks(StateCase):
         # "I have this" on the Series page counts too
         self.state.set_owned_mark("B0751LWHQC")
         result, query = self.search(title="weir")
-        query.assert_called_once_with(title="weir", author="", limit=discover.SEARCH_LIMIT)
+        query.assert_called_once_with(title="weir", author="", narrator="", limit=discover.SEARCH_LIMIT)
         flags = {r["asin"]: r["in_library"] for r in result["results"]}
         self.assertEqual(flags, {"B08G9PRS1K": True, "B00B5HZGUG": True, "B0751LWHQC": True,
                                  "B0SUMMARY1": False, "B0BRACE001": False})
@@ -302,7 +302,8 @@ class TestSearchEndpoints(LiveServerCase):
             status, job = self.request("/api/discover/job?id=" + job["id"], headers={})
         self.assertEqual(job["state"], "done")
         self.assertIn("In your library", job["html"])
-        self.fake.assert_called_once_with(title="hail mary", author="weir", limit=discover.SEARCH_LIMIT)
+        self.fake.assert_called_once_with(title="hail mary", author="weir", narrator="",
+                                          limit=discover.SEARCH_LIMIT)
 
     def test_search_api(self):
         status, body = self.request("/api/discover/search?title=weir", headers={})

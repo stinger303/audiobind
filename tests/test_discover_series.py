@@ -314,7 +314,7 @@ class TestSearchAppliesTheOrder(StateCase):
         with mock.patch.object(catalog, "query", return_value=frontiers_products()) as query:
             discover.search(self.state, title="frontiers saga", author="ryk brown")
         self.assertEqual(query.call_count, 1)
-        query.assert_called_once_with(title="frontiers saga", author="ryk brown", limit=50)
+        query.assert_called_once_with(title="frontiers saga", author="ryk brown", narrator="", limit=50)
 
     def test_the_page_makes_exactly_one_catalog_call(self):
         # P7: rendering the page makes none; the one search the page then asks for makes one

@@ -1060,7 +1060,10 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-intro b{color:var(--ab-text2);font-weight:500}
 .ab-disc-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .ab-disc-form .ab-search{width:280px}
-.ab-disc-form .ab-search.ab-disc-author{width:220px}
+.ab-disc-form .ab-search.ab-disc-author,.ab-disc-form .ab-search.ab-disc-narrator{width:220px}
+.ab-disc-people{display:flex;gap:6px 10px;align-items:center;flex-wrap:wrap;font-size:14px;
+  color:var(--ab-text3)}
+.ab-disc-people .ab-disc-person{min-width:0;max-width:100%}
 .ab-disc-panel{background:var(--ab-panel);border:1px solid var(--ab-border);border-radius:10px;padding:14px 16px}
 .ab-disc-panel h3{font-size:13px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;
   color:var(--ab-text3);margin:0 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -1273,6 +1276,7 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .ab-viewswitch{flex:none;align-self:stretch;justify-content:center}
   .ab-filterbar{grid-template-columns:1fr 1fr}
   .ab-filterbar .ab-search{grid-column:1/-1}
+  .ab-disc-people .ab-disc-person{flex:1 1 100%}
   .ab-viewswitch .ab-vlab{display:none}
   .ab-viewswitch button{padding:0 12px}
   .ab-bookwin{padding:0}
@@ -6730,7 +6734,7 @@ function abDiscSay(text, retry) {
     line.appendChild(again);
   }
 }
-function abDiscRun(title, author, retry, genre) {
+function abDiscRun(title, author, narrator, retry, genre) {
   const live = document.getElementById('ab-disc-live');
   const results = document.getElementById('ab-disc-results');
   if (!live || !results) return;
@@ -6745,7 +6749,7 @@ function abDiscRun(title, author, retry, genre) {
   const fail = text => {
     results.removeAttribute('aria-busy');
     results.classList.remove('ab-disc-stale');
-    abDiscSay(text, () => abDiscRun(title, author, true, genre));
+    abDiscSay(text, () => abDiscRun(title, author, narrator, true, genre));
   };
   const ask = url => fetch(url).then(r => {
     if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
@@ -6775,6 +6779,7 @@ function abDiscRun(title, author, retry, genre) {
   });
   const query = genre ? new URLSearchParams({genre: genre})
     : new URLSearchParams({title: title || '', author: author || ''});
+  if (!genre && narrator) query.set('narrator', narrator);
   if (retry) query.set('retry', '1');
   step(route + '?' + query.toString(), 400).catch(() => {
     if (current()) fail('Could not reach Audiobind.');
@@ -6792,11 +6797,25 @@ function abGenreMark(key) {
 function abGenre(key) {
   const url = '/discover?genre=' + encodeURIComponent(key);
   if (!document.getElementById('ab-disc-live')) { location.href = url; return; }
-  const form = document.querySelector('.ab-disc-form');
-  if (form) { form.elements.title.value = ''; form.elements.author.value = ''; }
+  abDiscFill('', '', '');
+  abDiscPick('', '');
   if (location.pathname + location.search !== url) history.pushState({disc: 1}, '', url);
   abGenreMark(key);
-  abDiscRun('', '', false, key);
+  abDiscRun('', '', '', false, key);
+}
+// the three search boxes, and the From your library select (value "author:<name>" / "narrator:<name>")
+function abDiscFill(title, author, narrator) {
+  const form = document.querySelector('.ab-disc-form');
+  if (!form) return;
+  form.elements.title.value = title;
+  form.elements.author.value = author;
+  if (form.elements.narrator) form.elements.narrator.value = narrator;
+}
+function abDiscPick(author, narrator) {
+  const pick = document.getElementById('ab-disc-person');
+  if (!pick) return;
+  const want = author ? 'author:' + author : narrator ? 'narrator:' + narrator : '';
+  pick.value = Array.from(pick.options).some(o => o.value === want) ? want : '';
 }
 document.addEventListener('submit', ev => {
   const form = ev.target;
@@ -6804,29 +6823,55 @@ document.addEventListener('submit', ev => {
   if (!document.getElementById('ab-disc-live')) return;  // no search on the page yet: an ordinary page load
   const title = form.elements.title.value.trim();
   const author = form.elements.author.value.trim();
-  if (!title && !author) return;
+  const narrator = form.elements.narrator ? form.elements.narrator.value.trim() : '';
+  if (!title && !author && !narrator) return;
   ev.preventDefault();
-  const link = new URLSearchParams({title: title, author: author}).toString();
+  const link = new URLSearchParams({title: title, author: author, narrator: narrator}).toString();
   history.pushState({disc: 1}, '', '/discover?' + link);
   abGenreMark('');
-  abDiscRun(title, author, false, '');
+  abDiscPick('', '');
+  abDiscRun(title, author, narrator, false, '');
+});
+// From your library: one pick clears the boxes, fills its own and runs that person's browse at once. With no
+// results area on the page yet (the For you landing) it is an ordinary page load of the same URL.
+document.addEventListener('change', ev => {
+  const pick = ev.target;
+  if (!pick || pick.id !== 'ab-disc-person') return;
+  const value = pick.value || '';
+  const cut = value.indexOf(':');
+  const kind = cut > 0 ? value.slice(0, cut) : '';
+  const name = cut > 0 ? value.slice(cut + 1) : '';
+  if (!name || (kind !== 'author' && kind !== 'narrator')) return;
+  const url = '/discover?' + new URLSearchParams({[kind]: name}).toString();
+  if (!document.getElementById('ab-disc-live')) { location.href = url; return; }
+  abDiscFill('', kind === 'author' ? name : '', kind === 'narrator' ? name : '');
+  history.pushState({disc: 1}, '', url);
+  abGenreMark('');
+  if (kind === 'author') abDiscRun('', name, '', false, '');
+  else abDiscRun('', '', name, false, '');
 });
 window.addEventListener('popstate', () => {
   const live = document.getElementById('ab-disc-live');
   if (!live) return;
   const q = new URLSearchParams(location.search);
-  const title = q.get('title') || '', author = q.get('author') || '';
-  const genre = Array.from(document.querySelectorAll('.ab-disc-genre'))
-    .some(chip => chip.dataset.genre === q.get('genre')) && !title && !author ? q.get('genre') : '';
-  if (!title && !author && !genre) { location.reload(); return; }
-  const form = document.querySelector('.ab-disc-form');
-  if (form) { form.elements.title.value = title; form.elements.author.value = author; }
+  const title = q.get('title') || '', author = q.get('author') || '', narrator = q.get('narrator') || '';
+  const known = Array.from(document.querySelectorAll('.ab-disc-genre'))
+    .some(chip => chip.dataset.genre === q.get('genre'));
+  const genre = known && !title && !author && !narrator ? q.get('genre') : '';
+  if (!title && !author && !narrator && !genre) { location.reload(); return; }
+  abDiscFill(title, author, narrator);
+  abDiscPick(title ? '' : author, title ? '' : narrator);
   abGenreMark(genre);
-  abDiscRun(title, author, false, genre);
+  abDiscRun(title, author, narrator, false, genre);
 });
 document.addEventListener('DOMContentLoaded', () => {
   const live = document.getElementById('ab-disc-live');
-  if (live) abDiscRun(live.dataset.title || '', live.dataset.author || '', false, live.dataset.genre || '');
+  if (!live) return;
+  const narrator = live.dataset.narrator || '';
+  const form = document.querySelector('.ab-disc-form');
+  const box = form && form.elements.narrator;
+  if (box && !box.value) box.value = narrator;
+  abDiscRun(live.dataset.title || '', live.dataset.author || '', narrator, false, live.dataset.genre || '');
 });
 """
 
@@ -7034,25 +7079,56 @@ def _discover_genres(active: str = "") -> str:
     return f'<nav class="ab-disc-genres" aria-label="Browse by category">{chips}</nav>'
 
 
-def _discover_search_body(result: dict, pending: bool = False, genre: str = "") -> str:
-    """The Discover search page: intro, form, the category chips, and the results. ``pending`` (P7) draws the
-    results area as a "Searching" placeholder the page script fills from the job endpoint, so the page never
-    waits on the catalog; otherwise ``result`` is the finished search. ``genre`` is the selected category's
-    key (a finished category result carries its own)."""
+def _discover_people(people: dict | None, author: str = "", narrator: str = "") -> str:
+    """From your library: one select of the library's authors and narrators (``discover.library_people``),
+    each "Name (count)"; picking one runs that person's browse (the page script's change listener). The
+    option naming the current author (or narrator) is selected. Nothing at all when the library names
+    nobody."""
+    people = people or {}
+    groups = []
+    for kind, label, current in (("author", "Authors", author), ("narrator", "Narrators", narrator)):
+        entries = people.get(kind + "s") or []
+        if not entries:
+            continue
+        wanted = current.casefold() if current else ""
+        options = "".join(
+            f'<option value="{_attr(kind + ":" + str(name))}"'
+            f'{" selected" if wanted and str(name).casefold() == wanted else ""}>'
+            f"{_html(str(name))} ({int(count)})</option>"
+            for name, count in entries
+        )
+        groups.append(f'<optgroup label="{label}">{options}</optgroup>')
+    if not groups:
+        return ""
+    return (
+        '<div class="ab-disc-people"><label for="ab-disc-person">From your library</label>'
+        '<select id="ab-disc-person" class="ab-disc-person">'
+        '<option value="">Pick an author or narrator</option>' + "".join(groups) + "</select></div>"
+    )
+
+
+def _discover_search_body(result: dict, pending: bool = False, genre: str = "",
+                          people: dict | None = None) -> str:
+    """The Discover search page: intro, the From your library select, form, the category chips, and the
+    results. ``pending`` (P7) draws the results area as a "Searching" placeholder the page script fills from
+    the job endpoint, so the page never waits on the catalog; otherwise ``result`` is the finished search.
+    ``genre`` is the selected category's key (a finished category result carries its own). ``people`` is
+    ``discover.library_people`` (None: no select)."""
     genre = discover_mod.genre_key(genre or result.get("genre") or "")
     title, author = result.get("title") or "", result.get("author") or ""
+    narrator = result.get("narrator") or ""
     if genre and pending:
-        title = author = ""  # a category run is not a title search: the form stays empty
+        title = author = narrator = ""  # a category run is not a title search: the form stays empty
     if watcher_mod.configured():
         intro = (
-            '<p class="ab-disc-intro">Search the Audible catalog by title, with an author to narrow it. '
+            '<p class="ab-disc-intro">Search the Audible catalog by title, author or narrator. '
             "<b>Add to wishlist</b> puts a book on your wishlist, and <b>Add all missing</b> puts the rest "
             "of a series there in one click &#8212; nothing is downloaded by either, every download still "
             "waits on the watcher and its budgets, and books already in your library are marked.</p>"
         )
     else:
         intro = (
-            '<p class="ab-disc-intro">Search the Audible catalog by title, with an author to narrow it. '
+            '<p class="ab-disc-intro">Search the Audible catalog by title, author or narrator. '
             "Books already in your library are marked.</p>"
         )
     form = (
@@ -7062,22 +7138,28 @@ def _discover_search_body(result: dict, pending: bool = False, genre: str = "") 
         f'<input class="ab-search ab-disc-author" name="author" type="search" maxlength="200" '
         f'autocomplete="off" spellcheck="false" placeholder="Author (optional)" value="{_attr(author)}" '
         'aria-label="Author">'
+        f'<input class="ab-search ab-disc-narrator" name="narrator" type="search" maxlength="200" '
+        f'autocomplete="off" spellcheck="false" placeholder="Narrator (optional)" value="{_attr(narrator)}" '
+        'aria-label="Narrator">'
         '<button class="primary" type="submit">Search</button></form>'
     )
+    # the select marks the person only for a person browse (no title): a title search is not "picked"
+    picker = _discover_people(people, "" if title else author, "" if title else narrator)
     chips = _discover_genres(genre)
-    if not title and not author and not genre:
-        return intro + form + chips
+    if not title and not author and not narrator and not genre:
+        return intro + picker + form + chips
     if pending:
-        return f"{intro}{form}{chips}{_discover_pending(title, author, genre)}"
-    return f"{intro}{form}{chips}{_discover_results(result)}"
+        return f"{intro}{picker}{form}{chips}{_discover_pending(title, author, genre, narrator)}"
+    return f"{intro}{picker}{form}{chips}{_discover_results(result)}"
 
 
-def _discover_pending(title: str, author: str, genre: str = "") -> str:
+def _discover_pending(title: str, author: str, genre: str = "", narrator: str = "") -> str:
     """The results area of a search the page has not run yet: a status line, the query the script reads
-    (title and author, or a category's ``data-genre``), and nothing that needs the catalogue (P7)."""
+    (title, author and narrator, or a category's ``data-genre``), and nothing that needs the catalogue
+    (P7)."""
     entry = discover_mod.genre_entry(genre)
     if entry:
-        title = author = ""
+        title = author = narrator = ""
         note = (f"Browsing {_html(entry['label'])} needs JavaScript in this browser. "
                 "Turn on JavaScript, then pick the category again.")
         extra = f' data-genre="{_attr(entry["key"])}"'
@@ -7086,7 +7168,8 @@ def _discover_pending(title: str, author: str, genre: str = "") -> str:
         extra = ""
     return (
         '<div class="ab-disc-live" id="ab-disc-live" '
-        f'data-title="{_attr(title)}" data-author="{_attr(author)}"{extra} data-job="{DISCOVER_JOB_ROUTE}">'
+        f'data-title="{_attr(title)}" data-author="{_attr(author)}" data-narrator="{_attr(narrator)}"{extra} '
+        f'data-job="{DISCOVER_JOB_ROUTE}">'
         '<p class="ab-disc-state" id="ab-disc-state" role="status" aria-live="polite">'
         "Searching the Audible catalog&#8230;</p>"
         '<div id="ab-disc-results" aria-busy="true"></div>'
@@ -7098,9 +7181,23 @@ def _discover_pending(title: str, author: str, genre: str = "") -> str:
 def _discover_results(result: dict) -> str:
     """The results of one finished search: the panel the page script puts in #ab-disc-results."""
     title, author = result.get("title") or "", result.get("author") or ""
+    narrator = "" if result.get("genre") else result.get("narrator") or ""
     category = bool(discover_mod.genre_key(result.get("genre") or ""))
-    asked = _html(title) if category else " by ".join(
-        f"&#8220;{_html(q)}&#8221;" for q in (title, author) if q)
+    person = not category and not title and bool(author or narrator)  # a person browse, oldest first
+
+    def quoted(q: str) -> str:
+        return f"&#8220;{_html(q)}&#8221;"
+
+    if category:
+        asked = _html(title)
+    elif person:
+        # 'by "A"', 'read by "N"', or 'by "A", read by "N"' (docs/discover-by-person.md, Copy)
+        asked = ", ".join(([f"by {quoted(author)}"] if author else [])
+                          + ([f"read by {quoted(narrator)}"] if narrator else []))
+    else:
+        asked = " by ".join(quoted(q) for q in (title, author) if q)
+        if narrator:
+            asked += f", read by {quoted(narrator)}"
     if not result.get("ok"):
         panel = f'<div class="ab-disc-empty ab-disc-err">{_html(result.get("error") or "")}</div>'
         return f'<section class="ab-disc-panel" aria-label="Search results">{panel}</section>'
@@ -7110,6 +7207,8 @@ def _discover_results(result: dict) -> str:
             body = (f'<h3>{asked}</h3><div class="ab-disc-empty">Nothing new in {asked} right now: what the '
                     "catalog listed is already in your library or on your wishlist, or is not in this "
                     "category.</div>")
+        elif person:
+            body = f'<div class="ab-disc-empty">Nothing in the Audible catalog for books {asked}.</div>'
         else:
             body = f'<div class="ab-disc-empty">Nothing in the Audible catalog for {asked}.</div>'
     else:
@@ -7127,8 +7226,18 @@ def _discover_results(result: dict) -> str:
                     '<div class="ab-disc-shead"><h4>More results</h4></div>'
                     + "".join(_disc_row(r, "search") for r in rest) + "</div>"
                 )
-        head = f"{asked}: {n} {_plural(n, 'book', 'books')}" if category else (
-            f"{n} {_plural(n, 'result', 'results')} for {asked}")
+        if category:
+            head = f"{asked}: {n} {_plural(n, 'book', 'books')}"
+        elif person:
+            try:
+                total = int(result.get("total") or 0)
+            except (TypeError, ValueError):
+                total = 0
+            cap = f", first {n} of {total} catalog matches" if total > n else ""
+            head = (f"{n} {_plural(n, 'book', 'books')} {asked}"
+                    f'<span class="ab-disc-why">oldest first{cap}</span>')
+        else:
+            head = f"{n} {_plural(n, 'result', 'results')} for {asked}"
         body = f"<h3>{head}{why}</h3>" + rows
     return f'<section class="ab-disc-panel" aria-label="Search results">{body}</section>'
 
@@ -8995,7 +9104,7 @@ function abCopyIp() {
 
 
 def render_discover(state, tab: str = "search", title: str = "", author: str = "", result: dict | None = None,
-                    genre: str = "") -> str:
+                    genre: str = "", narrator: str = "") -> str:
     """Discover books: the search form with the recommendations under it (one screen). A typed
     query runs one catalog search and its results replace the recommendations. tab="wishlist"
     renders the separate Wishlist page (the library page's rail, no watcher: falls back to search).
@@ -9009,16 +9118,22 @@ def render_discover(state, tab: str = "search", title: str = "", author: str = "
     else:
         page_title, active = "Discover books", "discover"
         genre = discover_mod.genre_key(genre)
-        if result is None and genre and not (title or author):
-            body = _discover_search_body({"title": "", "author": ""}, pending=True, genre=genre)
-        elif result is None and (title or author):
+        people = discover_mod.library_people(state)  # the From your library select, read once per page
+        if result is None and genre and not (title or author or narrator):
+            body = _discover_search_body({"title": "", "author": "", "narrator": ""}, pending=True,
+                                         genre=genre, people=people)
+        elif result is None and (title or author or narrator):
             # P7: the page is the shell; the search runs in a worker the script asks for (DISCOVER_JOB_ROUTE)
             body = _discover_search_body({"title": discover_mod.query_text(title),
-                                          "author": discover_mod.query_text(author)}, pending=True)
-        elif result is not None and (result.get("title") or result.get("author") or title or author):
-            body = _discover_search_body(result)
+                                          "author": discover_mod.query_text(author),
+                                          "narrator": discover_mod.query_text(narrator)}, pending=True,
+                                         people=people)
+        elif result is not None and (result.get("title") or result.get("author") or result.get("narrator")
+                                     or title or author or narrator):
+            body = _discover_search_body(result, people=people)
         else:
-            body = _discover_search_body({"title": "", "author": ""}) + _discover_recs_body(state)
+            body = (_discover_search_body({"title": "", "author": "", "narrator": ""}, people=people)
+                    + _discover_recs_body(state))
         body += _discover_book_modal()
     return _discover_shell(state, page_title, body, DISCOVER_PAGE_SRC, active,
                            top_right=_download_wishlist_button(state))
@@ -14353,7 +14468,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.rstrip("/") in ("/discover", "/discover/search"):
             page = render_discover(self.state, "search", params.get("title", ""), params.get("author", ""),
-                                   genre=params.get("genre", ""))
+                                   genre=params.get("genre", ""), narrator=params.get("narrator", ""))
             self._send(200, page.encode(), "text/html; charset=utf-8")
             return
         if path.rstrip("/") in ("/wishlist", "/discover/wishlist"):
@@ -14418,9 +14533,10 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def _discover_job(self, params: dict) -> None:
-        """GET /api/discover/job: ``?title=&author=`` starts the search (or joins the identical one already
-        running) and answers its state; ``?genre=<slug>`` does the same for a category (an unknown slug is a
-        400); ``?id=`` answers a job already started. JSON: {id, state, title, author, genre, count, html};
+        """GET /api/discover/job: ``?title=&author=&narrator=`` starts the search (or joins the identical one
+        already running) and answers its state; ``?genre=<slug>`` does the same for a category (an unknown
+        slug is a 400); ``?id=`` answers a job already started. JSON: {id, state, title, author, narrator,
+        genre, count, html};
         html is the finished results panel, built here so the page needs no second renderer. state is
         running | done | error | timeout; ``retry=1`` starts the search again."""
         jobs = discover_mod.JOBS
@@ -14442,11 +14558,13 @@ class Handler(BaseHTTPRequestHandler):
         else:
             title, author = discover_mod.query_text(params.get("title", "")), discover_mod.query_text(
                 params.get("author", ""))
-            if not title and not author:
-                self._send(400, json.dumps({"state": "error", "error": "Type a title or an author, then "
-                                            "press Search."}).encode(), "application/json")
+            narrator = discover_mod.query_text(params.get("narrator", ""))
+            if not title and not author and not narrator:
+                self._send(400, json.dumps({"state": "error", "error": "Type a title, an author or a "
+                                            "narrator, then press Search."}).encode(), "application/json")
                 return
-            job = jobs.start(self.state, title, author, fresh=params.get("retry", "") == "1")
+            job = jobs.start(self.state, title, author, fresh=params.get("retry", "") == "1",
+                             narrator=narrator)
         snap = jobs.snapshot(job)
         result = snap.pop("result")
         if result is not None:
@@ -14456,25 +14574,27 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, json.dumps(snap).encode(), "application/json", {"Cache-Control": "no-store"})
 
     def _discover_search(self, params: dict) -> None:
-        """GET /api/discover/search?title=&author=: the search's result as one JSON answer {ok, error, title,
-        author, results, count}. F11: it runs as a job in discover_mod.JOBS (joining an identical one already
-        running), so it is bounded by the same workers and pending cap as the page; this request only waits
-        for it. 502 the catalog failed, 503 the pool is full, 504 the job outran JOB_TIMEOUT_SECONDS."""
+        """GET /api/discover/search?title=&author=&narrator=: the search's result as one JSON answer {ok,
+        error, title, author, narrator, results, count}. F11: it runs as a job in discover_mod.JOBS (joining
+        an identical one already running), so it is bounded by the same workers and pending cap as the page;
+        this request only waits for it. 502 the catalog failed, 503 the pool is full, 504 the job outran
+        JOB_TIMEOUT_SECONDS."""
         title, author = discover_mod.query_text(params.get("title", "")), discover_mod.query_text(
             params.get("author", ""))
-        if not title and not author:
+        narrator = discover_mod.query_text(params.get("narrator", ""))
+        if not title and not author and not narrator:
             # no message here: "error" is empty as in any ok answer (dict(), so test_error_remedies'
             # scan of "error" literals does not read it as a dead-end message)
-            empty = dict(ok=True, error="", title="", author="", results=[], count=0)
+            empty = dict(ok=True, error="", title="", author="", narrator="", results=[], count=0)
             self._send(200, json.dumps(empty).encode(), "application/json")  # asks the catalog nothing
             return
         jobs = discover_mod.JOBS
-        job = jobs.start(self.state, title, author)
+        job = jobs.start(self.state, title, author, narrator=narrator)
         result = jobs.wait(job)
         code = 200
         if result is None:
             code = 504
-            result = {"ok": False, "title": title, "author": author, "results": [],
+            result = {"ok": False, "title": title, "author": author, "narrator": narrator, "results": [],
                       "error": "The Audible catalog is taking too long - try again in a minute."}
         elif not result["ok"]:
             code = 503 if result.get("error", "") == discover_mod.SEARCH_BUSY else 502
