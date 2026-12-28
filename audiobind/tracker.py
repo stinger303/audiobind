@@ -1087,6 +1087,10 @@ class TrackerDownloadPreview(TrackerError):
     """Download preview is enabled; no request was sent."""
 
 
+class TrackerDownloadHalted(TrackerError):
+    """The watcher was paused or stopped before the download left; no request was sent."""
+
+
 route_check = ContextVar("tracker_route_check", default=None)
 
 
@@ -1223,7 +1227,8 @@ class TrackerClient:
         return {**headers, **(extra or {})}
 
     def _request(self, method: str, url: str, data: bytes | None = None, extra: dict | None = None,
-                 preview: Callable[[], bool] | None = None) -> bytes:
+                 preview: Callable[[], bool] | None = None,
+                 halt: Callable[[], bool] | None = None) -> bytes:
         if not self._session or not self._cookie_name:
             raise TrackerError("the tracker session is not set (TRACKER_COOKIE_NAME / TRACKER_SESSION)")
         if not authorized_url(url, self.endpoints):
@@ -1240,6 +1245,10 @@ class TrackerClient:
                 except TrackerRouteChanged:
                     self.limiter.done()
                     raise
+            # 2026-12-27-core-4: a pause or shutdown saved during the search or the spacing wait above
+            # must stop the download here, before it can charge the account
+            if halt is not None and halt():
+                raise TrackerDownloadHalted("the watcher was paused or stopped before the download")
             if preview is not None and preview():
                 raise TrackerDownloadPreview("tracker download preview is enabled")
             self.requests += 1
@@ -1333,13 +1342,16 @@ class TrackerClient:
         self._note(ok=True)
         return parse_search(payload)
 
-    def download(self, tid, use_freeleech: bool, preview: Callable[[], bool] | None = None) -> bytes:
+    def download(self, tid, use_freeleech: bool, preview: Callable[[], bool] | None = None,
+                 halt: Callable[[], bool] | None = None) -> bytes:
         """The .torrent bytes. ``use_freeleech`` comes from freeleech_decision().
 
-        Check the optional live preview switch after waiting for the rate limiter.
+        Check the optional halt (pause/shutdown) and live preview switches after waiting for the rate
+        limiter, immediately before the request is sent.
         """
         url = download_url(self.endpoints, tid, use_freeleech)
-        body = self._request("GET", url, extra={"Accept": "application/x-bittorrent"}, preview=preview)
+        body = self._request("GET", url, extra={"Accept": "application/x-bittorrent"}, preview=preview,
+                             halt=halt)
         if not looks_like_torrent(body):
             raise self._bad_answer("the tracker's download did not return a .torrent")
         self.backoff.ok()

@@ -96,6 +96,9 @@ DONE_PROGRESS = 1.0
 #: download client no longer has it and the book is not in the library - _one then downloads it again
 #: down its ordinary path. Never a summary key: _one turns it into "sent" (or the path's own outcome).
 RE_ADD = "re_add"
+#: 2026-12-27-core-4: the summary key for a download (or adoption read) held back because the watcher
+#: was paused or stopped while it waited; nothing was sent, and the cycle ends there.
+HALTED = "halted"
 DOWNLOADED_NOTE = "downloaded - waiting for the converted book"
 #: 2026-12-20-core-14: the note on a ``downloading`` row whose torrent the download client no longer has
 MISSING_NOTE = ("torrent {digest} is no longer in {client} (checked {first} and {now}) - removed from the "
@@ -1169,6 +1172,11 @@ class Watcher:
             self._paused = bool(state.get_meta(META_PAUSED, False))
         return bool(self._paused)
 
+    def _halted(self, state) -> bool:
+        """2026-12-27-core-4: shutdown, or a pause saved since the cycle started (read fresh). Asked
+        immediately before each tracker download leaves, after the search and the spacing wait."""
+        return self._stop.is_set() or self.paused(state)
+
     def set_paused(self, state, value: bool) -> None:
         self._paused = bool(value)
         state.set_meta(META_PAUSED, bool(value))
@@ -1341,6 +1349,8 @@ class Watcher:
                         summary["searched"] += 1 if holder.pop("searched", False) else 0
                         summary["errors"] += 1 if holder.pop("row_error", False) else 0
                     summary[outcome] = summary.get(outcome, 0) + 1
+                    if outcome == HALTED:
+                        break
         finally:
             qb = holder.get("qbit")
             if qb is not None:
@@ -1720,7 +1730,12 @@ class Watcher:
             if not current or current["status"] != WISHLIST_WANTED:
                 return "skipped"  # removed or changed by a click while this cycle ran
             qb = self._qbit(holder)
-            digest = qbit.info_hash(client.download(pick.tid, False, lambda: CONTROL.watcher_dry_run))
+            digest = qbit.info_hash(client.download(pick.tid, False, lambda: CONTROL.watcher_dry_run,
+                                                    lambda: self._halted(state)))
+        except tracker.TrackerDownloadHalted:
+            log.info("wishlist watcher: %s (%s) - paused or stopping; the adoption download was not sent",
+                     asin, row["title"])
+            return HALTED
         except tracker.TrackerDownloadPreview:
             state.wishlist_record_check(
                 asin, f"dry run ({when}): would adopt the torrent already in {label}, or download "
@@ -1906,7 +1921,12 @@ class Watcher:
         log.info("wishlist watcher: %s (%s) - downloading %s", asin, title, decision)
         sent_before = getattr(client, "requests", None)
         try:
-            torrent = client.download(pick.tid, use_credit, lambda: CONTROL.watcher_dry_run)
+            torrent = client.download(pick.tid, use_credit, lambda: CONTROL.watcher_dry_run,
+                                      lambda: self._halted(state))
+        except tracker.TrackerDownloadHalted:
+            state.settle_tracker_handoff(asin, None)  # never sent: no credit, the row stays wanted
+            log.info("wishlist watcher: %s (%s) - paused or stopping; the download was not sent", asin, title)
+            return HALTED
         except tracker.TrackerDownloadPreview:
             state.settle_tracker_handoff(asin, None)
             return would_send()

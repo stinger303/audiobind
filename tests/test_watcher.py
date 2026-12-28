@@ -388,6 +388,71 @@ class TestCycle(WatcherCase):
         self.assertFalse(ok)
         self.assertIn("paused", why)
 
+    def _act_while_waiting_for_download(self, client, act):
+        wait = client.limiter.wait
+
+        def acting_wait():
+            wait()
+            if client.requests == 1:  # search finished, download about to leave
+                act()
+
+        return mock.patch.object(client.limiter, "wait", side_effect=acting_wait)
+
+    def test_pausing_while_waiting_for_a_download_sends_nothing(self):
+        # 2026-12-27-core-4: the pause is saved during the tracker's spacing wait - the download must
+        # not leave, no credit is spent, and the next row is not searched
+        self.want()
+        self.want("B000000002", title="Artemis")
+        client = self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, TORRENT),
+                                   answer(entry(1002, "Artemis")), (200, {}, TORRENT))
+        with self._act_while_waiting_for_download(client, lambda: self.w.set_paused(self.state, True)):
+            summary = self.cycle()
+        self.assertEqual(len(self.transport.calls), 1, "searched only - the download was never sent")
+        self.assertEqual((summary["sent"], summary.get(watcher.HALTED), summary["error"]), (0, 1, ""))
+        self.assertEqual(self.row()["status"], "wanted")
+        self.assertEqual(self.row("B000000002")["status"], "wanted")
+        self.assertEqual(self.state.tracker_handoffs(), {})
+        self.assertEqual(self.state.wedges_spent_since(0), 0)
+        self.assertEqual([q.added for q in FakeQbit.instances if q.added], [])
+
+    def test_a_pause_saved_elsewhere_is_read_fresh_before_the_download(self):
+        self.want()
+        client = self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, TORRENT))
+        with self._act_while_waiting_for_download(
+                client, lambda: self.state.set_meta(watcher.META_PAUSED, True)):
+            summary = self.cycle()
+        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(summary.get(watcher.HALTED), 1)
+        self.assertEqual(self.row()["status"], "wanted")
+        self.assertEqual(self.state.wedges_spent_since(0), 0)
+
+    def test_stopping_while_waiting_for_a_download_sends_nothing(self):
+        self.want()
+        client = self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, TORRENT))
+        with self._act_while_waiting_for_download(client, self.w._stop.set):
+            summary = self.cycle()
+        self.assertEqual(len(self.transport.calls), 1)
+        self.assertEqual(summary.get(watcher.HALTED), 1)
+        self.assertEqual(self.row()["status"], "wanted")
+        self.assertEqual(self.state.tracker_handoffs(), {})
+
+    def test_pausing_after_search_prevents_adoption_download(self):
+        self.want()
+        client = self.fake_tracker(answer(entry(1001, "Project Hail Mary", snatched=1)),
+                                   (200, {}, TORRENT))
+        search = client.search
+
+        def pause_after(*args):
+            result = search(*args)
+            self.w.set_paused(self.state, True)
+            return result
+
+        with mock.patch.object(client, "search", side_effect=pause_after):
+            summary = self.cycle()
+        self.assertEqual(len(self.transport.calls), 1, "the adoption .torrent read was never sent")
+        self.assertEqual((summary["adopted"], summary.get(watcher.HALTED), summary["error"]), (0, 1, ""))
+        self.assertEqual(self.row()["status"], "wanted")
+
     def test_one_cycle_at_a_time(self):
         self.fake_tracker()
         self.w._cycle_lock.acquire()

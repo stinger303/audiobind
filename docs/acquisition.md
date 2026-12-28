@@ -282,7 +282,9 @@ Turning preview on during a cycle prevents further tracker downloads, including 
 the tracker's request spacing. A download already in progress can finish. A cycle started in preview
 stays in preview until it ends.
 Settings > **Watcher** shows its status (last and next cycle, last error, backoff),
-**Download wishlist** and **Pause watcher** (kept across restarts); these, and **Preview tracker downloads**, appear once the tracker settings are complete. The **Download wishlist** button also sits in the top bar of Discover books and the Wishlist, where it posts the same one-cycle action. It stays busy while the cycle runs,
+**Download wishlist** and **Pause watcher** (kept across restarts; a pause, or a shutdown, saved while a
+cycle is searching or waiting out the tracker's spacing is checked again just before each download leaves,
+so the download is not sent, no credit is spent, the book stays wanted and the cycle ends there); these, and **Preview tracker downloads**, appear once the tracker settings are complete. The **Download wishlist** button also sits in the top bar of Discover books and the Wishlist, where it posts the same one-cycle action. It stays busy while the cycle runs,
 shows the result (including refusals or errors), and refreshes the Wishlist's statuses and notes when the
 cycle ends. The last cycle's result remains above the wishlist. Tracker sessions are often locked to
 an IP address: create the session for the IP the container reaches the tracker from. Below the Watcher status,
