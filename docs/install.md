@@ -127,7 +127,7 @@ useful. Acquisition also needs the tracker settings, but that part is optional. 
 
    | Mount      | What it is for                            | Without it                         |
    |------------|-------------------------------------------|------------------------------------|
-   | `/library` | Your audiobooks. Mount it read-write.     | Nothing to scan. `:ro` rules out even Delete. |
+   | `/library` | Your audiobooks. Mount it read-write.     | Nothing to scan. `:ro` protects the source, but **Delete** can still permanently remove the converted copy from `/output`. |
    | `/output`  | Converted `.m4b`/`.mp3` files land here.  | Nowhere to write a conversion.     |
    | `/config`  | SQLite state DB, the account, `audit.csv`. | Nowhere to keep state or the account. |
 

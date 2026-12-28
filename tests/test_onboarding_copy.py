@@ -168,6 +168,17 @@ class TestDocs(unittest.TestCase):
         self.assertIn("(the Library path's description explains Read/Write vs Read Only)", INSTALL)
         self.assertIn('Target="/library" Default="/mnt/user/data/media/audiobooks" Mode="rw"', TEMPLATE)
 
+    def test_a_read_only_library_does_not_protect_the_converted_copy(self):
+        # 2026-12-25-ux-13: ':ro' guards the source only; Delete still removes the /output copy
+        self.assertNotIn("rules out even Delete", INSTALL)
+        row = next(line for line in INSTALL.splitlines() if line.lstrip().startswith("| `/library` |"))
+        self.assertIn("`:ro` protects the source, but **Delete** can still permanently remove the "
+                      "converted copy from `/output`.", row)
+        readme = " ".join(README.split())
+        self.assertIn("`:ro` protects only the source: Delete keeps the source folder untouched and "
+                      "tells you so, but it can still permanently remove the converted copy from the "
+                      "writable `/output`", readme)
+
     def test_install_first_scan_timing(self):
         self.assertNotIn("discovered within `SCAN_INTERVAL_MIN`", INSTALL)
         self.assertIn("The first scan starts as soon as the container\n   starts", INSTALL)

@@ -104,8 +104,9 @@ Delete forgets the book but leaves that folder alone. Inside a converted book's 
 removes only the files Audiobind can prove it wrote; anything else (your own files, or extras
 beside a book converted by an older release that kept no record) is left, and the answer names
 it. If you mount the library
-read-only instead, Delete adapts: it removes the published output and forgets the
-book, keeps the source folder untouched, and tells you so (the folder will
+read-only instead, `:ro` protects only the source: Delete keeps the source folder untouched
+and tells you so, but it can still permanently remove the converted copy from the writable
+`/output` and forgets the book (the source folder will
 reappear on the next scan unless you remove it from the share).
 
 Delete only removes what belongs to that one book. When two books' part folders share a
