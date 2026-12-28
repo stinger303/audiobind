@@ -2581,6 +2581,19 @@ function abEditAsin(btn) {
     '&q=' + encodeURIComponent(path) + '&open=' + encodeURIComponent(path);
 }
 function abCoverFail(img) {
+  // A new book's cover is downloaded in the background on its first request, so that request 404s
+  // (covers.on_disk). Ask again a few times, widening the gap, instead of hiding the image at once.
+  const tried = Number(img.dataset.covTry || 0);
+  if (tried < 6 && img.isConnected) {
+    img.dataset.covTry = String(tried + 1);
+    if (!img.dataset.covSrc) img.dataset.covSrc = img.getAttribute('src') || '';
+    const base = img.dataset.covSrc;
+    setTimeout(function () {
+      if (!img.isConnected || !base) return;
+      img.setAttribute('src', base + (base.indexOf('?') >= 0 ? '&' : '?') + 'r=' + (tried + 1));
+    }, [600, 1200, 2000, 3000, 4000, 6000][tried] || 6000);
+    return;
+  }
   img.classList.add('ab-gone');
 }
 // Enter in one of these boxes presses its edition or metadata button;
@@ -4382,6 +4395,19 @@ function abToast(text) {
   abToast.t = setTimeout(() => el.classList.remove('on'), 5000);
 }
 function abCoverFail(img) {
+  // A new book's cover is downloaded in the background on its first request, so that request 404s
+  // (covers.on_disk). Ask again a few times, widening the gap, instead of hiding the image at once.
+  const tried = Number(img.dataset.covTry || 0);
+  if (tried < 6 && img.isConnected) {
+    img.dataset.covTry = String(tried + 1);
+    if (!img.dataset.covSrc) img.dataset.covSrc = img.getAttribute('src') || '';
+    const base = img.dataset.covSrc;
+    setTimeout(function () {
+      if (!img.isConnected || !base) return;
+      img.setAttribute('src', base + (base.indexOf('?') >= 0 ? '&' : '?') + 'r=' + (tried + 1));
+    }, [600, 1200, 2000, 3000, 4000, 6000][tried] || 6000);
+    return;
+  }
   img.classList.add('ab-gone');
 }
 // Copy Audible link: the clipboard API only exists on https or localhost, and this page is
@@ -6139,6 +6165,19 @@ function abToast(text) {
   abToast.t = setTimeout(() => el.classList.remove('on'), 5000);
 }
 function abCoverFail(img) {
+  // A new book's cover is downloaded in the background on its first request, so that request 404s
+  // (covers.on_disk). Ask again a few times, widening the gap, instead of hiding the image at once.
+  const tried = Number(img.dataset.covTry || 0);
+  if (tried < 6 && img.isConnected) {
+    img.dataset.covTry = String(tried + 1);
+    if (!img.dataset.covSrc) img.dataset.covSrc = img.getAttribute('src') || '';
+    const base = img.dataset.covSrc;
+    setTimeout(function () {
+      if (!img.isConnected || !base) return;
+      img.setAttribute('src', base + (base.indexOf('?') >= 0 ? '&' : '?') + 'r=' + (tried + 1));
+    }, [600, 1200, 2000, 3000, 4000, 6000][tried] || 6000);
+    return;
+  }
   img.classList.add('ab-gone');
 }
 function abPost(url, body) {

@@ -445,5 +445,73 @@ console.log(JSON.stringify({runs, pushed, marks, boxes}));
                                         "narrator": {"value": ""}})
 
 
+class TestCoverRetry(unittest.TestCase):
+    """A new book's cover is downloaded in the background on its first request (covers.on_disk), so the
+    page must ask again before hiding the image, or a fresh Discover list is all placeholders."""
+
+    def _source(self) -> str:
+        script = web.DISCOVER_SCRIPT
+        start = script.index("function abCoverFail(")
+        depth = 0
+        for i in range(script.index("{", start), len(script)):
+            depth += {"{": 1, "}": -1}.get(script[i], 0)
+            if depth == 0:
+                return script[start:i + 1]
+        raise AssertionError("abCoverFail is not closed")
+
+    def test_a_first_404_is_retried_then_hidden(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required to run the cover-retry test")
+        harness = """
+const timers = [];
+function setTimeout(fn, ms) { timers.push({fn, ms}); }
+const img = {dataset: {}, attrs: {'src': '/cover?asin=B0TEST&w=96'}, classes: new Set(), isConnected: true,
+  classList: {add: c => img.classes.add(c)},
+  getAttribute: k => img.attrs[k] || null,
+  setAttribute: (k, v) => { img.attrs[k] = String(v); }};
+__FN__
+const seen = [];
+for (let n = 0; n < 8; n++) {
+  abCoverFail(img);
+  seen.push([img.classes.has('ab-gone'), img.dataset.covTry || '0', timers.length]);
+  if (timers.length) timers.shift().fn();
+}
+console.log(JSON.stringify({seen, src: img.attrs.src}));
+""".replace("__FN__", self._source())
+        with tempfile.TemporaryDirectory() as tmp:
+            js = pathlib.Path(tmp) / "coverfail.js"
+            js.write_text(harness, encoding="utf-8")
+            proc = subprocess.run([node, str(js)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        # six retries, each with one timer, never hidden; the seventh failure hides it
+        self.assertEqual([row[0] for row in out["seen"]], [False] * 6 + [True, True])
+        self.assertEqual([row[2] for row in out["seen"]], [1] * 6 + [0, 0])
+        self.assertEqual([row[1] for row in out["seen"]], ["1", "2", "3", "4", "5", "6", "6", "6"])
+        self.assertEqual(out["src"], "/cover?asin=B0TEST&w=96&r=6")
+
+    def test_a_removed_image_is_hidden_without_retrying(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required to run the cover-retry test")
+        harness = """
+const timers = [];
+function setTimeout(fn, ms) { timers.push({fn, ms}); }
+const img = {dataset: {}, attrs: {'src': '/cover?asin=B0TEST&w=96'}, classes: new Set(), isConnected: false,
+  classList: {add: c => img.classes.add(c)},
+  getAttribute: k => img.attrs[k] || null,
+  setAttribute: (k, v) => { img.attrs[k] = String(v); }};
+__FN__
+abCoverFail(img);
+console.log(JSON.stringify({gone: img.classes.has('ab-gone'), timers: timers.length}));
+""".replace("__FN__", self._source())
+        with tempfile.TemporaryDirectory() as tmp:
+            js = pathlib.Path(tmp) / "coverfail2.js"
+            js.write_text(harness, encoding="utf-8")
+            proc = subprocess.run([node, str(js)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual((out["gone"], out["timers"]), (True, 0))
+
+
 if __name__ == "__main__":
     unittest.main()
