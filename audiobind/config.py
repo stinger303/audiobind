@@ -1175,6 +1175,11 @@ _SECRET_BINDINGS = {
 }
 
 
+#: 2026-12-28-web-1: the origin of a container secret restored while the container sets no address for
+#: it. No address function returns it, so the secret is withheld until it is typed again.
+_NO_ADDRESS = "-"
+
+
 def secret_withheld(key: str) -> bool:
     """2026-12-26-web-2: a bound secret is held (saved or from the container) but withheld, because its
     address setting now points somewhere other than where it was given for."""
@@ -1224,7 +1229,12 @@ def _binding_write(key: str, written: dict, before: dict, after: dict, follow=()
         # nothing to bind: drop a binding left from an earlier one, else write nothing at all
         return {meta: None} if slot in before else {}
     new_origin = address(_raw_value(url_key, after))
-    if key in written:
+    if key in written and written[key] is None:
+        # 2026-12-28-web-1: a reset restores the container's secret, which was given for the container's
+        # address - never for the one saved now (a write credential could save its own, then reset). With
+        # no container address it is bound to none, so it is withheld wherever an address is set.
+        origin = address(setting_env(url_key)) or _NO_ADDRESS
+    elif key in written:
         origin = new_origin
     elif key in follow and str(_bound_secret(key, _raw_value(key, before), before) or "").strip():
         # the server itself moved the address (the setup guide's loopback retry) and the secret was
@@ -1249,7 +1259,9 @@ def session_binding_write(written: dict, follow=(), before=None) -> dict:
     and the Audiobookshelf token to the ABS address (2026-12-24-support-3). Call it after set_effective,
     before the write. {} = nothing to change.
 
-    - a secret in the write (typed, cleared or reset) is bound to the address it is saved with;
+    - a secret in the write (typed or cleared) is bound to the address it is saved with; a secret reset
+      to the container value is bound to the container's address (2026-12-28-web-1), so a saved address
+      that differs withholds it;
     - a write that leaves the secret alone keeps its binding; a secret that was never bound (saved
       before this rule, or the container's) is bound to the address it has been sent to until now - so
       a write that moves the address elsewhere withholds it until a fresh one is typed;

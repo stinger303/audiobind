@@ -142,6 +142,83 @@ class TestAWriteKeyMovesTheAddress(BindingCase):
         self.assertTrue(config.secret_withheld("qbit_pass"))
 
 
+class TestAResetRestoresTheContainerSecretForTheContainerAddress(BindingCase):
+    """2026-12-28-web-1: a reset of the secret restored the container's password and bound it to the
+    address saved at that moment - one a write credential had just chosen - and Test then posted it there."""
+
+    def setUp(self):
+        super().setUp()
+        CONFIG.qbit_url, CONFIG.qbit_user, CONFIG.qbit_pass = OLD, USER, PASSWORD
+
+    def reset(self, keys, token=None):
+        headers = bearer(token) if token else None
+        status, body = self.request("/api/settings", {"reset_keys": keys}, headers=headers)
+        self.assertEqual(status, 200, body)
+        config.set_effective(self.state)
+
+    def test_a_write_key_that_moves_the_address_and_resets_the_password_gets_nothing(self):
+        token = self.make("script", "write")
+        self.save(token, qbit_url=EVIL)
+        self.reset(["qbit_pass"], token)
+        self.assertEqual(watcher.make_qbit()._password, "")
+        self.assertTrue(config.secret_withheld("qbit_pass"))
+        body = self.press_test(token)
+        self.assertFalse(body["ok"])
+        self.assertNotIn(PASSWORD, str(body))
+        self.assertEqual(self.sent, [])
+
+    def test_resetting_the_address_too_sends_it_to_the_container_address(self):
+        token = self.make("script", "write")
+        self.save(token, qbit_url=EVIL)
+        self.reset(["qbit_url", "qbit_pass"], token)
+        self.press_test()
+        self.assertEqual(self.passwords_sent_to(OLD), [PASSWORD])
+        self.assertEqual(self.passwords_sent_to(EVIL), [])
+
+    def test_a_reset_at_the_container_address_sends_it(self):
+        self.save(qbit_pass=FRESH)
+        self.reset(["qbit_pass"])
+        self.press_test()
+        self.assertEqual(self.passwords_sent_to(OLD), [PASSWORD])
+
+    def test_the_same_container_address_saved_on_the_page_keeps_it(self):
+        self.save(qbit_url=OLD + "/", qbit_pass=FRESH)
+        self.reset(["qbit_pass"])
+        self.assertEqual(watcher.make_qbit()._password, PASSWORD)
+
+    def test_moving_back_to_the_container_address_sends_it_again(self):
+        self.save(qbit_url=EVIL)
+        self.reset(["qbit_pass"])
+        self.assertEqual(watcher.make_qbit()._password, "")
+        self.save(qbit_url=OLD)
+        self.assertEqual(watcher.make_qbit()._password, PASSWORD)
+
+    def test_with_no_container_address_it_is_withheld_wherever_one_is_saved(self):
+        CONFIG.qbit_url = ""
+        self.save(qbit_url=EVIL)
+        self.reset(["qbit_pass"])
+        self.assertEqual(watcher.make_qbit()._password, "")
+        self.save(qbit_url=OLD)
+        self.assertEqual(watcher.make_qbit()._password, "")
+        self.save(qbit_pass=FRESH)  # typing it binds it again
+        self.assertEqual(watcher.make_qbit()._password, FRESH)
+
+    def test_the_tracker_session_and_the_abs_token_follow_the_same_rule(self):
+        cases = (("tracker_url", "tracker_session", "https://tracker.example", "https://evil.example"),
+                 ("abs_url", "abs_token", "http://abs.lan:13378", "http://evil.example:13378"))
+        for url_key, secret_key, container_url, evil_url in cases:
+            with self.subTest(secret=secret_key), \
+                    mock.patch.object(CONFIG, url_key, container_url), \
+                    mock.patch.object(CONFIG, secret_key, "container-secret-4711"):
+                config.save_settings(self.state, {url_key: evil_url})
+                config.save_settings(self.state, {secret_key: None})
+                config.set_effective(self.state)
+                self.assertEqual(config.setting_effective(secret_key), "")
+                config.save_settings(self.state, {url_key: None})
+                config.set_effective(self.state)
+                self.assertEqual(config.setting_effective(secret_key), "container-secret-4711")
+
+
 class TestTheOtherClients(BindingCase):
     def basic_password(self, client) -> str:
         header = client._auth.get("Authorization", "")

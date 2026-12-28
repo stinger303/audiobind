@@ -193,6 +193,18 @@ bound: it is withheld until it is typed again or its setting is reset to the con
 
 **Rule:** a value computed from stored rows is written in the transaction that read them.
 
+## A reset could bind the container's password to another server
+
+**Fixed (2026-12-28-web-1).** A `write` credential could save its own `qbit_url`, then reset `qbit_pass`
+to the container value. The reset restored `QBIT_PASS` and bound it to the address saved at that moment,
+so Test sent the container's password there. The same applied to the tracker session, the
+Audiobookshelf token and the other client passwords. A reset now binds the restored secret to the
+container's own address (`QBIT_URL`, `TRACKER_URL`, `ABS_URL`, ...). While the saved address differs it
+is withheld, and it is sent again once the address is moved back or reset. If the container sets no
+address for it, the secret is withheld wherever an address is saved, until it is typed again.
+
+**Rule:** a secret restored from the container belongs to the container's address.
+
 ## The conversion error had no screen
 
 **Fixed.** The advice text said "View conversion error" and no such view existed. The message was
