@@ -1,4 +1,111 @@
-# FIXES — pass/wq-2026-12-26-web-11
+# FIXES — pass/wq-2026-12-26-web-12
+
+## 2026-12-26-web-12 — MED BUG — Large search queries can break the library page
+
+Target `pass/wq-2026-12-26-web-12` in `/opt/data/wt-wq-2026-12-26-web-12`, base `0a222ef`, fix commit
+`f2978ad`. Source `review-2026-12-26-web-2a6c08f.md`. The cited `audiobind/state.py:872-876` resolved at
+the base exactly as quoted. `_library_scope` ran `for term in terms` and appended one
+`instr(...) > 0` clause per word, then `" AND ".join(clauses)`. The brief's `web.py:11693-11707` had
+drifted. At the base, that range is the metadata editor. The search terms enter at `render()`,
+`web.py:12059` (`"terms": search_terms(query)`), and that is the only caller that passes terms
+(`render` from the `/` handler, `params.get("q", "")`).
+
+**Reproduced at the base** (one book, `web.render(state, query=<n words>)`, SQLite 3.53.1):
+
+```
+100 ok
+500 ok
+999 OperationalError Expression tree is too large (maximum depth 1000)
+1000 OperationalError Expression tree is too large (maximum depth 1000)
+2000 OperationalError Expression tree is too large (maximum depth 1000)
+5000 OperationalError Expression tree is too large (maximum depth 1000)
+```
+
+**Root cause.** The search word count had no bound. Each word adds one level of AND nesting to the
+WHERE, so somewhere under 1,000 words the WHERE passes SQLite's `SQLITE_MAX_EXPR_DEPTH` (1000), and
+`library_page` raises from inside `render`.
+
+**What changed:**
+- `audiobind/state.py`:
+  - New `MAX_SEARCH_TERMS = 32`, with a comment that says why.
+  - `_library_scope` raises `ValueError("a library search may have at most 32 words, not N")` before
+    it builds any SQL. That covers all three users: `library_page`, `library_series` and `library_row`.
+- `audiobind/web.py` (`render`):
+  - Counts the words once. Past the limit, `render` runs no query at all: no `library_page` (including
+    the re-query for a page past the end), no `library_series` and no deep-link `library_row`. The
+    selection is empty on page 1.
+  - The table's empty line says `This search has 1,000 words; a search can have at most 32. Shorten it
+    and search again.` The search box keeps the text so it can be shortened. A search at or under the
+    limit behaves exactly as before.
+- `docs/using.md`: the filter-bar paragraph now says a book matches when every word is in its title,
+  author or folder, and that a search can have up to 32 words. A longer one is not run, and the list
+  says how many words it had.
+
+The client-side box filter (`abFilters`/`abRowMatches`) builds no SQL and was not changed.
+
+**Test:** new `tests/test_web12_search_word_limit.py`, 6 tests:
+- `test_a_thousand_words_render_a_page_that_says_why_and_shows_no_books`: the page renders with the
+  message, no rows, and the search box still present.
+- `test_the_refused_search_never_reaches_sqlite_even_on_a_later_page`: `library_page`,
+  `library_series` and `library_row` are patched to raise. With 33 words, `?page=7` and a `book=` deep
+  link, none of them is called.
+- `test_a_search_at_the_limit_still_runs_and_finds_the_book`: 32 words still search and find the book.
+- `test_an_ordinary_search_with_no_hit_keeps_its_plain_line`.
+- `test_the_state_layer_refuses_too_many_words_before_building_sql`: covers all three state methods,
+  and checks that exactly 32 still runs.
+- `test_the_limit_sits_far_below_sqlites_expression_depth`.
+
+Before the fix: the new test file was copied into a `git archive 0a222ef` copy, with only
+`MAX_SEARCH_TERMS = 32` appended to its `state.py` so that the import resolves:
+
+```
+ERROR: test_a_thousand_words_render_a_page_that_says_why_and_shows_no_books (...SearchWordLimit...)
+sqlite3.OperationalError: Expression tree is too large (maximum depth 1000)
+ERROR: test_the_state_layer_refuses_too_many_words_before_building_sql (...SearchWordLimit...)
+sqlite3.OperationalError: Expression tree is too large (maximum depth 1000)
+FAIL: test_the_refused_search_never_reaches_sqlite_even_on_a_later_page (...SearchWordLimit...)
+AssertionError: a refused search must not be queried
+Ran 6 tests in 0.105s
+FAILED (failures=1, errors=2)
+```
+
+After the fix: `Ran 6 tests in 0.179s`, `OK`. The 1000/2000/5000-word reproduction above now prints
+`ok` for every size. Preflight, run before the gate, covered the new file,
+`test_audit_p7_library_queries` and the 9 test modules that read `docs/`: `Ran 309 tests in 382.215s`,
+`OK`.
+
+**Gate** for `f2978ad`, run on an isolated `git archive` copy
+(`/opt/data/briefs/gates/wq-2026-12-26-web-12-f2978ad/`, logs `suite.log`, `verify.log`, `ruff.log`,
+`summary.txt`; runner `/opt/data/briefs/tools/wq_2026-12-26-web-12_gate.py`):
+
+```
+$ python3 -m unittest discover -s tests -q
+  Ran 5136 tests in 1206.713s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+The 5136 tests are web-11's 5130 plus the 6 new ones. Full `ruff check --statistics` on the worktree:
+1048 E501 (the same as web-11, baseline 1132) and 0 invalid-syntax. On the changed files, ruff matches
+the base exactly (state.py + web.py: 284 E501, 1 UP032, 1 UP037, 1 I001 at both). The new test file
+is clean, and no added line is over 110 characters.
+
+Not run:
+- `tests.matchbench`, because nothing in matching, tiering or unit selection changed.
+- A browser check, because the sandbox has no browser. The only UI change is one server-rendered
+  sentence in the empty row, and the test covers it.
+
+**Needs decision:** the limit itself. 32 is my choice. It is far above any real title, author or folder
+search, and far below the ~1,000 depth at which SQLite fails. The owner may prefer another number;
+only `state.MAX_SEARCH_TERMS` and the "32" in `docs/using.md` would change. Also by choice, an
+over-limit search shows no books. It does not quietly search the first 32 words, because that would
+show books matching only part of what was typed.
 
 ## 2026-12-26-web-11 — MED BUG — A failed overlap check permits an output write probe
 
