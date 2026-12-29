@@ -688,6 +688,9 @@ def match_unit(
 def _search_match(unit: BookUnit, local_hours: float) -> Match:
     """The catalog search match for a unit with no (usable) ASIN pin."""
     author, title = unit.author_guess, unit.title_guess
+    # AB-MATCH-TAGS: "<Title> - <Author>" in a tag (or a folder) is the author's name, not evidence
+    # against it - searched, scored and shown without the echo
+    author = strip_title_echo(author, title)
     author_from_series = False
     if not author and unit.series_guess:
         author = infer_author_from_series(unit.series_guess)
@@ -700,7 +703,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         # "Past Tense - Lee Child": both sides look like names, but only a weak primary reading
         # pays for the swapped one; a confident reading never does. The swapped reading must
         # score strictly higher to win
-        alt_author = unit.alt_author_guess
+        alt_author = strip_title_echo(unit.alt_author_guess, alt_title)
         alt_scored = _score_reading(alt_title, alt_author, local_hours, hint)
         if _top_score(alt_scored) > _top_score(scored):
             title, author, scored = alt_title, alt_author, alt_scored
@@ -1236,12 +1239,52 @@ def _author_name(text: str) -> str:
     return re.sub(r"\s*[\(\[][^)\]]*[\)\]]\s*$", "", str(text or "")).strip()
 
 
+#: what separates a title echo from the name in an author tag: "Dead to Rights - J.N. Chaney"
+_TITLE_ECHO_SEP = re.compile(r"\s+[-–—]\s+|\s*:\s+")
+#: co-author lists in one author string: "Sara Clancy, Scare Street", "Lee Child; Jeff Harding"
+_AUTHOR_LIST_SEP = re.compile(r"\s*[,;/]\s*")
+
+
+def strip_title_echo(author: str, title: str) -> str:
+    """AB-MATCH-TAGS: ``author`` without a leading echo of ``title``.
+
+    Some files carry an author tag shaped "<Title> - <Author>" ("Thrilling Tales of Modern Men -
+    Danny McBride"); scored whole against the catalogue's "Danny McBride" it gave 0.46. Only a head
+    that IS the title (any title_variants reading, normalised) followed by " - ", " – ", " — " or
+    ": " and a non-empty name is removed; any other author string is returned unchanged.
+    """
+    text = author or ""
+    if not text or not title:
+        return text
+    heads = {norm(v) for v in title_variants(title)} - {""}
+    for sep in _TITLE_ECHO_SEP.finditer(text):
+        rest = text[sep.end():].strip()
+        if rest and norm(text[:sep.start()]) in heads:
+            return rest
+    return text
+
+
+def author_sim(author: str, catalog_authors) -> float:
+    """Best ``sim`` of the file's author against any catalogue author, the file side read per name.
+
+    AB-MATCH-TAGS: the catalogue side has always been a list (``product.authors``); a file side of
+    "Addison Aldrich, Aaron Abrams" is a list too, so each name is compared as well as the whole
+    string. The whole string stays a reading, so a "McBride, Danny" form never scores lower than it
+    did; a list none of whose names is the catalogue's author gains nothing.
+    """
+    base = _author_name(author)
+    if not base:
+        return 0.0
+    names = [base] + [n for n in _AUTHOR_LIST_SEP.split(base) if n and n != base]
+    return max((sim(n, _author_name(a)) for n in names for a in catalog_authors), default=0.0)
+
+
 def _score_product(product: Product, title: str, author: str, local_hours: float) -> dict:
     # whole-string over a few normalised readings of the folder title: release tags and a
     # "Series NN - Title" echo are dropped, but a catalog title that is only one window of
     # the folder name ("Dune" in "Dune Messiah") never scores as an exact match
     t_sim = title_score(title, product)
-    a_sim = max([sim(_author_name(author), _author_name(a)) for a in product.authors] or [0.0]) if author else 0.0
+    a_sim = author_sim(author, product.authors) if author else 0.0
     # without a known author the title is the only evidence we have
     total = 0.60 * t_sim + 0.40 * a_sim if author else t_sim
     penalized = language_penalized(product.language)

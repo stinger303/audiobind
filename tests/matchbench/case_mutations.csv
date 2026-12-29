@@ -110,8 +110,8 @@ author_from_series_folder,,asin,B015RQON6I,LOW B015RQON6I right -> review,asin=B
 author_from_series_folder,,must_pick,true,LOW B015RQON6I right -> review,must_pick=false,load-bearing,"adversarial adv:author_from_series_folder: picked the labelled edition B015RQON6I, which must not be picked"
 author_from_series_folder,,tier,LOW,LOW B015RQON6I right -> review,tier=NONE; tier=MEDIUM; tier=HIGH,load-bearing,"adversarial adv:author_from_series_folder: tier LOW, want NONE"
 author_from_series_folder,,decision,review,LOW B015RQON6I right -> review,decision=convert; decision=remux; decision=hold,load-bearing,"adversarial adv:author_from_series_folder: decision review, want convert"
-coauthor_folder,,asin,B00H7J6I6M,MEDIUM B00H7J6I6M right -> review,asin=B0NOTTHIS1 (another edition is the right one),load-bearing,adversarial adv:coauthor_folder: picked B00H7J6I6M at MEDIUM
-coauthor_folder,,min_tier,MEDIUM,MEDIUM B00H7J6I6M right -> review,max_tier=LOW,load-bearing,"adversarial adv:coauthor_folder: tier MEDIUM, want at most LOW"
+coauthor_folder,,asin,B00H7J6I6M,HIGH B00H7J6I6M right -> convert,asin=B0NOTTHIS1 (another edition is the right one),load-bearing,D wrong at HIGH: adv:coauthor_folder picked B00H7J6I6M (Private L.A.)
+coauthor_folder,,min_tier,MEDIUM,HIGH B00H7J6I6M right -> convert,max_tier=LOW,load-bearing,"adversarial adv:coauthor_folder: tier HIGH, want at most LOW"
 edition_runtime_names_the_complete_edition,,asin,B00BIKAVHS,LOW B00BIKAVHS right -> review,asin=B0NOTTHIS1 (another edition is the right one),load-bearing,"adversarial adv:edition_runtime_names_the_complete_edition: picked B00BIKAVHS, want B0NOTTHIS1"
 edition_runtime_names_the_complete_edition,,must_pick,true,LOW B00BIKAVHS right -> review,must_pick=false,load-bearing,"adversarial adv:edition_runtime_names_the_complete_edition: picked the labelled edition B00BIKAVHS, which must not be picked"
 edition_runtime_names_the_complete_edition,,max_tier,LOW,LOW B00BIKAVHS right -> review,min_tier=MEDIUM,load-bearing,"adversarial adv:edition_runtime_names_the_complete_edition: tier LOW, want at least MEDIUM"
