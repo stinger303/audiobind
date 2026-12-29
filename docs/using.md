@@ -98,7 +98,9 @@ Clicking a book (or Enter on a focused row) opens its window: cover, status, mat
   overrides. Decide which edition to use here. A pasted ASIN takes effect only when you press
   **Choose the exact Audible edition**: **Convert** always uses the edition already saved. While
   the box holds an ASIN you haven't applied, **Convert** is turned off. Its confirmation names
-  the edition it will use (ASIN, title and narrator).
+  the edition it will use (ASIN, title and narrator). The box shows the edition you chose, even
+  before its re-check has run; when that differs from the edition last matched, the last match is
+  named beside it as **Last matched edition**.
 - **Files** - your source files and what the conversion made (or will make), and the
   **Publication quarantine** section when one applies.
 - **History** - what Audiobind keeps about the book: its status and since when, the last message,

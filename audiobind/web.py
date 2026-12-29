@@ -673,6 +673,7 @@ body.ab-book-on{overflow:hidden}
   border:1px solid var(--ab-border-strong);background:var(--ab-input);color:var(--ab-text);width:240px;}
 .ab-pinlab{font-size:14px;color:var(--ab-text3);}
 .ab-pinhint{width:100%;font-size:13px;color:var(--ab-text3);}
+.ab-pinmatched{font-size:13px;color:var(--ab-text3);}
 .ab-meter{display:flex;gap:6px;margin:8px 0 2px;}
 .ab-meter span{flex:0 0 92px;text-align:center;font-size:12px;font-weight:700;letter-spacing:.06em;border-radius:6px;padding:4px 0;}
 .ab-meter .ab-off{background:var(--ab-surface2);color:var(--ab-text3);}
@@ -11896,6 +11897,15 @@ def render_detail(state, unit) -> str:
         + f'<div class="todo"><h4>Your options</h4><p>{_html(todo)}</p></div>'
         + "</div>"
     )
+    # 2026-12-26-web-9: the box holds the pin (asin_override) - what Choose and Convert use - not the
+    # last match (asin), which a queued or unsuccessful pin leaves behind. Pressing Choose on the old
+    # match would re-pin the wrong edition. When the two differ, the last match is named beside it.
+    last_match = (unit.asin or "").strip()
+    asin_box = asin_pin or last_match
+    matched_html = (
+        f'<span class="ab-pinmatched">Last matched edition: {_html(last_match)}</span>'
+        if asin_pin and last_match and last_match.upper() != asin_pin.strip().upper() else ""
+    )
     actions = (
         '<div class="ab-pinrow">'
         + '<span class="ab-pinlab">Paste the ASIN, the code for this edition on Audible.</span>'
@@ -11903,9 +11913,10 @@ def render_detail(state, unit) -> str:
         'aria-label="ASIN, the code for this edition on Audible" '
         'autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" '
         'data-on-input="abAsinTyped(this)" '
-        'data-on-keydown="abEnterClicks(event,this)">'.format(av=_attr(unit.asin or ""))
+        'data-on-keydown="abEnterClicks(event,this)">'.format(av=_attr(asin_box))
         + asin_btn
         + lock_chip("asin", "asin" in locked)
+        + matched_html
         + '<span class="ab-pinhint">Choosing it keeps the match - every future '
         "scan checks this book against this exact entry instead of guessing. "
         "Passes your confidence setting &rarr; converts automatically. Still "
