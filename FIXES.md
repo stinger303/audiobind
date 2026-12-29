@@ -1,3 +1,111 @@
+# FIXES — pass/match-tags
+
+## AB-MATCH-TAGS — embedded-tag author strings and subtitle titles
+
+Base `main` 529823b. Commits: `7b9ca43` (defect 1), `71517ab` (defect 2), this file.
+
+### Defect 1: "<Title> - <Author>" and co-author lists in the author string
+
+**Mechanism, verified.** `ingest.embedded_names()` keeps the first `;`/`/` name and leaves commas and
+" - " whole. `pipeline._match_embedded()` passes that string to `matching.match_unit()`, and
+`_score_product()` compared it as one string through `sim(_author_name(author), _author_name(a))`.
+Reproduced numbers: "Thrilling Tales of Modern Men - Danny McBride" vs "Danny McBride" 0.464 (live 46%),
+"Dead to Rights - J.N. Chaney" 0.571 (57%), "Addison Aldrich, Aaron Abrams" 0.698 (70%),
+"Sara Clancy, Scare Street" 0.629 (live showed 67%, so the live catalogue string probably differed a
+little). None of these rows is in `corpus.csv`. I could not see the live DB, so I could not confirm
+the tag is the only source. The fix sits in matching, so it also covers a folder-derived
+author_guess with the same shape.
+
+**Change** (`audiobind/matching.py`):
+- `strip_title_echo()` (l.1260): if the author string starts with the title (any `title_variants`
+  reading, normalised) followed by " - ", " – ", " — " or ": " and a non-empty name, the echo is
+  removed. Any other string comes back unchanged. Applied in `_search_match()` to the primary
+  reading (l.705) and the swapped one (l.718), so the cleaned name is what gets searched, scored,
+  shown as query_author and gated.
+- `author_sim()` (l.1279), used by `_score_product()` (l.1299): the file side is read per name,
+  splitting on `,` `;` `/`, and the whole string is kept as one more reading. The catalogue side
+  was already a list.
+
+**Per-name max vs first name.** Evidence: "Sara Clancy, Scare Street" (2nd = publisher) and
+"Addison Aldrich, Aaron Abrams" would both work with first-name. The ten-name "Alien Days
+Anthology" list would not, because the catalogue credits one of the ten and not necessarily the
+first. The bench co-author rows ("James Patterson, Mark Sullivan" vs catalogue "James Patterson;
+Mark Sullivan") work either way. Per-name max also never makes a "McBride, Danny" form score lower
+than before, which a first-name split would. A list where none of the names is the catalogue's
+author gains nothing (test). No grade threshold moved.
+
+**Failing before** (`tests/test_match_tags.py`, run on 529823b + tests): 11 run, failures=11,
+errors=8, e.g.
+- `test_the_right_book_grades_high` (Thrilling Tales): `AssertionError: 0.464 != 1.0`
+- `test_each_listed_name_is_compared` (Addison Aldrich): `AssertionError: 0.698 != 1.0`
+- the 10-name list: `AssertionError: 0.18 != 1.0`; `strip_title_echo`/`author_sim` were AttributeErrors.
+Guards that pass both before and after: `test_a_wrong_book_still_grades_low`,
+`test_a_listed_name_is_not_a_wrong_author`.
+
+**Bench**: 7 decision changes, 0 regressions, 0 new wrong picks, accepted with `accept --why`:
+- 3 right picks MEDIUM -> HIGH (now auto-convert): `Private L.A` (folder), `The Survivor`,
+  `ingest:Better Off Dead`, plus `adv:coauthor_folder`. Their labels are `db-auto` (the matcher's own
+  past answer). Runtimes -2%/+0%/-1%, and Audnex corroborates all three. **Owner: worth a look**,
+  because these now convert unseen.
+- 4 LOW rows stay LOW with author 1.00 (owner-labelled Private Moscow and The Sentinel, plus Chain Reaction).
+- `case_mutations.csv` re-recorded: only coauthor_folder's observed outcome moved. It is still
+  load-bearing, with 0 vacuous cases.
+
+### Defect 2: ": <Series>, Book N" echo in the title tag
+
+**Mechanism.** `_SERIES_BOOK_TAIL` only knew " - <Series>, Book N". "(Series, Book N)" was already
+dropped by `strip_brackets`. "Legionary: The Blood Road: Legionary, Book 7" vs "Legionary: The Blood
+Road" scored title 0.744 here (live 78%; the live catalogue record probably carried a subtitle).
+
+**Change**: `_SERIES_BOOK_COLON_TAIL` (l.273) is a new `title_variants` reading (l.314). It is taken
+only when the title part echoes the series (`_echoes`, the same test the "Series NN - Title" logic
+uses), so "Star Wars: Thrawn, Book 1" never becomes "Star Wars" and "Harry Potter: Book 7" is left
+alone. The folder's "Book 7" still feeds `position_conflict`, so Book 6 of the same series stays
+vetoed at LOW (test). I deliberately did not extend the colon form to an un-echoed series
+("Rise of Empire: Riyria Revelations, Book 2"): with a colon, a real subtitle cannot be told apart
+from a series tail.
+
+**Failing before**: `test_the_right_book_grades_high`: `AssertionError: 0.744 not greater than or
+equal to 0.88`; `test_colon_series_book_tail_is_a_reading`: `'Legionary: The Blood Road' not found
+in ['Legionary: The Blood Road: Legionary, Book 7']`.
+
+**Bench**: 0 decision changes; the case-mutation profile is unchanged (0 differences).
+
+### Gate (HEAD 71517ab)
+
+```
+$ python3 -m unittest discover -s tests -q
+Ran 5167 tests in 1639.403s
+
+OK
+
+$ python3 -m tests.matchbench          (exit 0)
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       431 catalog searches per run (baseline 431), 0 row(s) moved - score-only, never fails the gate
+
+GATE: PASS
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+```
+
+Touched files under the full rule set: `matching.py` E501 2 -> 1 (the old `a_sim` line is gone),
+`tests/test_match_tags.py` clean. Whole tree: 1138 findings.
+
+### Left alone
+
+- `mutations.csv`: `mutate --check` already exits 1 on `main` (stale profile). Against main, this
+  change only shifts search-cost counts and turns grade.high_author/medium_author from "slack" into
+  "one-sided". Not re-recorded: that is the pre-release sweep and the owner's decision.
+- `ingest.embedded_names()` is unchanged: it still keeps the first `;`/`/` name. The Audible
+  `author=` query still receives a comma list unsplit. Title queries found every observed book.
+- No threshold, tier rule, version, push or deploy was touched.
+
 # FIXES — pass/wq-2026-12-26-web-6
 
 ## 2026-12-26-web-6 — MED BUG — The first library poll can leave a completed conversion showing as active
