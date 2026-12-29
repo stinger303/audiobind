@@ -14,6 +14,7 @@ import socket
 import sys
 import threading
 import time
+import weakref
 import zlib
 from collections import Counter
 from contextlib import ExitStack
@@ -5686,6 +5687,35 @@ def _series_shelf(state, refresh: bool = False) -> dict:
     except Exception:  # noqa: BLE001
         logging.getLogger("audiobind").exception("series shelf could not be built")
         return dict(_EMPTY_SHELF)
+
+
+#: 2026-12-26-web-13: (state, revision, shelf) for book windows. Opening a book used to rebuild the
+#: whole shelf: every unit's detail, every listing, one locked preference query per series.
+_DETAIL_SHELF: tuple = (None, None, None)
+
+
+def _detail_series_view(state, path: str) -> dict | None:
+    """The series card for one book window, built once per library and series revision.
+
+    The key is rev() (units), series_rev() (listings, preferences, owned marks) and today's date (a
+    release date can stop being "coming soon"). It is read before the build, so a write that lands
+    during one only makes the next window rebuild. A failed build is not kept. Read-only callers only.
+    """
+    global _DETAIL_SHELF
+    key = (state.rev(), state.series_rev(), catalog.date.today().isoformat())
+    ref, cached_key, shelf = _DETAIL_SHELF
+    if shelf is None or cached_key != key or ref is None or ref() is not state:
+        try:
+            shelf = series_mod.aggregate(state, refresh=False)
+        except Exception:  # noqa: BLE001
+            logging.getLogger("audiobind").exception("series shelf could not be built")
+            return None
+        try:
+            ref = weakref.ref(state)  # a closed test State is not kept alive by the cache
+        except TypeError:
+            return shelf["by_path"].get(path)
+        _DETAIL_SHELF = (ref, key, shelf)
+    return shelf["by_path"].get(path)
 
 
 def _alert_class(count) -> str:
@@ -11514,8 +11544,8 @@ def render_detail(state, unit) -> str:
     locked = state.locked_fields(path)
     asin_pin = state.get_asin_override(path)
     pin_source = state.get_pin_source(path)
-    replacement = next((job for job in reversed(state.wishlist_all()) if job.get("replaces") == path), None)
-    series_view = _series_shelf(state)["by_path"].get(path)
+    replacement = state.wishlist_replacing([path]).get(path)
+    series_view = _detail_series_view(state, path)
     ingest_row = is_ingest_row(unit)
     src = data.get("source") or {}
     out = data.get("output") or {}
