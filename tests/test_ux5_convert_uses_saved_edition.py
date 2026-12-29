@@ -44,6 +44,7 @@ function fetch(url, init) {
     headers: {get: () => 'application/json'}, json: () => Promise.resolve({ok: true})});
 }
 const location = {reload() {}};
+function abActionReloader() { return () => location.reload(); }  // 2026-12-26-web-8
 const SETUP = %s;
 function attrs(map) { return {getAttribute: k => (k in map ? map[k] : null)}; }
 const input = Object.assign(attrs({'data-saved-asin': SETUP.saved}), {value: SETUP.typed});

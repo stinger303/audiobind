@@ -32,6 +32,7 @@ function fetch(url, init) {
 }
 let reloads = 0;
 const location = {reload() { reloads += 1; }};
+function abActionReloader() { return () => location.reload(); }  // 2026-12-26-web-8
 const realTimeout = setTimeout;
 globalThis.setTimeout = fn => { fn(); return 0; };
 const btn = {textContent: 'Re-download', disabled: false, dataset: {},

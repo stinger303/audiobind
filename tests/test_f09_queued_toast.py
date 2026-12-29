@@ -31,6 +31,7 @@ function fetch(url, init) {
 }
 let reloads = 0;
 const location = {reload() { reloads += 1; }};
+function abActionReloader() { return () => location.reload(); }  // 2026-12-26-web-8
 const settled = [];
 function abSettleUnit(path, done) { settled.push(path); done(); }
 const btn = {textContent: 'Convert', disabled: false, dataset: {},

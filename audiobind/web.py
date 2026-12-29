@@ -1881,12 +1881,42 @@ function abSettleUnit(path, done) {
       const u = ((body && body.units) || []).find(item => item.path === path);
       const key = u ? u.status + '|' + (u.note || '') : 'gone';
       if (before === null) { before = key; }
-      else if (u && key !== before) { abToast(abUnitOutcome(u)); done(); return; }
+      else if (u && key !== before) { const said = abUnitOutcome(u); abToast(said); done(said); return; }
       if (Date.now() - started < 15000) setTimeout(poll, 700);
       else done();
     })
     .catch(() => done());
   setTimeout(poll, 500);
+}
+// 2026-12-26-web-8: a manual action reloads the page to show what it did, but only seconds later, once
+// the book has moved. By then the owner may have closed this book's window, opened another and typed into
+// it, or opened a delete confirmation, and a bare location.reload() threw that away along with the
+// outcome. Call this as the action is sent; the function it returns is the reload. It saves the outcome
+// as abFlash, so the reloaded page says it again, and waits while a window, menu, confirmation or box is
+// in use - except the action's own: its window still open on the same book, or the box Enter was pressed
+// in, unchanged.
+function abActionReloader() {
+  const seq = abBookSeq;
+  const box = document.activeElement;
+  const typed = box && 'value' in box ? box.value : null;
+  const held = () => {
+    if (abBookOpen() && abBookSeq !== seq) return true;
+    if (abMenuOpen() || abModalOpen() || document.querySelector('dialog[open]')) return true;
+    const el = document.activeElement;
+    if (!el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return false;
+    return !(el === box && el.value === typed);
+  };
+  let fired = false;
+  return outcome => {
+    if (fired) return;
+    fired = true;
+    if (outcome) { try { sessionStorage.setItem('abFlash', outcome); } catch (e) {} }
+    const go = () => {
+      if (held()) { setTimeout(go, 1000); return; }
+      location.reload();
+    };
+    go();
+  };
 }
 
 // 2026-12-25-ux-5: only Choose the exact Audible edition saves the ASIN box; Convert sends the book
@@ -1968,6 +1998,7 @@ its audio.`)) return;
     note = 'asking the tracker for a fresh copy…';
   }
   const label = btn.textContent;
+  const reload = abActionReloader();  // 2026-12-26-web-8: never over another book's edits
   btn.disabled = true;
   btn.textContent = 'working…';
   abToast(note);
@@ -1984,16 +2015,21 @@ its audio.`)) return;
       if ((action === 'redownload' || action === 'dismiss_publication_quarantine') && out.res.message) {
         abToast(out.res.message);
       }
-      if (action === 'redownload' || action === 'dismiss_publication_quarantine') { setTimeout(() => location.reload(), 1600); return; }
+      if (action === 'redownload' || action === 'dismiss_publication_quarantine') {
+        setTimeout(() => reload(out.res.message || ''), 1600);
+        return;
+      }
       // audiobind-F09: every slot is busy and the book is on the waiting list - say where it stands,
       // or the reload below lands on a page that never said it is waiting
+      let waiting = '';
       if (out.res.queued) {
         const pos = Number(out.res.position) || 0;
         const where = out.res.waiting || (pos > 1 ? (pos - 1) + ' ahead' : 'next in line');
-        abToast('Waiting to start - ' + where);
+        waiting = 'Waiting to start - ' + where;
+        abToast(waiting);
       }
       // wait for the book to actually move before reloading, so a refusal is not silent
-      abSettleUnit(body.path, () => location.reload());
+      abSettleUnit(body.path, said => reload(said || waiting));
     })
     .catch(() => {
       abToast(AB_DOWN);
@@ -2268,6 +2304,7 @@ function abUseEdition(btn) {
   const asin = btn.dataset.asin;
   if (!path || !asin) return;
   const label = btn.textContent;
+  const reload = abActionReloader();  // 2026-12-26-web-8: never over another book's edits
   btn.disabled = true;
   btn.textContent = 'setting\\u2026';
   abToast('setting ASIN ' + asin + ' - re-checking\\u2026');
@@ -2281,7 +2318,7 @@ function abUseEdition(btn) {
         btn.textContent = label;
         return;
       }
-      setTimeout(() => location.reload(), 700);
+      setTimeout(() => reload('Edition ' + asin + ' chosen - re-checking this book against it.'), 700);
     })
     .catch(() => {
       abToast(AB_DOWN);

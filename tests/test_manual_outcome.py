@@ -84,7 +84,8 @@ class ManualOutcomeTests(unittest.TestCase):
 class WiringTests(unittest.TestCase):
     def test_manual_actions_wait_for_the_outcome_before_reloading(self):
         script = web.SCRIPT
-        self.assertIn("abSettleUnit(body.path, () => location.reload());", script)
+        # 2026-12-26-web-8: the reload is the action's own reloader, which also carries the outcome
+        self.assertIn("abSettleUnit(body.path, said => reload(said || waiting));", script)
         # the old blind reload for a manual action is gone
         self.assertNotIn("setTimeout(() => location.reload(), action === 'redownload' ? 1600 : 700);",
                          script)

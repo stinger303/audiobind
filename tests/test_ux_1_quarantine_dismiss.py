@@ -105,6 +105,7 @@ function abBookTitle(path) { return 'Quarantined Book'; }
 function abJson(r) { return r.json(); }
 function abSettleUnit() { SENT.push('settle'); }
 const location = {reload() { SENT.push('reload'); }};
+function abActionReloader() { return () => location.reload(); }  // 2026-12-26-web-8
 globalThis.setTimeout = fn => fn();
 globalThis.fetch = (url, init) => { SENT.push({url, body: JSON.parse(init.body)});
   return Promise.resolve({ok: true, json: () => Promise.resolve({ok: true, message: 'left on disk'})}); };
