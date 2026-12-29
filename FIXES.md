@@ -1,4 +1,83 @@
-# FIXES — pass/wq-2026-12-26-web-13
+# FIXES — pass/wq-2026-12-26-web-6
+
+## 2026-12-26-web-6 — MED BUG — The first library poll can leave a completed conversion showing as active
+
+Target `pass/wq-2026-12-26-web-6` in `/opt/data/wt-wq-2026-12-26-web-6`, base `529823b`, fix commit
+`7317fe9`. Source `review-2026-12-26-web-2a6c08f.md`. The brief's line numbers had drifted. At the
+base, the first-poll baseline is `abWatchState()` in `web.SCRIPT` (`web.py:3217-3237`). The page's
+separate `CONTROL` reads are in `render()`: `in_flight_units()` at 12081 for the excluded rows, then
+`CONTROL.running` (Pause, Stop and the strip), `CONTROL.queue_snapshot()`, `MANUAL_QUEUE.waiting()`,
+`CONTROL.progress`, `CONTROL.current_title` and `CONTROL.current_unit` at 12405-12449.
+`control.py:291-294` is now `dequeue()` at 293-302. A queue entry leaves through it without writing
+to State, so `rev` does not move.
+
+**Root cause.** The library page read the encoder field by field at different moments. The page's
+first `/api/state` answer then became the poll baseline whenever its `rev` equalled `AB_REV`, and
+nothing compared it with the strip the page had drawn. A "Waiting to convert" or "Getting ready"
+strip (no `ab-qfill`) for an entry that left the queue before the first poll was taken as the
+baseline. So the strip stayed, its book stayed out of the rows, and `tick()` returned `idle`.
+
+**What changed:**
+- `web.control_view()`: one reading of the encoder (`running`, `current_unit`, `current_title`,
+  `progress`, `queue`, `waiting`). `render()` builds the excluded rows, the Pause and Stop buttons,
+  the encode strip and the new `AB_CTL` page datum from it. `in_flight_units(ctl=None)` takes that
+  reading. Its other callers (`rail_counts`, `_rail_numbers`) are unchanged.
+- `AB_CTL` in `ab-data`: `running`, `current_unit`, the queue's units and the waiting units, in the
+  same shape as `/api/state`.
+- JS `abCtlSig()` reads both the same way. In `abWatchState()`, a first answer whose signature
+  differs from `AB_CTL` counts as "behind", like a moved `rev`. The baseline becomes `''`, so the page
+  reloads when no book window is open, and keeps the change pending until it does.
+- Pages without `AB_CTL` behave exactly as before.
+
+**Tests** (`tests/test_audit_p7_poll.py`, 4 new; `tests/test_audit_p5_csp.py` key list gets `AB_CTL`):
+- `test_a_queue_entry_that_ended_before_the_first_poll_is_not_the_baseline`: the review's scenario.
+- `test_an_encode_that_ended_before_the_first_poll_is_not_the_baseline`: with a book window open; it
+  reloads after the window closes.
+- `test_a_first_poll_matching_the_drawn_strip_is_the_baseline`: guard. It passes before and after.
+- `test_the_page_draws_its_strip_rows_and_baseline_from_one_control_reading`: one
+  `queue_snapshot()` per render, `AB_CTL` carries the queue, and the queued row is not drawn.
+
+Against the base `web.py` (the harness's `abCtlSig` lookup stubbed, because the base has none):
+
+```
+FAIL: test_a_queue_entry_that_ended_before_the_first_poll_is_not_the_baseline
+AssertionError: {'first': 'idle', 'reloads': 0} != {'first': 'active', 'reloads': 1}
+FAIL: test_an_encode_that_ended_before_the_first_poll_is_not_the_baseline
+AssertionError: {'first': 'idle', 'whileOpen': 0, 'after': 0} != {'first': 'active', 'whileOpen': 0, 'after': 1}
+ERROR: test_the_page_draws_its_strip_rows_and_baseline_from_one_control_reading   (KeyError: no AB_CTL)
+Ran 22 tests
+FAILED (failures=2, errors=1)
+```
+
+**Gate** (`briefs/tools/wq_2026-12-26-web-6_gate.py 7317fe9`, isolated git-archive copy; logs in
+`/opt/data/briefs/gates/wq-2026-12-26-web-6-7317fe9/`):
+
+```
+$ python3 -m unittest discover -s tests -q
+  Ran 5160 tests in 1206.724s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+The first gate run, on the pre-amend sha `2c320f0`, was red. It ran 5160 tests with one failure,
+`test_audit_p5_csp…test_library_data_block_is_json_and_cannot_close_itself`, because that test pins
+the exact `ab-data` keys and `AB_CTL` is new. The key list was updated and folded into the fix
+commit, and the gate above was re-run from scratch on `7317fe9`. No `+110`-char lines were added. Not
+run: matchbench (nothing in matching, tiering or units changed) and full `ruff check .` (ruff is not
+on PATH here; the brief's `--select` gate ran through the hardcoded binary).
+
+**Left for the owner (not changed):** the problem is fixed only at the first poll, as the finding
+asks. After the baseline, the poll signature (`counts|running|rev|scan|waiting`) still has no queue
+units. An entry that leaves `CONTROL`'s queue later, without a `rev` or waiting-list change (for
+example a "Getting ready to convert" claim released with no write), can still leave its strip up
+until something else moves. Adding the queue units to `sig` would close that, at the cost of one
+more reload per manual claim. That is a choice about poll behaviour, so I left it to you.
 
 ## 2026-12-26-web-13 — MED PERF — Opening one book rebuilds the whole series shelf and reads the entire wishlist
 
