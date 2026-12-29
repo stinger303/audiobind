@@ -1,3 +1,83 @@
+# FIXES — pass/wq-2026-12-26-web-9
+
+## 2026-12-26-web-9 — MED BUG — The ASIN field can display the previous match as the current pin
+
+Target `pass/wq-2026-12-26-web-9` in `/opt/data/wt-wq-2026-12-26-web-9`, base `3cd6e10`, fix commit
+`8dc2357`. Source `review-2026-12-26-web-2a6c08f.md`. The line numbers cited had drifted at the base.
+`web.py:11148` was really `render_detail`'s `actions` block (`av=_attr(unit.asin or "")`, base 11906,
+with `asin_pin = state.get_asin_override(path)` at base 11619). `state.py:1218-1224` was really
+`set_asin_override` (base 1271-1287), which writes `asin_override` and never touches `asin`.
+
+**Root cause.** The book window filled the ASIN box from `unit.asin`, which is the last match. It
+filled `data-saved-asin` from the same value. A pin is stored separately in `asin_override`. When a
+pin was queued, or its re-check failed, `asin` still held the old match. The box then showed the old
+edition beside a locked ASIN chip, so it read as the current pin. Pressing **Choose the exact Audible
+edition** again re-pinned that old edition. Convert re-audits against `asin_override`
+(`pipeline.py:1759`), so the box's "saved" value also disagreed with what Convert would use.
+
+**What changed** (`audiobind/web.py` `render_detail`, one CSS line, `docs/using.md`):
+- The box's `value` and `data-saved-asin` now come from `asin_pin or unit.asin`.
+- When a pin exists and the last match is a different ASIN (compared case-insensitively),
+  `<span class="ab-pinmatched">Last matched edition: <ASIN></span>` is shown after the lock chip.
+  The label is not shown when there is no pin, when the pin equals the match, or when there is no
+  match yet.
+- `.ab-pinmatched` gets the same muted 13px style as `.ab-pinhint`.
+- `docs/using.md` (book window, Match tab): the box shows the edition you chose, and names the
+  last match when the two differ.
+
+**Tests:** new `tests/test_web_9_asin_box_shows_pin.py`, 4 tests running `render_detail` on a real
+`State`:
+- a queued pin (`asin` OLD, `asin_override` NEW): the box and `data-saved-asin` show NEW, OLD is not in
+  the box, and the label names OLD.
+- no pin: the box shows the match and there is no label.
+- a pin that matches (differs only in case): no label.
+- a pin with no match yet: the box shows the pin and there is no label.
+
+Fails before, passes after. `tests/test_web_9_asin_box_shows_pin.py` was run against a `git archive`
+copy of base `3cd6e10` (`/tmp/wq_2026-12-26-web-9_base_check.py`):
+
+```
+rc 1
+FAIL: test_a_pin_that_matched_needs_no_second_label
+FAIL: test_a_pin_with_no_match_yet_fills_the_box
+FAIL: test_a_queued_pin_fills_the_box_and_names_the_last_match
+Ran 4 tests in 0.082s
+FAILED (failures=3)
+```
+
+(The no-pin case passes at base too, as it should, since behaviour there is unchanged.) At the fix,
+the new tests plus `test_ux5_convert_uses_saved_edition`, `test_book_tabs_doc` and `test_csrf` gave
+`Ran 30 tests ... OK`.
+
+**Preflight on the working tree:** no added line over 110 characters. `ruff check --statistics
+audiobind/web.py` is the same at base and fix (267 E501, 1 UP032, 1 UP037, 1 I001), and
+`ruff check` on the new test file passes.
+
+**Gate** (`python3 -I /opt/data/briefs/tools/wq_2026-12-26-web-9_gate.py 8dc2357`, isolated
+git-archive copy, logs in `/opt/data/briefs/gates/wq-2026-12-26-web-9-8dc2357/`):
+
+```
+gate for 8dc2357 (isolated copy /opt/data/briefs/gates/wq-2026-12-26-web-9-8dc2357/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5195 tests in 1375.232s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+**For the owner (not changed, outside this finding):** Convert's confirmation (`data-edition`, from
+`edition_label`, `web.py:5005`) and the row menu's Convert still name `unit.asin`. While a pin is
+queued, that is the last match, but Convert re-audits against the pin, so the confirmation can name
+the old edition. The root cause is the same `asin` / `asin_override` split. Changing what the
+confirmation says is a separate UI decision, so it is left for a finding of its own.
+
+---
+
 # FIXES — pass/wq-2026-12-26-web-8
 
 ## 2026-12-26-web-8 — MED UX — A manual action can reload over another book's unsaved edits
