@@ -1,110 +1,110 @@
-# FIXES — pass/match-tags
+# FIXES — pass/wq-2026-12-26-web-7
 
-## AB-MATCH-TAGS — embedded-tag author strings and subtitle titles
+## 2026-12-26-web-7 — MED BUG — The wizard can overwrite a newer client address with a stale loopback result
 
-Base `main` 529823b. Commits: `7b9ca43` (defect 1), `71517ab` (defect 2), this file.
+Target `pass/wq-2026-12-26-web-7` in `/opt/data/wt-wq-2026-12-26-web-7`, base `142427c`, fix commit
+`6b14aa5`. Source `review-2026-12-26-web-2a6c08f.md`. The cited `wizard.py:213-241` still resolves
+(`test_client`). By now the loopback write goes through `config.save_settings(..., follow=("qbit_pass",))`
+(web-2/web-3), not through the review's `state.set_meta("setting_qbit_url", stored)`, but the write was
+still unconditional. The cited `web.py:10235-10252` had drifted. The browser assignment
+`if (b.saved_url) document.getElementById('ab-wiz-url').value = b.saved_url;` is in
+`abWizardClientTest()` at `web.py:10652`.
 
-### Defect 1: "<Title> - <Author>" and co-author lists in the author string
+**Root cause.** `test_client` read the settings, probed for several seconds, and then wrote what it
+found without checking that the settings were still the ones it had tested. A second tab could save
+another address during the test, or the user could correct the box and save it. Either way the late
+loopback result replaced that address, even for `second["kind"] == "auth"`, and
+`record_client_outcome` stored a pass or fail verdict for a connection the test never tried. The page
+then copied `saved_url` into the address box, whatever the user had typed there since.
 
-**Mechanism, verified.** `ingest.embedded_names()` keeps the first `;`/`/` name and leaves commas and
-" - " whole. `pipeline._match_embedded()` passes that string to `matching.match_unit()`, and
-`_score_product()` compared it as one string through `sim(_author_name(author), _author_name(a))`.
-Reproduced numbers: "Thrilling Tales of Modern Men - Danny McBride" vs "Danny McBride" 0.464 (live 46%),
-"Dead to Rights - J.N. Chaney" 0.571 (57%), "Addison Aldrich, Aaron Abrams" 0.698 (70%),
-"Sara Clancy, Scare Street" 0.629 (live showed 67%, so the live catalogue string probably differed a
-little). None of these rows is in `corpus.csv`. I could not see the live DB, so I could not confirm
-the tag is the only source. The fix sits in matching, so it also covers a folder-derived
-author_guess with the same shape.
+**What changed:**
+- `config.save_settings(state, written, follow=(), expect=None)`: when `expect` ({Config name: text})
+  is given, the write happens only if those names still read the same inside the write's own
+  `meta_transaction`. Otherwise nothing is written and the call returns `None`. On success it returns the
+  names as they read after the write. Without `expect` the behaviour is unchanged.
+  New `config.stored_texts(state, names)` reads them from the DB, not from the published map.
+- `watcher.record_client_outcome(state, ok, tested=None) -> bool`: with `tested` it stores the verdict
+  only if `CLIENT_CONNECTION_SETTINGS` still match, checked in one transaction. The Settings-tab caller
+  (`web.py` test-qbit route) still passes no `tested`, so its behaviour is unchanged.
+- `wizard.test_client`: snapshots `client_effective_values()` before probing. It passes the snapshot as
+  `expect` to the loopback save. After a successful save it uses the post-save values for the verdict
+  check. If either check fails, `stale: True` is set, the loopback is not saved (`saved_url` stays `""`),
+  no verdict is recorded, and the message says so ("... so <loopback> was not saved: test again" /
+  "... so this result was not kept: test again"). `stale` is a new key in every answer.
+- `abWizardClientTest()`: remembers the address box and chosen client at submission. It replaces the
+  box with `saved_url` only while both still hold those values. A `stale` answer is shown as
+  `ab-warn`, not `ab-good`.
 
-**Change** (`audiobind/matching.py`):
-- `strip_title_echo()` (l.1260): if the author string starts with the title (any `title_variants`
-  reading, normalised) followed by " - ", " – ", " — " or ": " and a non-empty name, the echo is
-  removed. Any other string comes back unchanged. Applied in `_search_match()` to the primary
-  reading (l.705) and the swapped one (l.718), so the cleaned name is what gets searched, scored,
-  shown as query_author and gated.
-- `author_sim()` (l.1279), used by `_score_product()` (l.1299): the file side is read per name,
-  splitting on `,` `;` `/`, and the whole string is kept as one more reading. The catalogue side
-  was already a list.
+**Tests** (`tests/test_wizard_step2.py`, 9 new):
+- `TestAStaleResult` (the other request is simulated by a `save_settings` call inside the fake client
+  factory, timed to the probe of the given address):
+  - `test_an_address_saved_during_the_loopback_retry_is_kept`: the review's scenario. A newer address is
+    saved during the loopback probe. It survives, `saved_url == ""`, and no verdict is recorded.
+  - `test_a_login_saved_during_the_loopback_retry_is_kept_too`: the `auth` branch, with the user name
+    changed mid-test.
+  - `test_a_verdict_for_settings_changed_during_the_test_is_not_recorded`: no loopback involved. The
+    first probe succeeds, but the address changed while it ran.
+  - `test_unchanged_settings_keep_the_loopback_and_record_the_verdict`: the guard. The loopback is
+    saved, the verdict is `passed`, and the password moved with the address.
+  - `test_the_conditional_save_writes_nothing_when_a_value_moved`: the `expect=` contract, plus the
+    unconditional default.
+- `TestTheBoxKeepsALaterEdit` (node harness running the served `abWizardClientTest`): an untouched box
+  takes the loopback; an address typed during the test is kept; another client chosen during the test
+  keeps its box; a stale answer is `ab-fb ab-warn`.
 
-**Per-name max vs first name.** Evidence: "Sara Clancy, Scare Street" (2nd = publisher) and
-"Addison Aldrich, Aaron Abrams" would both work with first-name. The ten-name "Alien Days
-Anthology" list would not, because the catalogue credits one of the ten and not necessarily the
-first. The bench co-author rows ("James Patterson, Mark Sullivan" vs catalogue "James Patterson;
-Mark Sullivan") work either way. Per-name max also never makes a "McBride, Danny" form score lower
-than before, which a first-name split would. A list where none of the names is the catalogue's
-author gains nothing (test). No grade threshold moved.
-
-**Failing before** (`tests/test_match_tags.py`, run on 529823b + tests): 11 run, failures=11,
-errors=8, e.g.
-- `test_the_right_book_grades_high` (Thrilling Tales): `AssertionError: 0.464 != 1.0`
-- `test_each_listed_name_is_compared` (Addison Aldrich): `AssertionError: 0.698 != 1.0`
-- the 10-name list: `AssertionError: 0.18 != 1.0`; `strip_title_echo`/`author_sim` were AttributeErrors.
-Guards that pass both before and after: `test_a_wrong_book_still_grades_low`,
-`test_a_listed_name_is_not_a_wrong_author`.
-
-**Bench**: 7 decision changes, 0 regressions, 0 new wrong picks, accepted with `accept --why`:
-- 3 right picks MEDIUM -> HIGH (now auto-convert): `Private L.A` (folder), `The Survivor`,
-  `ingest:Better Off Dead`, plus `adv:coauthor_folder`. Their labels are `db-auto` (the matcher's own
-  past answer). Runtimes -2%/+0%/-1%, and Audnex corroborates all three. **Owner: worth a look**,
-  because these now convert unseen.
-- 4 LOW rows stay LOW with author 1.00 (owner-labelled Private Moscow and The Sentinel, plus Chain Reaction).
-- `case_mutations.csv` re-recorded: only coauthor_folder's observed outcome moved. It is still
-  load-bearing, with 0 vacuous cases.
-
-### Defect 2: ": <Series>, Book N" echo in the title tag
-
-**Mechanism.** `_SERIES_BOOK_TAIL` only knew " - <Series>, Book N". "(Series, Book N)" was already
-dropped by `strip_brackets`. "Legionary: The Blood Road: Legionary, Book 7" vs "Legionary: The Blood
-Road" scored title 0.744 here (live 78%; the live catalogue record probably carried a subtitle).
-
-**Change**: `_SERIES_BOOK_COLON_TAIL` (l.273) is a new `title_variants` reading (l.314). It is taken
-only when the title part echoes the series (`_echoes`, the same test the "Series NN - Title" logic
-uses), so "Star Wars: Thrawn, Book 1" never becomes "Star Wars" and "Harry Potter: Book 7" is left
-alone. The folder's "Book 7" still feeds `position_conflict`, so Book 6 of the same series stays
-vetoed at LOW (test). I deliberately did not extend the colon form to an un-echoed series
-("Rise of Empire: Riyria Revelations, Book 2"): with a colon, a real subtitle cannot be told apart
-from a series tail.
-
-**Failing before**: `test_the_right_book_grades_high`: `AssertionError: 0.744 not greater than or
-equal to 0.88`; `test_colon_series_book_tail_is_a_reading`: `'Legionary: The Blood Road' not found
-in ['Legionary: The Blood Road: Legionary, Book 7']`.
-
-**Bench**: 0 decision changes; the case-mutation profile is unchanged (0 differences).
-
-### Gate (HEAD 71517ab)
+Against the base source (git-archive of `142427c` with only the new test file copied in,
+`/tmp/wq-2026-12-26-web-7_prefix_check.py`):
 
 ```
+ERROR: test_a_verdict_for_settings_changed_during_the_test_is_not_recorded
+ERROR: test_the_conditional_save_writes_nothing_when_a_value_moved
+ERROR: test_unchanged_settings_keep_the_loopback_and_record_the_verdict
+FAIL: test_a_login_saved_during_the_loopback_retry_is_kept_too
+FAIL: test_an_address_saved_during_the_loopback_retry_is_kept
+FAIL: test_a_stale_answer_is_a_warning_not_a_success
+FAIL: test_an_address_typed_while_the_test_ran_is_kept
+FAIL: test_another_client_chosen_while_the_test_ran_keeps_its_box
+Ran 9 tests in 4.932s
+FAILED (failures=5, errors=3)
+```
+
+The three ERRORs are the missing `stale` key or `expect=` argument at the base. The one test that
+passes at the base is `test_an_untouched_box_takes_the_saved_loopback`, which is the baseline
+behaviour and should pass either way.
+
+**Gate** (`briefs/tools/wq_2026-12-26-web-7_gate.py 6b14aa5`, isolated git-archive copy; logs in
+`/opt/data/briefs/gates/wq-2026-12-26-web-7-6b14aa5/`):
+
+```
+gate for 6b14aa5 (isolated copy /opt/data/briefs/gates/wq-2026-12-26-web-7-6b14aa5/tree)
 $ python3 -m unittest discover -s tests -q
-Ran 5167 tests in 1639.403s
-
-OK
-
-$ python3 -m tests.matchbench          (exit 0)
-  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
-  search cost       431 catalog searches per run (baseline 431), 0 row(s) moved - score-only, never fails the gate
-
-GATE: PASS
-
+  Ran 5169 tests in 1467.008s
+  OK
+  (exit 0)
 $ VERIFY_PORT=18099 python3 docs/verify-page.py
-  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
-
-FAILURES: none
-
+  FAILURES: none
+  (exit 0)
 $ ruff check --select E9,F63,F7,F82 .
-All checks passed!
+  All checks passed!
+  (exit 0)
 ```
 
-Touched files under the full rule set: `matching.py` E501 2 -> 1 (the old `a_sim` line is gone),
-`tests/test_match_tags.py` clean. Whole tree: 1138 findings.
+Ruff statistics for the five touched files, HEAD vs tree (`briefs/tools/wq_2026-12-26-web-7_ruffbase.py`):
+E501 354 → 353 (one docstring line rewrapped). I001 4, UP031 3, UP032 1, UP037 1 and F401 1 are
+unchanged. No new findings.
 
-### Left alone
+Matchbench was not run. Matching, tiering and unit selection were not touched.
 
-- `mutations.csv`: `mutate --check` already exits 1 on `main` (stale profile). Against main, this
-  change only shifts search-cost counts and turns grade.high_author/medium_author from "slack" into
-  "one-sided". Not re-recorded: that is the pre-release sweep and the owner's decision.
-- `ingest.embedded_names()` is unchanged: it still keeps the first `;`/`/` name. The Audible
-  `author=` query still receives a comma list unsplit. Title queries found every observed book.
-- No threshold, tier rule, version, push or deploy was touched.
+**Needs decision:**
+- The Settings → Watcher "Test qBittorrent" route (`web.py`, `target == "qbit"`) has the same shape: it
+  probes, then calls `record_client_outcome(self.state, answer["ok"])` without `tested`, so a save
+  landing during that test can also get a verdict it did not earn. It never writes an address, so it
+  cannot overwrite one. It is outside this finding's cited lines and was left unchanged. Guarding it is a
+  two-line change: snapshot `watcher_mod.client_effective_values()` before `probe_qbit_report()` and
+  pass `tested=`. Owner's call whether that belongs to a separate finding.
+- An answer with `stale: true` still reports `ok` as the probe found it (the HTTP status is 200 when
+  it signed in). It is accurate about the settings that were tested, and the page shows it as a
+  warning. Whether a stale answer should be forced to `ok: false` / 502 instead is an owner choice.
 
 # FIXES — pass/wq-2026-12-26-web-6
 
