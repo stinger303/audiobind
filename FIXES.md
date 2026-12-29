@@ -1,3 +1,103 @@
+# FIXES — pass/wq-2026-12-26-web-13
+
+## 2026-12-26-web-13 — MED PERF — Opening one book rebuilds the whole series shelf and reads the entire wishlist
+
+Target `pass/wq-2026-12-26-web-13` in `/opt/data/wt-wq-2026-12-26-web-13`, base `1190025`, fix commit
+`a9807ab`. Source `review-2026-12-26-web-2a6c08f.md`. The brief's `web.py:11150-11151` had drifted. At
+the base, the two lines are `web.py:11517-11518` in `render_detail()`:
+`next(... reversed(state.wishlist_all()) ...)` and `_series_shelf(state)["by_path"].get(path)`.
+`series.py:786-793` (`aggregate()`: `group_rows(state.series_rows())`, then `state.series_pref_get(key)`
+for each group) and `state.py:1344-1351` (`wishlist_all` / `series_pref_get`, now at 1451/1858) match
+the evidence.
+
+**Root cause.** The book window is built on every open (`GET /api/detail`). It read every wishlist row
+to find at most one job. For one card it also ran the whole series aggregation: every unit's detail
+blob, every stored listing, the owned marks, and one locked `series_pref_get` query per series.
+
+**What changed (`audiobind/web.py` only):**
+- `render_detail` reads its replacement job with `state.wishlist_replacing([path]).get(path)`. That is
+  the same "older job wins" rule as the old `reversed(wishlist_all())` scan (the docstring of
+  `wishlist_replacing` says so).
+- New `_detail_series_view(state, path)`. It keeps one shelf in `_DETAIL_SHELF`, keyed on:
+  - `state.rev()`: units, overrides, ASIN pins and output moves. Every write the shelf reads moves
+    `updated_at` or `manifest_rev`. The writes that skip both (note, reopen flag, gone_notice,
+    `pin_failures`) change nothing the shelf shows.
+  - `state.series_rev()`: listings, series preferences and owned marks.
+  - Today's date (`catalog.date.today()`), because `upcoming_release` decides what counts as
+    "coming soon".
+  - The `State` object, held through a weakref, so a closed database is not kept alive and another
+    database is never served this one's shelf.
+- The key is read before the build, so a write that lands during the build only makes the next open
+  rebuild. A failed build is logged and not kept, and the window renders without a card, as
+  `_series_shelf` did. `refresh=False` as before, so no network calls are queued from a book open.
+- The `/series` page, `/api/series` and the rail counts still call `_series_shelf` directly. They are
+  unchanged.
+
+**Test.** `tests/test_web13_detail_shelf.py` has 8 tests. Two fail at the base (run against a
+git-archive copy of `HEAD` with only the new test added, by
+`briefs/tools/wq_2026-12-26-web-13_failbefore.py`):
+
+```
+FAIL: test_a_second_open_does_not_rebuild_the_shelf_or_query_each_series
+AssertionError: Lists differ: [False, False, False] != [False]
+FAIL: test_the_replacement_job_is_read_for_this_book_only
+AssertionError: every wishlist row
+Ran 8 tests in 0.335s
+FAILED (failures=2)
+```
+
+The other six check that the shelf is rebuilt when it must be. They pass at the base and after the fix:
+a library change (a third book shows "you have 3"), a series preference change, a new day, another
+database with an identical revision, and a failed build that is not cached. With the fix, all 8 pass.
+269 tests in the related modules also pass (series, series_completion, series_source, series_slots,
+lows_v0151, render_bulk_reads, audit_p7_detail, audit_p7_library_queries, detail_panel, redownload,
+replace_and_convert, overrides and the new file).
+
+**Measured** (`briefs/tools/wq_2026-12-26-web-13_bench.py`: 3,000 books in 600 series, 500 wishlist rows,
+the refresher stubbed):
+
+```
+base: first open: 609 SQL statements (600 series_prefs, 1 wishlist), 34.6 ms, series card shown: True
+base: second open: 609 SQL statements (600 series_prefs, 1 wishlist), 30.5 ms, series card shown: True
+base: third open: 609 SQL statements (600 series_prefs, 1 wishlist), 29.8 ms, series card shown: True
+fix: first open: 612 SQL statements (600 series_prefs, 1 wishlist), 32.4 ms, series card shown: True
+fix: second open: 9 SQL statements (0 series_prefs, 1 wishlist), 0.3 ms, series card shown: True
+fix: third open: 9 SQL statements (0 series_prefs, 1 wishlist), 0.2 ms, series card shown: True
+```
+
+The one wishlist statement now returns this book's job, not all 500 rows.
+
+**Gate** (`briefs/tools/wq_2026-12-26-web-13_gate.py a9807ab`, isolated git-archive copy; logs in
+`/opt/data/briefs/gates/wq-2026-12-26-web-13-a9807ab/`):
+
+```
+gate for a9807ab (isolated copy /opt/data/briefs/gates/wq-2026-12-26-web-13-a9807ab/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5156 tests in 1175.947s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+Full `ruff check --statistics audiobind/web.py` is the same at the base and the fix: 269 E501, 1 UP032,
+1 UP037, 1 I001. The new test file is ruff-clean.
+
+**Needs decision:** none.
+
+**Left for the owner (not part of this finding):**
+- `rev()` uses `MAX(updated_at)`. If the clock steps backward, a write may not move it. A book window
+  could then show an out-of-date series card until the next change. The page poll already has this
+  limit.
+- A shelf rebuild still runs one `series_pref_get` query per series. The `/series` page and the rail's
+  Series count also rebuild on every render. A bulk preference read would fix both. That is a separate
+  change.
+- No doc updated: nothing a user sees changed.
+
 # FIXES — pass/wq-2026-12-26-web-12
 
 ## 2026-12-26-web-12 — MED BUG — Large search queries can break the library page
