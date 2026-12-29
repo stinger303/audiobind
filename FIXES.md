@@ -1,3 +1,127 @@
+# FIXES — pass/wq-2026-12-26-web-8
+
+## 2026-12-26-web-8 — MED UX — A manual action can reload over another book's unsaved edits
+
+Target `pass/wq-2026-12-26-web-8` in `/opt/data/wt-wq-2026-12-26-web-8`, base `dbbeb7e`, fix commit
+`b7a50c3`. Source `review-2026-12-26-web-2a6c08f.md`. The cited `web.py:1859-1875` had drifted to
+`abUnitOutcome` / `abSettleUnit` at 1865-1890 at the base. The two quoted reloads were
+`abSettleUnit(body.path, () => location.reload())` in `abUnitAction` (base 1996) and
+`setTimeout(() => location.reload(), 700)` in `abUseEdition` (base 2284). The redownload / dismiss
+quarantine branch of `abUnitAction` (base 1987, `setTimeout(() => location.reload(), 1600)`) had the
+same flaw and is covered too.
+
+**Root cause.** A manual action reloads the page to show its result, but seconds later: after
+`abSettleUnit` sees the book move (up to 15 s), or 700 ms / 1600 ms after the answer. Those reloads
+called `location.reload()` directly. The background reloads go through `abBusy()` /
+`abPlaceLocked()`, and these skipped them. In that gap the owner can close the window, open another
+book and type into it, open a row menu or the delete confirmation. All of that was thrown away, and
+the outcome toast (`abUnitOutcome`) went with it.
+
+**What changed** (`audiobind/web.py`, `SCRIPT` only):
+- New `abActionReloader()`, called as the action is sent (before `fetch`). It captures `abBookSeq` and
+  the focused element and its value, and returns the reload function. That function:
+  - saves the outcome as `abFlash`. The existing `abShowFlash()` shows it again on the reloaded page.
+  - holds the reload (re-checked every 1 s) while any of these is in use: a book window other than the
+    one the action came from (`abBookOpen() && abBookSeq !== seq`), a row menu, `#ab-modal` / `abHoldReload`
+    (`abModalOpen()`), any `dialog[open]`, or a focused INPUT/TEXTAREA/SELECT. Those are the `abBusy()` and
+    `abPlaceLocked()` checks.
+  - does not count the action's own context: its window still open on the same book (same
+    `abBookSeq`), and the box Enter was pressed in (`abEnterClicks` keeps focus there) while its value is
+    unchanged. Otherwise Enter in the ASIN box would hold its own reload forever.
+  - reloads at most once.
+- `abSettleUnit` passes the outcome sentence to `done(said)`. Its toast is unchanged.
+- `abUnitAction`: `reload(said || waiting)` after the settle (the F09 "Waiting to start - ..." line is the
+  fallback when the book never moved). The redownload / dismiss branch reloads with
+  `reload(out.res.message || '')`, still after 1600 ms. That one-line `if` is now three lines.
+- `abUseEdition`: still 700 ms, then `reload('Edition <ASIN> chosen - re-checking this book against it.')`.
+
+**Tests:**
+- New `tests/test_web_8_action_reload.py` (11 tests). A node harness runs the served
+  `abActionReloader`, `abBookOpen`, `abMenuOpen`, `abModalOpen`, `abSettleUnit`, `abUnitAction` and
+  `abUseEdition` against a fake DOM:
+  - each holding condition (another book's window, the delete confirm, a menu, a dialog, typing) holds
+    the reload until it clears.
+  - the action's own window and its unchanged Enter box do not hold it. An edited own box does.
+  - one reload per action, and the outcome is kept as `abFlash`.
+  - end to end: a Re-check during which the owner opens another book and types; Choose the edition,
+    after which the owner closes the window and opens the delete confirm.
+  - wiring: neither function contains `location.reload`, and the reloader is taken before `fetch`.
+- The harnesses that extract `abUnitAction` stub `abActionReloader` (one line each):
+  `test_audit_p3`, `test_f09_queued_toast`, `test_redownload_not_queued`,
+  `test_ux5_convert_uses_saved_edition`, `test_ux_1_quarantine_dismiss`. `test_manual_outcome`'s
+  wiring literal now reads `abSettleUnit(body.path, said => reload(said || waiting));`.
+
+Against the base source (git-archive of `dbbeb7e` with only the new test file copied in,
+`/tmp/wq-2026-12-26-web-8_base.py`). The harness skips the reloader-only cases when the function is
+missing, so the end-to-end cases run against the old code:
+
+```
+ERROR: test_a_delete_confirmation_holds_it
+ERROR: test_a_menu_or_a_dialog_holds_it
+ERROR: test_another_book_s_window_holds_it_until_it_closes
+ERROR: test_one_action_reloads_once
+ERROR: test_the_action_s_own_window_does_not_hold_the_reload
+ERROR: test_the_box_enter_was_pressed_in_does_not_hold_it_unless_edited
+ERROR: test_typing_in_a_box_holds_it
+FAIL: test_a_recheck_waits_for_another_book_s_edits_and_keeps_its_outcome
+AssertionError: 1 != 0 : the reload landed on another book's unsaved edits
+FAIL: test_choosing_an_edition_waits_for_a_delete_confirmation
+AssertionError: 1 != 0 : the reload interrupted a delete confirmation
+FAIL: test_with_nothing_in_use_it_reloads_and_keeps_the_outcome
+AssertionError: 'nothing open' not found in {'recheck': {'heldReloads': 1, 'flash': None, ...
+FAIL: test_manual_actions_no_longer_reload_bare
+AssertionError: 'location.reload' unexpectedly found in "function abUnitAction(btn, action) {...
+Ran 11 tests in 0.028s
+FAILED (failures=4, errors=7)
+```
+
+At the fix: `Ran 11 tests ... OK`. The touched harness files plus `test_non_json_refusal`,
+`test_ui_a1`, `test_editions` and `test_match_evidence`: `Ran 150 tests in 12.512s OK`.
+
+**Gate** (`/tmp/wq-2026-12-26-web-8_gate.py` on the worktree at `b7a50c3`; log
+`/tmp/wq-2026-12-26-web-8_gate.log`, last lines of each step):
+
+```
+HEAD b7a50c3
+
+$ python3 -m unittest discover -s tests -q
+exit 0 after 1297 s
+----------------------------------------------------------------------
+Ran 5191 tests in 1294.957s
+
+OK
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+exit 0 after 2 s
+  ok   asset wizard.a057c065c6fb720e.js: 200, immutable year cache, Vary, type
+  ok   stylesheet: gzip variant is the stored one, carries Vary and decompresses to the source
+
+FAILURES: none
+
+$ ruff check --select E9,F63,F7,F82 .
+exit 0 after 0 s
+All checks passed!
+```
+
+(The runner appends stderr after stdout. The ALLOWED_HOSTS notice and "watcher test (tracker) failed:
+AssertionError" lines after `FAILURES: none` in the log are verify-page's expected stderr. Its last
+stdout line is `FAILURES: none`.)
+
+Ruff: `ruff check --statistics tests/test_web_8_action_reload.py` reports no findings. No added line is
+over 110 characters. Splitting the redownload/dismiss `if` removes one pre-existing E501 in `web.py`.
+
+Matchbench was not run. Matching, tiering and unit selection were not touched.
+
+**Needs decision:**
+- The top-bar controls (`abControl`: Re-match every book, Stop, Pause/Resume, Dry run) still call
+  `setTimeout(() => location.reload(), delay)` 250-500 ms after `/api/control` answers. The pattern is
+  the same, but they are outside the cited lines. Routing them through `abActionReloader()` is a
+  two-line change, and the owner's call.
+- The delete confirmation's own reloads (`abModalConfirm`, 500 ms after a finished delete) were left
+  alone. They are the confirmation's own outcome, already kept as `abFlash`.
+- A held reload keeps waiting while the search box has focus, the same as the background reloads in
+  `abBusy()`. Its outcome is already toasted and saved, so the reload only refreshes the rows.
+
 # FIXES — pass/wq-2026-12-26-web-7
 
 ## 2026-12-26-web-7 — MED BUG — The wizard can overwrite a newer client address with a stale loopback result
