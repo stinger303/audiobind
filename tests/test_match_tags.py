@@ -93,5 +93,34 @@ class TestCoAuthorListInAuthorTag(unittest.TestCase):
         self.assertGreaterEqual(matching.author_sim("McBride, Danny", ["Danny McBride"]), whole)
 
 
+class TestSeriesBookEchoInTitleTag(unittest.TestCase):
+    TAG = "Legionary: The Blood Road: Legionary, Book 7"
+
+    def test_colon_series_book_tail_is_a_reading(self):
+        self.assertIn("Legionary: The Blood Road", matching.title_variants(self.TAG))
+        # the parenthetical form was already a reading (strip_brackets)
+        self.assertIn("Legionary: The Blood Road",
+                      matching.title_variants("Legionary: The Blood Road (Legionary, Book 7)"))
+
+    def test_the_right_book_grades_high(self):
+        match = run("Gordon Doherty", self.TAG,
+                    [book("Legionary: The Blood Road", "Gordon Doherty", sequence="7")])
+        self.assertGreaterEqual(match.title_sim, 0.88)
+        self.assertEqual(match.confidence, "HIGH")
+
+    def test_another_volume_is_still_vetoed(self):
+        # the tail names Book 7: Book 6 of the same series is another volume, not this one
+        match = run("Gordon Doherty", "Legionary: Gods & Emperors: Legionary, Book 7",
+                    [book("Legionary: Gods & Emperors", "Gordon Doherty", sequence="6")])
+        self.assertEqual(match.confidence, "LOW")
+        self.assertTrue(match.veto)
+
+    def test_a_colon_subtitle_without_a_book_number_is_not_cut(self):
+        self.assertNotIn("Legionary", matching.title_variants("Legionary: The Blood Road"))
+        self.assertEqual(matching.title_variants("Harry Potter: Book 7"), ["Harry Potter: Book 7"])
+        # a series the title does not echo is a title word, not an echo: never cut to "Star Wars"
+        self.assertNotIn("Star Wars", matching.title_variants("Star Wars: Thrawn, Book 1"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -267,6 +267,14 @@ _SERIES_BOOK_TAIL = re.compile(
     r"\b(?:book|volume|vol\.?)\s*\d{1,3}(?:\.\d)?\s*$",
     re.IGNORECASE,
 )
+#: AB-MATCH-TAGS: "<Title>: <Series>, Book N" - the colon form of the tail above, as the files' own title
+#: tag writes it ("Legionary: The Blood Road: Legionary, Book 7"). Taken only when the title echoes
+#: the series (see title_variants): "Star Wars: Thrawn, Book 1" must never read as "Star Wars"
+_SERIES_BOOK_COLON_TAIL = re.compile(
+    r"^(?P<t>\S.*?)\s*:\s+(?P<s>[^:]*[A-Za-z][^:]*?)\s*,?\s*"
+    r"\b(?:book|volume|vol\.?)\s*\d{1,3}(?:\.\d)?\s*$",
+    re.IGNORECASE,
+)
 #: the series part and the title part must be this alike before the title part stands alone
 SERIES_ECHO_SIM = 0.8
 
@@ -286,7 +294,8 @@ def title_variants(title: str) -> list[str]:
     ("Dungeon Crawler Carl 01 - Dungeon Crawler Carl" -> "Dungeon Crawler Carl"); e. a bare
     ``<word> NN <rest>`` with a rest of two words or more -> rest ("Private 18 Private Rome" ->
     "Private Rome"); f. a trailing `` - <Series>, Book N`` tail dropped ("Rise of Empire -
-    Riyria Revelations, Book 2" -> "Rise of Empire").
+    Riyria Revelations, Book 2" -> "Rise of Empire"); g. its colon form when the title echoes the
+    series ("Legionary: The Blood Road: Legionary, Book 7" -> "Legionary: The Blood Road").
     """
     raw = (title or "").strip()
     variants = [raw]
@@ -302,6 +311,9 @@ def title_variants(title: str) -> list[str]:
     tail = _SERIES_BOOK_TAIL.match(stripped)
     if tail:
         variants.append(tail.group("t").strip())
+    colon_tail = _SERIES_BOOK_COLON_TAIL.match(stripped)
+    if colon_tail and _echoes(colon_tail.group("s"), colon_tail.group("t")):
+        variants.append(colon_tail.group("t").strip())
     out: list[str] = []
     for v in variants:
         if v and v not in out:
