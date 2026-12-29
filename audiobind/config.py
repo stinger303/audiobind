@@ -1324,16 +1324,36 @@ def session_binding_write(written: dict, follow=(), before=None) -> dict:
     return rows
 
 
-def save_settings(state, written: dict, follow=()) -> None:
+def save_settings(state, written: dict, follow=(), expect=None):
     """2026-12-26-web-3: store ``written`` ({setting key: value, or None for the container value}) with the
     secret-binding rows it needs, computed from the database as it stands INSIDE the write's transaction.
     Computed from the published map instead, an address-only save could bind an old secret, then commit
     after another save had stored a new one, and the new secret would follow the address to another host.
-    The caller publishes the result with set_effective."""
+    The caller publishes the result with set_effective.
+
+    2026-12-26-web-7: ``expect`` ({Config name: text}, as ``stored_texts`` gives it) makes the write
+    conditional on those names still reading so in the same transaction. Nothing is written when one
+    differs and None is returned; otherwise the same names as they read after the write. Without
+    ``expect`` the write is unconditional and None is returned."""
     with state.meta_transaction():
         before = _stored_effective(state)
+        if expect is not None and _texts(expect, before) != dict(expect):
+            return None
         state.set_meta_many({**{f"setting_{key}": value for key, value in written.items()},
                              **session_binding_write(written, follow, before=before)})
+        return None if expect is None else _texts(expect, _stored_effective(state))
+
+
+def _texts(names, overrides: dict) -> dict:
+    """{Config name: its effective value as text (unset = "")} under ``overrides``."""
+    return {name: str(_effective_value(name, overrides) or "") for name in names}
+
+
+def stored_texts(state, names) -> dict:
+    """2026-12-26-web-7: ``names`` (Config names) as text, read from the State DB as it stands now - not
+    from the published map, which another request may not have refreshed yet. Call it inside
+    ``state.meta_transaction()`` to compare and write from one snapshot."""
+    return _texts(names, _stored_effective(state))
 
 
 def set_effective(state) -> None:

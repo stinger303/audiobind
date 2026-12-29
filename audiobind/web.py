@@ -10642,14 +10642,19 @@ function abWizardClientTest() {
   document.getElementById('ab-wiz-test-fb-detail').hidden = true;
   fb.className = 'ab-fb'; fb.textContent = 'saving, then signing in...';
   abBusy(btn, true);
+  // 2026-12-26-web-7: what was sent; a box edited (or another client chosen) since keeps the edit
+  const url = document.getElementById('ab-wiz-url');
+  const client = document.getElementById('ab-wiz-client');
+  const sent = {url: url.value, kind: client.value};
   abWizSave(fb).then(saved => {
     if (!saved) return;
     fb.textContent = 'signing in... this can take a few seconds';
     return abWizPost({action: 'test'}).then(res => {
       const b = res.body;
-      fb.className = 'ab-fb ' + (!b.ok || b.chain === 'problem' ? 'ab-bad' : b.chain === 'unknown' ? 'ab-warn' : 'ab-good');
+      fb.className = 'ab-fb ' + (!b.ok || b.chain === 'problem' ? 'ab-bad' :
+        b.stale || b.chain === 'unknown' ? 'ab-warn' : 'ab-good');
       fb.textContent = abWizSaid(res);
-      if (b.saved_url) document.getElementById('ab-wiz-url').value = b.saved_url;
+      if (b.saved_url && url.value === sent.url && client.value === sent.kind) url.value = b.saved_url;
       abWizDetail(b);
     });
   }).catch(err => { fb.className = 'ab-fb ab-bad'; fb.textContent = abFetchProblem(err); })

@@ -587,10 +587,18 @@ CLIENT_CONNECTION_SETTINGS = (
 )
 
 
-def record_client_outcome(state, ok: bool) -> None:
+def record_client_outcome(state, ok: bool, tested=None) -> bool:
     """Store whether the download-client connection test signed in, and when - nothing else
-    (2026-12-17-ux-9)."""
-    state.set_meta(META_CLIENT_TEST, {"at": time.time(), "ok": bool(ok)})
+    (2026-12-17-ux-9). 2026-12-26-web-7: ``tested`` (``client_effective_values()`` as the test read them)
+    stores it only while the saved connection settings still read the same, checked in the write's own
+    transaction: a result for an address or login changed meanwhile is not a verdict on the new one.
+    True when stored."""
+    with state.meta_transaction():
+        if tested is not None and _config.stored_texts(state, CLIENT_CONNECTION_SETTINGS) != {
+                name: str(tested.get(name) or "") for name in CLIENT_CONNECTION_SETTINGS}:
+            return False
+        state.set_meta(META_CLIENT_TEST, {"at": time.time(), "ok": bool(ok)})
+    return True
 
 
 def client_test_state(state) -> tuple[str, float | None]:

@@ -425,6 +425,135 @@ class TestContinueWithoutALogin(Step2Case):
         self.assertEqual(out["first"]["went"], [])
 
 
+NEWER = "http://192.168.1.77:8080"
+
+
+class TestAStaleResult(Step2Case):
+    """2026-12-26-web-7: settings saved while a test runs (a corrected box, a second tab) are not replaced by
+    the late result, and the verdict is not recorded for a connection it did not test."""
+
+    def changing(self, fake, when, change):
+        """``fake``, but the probe of ``when`` saves ``change`` first - another request landing mid-test."""
+        factory = fake.factory
+
+        def probe(url=None):
+            if (url if url is not None else watcher.qbit_url()) == when:
+                config.save_settings(self.state, change)
+            return factory(url)
+
+        fake.factory = probe
+        return fake
+
+    def test_an_address_saved_during_the_loopback_retry_is_kept(self):
+        self.save({"qbit_url": LAN, "qbit_user": "reader", "qbit_pass": PASSWORD})
+        fake = self.changing(FakeQbit({LOOP: checked({"audiobooks": "/data/audiobooks"})}), LOOP,
+                             {"qbit_url": NEWER})
+        _status, answer, _raw = self.ask_test(fake)
+        self.assertEqual(fake.asked, [LAN, LOOP])
+        self.assertEqual(self.state.get_meta("setting_qbit_url"), NEWER,
+                         "the newer address is not overwritten")
+        self.assertEqual(answer["saved_url"], "", "the browser is not told to put the loopback in the box")
+        self.assertTrue(answer["stale"])
+        self.assertIn(f"so {LOOP} was not saved", answer["message"])
+        self.assertNotIn("It is saved now", answer["message"])
+        self.assertEqual(watcher.client_test_state(self.state), ("unknown", None), "no verdict is recorded")
+
+    def test_a_login_saved_during_the_loopback_retry_is_kept_too(self):
+        self.save({"qbit_url": LAN, "qbit_user": "reader", "qbit_pass": PASSWORD})
+        fake = self.changing(FakeQbit({LOOP: QbitError("refused", kind=base.AUTH)}), LOOP,
+                             {"qbit_user": "other"})
+        _status, answer, _raw = self.ask_test(fake)
+        self.assertEqual(self.state.get_meta("setting_qbit_url"), LAN)
+        self.assertEqual((answer["saved_url"], answer["stale"]), ("", True))
+
+    def test_a_verdict_for_settings_changed_during_the_test_is_not_recorded(self):
+        self.save({"qbit_url": LAN, "qbit_user": "reader", "qbit_pass": PASSWORD})
+        fake = self.changing(FakeQbit({LAN: checked({"audiobooks": "/data/audiobooks"})}), LAN,
+                             {"qbit_url": NEWER})
+        status, answer, _raw = self.ask_test(fake)
+        self.assertEqual(status, 200)
+        self.assertTrue(answer["stale"])
+        self.assertIn("this result was not kept", answer["message"])
+        self.assertEqual(watcher.client_test_state(self.state), ("unknown", None))
+        self.assertEqual(self.state.get_meta("setting_qbit_url"), NEWER)
+
+    def test_unchanged_settings_keep_the_loopback_and_record_the_verdict(self):
+        self.save({"qbit_url": LAN, "qbit_user": "reader", "qbit_pass": PASSWORD})
+        _status, answer, _raw = self.ask_test(FakeQbit({LOOP: checked({"audiobooks": "/data/audiobooks"})}))
+        self.assertEqual((answer["saved_url"], answer["stale"]), (LOOP, False))
+        self.assertEqual(watcher.client_test_state(self.state)[0], "passed",
+                         "the verdict is checked against the settings after the loopback save")
+        self.assertEqual(watcher._setting("qbit_pass"), PASSWORD, "the password still moved with the address")
+
+    def test_the_conditional_save_writes_nothing_when_a_value_moved(self):
+        self.save({"qbit_url": LAN})
+        config.set_effective(self.state)
+        tested = watcher.client_effective_values()
+        config.save_settings(self.state, {"qbit_url": NEWER})
+        self.assertIsNone(config.save_settings(self.state, {"qbit_url": LOOP}, expect=tested))
+        self.assertEqual(self.state.get_meta("setting_qbit_url"), NEWER)
+        self.assertIsNone(config.save_settings(self.state, {"qbit_url": LOOP}), "no expect: unconditional")
+        self.assertEqual(self.state.get_meta("setting_qbit_url"), LOOP)
+
+
+CLIENT_TEST_HARNESS = """
+const els = {};
+const box = value => ({value, checked: false, hidden: false, textContent: '', className: ''});
+els['ab-wiz-client'] = box('qbittorrent');
+els['ab-wiz-url'] = box(%(sent)s);
+els['ab-wiz-test-fb'] = box('');
+els['ab-wiz-test-fb-detail'] = box('');
+els['ab-wiz-test'] = box('');
+const document = {getElementById: id => els[id]};
+function abBusy() {}
+function abFetchProblem() { return 'problem'; }
+function abWizSave() { return Promise.resolve(true); }
+function abWizSaid(res) { return res.body.message; }
+function abWizDetail() {}
+function abWizPost() {
+  // the answer arrives after the person has (or has not) typed again
+  if (%(edited)s !== null) els['ab-wiz-url'].value = %(edited)s;
+  if (%(kind)s !== null) els['ab-wiz-client'].value = %(kind)s;
+  return Promise.resolve({body: %(body)s});
+}
+%(source)s
+abWizardClientTest();
+setTimeout(() => console.log(JSON.stringify({url: els['ab-wiz-url'].value,
+                                             cls: els['ab-wiz-test-fb'].className})), 20);
+"""
+
+
+class TestTheBoxKeepsALaterEdit(Step2Case):
+    """2026-12-26-web-7: the server's saved address replaces the box only while it holds what was sent."""
+
+    def press(self, edited=None, kind=None, body=None):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required to run the page-script tests")
+        body = body or {"ok": True, "chain": "", "message": "m", "saved_url": LOOP, "stale": False}
+        harness = CLIENT_TEST_HARNESS % {
+            "sent": json.dumps(LAN), "edited": json.dumps(edited), "kind": json.dumps(kind),
+            "body": json.dumps(body), "source": function_source(web.WIZARD_SCRIPT, "abWizardClientTest")}
+        with tempfile.TemporaryDirectory() as tmp:
+            js = Path(tmp) / "client_test.js"
+            js.write_text(harness, encoding="utf-8")
+            proc = subprocess.run([node, str(js)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def test_an_untouched_box_takes_the_saved_loopback(self):
+        self.assertEqual(self.press()["url"], LOOP)
+
+    def test_an_address_typed_while_the_test_ran_is_kept(self):
+        self.assertEqual(self.press(edited=NEWER)["url"], NEWER)
+
+    def test_another_client_chosen_while_the_test_ran_keeps_its_box(self):
+        self.assertEqual(self.press(kind="deluge")["url"], LAN)
+
+    def test_a_stale_answer_is_a_warning_not_a_success(self):
+        out = self.press(body={"ok": True, "chain": "", "message": "m", "saved_url": "", "stale": True})
+        self.assertEqual((out["url"], out["cls"]), (LAN, "ab-fb ab-warn"))
+
+
 class TestContinue(Step2Case):
     def test_continue_leads_to_step_three(self):
         page = self.get(wizard.PATH + "?step=3")[1]

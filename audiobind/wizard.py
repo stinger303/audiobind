@@ -203,23 +203,28 @@ def test_client(state, extra_details=()) -> dict:
 
     Whether it signed in is stored (``watcher.record_client_outcome``) for the guide's end state.
 
-    ``{"ok", "message", "chain", "details", "rule", "answered", "retried", "saved_url"}``. Never a setting's
-    value other than the two addresses: the messages are built from results, and a password is not among them.
-    ``extra_details`` are appended to a successful answer (the folder the ingest reads, and the one-folder
-    explanation)."""
+    2026-12-26-web-7: the loopback address is saved, and the outcome stored, only while the saved connection
+    settings still read as they did when the test began (checked inside each write's transaction). An address
+    corrected or saved elsewhere during the test is kept; the answer then says so and carries ``stale``.
+
+    ``{"ok", "message", "chain", "details", "rule", "answered", "retried", "saved_url", "stale"}``. Never a
+    setting's value other than the two addresses: the messages are built from results, and a password is not
+    among them. ``extra_details`` are appended to a successful answer (the folder the ingest reads, and the
+    one-folder explanation)."""
     from . import watcher
     from .config import WATCHER_TEXT_CHECKS, save_settings, set_effective
 
     set_effective(state)
+    tested = watcher.client_effective_values()  # what this test signs in with (2026-12-26-web-7)
     first = watcher.client_url()
     if not first.strip():
         return {"ok": False, "message": f"There is no address yet. Type the address of {watcher.client_label()}'s web "
                                         "page and test again.", "chain": "", "details": [], "rule": "",
-                "answered": "", "retried": False, "saved_url": ""}
+                "answered": "", "retried": False, "saved_url": "", "stale": False}
     report = watcher.probe_qbit_report()
     answer = {"ok": report["ok"], "message": _plain(report["message"]), "chain": report["chain"],
               "details": list(report["details"]), "rule": report["rule"], "answered": first if report["ok"] else "",
-              "retried": False, "saved_url": ""}
+              "retried": False, "saved_url": "", "stale": False}
     kind = watcher.client_kind()
     empty = no_login_entered(kind)
     if not report["ok"] and report["kind"] == "auth" and empty:
@@ -237,13 +242,20 @@ def test_client(state, extra_details=()) -> dict:
                 if stored:
                     # 2026-12-26-web-2: the password moves with this server-chosen address (only when it
                     # was deliverable at the saved one), in the same transaction as the address
-                    # (2026-12-26-web-3: computed from what that transaction reads)
-                    save_settings(state, {"qbit_url": stored}, follow=("qbit_pass",))
-                    set_effective(state)
-                    watcher.WATCHER.settings_changed(state)
-                    answer["saved_url"] = stored
+                    # (2026-12-26-web-3: computed from what that transaction reads); 2026-12-26-web-7: and
+                    # only while the settings are still the tested ones - never over a newer address
+                    after = save_settings(state, {"qbit_url": stored}, follow=("qbit_pass",), expect=tested)
+                    if after is None:
+                        answer["stale"] = True
+                    else:
+                        tested = after
+                        set_effective(state)
+                        watcher.WATCHER.settings_changed(state)
+                        answer["saved_url"] = stored
                 tail = (f"qBittorrent did not answer at {first}, but it did at {alt}: it shares Audiobind's network, "
-                        "so that is the address Audiobind has to use. It is saved now.")
+                        "so that is the address Audiobind has to use. " +
+                        (f"The connection settings were changed while this test ran, so {alt} was not saved: "
+                         "test again." if answer["stale"] else "It is saved now."))
                 if second["ok"]:
                     answer.update(ok=True, message=_plain(second["message"]) + ". " + tail, chain=second["chain"],
                                   details=list(second["details"]), rule=second["rule"], answered=alt)
@@ -259,8 +271,12 @@ def test_client(state, extra_details=()) -> dict:
                                      "qBittorrent is running, that the WebUI is switched on, and that this is the "
                                      "address you open its WebUI with.")
                 answer["details"] = [f"At {first}: {report['message']}.", f"At {alt}: {second['message']}."]
-    # the end of the guide shows this result, not only that the boxes are filled (2026-12-17-ux-9)
-    watcher.record_client_outcome(state, answer["ok"])
+    # the end of the guide shows this result, not only that the boxes are filled (2026-12-17-ux-9), and only
+    # for the settings it tested (2026-12-26-web-7)
+    if not answer["stale"] and not watcher.record_client_outcome(state, answer["ok"], tested=tested):
+        answer["stale"] = True
+        answer["message"] += (" The connection settings were changed while this test ran, so this result was "
+                              "not kept: test again.")
     if answer["ok"]:
         answer["details"] += list(extra_details)
     return answer
