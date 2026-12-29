@@ -9,6 +9,10 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+- Audio tags shaped "Book Title - Author" now match on the author's name alone, and co-author
+  lists compare per name, so a right book is no longer held at Low confidence over its author
+  string. A "Title: Series, Book N" suffix gets a second title reading.
+
 - Settings > Watcher now offers a second source, off by default, with an origin-bound API key
   and a one-search connection test. Automatic searches and downloads are unchanged.
 
