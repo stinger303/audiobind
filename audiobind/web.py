@@ -3215,6 +3215,12 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 abPollStart(tick, 2000);
 let lastCounts = null;
+// 2026-12-26-web-6: what the encode strip shows - whether a book encodes, which one, the queue and the
+// waiting list - read the same way from the page's AB_CTL and from an /api/state answer
+function abCtlSig(c) {
+  return JSON.stringify([!!c.running, c.current_unit || '', (c.queue && c.queue.units) || [],
+    (c.waiting || []).map(w => w.unit)]);
+}
 // F12: reads the /api/state answer tick() already fetched - it used to fetch its own every 5 s, so
 // each open tab asked twice for the same snapshot, both times through the State lock
 function abWatchState(d) {
@@ -3226,8 +3232,11 @@ function abWatchState(d) {
   // past the revision the page was built from (a conversion finished while the tab sat hidden, or before
   // the first poll with a book window open), that change is still pending: '' never equals a signature,
   // so every poll counts it as moved until the page has actually reloaded
+  // 2026-12-26-web-6: and the encode strip the page drew (AB_CTL) has to be what the answer describes: a
+  // queue entry that finished without moving the revision left a stale strip and its book hidden
   if (lastCounts === null) {
-    const behind = !!(window.AB_REV && d.rev && d.rev !== window.AB_REV);
+    const behind = !!(window.AB_REV && d.rev && d.rev !== window.AB_REV)
+      || !!(window.AB_CTL && abCtlSig(window.AB_CTL) !== abCtlSig(d));
     lastCounts = behind ? '' : sig;
     if (!behind) return false;
   }
@@ -11183,11 +11192,34 @@ def _setting_number(
     )
 
 
-def in_flight_units() -> set[str]:
-    """Paths of books waiting in the manual queue plus the one encoding right now."""
-    units = set(CONTROL.queue_snapshot()["units"])
-    if CONTROL.current_unit:
-        units.add(CONTROL.current_unit)
+def control_view() -> dict:
+    """One reading of the encoder: the book encoding, its progress, the queue and the waiting list.
+
+    2026-12-26-web-6: the library page builds its rows, its encode strip and the baseline its first poll
+    compares (AB_CTL) from this one reading. Reading CONTROL field by field let the strip and the
+    excluded rows describe different moments, and a queue entry that finished before the first poll
+    stayed on screen."""
+    current_unit = CONTROL.current_unit
+    return {
+        "running": bool(current_unit),
+        "current_unit": current_unit,
+        "current_title": CONTROL.current_title,
+        "progress": CONTROL.progress or {},
+        "queue": CONTROL.queue_snapshot(),
+        "waiting": MANUAL_QUEUE.waiting(),
+    }
+
+
+def in_flight_units(ctl: dict | None = None) -> set[str]:
+    """Paths of books waiting in the manual queue plus the one encoding right now (``ctl``: one reading)."""
+    if ctl is None:
+        units = set(CONTROL.queue_snapshot()["units"])
+        current = CONTROL.current_unit
+    else:
+        units = set(ctl["queue"]["units"])
+        current = ctl["current_unit"]
+    if current:
+        units.add(current)
     return units
 
 
@@ -12078,7 +12110,9 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     # encoder: they leave every list (the queue strip shows them instead) and
     # the visible counts stay honest
     # (the book encoding right now is no longer in the queue, so it is added here)
-    queued = in_flight_units()
+    # 2026-12-26-web-6: one reading of the encoder for the excluded rows, the strip and AB_CTL
+    ctl = control_view()
+    queued = in_flight_units(ctl)
     queued_by_status = Counter(state.statuses_of(queued).values())
     visible_total = total - sum(queued_by_status.values())
     visible_counts = {name: count - queued_by_status[name] for name, count in counts.items()}
@@ -12402,7 +12436,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             '<button class="btn warn" title="Finish the book that is encoding, then stop '
             'converting until you press Resume." data-on-click="act(\'pause\')">Pause after this '
             "book</button>"
-            if CONTROL.running
+            if ctl["running"]
             else ""  # nothing is encoding: the queue strip carries Pause/Stop while something is
         )
     )
@@ -12423,17 +12457,17 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         '<button class="btn danger" title="Abort the current conversion immediately: the '
         'partial file is discarded and the book is retried on the next scan." '
         'data-on-click="stop_now()">Stop now</button>'
-        if CONTROL.running
+        if ctl["running"]
         else ""
     )
 
     # encode strip
     queue_strip = ""
-    qsnap = CONTROL.queue_snapshot()
-    waiting = MANUAL_QUEUE.waiting()
+    qsnap = ctl["queue"]
+    waiting = ctl["waiting"]
     waiting_html = waiting_rows(state, waiting)
-    if CONTROL.running:
-        prog = CONTROL.progress or {}
+    if ctl["running"]:
+        prog = ctl["progress"]
         percent = float(prog.get("percent") or 0)
         meta_parts = []
         if prog.get("speed"):
@@ -12446,7 +12480,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             meta_parts.append("analysing - the bar appears once encoding starts")
         queue_meta = " &middot; <b>{}</b> waiting in queue".format(qsnap["count"]) if qsnap["count"] else ""
 
-        title_html = _html(CONTROL.current_title or CONTROL.current_unit)
+        title_html = _html(ctl["current_title"] or ctl["current_unit"])
         queue_strip = (
             '<section class="ab-queue" aria-label="Currently encoding">'
             '<div class="ab-label"><span class="ab-pulse"></span> Now encoding</div>'
@@ -12546,7 +12580,11 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         page_data=_data_json({"AB_QUERY": query, "AB_STATUS": status, "AB_SERIES": series,
                               "AB_SOURCE": source, "AB_PAGES": pages,
                               "AB_SORT_COLUMN": sort_column, "AB_SORT_DIR": sort_dir,
-                              "AB_REV": rev}),
+                              "AB_REV": rev,
+                              # 2026-12-26-web-6: the encode strip as drawn, the first poll's baseline
+                              "AB_CTL": {"running": ctl["running"], "current_unit": ctl["current_unit"],
+                                         "queue": {"units": ctl["queue"]["units"]},
+                                         "waiting": [{"unit": w["unit"]} for w in ctl["waiting"]]}}),
         empty_more=empty_more,
     )
 

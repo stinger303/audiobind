@@ -116,9 +116,10 @@ class TestPagesCarryNoInlineCode(unittest.TestCase):
         self.assertEqual(len(blocks), 1)
         data = json.loads(blocks[0]["text"])
         self.assertEqual(data["AB_QUERY"], "</script><b>x\"&'")
-        # P8: the filters the address carries; ux-10: AB_REV, the revision the page was built from
-        self.assertEqual(sorted(data), ["AB_PAGES", "AB_QUERY", "AB_REV", "AB_SERIES", "AB_SORT_COLUMN",
-                                        "AB_SORT_DIR", "AB_SOURCE", "AB_STATUS"])
+        # P8: the filters the address carries; ux-10: AB_REV, the revision the page was built from;
+        # 2026-12-26-web-6: AB_CTL, the encode strip it drew
+        self.assertEqual(sorted(data), ["AB_CTL", "AB_PAGES", "AB_QUERY", "AB_REV", "AB_SERIES",
+                                        "AB_SORT_COLUMN", "AB_SORT_DIR", "AB_SOURCE", "AB_STATUS"])
         self.assertNotIn("</script><b>", page)
 
     def test_assets_build_no_handler_or_style_attribute(self):

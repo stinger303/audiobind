@@ -179,7 +179,7 @@ class TickTests(unittest.TestCase):
     def run_tick(self, body: str) -> dict:
         node = shutil.which("node")
         self.assertIsNotNone(node, "node is required to run the page-script tests")
-        names = ("abAuthed", "abPatchRail", "abWatchState", "tick")
+        names = ("abAuthed", "abPatchRail", "abCtlSig", "abWatchState", "tick")
         parts = [function_source(web.SCRIPT, name) for name in names]
         with tempfile.TemporaryDirectory() as tmp:
             js = Path(tmp) / "tick.js"
@@ -254,6 +254,77 @@ await tick();
 console.log(JSON.stringify({whileOpen, after: reloads}));
 """)
         self.assertEqual(out, {"whileOpen": 0, "after": 1})
+
+    def test_a_queue_entry_that_ended_before_the_first_poll_is_not_the_baseline(self):
+        # 2026-12-26-web-6: the page drew a waiting strip for A/1 (no ab-qfill) and hid its row; the entry
+        # left the queue before the first poll without moving the revision. The empty queue used to become
+        # the baseline, so the strip stayed and the book stayed hidden. Now the page reloads.
+        out = self.run_tick("""
+window.AB_REV = 'r1';
+window.AB_CTL = {running: false, current_unit: '', queue: {units: ['A/1']}, waiting: [{unit: 'A/1'}]};
+answers = [ok({...BASE, current_unit: '', queue: {units: [], count: 0}})];
+const first = await tick();
+console.log(JSON.stringify({first, reloads}));
+""")
+        self.assertEqual(out, {"first": "active", "reloads": 1})
+
+    def test_an_encode_that_ended_before_the_first_poll_is_not_the_baseline(self):
+        # the same with the book that was encoding when the page was built: running is part of the baseline
+        out = self.run_tick("""
+window.AB_REV = 'r1';
+window.AB_CTL = {running: true, current_unit: 'A/1', queue: {units: []}, waiting: []};
+answers = [ok({...BASE, current_unit: '', queue: {units: [], count: 0}})];
+busy = true;
+const first = await tick();
+const whileOpen = reloads;
+busy = false;
+await tick();
+console.log(JSON.stringify({first, whileOpen, after: reloads}));
+""")
+        self.assertEqual(out, {"first": "active", "whileOpen": 0, "after": 1})
+
+    def test_a_first_poll_matching_the_drawn_strip_is_the_baseline(self):
+        out = self.run_tick("""
+window.AB_REV = 'r1';
+window.AB_CTL = {running: false, current_unit: '', queue: {units: ['A/1']}, waiting: [{unit: 'A/1'}]};
+const same = {...BASE, current_unit: '', queue: {units: ['A/1'], count: 1},
+              waiting: [{unit: 'A/1', action: 'convert', position: 1}]};
+answers = [ok(same)];
+const results = [await tick(), await tick()];
+console.log(JSON.stringify({reloads, results}));
+""")
+        self.assertEqual(out, {"reloads": 0, "results": ["active", "active"]})
+
+    def test_the_page_draws_its_strip_rows_and_baseline_from_one_control_reading(self):
+        from unittest import mock
+
+        from audiobind.state import State, UnitState
+
+        calls = []
+        real = web.CONTROL.queue_snapshot
+
+        def counted():
+            calls.append(1)
+            return real()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = State(Path(tmp))
+            web.CONTROL.enqueue("A/1")
+            try:
+                state.save(UnitState(path="A/0", status="review"))
+                state.save(UnitState(path="A/1", status="review", title="Queued Book"))
+                with mock.patch.object(web.CONTROL, "queue_snapshot", counted):
+                    page = web.render(state, "all")
+            finally:
+                web.CONTROL.dequeue("A/1")
+                state.close()
+        data = json.loads(page.split('id="ab-data">', 1)[1].split("</script>", 1)[0])
+        self.assertEqual(data["AB_CTL"], {"running": False, "current_unit": "", "queue": {"units": ["A/1"]},
+                                          "waiting": []})
+        self.assertEqual(len(calls), 1, "the page read the queue more than once")
+        self.assertIn("Getting ready to convert", page)
+        self.assertIn('data-path="A/0"', page)
+        self.assertNotIn('data-path="A/1"', page, "the queued book's row was drawn beside its strip")
 
     def test_the_library_page_carries_the_revision_it_was_built_from(self):
         from audiobind.state import State, UnitState
