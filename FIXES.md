@@ -1,4 +1,86 @@
-# FIXES — pass/wq-2026-12-29-core-4
+# FIXES — pass/wq-2026-12-29-core-5
+
+## 2026-12-29-core-5 — HIGH BUG — Replace approval can overwrite a different file that appeared during encoding
+
+Target `pass/wq-2026-12-29-core-5` in `/opt/data/wt-wq-2026-12-29-core-5`, base `2726c12`, fix commit
+`374cf9e`. Source `review-2026-12-29-core-cef7bd6.md`. The cited lines resolve at the base:
+`pipeline.py:744-755` takes `existing = _publication_snapshot(out_path)` and sets
+`audit.replace_approved = True`. After the encode, `_publish_recorded` takes
+`before = _publication_snapshot(folder / primary.name)` and `if audit.replace_approved:` clears
+whatever collision that new snapshot shows.
+
+**Root cause.** The approval was a bare boolean. It did not record which files it was given for.
+Suppose a file was replaced, rewritten or created at the destination during a long encode. That
+file was then backed up to `.bak-<stamp>` and swapped out under the earlier approval. The later
+identity checks (`changed while preparing` / `changed during publication`) compare against `before`.
+That is the post-encode snapshot, so they could not see the change.
+
+**What changed** (`audiobind/pipeline.py`):
+- `Audit.replace_identities`: a new field. When Replace is approved it is filled with
+  `{file name: identity}` from the `existing` snapshot: type, inode, size and mtime_ns for the
+  m4b, mp3, `cover.jpg` and `metadata.json`. It is keyed by name, because the first snapshot uses
+  the unresolved output path and `before` uses the resolved folder.
+- In `_publish_recorded`, an approved replace with a standing collision now compares `before` with
+  the approved identities. If any destination differs, publication stops before an intent is
+  created or a file is touched. A differing destination is one that was replaced, rewritten in
+  place, removed or newly created. In that case:
+  - `audit.replace_approved` is cleared;
+  - nothing is backed up;
+  - the note is `Output collision: <name> already exists, but it changed after Replace was
+    approved. Review the existing file before approving the replace again.`
+
+  The book returns to review (`rec("review", note=audit.output_collision)`). The note keeps the
+  `Output collision: X already exists,` shape, so the Replace button and
+  `queue_reconcile._COLLISION_FILE` still get the right file name.
+- If nothing changed, the approved replace proceeds exactly as before. If the collision has gone,
+  for example because the stranger's file was removed, the book is published with no approval needed.
+- `docs/known-issues.md` (Replace and convert section): one paragraph on the binding.
+
+**Tests** (new `tests/test_core5_replace_bound_to_identity.py`). It uses the `PublishCase` harness
+from `test_d1_data_safety` and calls `convert_unit(reencode=True, replace=True)`, the way the web
+`replace` action does:
+- `test_an_unchanged_destination_is_replaced_as_approved` (control: new m4b placed, the stranger's
+  bytes in the `.bak-`)
+- `test_a_file_swapped_in_during_the_encode_is_not_replaced` (`os.replace` of a new inode)
+- `test_a_file_rewritten_in_place_during_the_encode_is_not_replaced`
+- `test_a_sidecar_that_appeared_during_the_encode_is_not_approved_with_the_audio`
+
+Fails before, passes after. With HEAD's `pipeline.py` swapped back in temporarily, the new file
+gives `Ran 4 tests`, `FAILED (failures=3)`. The three change-during-encode cases fail and the control
+passes. With the fix: `python3 -m unittest tests.test_core5_replace_bound_to_identity
+tests.test_replace_and_convert` → `Ran 16 tests`, `OK`. The existing source-text tests in
+`test_replace_and_convert.py` still hold.
+
+Preflight:
+- No added line is over 110 characters.
+- `ruff check --statistics` on `pipeline.py` gives 1 E501, the same as at the base.
+- `test_docs_links`, `test_runtime_rank`, `test_title_format_token`, `test_d1_data_safety` and
+  `test_pipeline_flow`: `Ran 99 tests`, `OK`.
+
+**Gate** for `374cf9e`, on an isolated `git archive` copy
+(`python3 -I /opt/data/briefs/tools/wq_2026-12-29-core-5_gate.py 374cf9e`). The logs are in
+`/opt/data/briefs/gates/wq-2026-12-29-core-5-374cf9e/`:
+
+```
+gate for 374cf9e (isolated copy /opt/data/briefs/gates/wq-2026-12-29-core-5-374cf9e/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5213 tests in 1205.487s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+Matchbench was not run. The change does not touch matching, tiering or unit selection.
+
+**Needs decision.** None. The open question was how strict "changed" should be. It covers any
+identity difference, including an mtime-only touch of the approved file. A false refusal costs one
+more Replace click; a false approval costs someone's file. If the owner wants a looser binding,
+such as ignoring mtime, that is a deliberate relaxation for them to choose.
 
 ## 2026-12-29-core-4 — HIGH SECURITY — Startup cleanup recursively deletes unrelated 'attempt-*' directories
 
