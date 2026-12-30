@@ -1,4 +1,112 @@
-# FIXES — pass/wq-2026-12-29-core-1
+# FIXES — pass/wq-2026-12-29-core-3
+
+## 2026-12-29-core-3 — HIGH BUG — A torrent added during a scan can be converted before it finishes
+
+Target `pass/wq-2026-12-29-core-3` in `/opt/data/wt-wq-2026-12-29-core-3`, base `b492a03`, fix commit
+`731dfbd`. Source `review-2026-12-29-core-cef7bd6.md`. The cited lines resolve at the base:
+`daemon.py:163-176` calls `claims.load()` before `ingest.discover()` and passes `claims=claims` into
+`process_unit`, and `pipeline.py:1724-1738` relists only `if fresh_claims and claims.completed(unit)`.
+
+**Root cause.** A scan read qBittorrent once, before it listed the ingest folder, and never asked
+again. If the watcher handed a torrent to the client and recorded its hash after that read, the
+torrent was in neither `by_path` nor `incomplete`. `claims.deferred(unit)` was False, the scan's
+claim map was not fresh so there was no relist, and the first playable track was checked (and, with
+a matching name, converted) as the whole book. That row then blocked the complete download.
+
+**What changed**
+- `audiobind/provenance.py` `Claims`:
+  - The state reads are split out of `_read()` into `_watching()`, unchanged.
+  - `_read()` records `watched`, the set of hashes the read covered. It is set before the client
+    call, so an unset or down client is not retried for each book. It also records `done`, the
+    paths of the torrents it saw complete.
+  - New `refresh()`. It reads state only. If a hash appeared that the last read did not cover, it
+    asks the client once more: an incomplete new torrent is deferred, and a path that completed
+    only now goes into `late`. If that second read fails, the claims already read stand.
+  - New `completed_late(unit)`.
+- `audiobind/daemon.py` `scan_once`: calls `claims.refresh()` right after discovery, before the
+  deferral filter.
+- `audiobind/pipeline.py` `_process_unit`: for a scan's claim map it calls `claims.refresh()`
+  before the deferral check. A unit whose torrent completed only in a refresh is relisted through
+  `ingest.find_ingest_unit`, the same path a manual action already took. The manual path is
+  unchanged.
+- No new hash means no extra client request. `test_one_qbittorrent_read_per_scan_not_per_unit` and
+  the `calls == [[H1]]` assertions still hold.
+- Docs: `docs/acquisition.md` (watch folder paragraph) and the `provenance.py` module docstring.
+
+**Tests**: new class `TestTorrentAddedDuringAScan` in `tests/test_provenance.py`.
+- `test_a_torrent_added_before_the_folder_is_listed_waits_for_completion`: the torrent and its hash
+  land while `discover()` runs, at 30%. No row and no encode. The client is asked once, the next scan
+  still defers it, and once it is complete it converts with both files.
+- `test_a_torrent_that_finishes_after_the_first_read_is_relisted_before_conversion`: the torrent
+  completes, and its last file lands, as the second read answers. It converts with `n_files == 2`
+  and is pinned to the downloaded ASIN.
+- `test_a_hash_recorded_after_listing_still_defers_the_book_when_its_turn_comes`: the files are
+  listed, and the hash is recorded while the book before it is processed. It is still deferred.
+- `test_a_failed_second_read_keeps_the_claims_already_read`: one request, not one per book, and
+  `by_path` is kept.
+- `test_no_new_torrent_means_no_second_client_read`: a guard. It passes before and after.
+
+Fails before, passes after. The edited test file was run against a `git archive` copy of base
+`b492a03` (`/tmp/wq-2026-12-29-core-3_base.py`):
+
+```
+FAIL: test_a_hash_recorded_after_listing_still_defers_the_book_when_its_turn_comes
+AssertionError: UnitState(path='ingest:Release.Group.Vegas.Nights.2014-GRP', status='review', ... files=1 ...) is not None : a partial download was checked as a book
+FAIL: test_a_torrent_added_before_the_folder_is_listed_waits_for_completion
+AssertionError: UnitState(path='ingest:Release.Group.Vegas.Nights.2014-GRP', status='review', ... files=1 ...) is not None : a partial download was checked as a book
+FAIL: test_a_torrent_that_finishes_after_the_first_read_is_relisted_before_conversion
+AssertionError: 0 != 1
+ERROR: test_a_failed_second_read_keeps_the_claims_already_read   (no Claims.refresh at base)
+Ran 5 tests
+FAILED (failures=3, errors=1)
+```
+
+Other checks at the fix:
+- `python3 -m unittest tests.test_provenance -q` gave `OK`. The doc-reading and ingest test files
+  (13 modules, 375 tests) gave `OK`.
+- `python3 -m tests.matchbench` gave `GATE: PASS`, with 0 decision changes and 431/431 searches.
+- `ruff check --statistics` is identical to HEAD (1136 findings, 1045 E501), and no added line is
+  over 110 characters.
+
+While working, a stub `NoClaims` in `tests/test_match_batch4.py` lacked `completed_late`. The manual
+path is therefore kept exactly as it was: `completed()` is called only for a fresh map, and
+`completed_late()` only for a scan's map. The stub was not changed.
+
+**Gate** (the brief's three commands, on an isolated `git archive` copy of `731dfbd`, run by
+`/opt/data/briefs/tools/wq_2026-12-29-core-3_gate.py`; logs in
+`/opt/data/briefs/gates/wq-2026-12-29-core-3-731dfbd/`):
+
+```
+gate for 731dfbd (isolated copy /opt/data/briefs/gates/wq-2026-12-29-core-3-731dfbd/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5201 tests in 1231.545s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+**Needs decision** (the safe part is done; nothing here was guessed)
+- **The handoff window.** The watcher calls `add_torrent` first and records the hash afterwards
+  (`settle_tracker_handoff`). qBittorrent can start writing files in between. If an ingest unit is
+  processed in exactly that window, it is still unknown and is not deferred. The fix rechecks at
+  every unit, so the window is now only the time between the add and the recording. Closing it
+  fully would mean holding all ingest units while a `tracker_handoffs` row is open, or recording a
+  pending hash before the add. Both change the watcher's handoff contract, so the owner decides.
+- **The client is down for the second read.** A torrent first seen in a refresh that cannot reach
+  qBittorrent has no known path, so it is not deferred. That matches the documented behaviour when
+  the first read fails ("unclaimed, non-deferred units are matched by name this scan"). A stricter
+  rule, such as holding every unclaimed ingest unit while a new hash is unanswered, is a policy
+  call.
+- **The prefetch lookahead.** `PREFETCH.schedule(next_eligible(...))` can still do a read-only
+  catalogue lookahead for a unit that a later refresh will defer. Nothing is converted or written
+  for it; it is noted only for completeness.
+
+Not done, per the brief: no version bump, CHANGELOG, tag, push, merge, docker or deploy.
 
 ## 2026-12-29-core-1 — HIGH BUG — A crash during replacement can leave the original audiobook missing
 
