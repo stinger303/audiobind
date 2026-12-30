@@ -1,3 +1,97 @@
+# FIXES — pass/wq-2026-12-29-core-1
+
+## 2026-12-29-core-1 — HIGH BUG — A crash during replacement can leave the original audiobook missing
+
+Target `pass/wq-2026-12-29-core-1` in `/opt/data/wt-wq-2026-12-29-core-1`, base `cef7bd6`, fix commit
+`cc28504`. Source `review-2026-12-29-core-cef7bd6.md`. The cited lines resolve at the base:
+`pipeline.py:1081-1102` is the backup-then-place loop in `_publish_recorded`, and `pipeline.py:891-920`
+is the rollback in `_settle_publication`.
+
+**Root cause.** Publication renames each existing destination to its backup (`os.rename(name, backup)`)
+before it places any new file. Rollback checks every destination in `plan["writes"]` order. It raised
+`PublicationRecoveryError` at the first one it could not prove, where the backup is missing and the
+file differs from `before`. The raise came before any restore ran. Take a crash right after the
+`.m4b` was renamed to its backup, followed by another process rewriting `metadata.json` before the
+restart. Recovery reached `metadata.json` (no backup, changed), raised, and quarantined the attempt.
+The intact `.m4b` backup was never moved back, so the book was missing at its path. The in-process
+collision check at `pipeline.py:1082-1085` reaches the same rollback and had the same gap.
+
+**What changed** (`audiobind/pipeline.py` `_settle_publication`, `docs/development.md`):
+- An unprovable destination goes on an `unresolved` list instead of raising immediately.
+- Every restore that still proves itself then runs as before. That means backups whose identity
+  matches `before`, and our own new files (`before` is None, current is `expected`) that are removed.
+  The cross-filesystem copy handling and the external-replacement `conflict-` set-aside are unchanged.
+- If anything is unresolved, the folder is fsynced and `PublicationRecoveryError` is raised. Its
+  message is `Cannot restore <path>: its publication backup is missing`, once per unresolved path and
+  joined with `; `. `_recover_publications` quarantines the attempt with that reason, so the reason
+  names only the paths left for review. The staging folder is left on disk, as for any quarantine.
+- `docs/development.md` (Publication is journaled): it said a missing backup was "detected before
+  rollback changes any files". It now describes restoring the verified backups and quarantining the
+  rest.
+
+**Tests** (`tests/test_p0_08_publication.py`, which interrupts the real renames and reopens SQLite):
+- new `test_sidecar_changed_after_crash_still_restores_audio_backup` covers the brief's scenario.
+  The process dies right after `Project Hail Mary.m4b` → `.m4b.bak-*`, and `metadata.json` is then
+  rewritten. After recovery, the `.m4b` holds the original bytes again. The `.mp3` and `cover.jpg` are
+  untouched originals, and `metadata.json` keeps the outside edit. No `*.bak-*` is left over. The
+  quarantine reason names `metadata.json` but not the `.m4b`, and nothing is pending.
+- `test_missing_backup_quarantines_without_touching_files` is renamed to
+  `test_missing_backup_restores_the_rest_and_quarantines_it` and updated. It crashes after the first
+  audio placement and deletes the `metadata.json` backup. It used to assert that recovery changed no
+  file, which was exactly the old all-or-nothing behaviour this finding rejects. It now asserts that
+  `.m4b`, `.mp3` and `cover.jpg` are back to the originals, `metadata.json` is absent, and the reason
+  names only `metadata.json`. The rest of the test is kept: the other book still converts, dismiss
+  needs confirm, and dismissing leaves the files as they are. The snapshot for that last check is
+  now taken after recovery.
+
+Fails before, passes after. The edited test file was run against a `git archive` copy of base
+`cef7bd6` (`/tmp/wq-2026-12-29-core-1_failbefore.py`):
+
+```
+ERROR: test_sidecar_changed_after_crash_still_restores_audio_backup (...)
+FAIL: test_missing_backup_restores_the_rest_and_quarantines_it (...)
+AssertionError: b'updated-m4b' != b'original-m4b' : Project Hail Mary.m4b
+Ran 4 tests in 0.514s
+FAILED (failures=1, errors=1)
+exit 1
+```
+
+(At base, the ERROR is the missing original `.m4b`: `primary.read_bytes()` cannot find the file.) At
+the fix, `python3 -m unittest tests.test_p0_08_publication -v` gave `Ran 4 tests ... OK`.
+
+**Gate** (`python3 -I /opt/data/briefs/tools/wq_2026-12-29-core-1_gate.py cc28504 cef7bd6`, isolated
+git-archive copy, logs in `/opt/data/briefs/gates/wq-2026-12-29-core-1-cc28504/`):
+
+```
+gate for cc28504 (isolated copy /opt/data/briefs/gates/wq-2026-12-29-core-1-cc28504/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5196 tests in 1200.041s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+`ruff check --statistics .` is identical at `cc28504` and base `cef7bd6`: 1136 findings, including
+1045 E501, 26 I001, 19 F401, 16 B905 and 4 F541, and no `invalid-syntax`. Matchbench was not run,
+because no matching, tiering or unit-selection code changed.
+
+**For the owner (not changed, outside this finding):**
+- Quarantine is still recorded per attempt and holds the whole output folder
+  (`quarantined_publication_folders` uses the stage's parent). "Only the unresolved paths" is
+  implemented in what recovery leaves undone and in what the reason names. The folder lock is not
+  narrowed to single files. Narrowing it would change what Replace, Delete and conversion are
+  allowed to do next to an unresolved file, and that is a product decision.
+- A recovery whose only problem was an outside edit to a sidecar (for example `metadata.json`
+  rewritten by ABS) still quarantines, now with the audio restored. Whether such an edit should
+  be accepted silently is also a product decision.
+
+---
+
 # FIXES — pass/wq-2026-12-26-web-9
 
 ## 2026-12-26-web-9 — MED BUG — The ASIN field can display the previous match as the current pin
