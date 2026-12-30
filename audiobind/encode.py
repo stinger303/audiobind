@@ -858,6 +858,28 @@ def reclaim_stale_parts(root: Path | None = None) -> list[Path]:
 _ATTEMPT_OWNER = "attempt.owner"
 #: the attempt directories this process holds, and the descriptor holding each one's lock
 _ATTEMPT_CLAIMS: dict[str, int] = {}
+#: 2026-12-29-core-4: the exact name pipeline.attempt_work_dir gives an attempt (uuid4 hex). The work
+#: root may be a shared mount; nothing else under it is ever a reclaim candidate
+_ATTEMPT_NAME = re.compile(r"attempt-[0-9a-f]{32}")
+#: the claiming file's private name (renamed to _ATTEMPT_OWNER once locked)
+_ATTEMPT_CLAIMING = re.compile(re.escape(f".{_ATTEMPT_OWNER}.") + r"[0-9]+")
+
+
+def _attempt_marker(work_dir: Path) -> bytes:
+    """2026-12-29-core-4: the owner file's content, naming the directory it was written for, so the
+    reclaimer deletes only a directory Audiobind provably created - never one that merely looks like it."""
+    return f"audiobind attempt {work_dir.name}\n".encode()
+
+
+def _carries_marker(fd: int, work_dir: Path) -> bool:
+    """True when ``fd`` is a regular file holding exactly ``work_dir``'s attempt marker."""
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        expected = _attempt_marker(work_dir)
+        return os.pread(fd, len(expected) + 1, 0) == expected
+    except OSError:
+        return False
 
 
 def claim_attempt(work_dir: Path) -> None:
@@ -865,11 +887,14 @@ def claim_attempt(work_dir: Path) -> None:
 
     The lock is taken under a private name and only then renamed to ``attempt.owner``, so a reclaimer
     never finds an owner file that exists but is not yet locked (it sees no owner, and the age grace
-    keeps it away from a directory this young)."""
+    keeps it away from a directory this young). Both carry the ownership marker (2026-12-29-core-4)
+    before anything else is written, so a kill at any point leaves a directory the reclaimer can prove
+    is Audiobind's."""
     work_dir.mkdir(parents=True)
     claiming = work_dir / f".{_ATTEMPT_OWNER}.{os.getpid()}"
     fd = os.open(claiming, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
     try:
+        os.write(fd, _attempt_marker(work_dir))
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         os.rename(claiming, work_dir / _ATTEMPT_OWNER)
     except BaseException:
@@ -893,27 +918,32 @@ def reclaim_stale_attempts(root: Path | None = None) -> list[Path]:
     A hard kill (docker's SIGKILL after its grace period, the OOM killer, a power cut) skips the
     attempt's ``finally``; its scratch would otherwise stay forever. A directory whose owner file is
     locked - by this process or any other, a CLI run included - is never touched. One with no owner
-    file at all is taken only once it is older than _UNOWNED_PARTS_AGE (created before owner files
-    existed, or killed while claiming). Separate from ``reclaim_stale_parts`` on purpose: that one is
-    not run at start-up. Returns what was removed.
+    file is taken only once it is older than _UNOWNED_PARTS_AGE (killed while claiming). Separate from
+    ``reclaim_stale_parts`` on purpose: that one is not run at start-up. Returns what was removed.
+
+    2026-12-29-core-4: the work root can be a shared mount, so nothing is deleted on its name alone.
+    Only a directory named exactly as ``attempt_work_dir`` names one, whose ``attempt.owner`` carries
+    the marker written for that directory, is removed recursively. An ownerless one is removed only
+    when it is empty but for its marked claiming file (non-recursively). Everything else - an
+    unrelated ``attempt-archive``, a pre-marker directory, an empty legacy owner file - stays.
     """
     root = Path(CONFIG.work_dir if root is None else root)
     removed = []
     for attempt in sorted(root.glob("attempt-*")):
+        if not _ATTEMPT_NAME.fullmatch(attempt.name):
+            continue
         if str(attempt) in _ATTEMPT_CLAIMS or attempt.is_symlink() or not attempt.is_dir():
             continue
         try:
             fd = os.open(attempt / _ATTEMPT_OWNER, os.O_RDWR | os.O_NOFOLLOW)
         except FileNotFoundError:
-            try:
-                if time.time() - attempt.stat().st_mtime < _UNOWNED_PARTS_AGE:
-                    continue
-            except OSError:
-                continue
-            shutil.rmtree(attempt, ignore_errors=True)
-            removed.append(attempt)
+            if _reclaim_unclaimed_attempt(attempt):
+                removed.append(attempt)
             continue
         except OSError:
+            continue
+        if not _carries_marker(fd, attempt):
+            os.close(fd)  # not provably Audiobind's: never deleted
             continue
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -924,6 +954,39 @@ def reclaim_stale_attempts(root: Path | None = None) -> list[Path]:
         shutil.rmtree(attempt, ignore_errors=True)
         removed.append(attempt)
     return removed
+
+
+def _reclaim_unclaimed_attempt(attempt: Path) -> bool:
+    """An attempt killed inside ``claim_attempt``: remove it if it holds nothing but (at most) its own
+    marked claiming file and is past the age grace. Never recursive, so it cannot take anyone's data."""
+    try:
+        if time.time() - attempt.stat().st_mtime < _UNOWNED_PARTS_AGE:
+            return False
+        entries = list(attempt.iterdir())
+    except OSError:
+        return False
+    if len(entries) > 1 or any(not _ATTEMPT_CLAIMING.fullmatch(e.name) for e in entries):
+        return False
+    for entry in entries:
+        try:
+            fd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            return False
+        try:
+            if not _carries_marker(fd, attempt):
+                return False
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # a claim in progress holds it
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
+        with contextlib.suppress(FileNotFoundError):
+            entry.unlink()
+    try:
+        attempt.rmdir()
+    except OSError:
+        return False
+    return True
 
 
 def killed_by_signal(returncode: int | None) -> str:

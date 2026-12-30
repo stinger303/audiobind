@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest import mock
 
-from audiobind import daemon, encode
+from audiobind import daemon, encode, pipeline
 from audiobind.control import CONTROL
 
 OLD = time.time() - 3600
@@ -24,22 +24,31 @@ class StaleAttemptReclaim(unittest.TestCase):
         self.work.mkdir()
 
     def attempt(self, name: str, *, owner: bool = True, age: float | None = None) -> pathlib.Path:
-        """A hand-made attempt dir, as a hard-killed run leaves it (owner file present, unlocked)."""
-        path = self.work / f"attempt-{name}"
+        """A hand-made attempt dir, as a hard-killed run leaves it (marked owner file, unlocked).
+
+        ``name`` is padded to the 32 hex digits pipeline.attempt_work_dir gives a real attempt."""
+        path = self.work / f"attempt-{name.ljust(32, '0')}"
         (path / "m4b").mkdir(parents=True)
         (path / "m4b" / "book.m4b").write_bytes(b"half an encode")
         if owner:
-            (path / "attempt.owner").touch()
+            (path / "attempt.owner").write_bytes(encode._attempt_marker(path))
         when = OLD if age is None else time.time() - age
         os.utime(path, (when, when))
         return path
 
     def test_an_unlocked_attempt_is_reclaimed(self):
         killed = self.attempt("deadbeef")
-        unowned = self.attempt("0ld0ld", owner=False)  # from before owner files existed
-        self.assertEqual(encode.reclaim_stale_attempts(self.work), sorted([killed, unowned]))
+        self.assertEqual(encode.reclaim_stale_attempts(self.work), [killed])
         self.assertFalse(killed.exists())
-        self.assertFalse(unowned.exists())
+
+    def test_the_real_attempt_name_is_a_candidate(self):
+        with mock.patch.object(pipeline.CONFIG, "work_dir", self.work):
+            real = pipeline.attempt_work_dir()
+        self.assertRegex(real.name, encode._ATTEMPT_NAME)
+        encode.claim_attempt(real)
+        os.close(encode._ATTEMPT_CLAIMS.pop(str(real)))  # as a hard kill leaves it
+        os.utime(real, (OLD, OLD))
+        self.assertEqual(encode.reclaim_stale_attempts(self.work), [real])
 
     def test_a_young_unowned_attempt_is_left_alone(self):
         young = self.attempt("cafe", owner=False, age=1.0)  # being claimed this very moment
@@ -66,7 +75,7 @@ class StaleAttemptReclaim(unittest.TestCase):
         self.assertTrue((held / "m4b" / "book.m4b").exists())
 
     def test_a_claimed_attempt_is_locked_not_just_listed(self):
-        live = self.work / "attempt-11ve"
+        live = self.work / ("attempt-" + "11fe" * 8)  # a real candidate: only the lock protects it
         encode.claim_attempt(live)
         self.addCleanup(encode.release_attempt, live)
         os.utime(live, (OLD, OLD))
@@ -79,6 +88,66 @@ class StaleAttemptReclaim(unittest.TestCase):
         finally:
             encode._ATTEMPT_CLAIMS[str(live)] = fd
         self.assertTrue(live.exists())
+
+    def test_claim_writes_the_marker_for_its_own_directory(self):
+        live = self.work / ("attempt-" + "a" * 32)
+        encode.claim_attempt(live)
+        self.addCleanup(encode.release_attempt, live)
+        self.assertEqual((live / "attempt.owner").read_bytes(), encode._attempt_marker(live))
+
+    # 2026-12-29-core-4: a shared work mount's own ``attempt-*`` directories are never deleted
+
+    def old_dir(self, name: str, *files: str) -> pathlib.Path:
+        path = self.work / name
+        (path / "keep").mkdir(parents=True)
+        (path / "keep" / "photo.jpg").write_bytes(b"someone else's data")
+        for f in files:
+            (path / f).touch()
+        os.utime(path, (OLD, OLD))
+        return path
+
+    def assertKept(self, *paths):
+        self.assertEqual(encode.reclaim_stale_attempts(self.work), [])
+        for path in paths:
+            self.assertTrue((path / "keep" / "photo.jpg").exists(), path)
+
+    def test_an_unrelated_attempt_archive_is_not_deleted(self):
+        self.assertKept(self.old_dir("attempt-archive"), self.old_dir("attempt-2019"))
+
+    def test_an_unrelated_dir_with_an_owner_file_is_not_deleted(self):
+        self.assertKept(self.old_dir("attempt-archive", "attempt.owner"))
+
+    def test_an_ownerless_dir_with_contents_is_not_deleted(self):
+        # a real attempt name, but nothing proves Audiobind made it (or it predates the marker)
+        self.assertKept(self.old_dir("attempt-" + "b" * 32))
+
+    def test_an_unmarked_owner_file_is_not_proof(self):
+        empty = self.old_dir("attempt-" + "c" * 32, "attempt.owner")  # v0.26.17 wrote it empty
+        foreign = self.old_dir("attempt-" + "d" * 32)
+        (foreign / "attempt.owner").write_bytes(encode._attempt_marker(empty))  # names another dir
+        self.assertKept(empty, foreign)
+
+    def test_an_owner_symlink_or_directory_is_not_proof(self):
+        linked = self.old_dir("attempt-" + "e" * 32)
+        target = self.work / "elsewhere"
+        target.write_bytes(encode._attempt_marker(linked))
+        (linked / "attempt.owner").symlink_to(target)
+        dirred = self.old_dir("attempt-" + "f" * 32)
+        (dirred / "attempt.owner").mkdir()
+        self.assertKept(linked, dirred)
+
+    def test_a_dir_killed_while_claiming_is_reclaimed_without_recursion(self):
+        empty = self.work / ("attempt-" + "1" * 32)  # killed between mkdir and the claim
+        claiming = self.work / ("attempt-" + "2" * 32)  # killed between the write and the rename
+        unmarked = self.work / ("attempt-" + "3" * 32)
+        for path in (empty, claiming, unmarked):
+            path.mkdir()
+        (claiming / ".attempt.owner.4242").write_bytes(encode._attempt_marker(claiming))
+        (unmarked / ".attempt.owner.4243").touch()
+        for path in (empty, claiming, unmarked):
+            os.utime(path, (OLD, OLD))
+        self.assertEqual(encode.reclaim_stale_attempts(self.work), [empty, claiming])
+        self.assertTrue(unmarked.exists())
 
     def test_release_removes_the_attempt(self):
         live = self.work / "attempt-done"
