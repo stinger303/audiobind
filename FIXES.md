@@ -1,4 +1,103 @@
-# FIXES — pass/wq-2026-12-29-core-5
+# FIXES — pass/wq-2026-12-30-matching-1
+
+## 2026-12-30-matching-1 — HIGH MATCH — A download pin can move to a different book and convert at HIGH
+
+Target `pass/wq-2026-12-30-matching-1` in `/opt/data/wt-wq-2026-12-30-matching-1`, base `0b33960`, fix
+commit `5387be0`. Source `review-2026-12-30-matching-b492a03.md`. The cited code resolves at the base:
+`matching._pin_editions` builds `work_heads = heads | ({_edition_head(pin.title)} - {""})`. Its only
+check on the record fetched for the pick is
+`if not resolved.product or not runtime_ok(local_hours, resolved.product.hours, tolerance):`. The note
+in `provenance.resolved_note` (now at `provenance.py:354`) then says the pick is "the only edition
+of this book".
+
+**Root cause.** The only check that the candidate was the same work as the pin was a shared title
+head (the part before the first colon or " - "). "The Expanse: Leviathan Wakes" and "The Expanse:
+Caliban's War" share the head "the expanse" and the author. If only the second fit the files, the pin
+moved to it at HIGH. The record fetched for the pick was checked only for runtime. A record with
+another title, author, language, series position or ASIN still replaced the pin.
+
+**What changed** (`audiobind/matching.py`):
+- `_other_work(candidate, pin)` returns why the candidate is not another edition of the pin's work,
+  or "" when there is evidence that it is. It requires all of these:
+  - **Same head.** The candidate's title head equals the pin's. Matching the folder's head alone
+    is no longer enough.
+  - **Series-name heads.** If the head is a series name that either product lists, the head does
+    not name the work. The parts after the head must then share a head of their own.
+  - **Title tails.** If both titles go on past the head, the rest must be the same, or one of them
+    must only describe an edition (`_EDITION_TAIL_WORDS`: "The Complete Edition", "10th Anniversary
+    Edition", "Dramatized", ...).
+  - **Series position.** If both list a position in the same catalogue series, the positions are
+    equal. Explicit "Book N" numbers in the two titles must not be disjoint.
+  - **Box set or summary.** Neither product carries a box-set or summary marker (`markers.SCOPE` /
+    `markers.DERIVATIVE`) that the other lacks.
+- `_pin_editions`: the pick must pass `same_work`, which is the folder head, the folder author and
+  `_other_work` against the pin. The Audnex record from `match_from_asin` is then rechecked before it
+  replaces the pin. Each of these keeps the pin and lists the editions as before:
+  - the record's ASIN is not the pick's;
+  - the record fails `same_work`;
+  - `_other_work(record, pick)` finds the record and the search listing disagree;
+  - `language_penalized(record.language)` is true;
+  - `_cut_down_signal` fires on the record. This also records `edition_abridged`, so the existing
+    cut-down hold note appears.
+- The abridged-hold dict now lives in a local `hold_cut_down`, so both places share it. Its
+  behaviour is unchanged.
+- `docs/using.md`, "Discover and the wishlist": the conditions for moving a pin now say "same book,
+  not just the same title start". They give the Expanse example and describe the record recheck.
+
+**Tests** (`tests/test_edition_resolve.py`):
+- `TestAnotherWorkUnderTheSameHead`:
+  - the next book by title alone;
+  - the series name as head;
+  - another catalogue series position under the same bare title.
+- `TestResolvedRecordRechecked`: the record names another work, another author, another language,
+  another series position, a summary, or another ASIN.
+
+Fails before, passes after. At the base the 9 new tests give `Ran 26 tests`, `FAILED (failures=9)`.
+The first Expanse fixture had a 30 h pin, and the cut-down guard kept that pin anyway. I lowered it
+to 15 h so the test reaches the defect. With the fix, `python3 -m unittest
+tests.test_edition_resolve tests.test_edition_abridged` gives `Ran 49 tests`, `OK`. The World War Z
+positive cases still resolve: unit and full-scan conversion at HIGH, and the 13.95h / 5.98h / 12.15h
+note.
+
+**Gate** for `5387be0`, run in the worktree (`python3 /tmp/wq-2026-12-30-matching-1_gate.py`). The
+log is `/tmp/wq-2026-12-30-matching-1_gate.log`:
+
+```
+===== verify-page  rc=0  2s
+$ python3 docs/verify-page.py          (VERIFY_PORT=18099)
+FAILURES: none
+===== ruff gate  rc=0  0s
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+===== matchbench  rc=0  1s
+$ python3 -m tests.matchbench
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       431 catalog searches per run (baseline 431), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+===== full suite  rc=0  1213s
+$ python3 -m unittest discover -s tests -q
+Ran 5222 tests in 1210.811s
+
+OK
+```
+
+verify-page also writes `watcher test (tracker) failed: AssertionError` to stderr after `FAILURES:
+none`. It does the same on a `git archive` copy of the base `0b33960`, so this change did not cause
+it. Ruff `--statistics` is identical to the base: 1045 E501, 26 I001, 19 F401, 16 B905, 1136 total.
+No added line is over 110 characters.
+
+**Needs decision.**
+- **Edition-only words.** `_EDITION_TAIL_WORDS` is my choice of the words that may only describe an
+  edition. An edition whose title tail names something else is now held for a person. One example
+  is a 5.98 h pin "Foo: The Original" with a candidate "Foo: The Movie Tie-In". In that case the
+  editions stay listed and **Use this edition** is one click. It is no longer moved automatically.
+  Widening the list loosens the guard. That choice is the owner's.
+- **Pin title start must agree.** A download pin whose own title head differs from the folder's can
+  no longer be moved, even to a candidate that matches the folder exactly. This is the case where
+  the wrong book was downloaded. The fix treats that as the owner's call, not as a wrong edition.
+- **No note for a failed recheck.** A record that fails the recheck holds the row with the ordinary
+  "Is this the right file?" note. It gives no specific reason. Adding one would need a new stored
+  `Match` field, so I left it out of this pass.
 
 ## 2026-12-29-core-5 — HIGH BUG — Replace approval can overwrite a different file that appeared during encoding
 
