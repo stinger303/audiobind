@@ -439,8 +439,13 @@ A downloaded book is pinned to the ASIN Audiobind fetched. When the files turn o
 edition of the same book (the file is 13.9h and the pinned edition is the 6.0h abridgement), Audiobind
 searches the catalogue once for the other editions. It moves the pin to one of them by itself only when
 **all** of these agree: the edition's title (the part before a colon or " - ") is your folder's; your
-folder names an author and the edition lists that author; and it is the **only** edition of that book
-whose runtime is within the wrong-edition tolerance of your files. The note then names the edition it
+folder names an author and the edition lists that author; it is the **same book** as the pinned one,
+not just under the same title start (*The Expanse: Caliban's War* is not an edition of *The Expanse:
+Leviathan Wakes*: after the shared start the titles must agree or one only describes an edition, such
+as "The Complete Edition", and a series position, if both list one, must match); and it is the **only**
+edition of that book whose runtime is within the wrong-edition tolerance of your files. The catalogue
+record of that edition is checked again - same book, author, series position and language, and not a
+cut-down reading - before the pin moves. The note then names the edition it
 replaced, both lengths and the file's, and the book converts as usual. Otherwise the book is held as
 before, and its panel lists the other editions, each with its runtime against your files. The ones that
 fit are marked, and each has **Use this edition**. A runtime that fits is never enough by itself: an edition

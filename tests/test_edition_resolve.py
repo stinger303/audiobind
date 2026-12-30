@@ -139,6 +139,97 @@ class TestWrongWork(MatchingCase):
         self.assertEqual(match.alternates, [])
 
 
+COREY = "James S. A. Corey"
+EXPANSE = {
+    PIN: {"asin": PIN, "title": "The Expanse: Leviathan Wakes", "authors": [{"name": COREY}],
+          "runtimeLengthMin": 15 * 60, "language": "english"},
+    "B0CALIBANS": {"asin": "B0CALIBANS", "title": "The Expanse: Caliban's War", "authors": [{"name": COREY}],
+                   "runtimeLengthMin": 21 * 60, "language": "english"},
+}
+
+
+def expanse(asin, **fields):
+    raw = EXPANSE[asin]
+    return Product(asin=asin, title=raw["title"], authors=[COREY], language="english",
+                   hours=raw["runtimeLengthMin"] / 60, **fields)
+
+
+class TestAnotherWorkUnderTheSameHead(MatchingCase):
+    """2026-12-30-matching-1: a shared title head is not the same work. "The Expanse: Leviathan Wakes"
+    and "The Expanse: Caliban's War" share the head "the expanse" and the author; when only the second
+    fits the files, the pin must stay - never move to it at HIGH as "another edition"."""
+
+    def run_expanse(self, products, books=EXPANSE.get, **kwargs):
+        return self.run_match(products, the_unit=unit(COREY, "The Expanse - Leviathan Wakes"), hours=21.5,
+                              books=lambda a: books(a) or {}, **kwargs)
+
+    def assert_kept(self, match):
+        self.assertEqual(match.asin, PIN)
+        self.assertEqual(match.edition_resolved, {})
+
+    def test_the_next_book_by_title_alone_is_never_adopted(self):
+        match = self.run_expanse([expanse(PIN), expanse("B0CALIBANS")])
+        self.assert_kept(match)
+        # still offered: the owner can choose it
+        self.assertEqual(self.alt_asins(match), ["B0CALIBANS"])
+
+    def test_the_series_name_as_head_is_never_the_work(self):
+        # the head is the series the catalogue lists: the tails name the works, and they differ
+        products = [expanse(PIN, series="The Expanse", sequence="1"),
+                    expanse("B0CALIBANS", series="The Expanse", sequence="2")]
+        self.assert_kept(self.run_expanse(products))
+
+    def test_another_series_position_is_another_work(self):
+        books = dict(EXPANSE)
+        books[PIN] = {**EXPANSE[PIN], "title": "Leviathan Wakes",
+                      "seriesPrimary": {"name": "The Expanse", "position": "1"}}
+        books["B0LEVIA2ND"] = {**EXPANSE["B0CALIBANS"], "asin": "B0LEVIA2ND", "title": "Leviathan Wakes",
+                               "seriesPrimary": {"name": "The Expanse", "position": "2"}}
+        candidate = Product(asin="B0LEVIA2ND", title="Leviathan Wakes", authors=[COREY], language="english",
+                            hours=21.0, series="The Expanse", sequence="2")
+        match = self.run_match([candidate], the_unit=unit(COREY, "Leviathan Wakes"), hours=21.5,
+                               books=lambda a: books.get(a) or {})
+        self.assert_kept(match)
+
+
+class TestResolvedRecordRechecked(MatchingCase):
+    """2026-12-30-matching-1: the search listing chose the edition; the record behind it must say the
+    same work, author, language and edition before the pin moves."""
+
+    def run_record(self, **changed):
+        def books(asin):
+            raw = record(asin)
+            return {**raw, **changed} if asin == COMPLETE else raw
+        return self.run_match([product(PIN), product(COMPLETE)], books=books)
+
+    def assert_kept(self, match):
+        self.assertEqual(match.asin, PIN)
+        self.assertEqual(match.edition_resolved, {})
+        self.assertEqual(self.alt_asins(match), [COMPLETE])
+
+    def test_a_record_naming_another_work_keeps_the_pin(self):
+        self.assert_kept(self.run_record(title="World War Z: The Next Chapter"))
+
+    def test_a_record_naming_another_author_keeps_the_pin(self):
+        self.assert_kept(self.run_record(authors=[{"name": "Someone Else"}]))
+
+    def test_a_record_in_another_language_keeps_the_pin(self):
+        self.assert_kept(self.run_record(language="german"))
+
+    def test_a_record_at_another_series_position_keeps_the_pin(self):
+        def books(asin):
+            raw = record(asin)
+            position = "2" if asin == COMPLETE else "1"
+            return {**raw, "seriesPrimary": {"name": "Zombie Chronicles", "position": position}}
+        self.assert_kept(self.run_match([product(PIN), product(COMPLETE)], books=books))
+
+    def test_a_record_for_a_summary_keeps_the_pin(self):
+        self.assert_kept(self.run_record(title="World War Z: The Complete Edition (Summary)"))
+
+    def test_a_record_for_another_asin_keeps_the_pin(self):
+        self.assert_kept(self.run_record(asin="B0REDIRECT"))
+
+
 class TestUnknownAuthor(MatchingCase):
     def test_a_folder_that_names_no_author_holds_with_the_candidates_listed(self):
         match = self.run_match([product(PIN), product(COMPLETE)], the_unit=unit(author=""))

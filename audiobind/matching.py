@@ -900,6 +900,66 @@ def _edition_head(text: str) -> str:
     return norm(strip_brackets(head))
 
 
+#: 2026-12-30-matching-1: words a title's tail (after the head) may hold and still only describe an edition
+#: of the work the head names - "The Complete Edition", "10th Anniversary Edition", "Dramatized" - not
+#: name another work ("Caliban's War"). Ordinal and bare numbers count too ("10th")
+_EDITION_TAIL_WORDS = frozenset((
+    "a an the complete edition unabridged uncut special anniversary deluxe expanded revised updated extended "
+    "definitive new original dramatized dramatised dramatization dramatisation full cast audio audiobook "
+    "version production collectors remastered"
+).split())
+
+
+def _title_tail(text: str) -> str:
+    """The normalised part of a title after its head (_edition_head), brackets removed; "" when none."""
+    parts = _TITLE_HEAD_SEPARATOR.split(text or "", maxsplit=1)
+    return norm(strip_brackets(parts[1])) if len(parts) > 1 else ""
+
+
+def _edition_only_tail(tail: str) -> bool:
+    return all(w in _EDITION_TAIL_WORDS or re.fullmatch(r"\d{1,3}(?:st|nd|rd|th)?", w) for w in tail.split())
+
+
+def _series_names(product: Product) -> set[str]:
+    return {k for k in (_series_key(n) for n in (product.series_names or [product.series])) if k}
+
+
+def _other_work(candidate: Product, pin: Product) -> str:
+    """2026-12-30-matching-1: why ``candidate`` is not another edition of the work ``pin`` names, or ""
+    when the titles and the catalogue are evidence that it is. A shared title head alone is no evidence:
+    "The Expanse: Leviathan Wakes" and "The Expanse: Caliban's War" share one.
+
+    Same work needs all of: the same title head; when that head is a series name either side lists, the
+    tails (which then name the works) share a head; tails that both name something are the same or one
+    only describes an edition (_EDITION_TAIL_WORDS); the same catalogue series position when both list
+    one in the same series, and no disjoint explicit "Book N" in the titles; and neither carries a box
+    set or summary marker the other does not."""
+    head, pin_head = _edition_head(candidate.title), _edition_head(pin.title)
+    if not head or head != pin_head:
+        return "another title head"
+    tail, pin_tail = _title_tail(candidate.title), _title_tail(pin.title)
+    if _series_key(head) in _series_names(candidate) | _series_names(pin):
+        if not tail or _edition_head(tail) != _edition_head(pin_tail):
+            return "the shared head is the series name and the titles name different books in it"
+    elif (tail and pin_tail and tail != pin_tail
+          and not (_edition_only_tail(tail) or _edition_only_tail(pin_tail))):
+        return "the titles go on to name different works"
+    series = _series_key(candidate.series)
+    if series and series == _series_key(pin.series):
+        position, pin_position = _catalog_position(candidate), _catalog_position(pin)
+        if position and pin_position and position != pin_position:
+            return "another position in the series"
+    explicit, _weak = series_positions(candidate.title, candidate.subtitle)
+    pin_explicit, _weak = series_positions(pin.title, pin.subtitle)
+    if explicit and pin_explicit and not explicit & pin_explicit:
+        return "another book number in the title"
+    found = markers.edition_markers(candidate.title, candidate.subtitle)
+    wanted = markers.edition_markers(pin.title, pin.subtitle)
+    if {markers.SCOPE, markers.DERIVATIVE} & (found ^ wanted):
+        return "a box set or a summary, and the other is not"
+    return ""
+
+
 def is_abridged(product: Product) -> bool:
     """AB-EDITION-GUARD: the catalogue labels ``product`` abridged, or its title or subtitle says so
     (markers.ABRIDGED - the one vocabulary). A product that carries neither is not abridged."""
@@ -936,9 +996,12 @@ def _pin_editions(unit: BookUnit, pinned: Match, local_hours: float, resolve: bo
     With ``resolve`` the pin is replaced only when all of these hold, else it is returned as it was:
     exactly one listed edition fits the files within ``max_runtime_delta`` and no listed edition's
     runtime is unknown (so "the only one" is proven, not assumed); its title head is the folder's
-    own; the folder names an author and the candidate lists that author; and it is no knockoff and
-    carries no language penalty. A fitting runtime alone never chooses anything: the bench injects
-    runtimes, so agreement on length proves nothing about the work."""
+    own; the folder names an author and the candidate lists that author; it is the pin's work, not just
+    under the pin's title head (_other_work); and it is no knockoff and carries no language penalty.
+    The catalogue record fetched for it is then rechecked the same way - ASIN, work, series position,
+    author, language and cut-down edition - before it replaces the pin (2026-12-30-matching-1). A
+    fitting runtime alone never chooses anything: the bench injects runtimes, so agreement on length
+    proves nothing about the work."""
     tolerance = effective_val("max_runtime_delta")
     pin = pinned.product
     title = unit.title_guess
@@ -976,23 +1039,29 @@ def _pin_editions(unit: BookUnit, pinned: Match, local_hours: float, resolve: bo
     def listed(entries) -> list[dict]:
         return [_alternate(e, e["edition_hours"], local_hours) for e in entries][:PIN_EDITIONS_MAX]
 
+    def same_work(product: Product) -> bool:
+        # 2026-12-30-matching-1: the folder's own head and author, and evidence that it is the pin's work
+        return bool(_edition_head(product.title) in heads
+                    and author and norm(author) in {norm(a) for a in product.authors or []}
+                    and not _other_work(product, pin))
+
+    def hold_cut_down(product: Product, hours: float, signal: str) -> None:
+        # AB-EDITION-GUARD(-B): a download is never adopted as a cut-down reading unless the pin itself
+        # is abridged. The pin stays, the editions are still listed, the runtime gate holds the row
+        pinned.edition_abridged = {
+            "from_asin": pin.asin, "from_title": pin.title, "from_hours": pin.hours,
+            "asin": product.asin, "title": product.title, "hours": hours,
+            "file_hours": local_hours, "author": author, "signal": signal,
+        }
+
     pick = fits[0] if len(fits) == 1 and not unknown else None
     if pick is not None and not (
-        _edition_head(pick["product"].title) in heads
-        and author and norm(author) in {norm(a) for a in pick["product"].authors or []}
-        and not pick["knockoff"] and not pick["language_penalized"]
+        same_work(pick["product"]) and not pick["knockoff"] and not pick["language_penalized"]
     ):
         pick = None
     signal = _cut_down_signal(pick, pin) if resolve and pick is not None else ""
     if signal:
-        # AB-EDITION-GUARD(-B): a download is never adopted as a cut-down reading unless the pin itself
-        # is abridged. The pin stays, the editions are still listed, the runtime gate holds the row
-        picked = pick["product"]
-        pinned.edition_abridged = {
-            "from_asin": pin.asin, "from_title": pin.title, "from_hours": pin.hours,
-            "asin": picked.asin, "title": picked.title, "hours": pick["edition_hours"],
-            "file_hours": local_hours, "author": author, "signal": signal,
-        }
+        hold_cut_down(pick["product"], pick["edition_hours"], signal)
         pick = None
     if not resolve or pick is None:
         pinned.alternates = listed(pool)
@@ -1001,8 +1070,21 @@ def _pin_editions(unit: BookUnit, pinned: Match, local_hours: float, resolve: bo
         resolved = match_from_asin(pick["product"].asin, local_hours, strict=strict)
     except catalog.CatalogUnavailable:
         resolved = Match()
-    if not resolved.product or not runtime_ok(local_hours, resolved.product.hours, tolerance):
+    record = resolved.product
+    if not record or not runtime_ok(local_hours, record.hours, tolerance):
         # the record behind the pick says another length than the search did: nothing is proven
+        pinned.alternates = listed(pool)
+        return pinned
+    # 2026-12-30-matching-1: the search listing chose the pick; the record that becomes the pin must say
+    # the same - its ASIN, the pin's work (title, series position, no box set / summary), the folder's
+    # author, a wanted language, and no cut-down reading - or nothing is proven and the pin stays
+    if (record.asin != pick["product"].asin or not same_work(record) or _other_work(record, pick["product"])
+            or language_penalized(record.language)):
+        pinned.alternates = listed(pool)
+        return pinned
+    signal = _cut_down_signal({"product": record, "edition_hours": record.hours}, pin)
+    if signal:
+        hold_cut_down(record, record.hours, signal)
         pinned.alternates = listed(pool)
         return pinned
     resolved.edition_searched = True
