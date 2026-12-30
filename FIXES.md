@@ -1,4 +1,103 @@
-# FIXES — pass/wq-2026-12-30-matching-1
+# FIXES — pass/wq-2026-12-30-matching-2
+
+## 2026-12-30-matching-2 — HIGH MATCH — A numbered series folder can match the wrong volume at HIGH
+
+Target `pass/wq-2026-12-30-matching-2` in `/opt/data/wt-wq-2026-12-30-matching-2`, base `529d8d4`.
+Fix commit `19f4840`. Frozen-cache addition `6518442`. Source `review-2026-12-30-matching-b492a03.md`.
+The cited code resolves at the base. `units._guess` runs `title = SEQ_RE.sub("", title)` (now
+`units.py:1065`), and `matching.position_conflict` ends with `if not q or not c or q & c: return ""`.
+
+**Root cause.** In `Avery Writer/Realm/02 - The Kingdom` the scanner reads author `Avery Writer`,
+series `Realm` and title `The Kingdom`. The `02` is stripped and then lost.
+`series_positions` reads only "Book N" style positions and trailing numbers, and the folder name
+`02 - The Kingdom` has neither. The folder side therefore had no position, and nothing vetoed a lone
+"The Kingdom", Realm #1. With a matching runtime it graded HIGH and converted. Reproduced at the base
+with the new test: `('B0SYNR0001', 'HIGH') != ('B0SYNR0001', 'LOW')`.
+
+**What changed.**
+- `audiobind/units.py`:
+  - New field `BookUnit.series_position_guess`, stored in canonical form (`"02"` -> `"2"`,
+    `"02.5"` -> `"2.5"`).
+  - `_guess` sets it only when the unit has a series and the layout numbers the book:
+    - `Series - NN - Title`: `_SERIES_DASH_SEQ_RE` now captures the number as `seq`.
+    - A series folder whose stem starts with the number `SEQ_RE` strips: `Author/Series/NN - Title`,
+      `Lee Child/Jack Reacher/20 Make Me`, `Jack Reacher Series/17.5 High Heat`.
+  - It is not set for the volume-marker layouts. There the name already carries "Book N", which
+    `series_positions` reads.
+  - `SEQ_RE`'s own exceptions still hold: `13 Hours`, `1984` and an unnumbered `Realm/The Kingdom`
+    give no position.
+- `audiobind/matching.py`:
+  - `position_conflict` takes `series_guess` and `series_position`. The layout position is added as
+    an explicit folder position only when the candidate has a numeric catalog sequence **and**
+    `_sequence_series_is` confirms that sequence numbers the folder's series.
+  - `_sequence_series_is` is new. It uses `_series_words` / `_same_series`, the rule
+    `series_conflict` already uses. The check matters because the sequence belongs to
+    `series[0]`. A number in some other series, or no sequence at all, vetoes nothing.
+  - The veto is the existing one: ranked below candidates that are not vetoed, never corroborated
+    into first place, graded LOW, and the note names both book numbers.
+- `docs/using.md`, matching section: a paragraph on numbered books in series folders.
+
+**Tests** (`tests/test_match_m1b.py`, `TestMatching01SeriesPosition`):
+- `test_numbered_folder_in_a_series_folder_is_that_volume`:
+  - the defect, in both layouts: LOW, and the veto names Book 1 and Book 2;
+  - the right volume stays HIGH;
+  - the right volume wins over the wrong one.
+- `test_numbered_folder_position_is_only_compared_within_the_folder_series` is a guard and passes
+  at the base too. It covers another series' sequence, no sequence, and an unnumbered folder.
+- Before the fix: `Ran 11 tests`, `FAILED (failures=1)`. After: `Ran 11 tests`, `OK`. With the fix,
+  `test_match*.py` gives `Ran 312 tests`, `OK`, and `test_unit*.py` gives `Ran 65 tests`, `OK`.
+
+**Match bench.**
+- The first run on the fix said `GATE: FAIL (3)`. The cause was one lookup missing from the frozen
+  cache, `https://api.audnex.us/books/B0FXYGQBXT?region=us`, on the out-of-scope row
+  `Jack Reacher Series/17.5 High Heat`.
+- The new position vetoes the Jack Reacher volumes in that pool: Books 1, 2, 4, 5, 8, 17 and 31,
+  against the folder's 17.5. All of those vetoes are correct. They move an unrelated hit, "Mile High
+  Heat" by Sarah Blue, into the corroboration window.
+- `python3 -m tests.matchbench refresh` added that one answer (349 -> 350 responses). It is a real
+  record, 464 min, consistent with its search listing. It is committed alone as `6518442`, as
+  `docs/match-testing.md` asks.
+- The bench then gives `GATE: PASS` with `0 decision change(s)`. The row is still NONE -> review.
+  `baseline.csv` was not touched and no `accept` was run.
+
+**Gate** for `6518442` on an isolated `git archive` copy
+(`python3 -I /opt/data/briefs/tools/wq_2026-12-30-matching-2_gate.py 6518442 529d8d4`). The logs are
+in `/opt/data/briefs/gates/wq-2026-12-30-matching-2-6518442/`:
+
+```
+preflight: 0 added .py/.md line(s) over 110 chars
+$ python3 -m unittest discover -s tests -q
+  Ran 5224 tests in 1213.363s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+$ python3 -m tests.matchbench
+    baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  GATE: PASS
+  (exit 0)
+```
+
+Ruff `--statistics` is identical on the base and the head: 1045 E501, 26 I001, 19 F401, 16 B905,
+14 UP031, 4 F541, and the same smaller counts. There are no `invalid-syntax` findings.
+
+**Needs decision.**
+- **Frozen-cache refresh.** `docs/match-testing.md` calls a refresh "a reviewed act". Commit
+  `6518442` adds one Audnex answer and nothing else. Please review it, or drop it and refresh
+  yourself. Without it the bench gate fails on a cache miss, not on a decision.
+- **Reading order versus catalog order.** A leading folder number is taken as the catalog series
+  position. A library numbered in reading order rather than Audible's order, for example a
+  chronological Narnia, now has its exact-title matches graded LOW. They wait in Review with
+  both numbers named. This errs toward review, never toward a wrong conversion. Loosening it
+  (for example ignoring the layout position when the title is exact) is your call.
+- **Not widened.** The layout position feeds only the wrong-volume veto. It does not feed
+  `_series_promotion`, which still needs an explicit "Book N". It also does not feed the
+  local-index `position` in `pipeline._index_evidence`. Both would change what gets published or
+  suggested, so I left them for a separate decision.
 
 ## 2026-12-30-matching-1 — HIGH MATCH — A download pin can move to a different book and convert at HIGH
 
