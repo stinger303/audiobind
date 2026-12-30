@@ -27388,6 +27388,33 @@
 "subtitle": "Dungeon Crawler Carl, Book 8",
 "title": "A Parade of Horribles"
 },
+"https://api.audnex.us/books/B0FXYGQBXT?region=us": {
+"asin": "B0FXYGQBXT",
+"authors": [
+{
+"asin": "B09DHZ1YW6",
+"name": "Sarah Blue"
+}
+],
+"language": "english",
+"narrators": [
+{
+"name": "Gabriel De Leon"
+},
+{
+"name": "Amy Hall"
+}
+],
+"publisherName": "Tantor Media",
+"releaseDate": "2026-04-21T00:00:00.000Z",
+"runtimeLengthMin": 464,
+"seriesPrimary": {
+"asin": "B0FY3NGFVF",
+"name": "Heat Cute Omegaverse",
+"position": "1"
+},
+"title": "Mile High Heat"
+},
 "https://api.audnex.us/books/B0GJL27JL2?region=us": null,
 "https://api.audnex.us/books/B0GL9748LQ?region=us": {
 "asin": "B0GL9748LQ",
