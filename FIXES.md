@@ -1,4 +1,103 @@
-# FIXES — pass/wq-2026-12-30-matching-2
+# FIXES — pass/wq-2026-12-30-matching-4
+
+## 2026-12-30-matching-4 — HIGH MATCH — A single installment can pass as the complete audiobook
+
+Target `pass/wq-2026-12-30-matching-4` in `/opt/data/wt-wq-2026-12-30-matching-4`, base `96a3e3e`.
+Fix commit `261efd6`. Source `review-2026-12-30-matching-b492a03.md`. The cited code resolves at
+the base: `matching.catalog_titles` runs `for v in (t, strip_brackets(t)):` and `series._PART_TITLE_RE`
+starts with `r"\b\d+\s+of\s+\d+\b"`.
+
+**Root cause.** The series shelf (`series.is_part_title`) lists "The Kingdom (1 of 3)" as a part.
+The matcher never read that marker. `strip_brackets` drops the `(1 of 3)` group before scoring, so
+the part scored title 1.00 against a folder naming the whole book. With agreeing author and runtime
+it graded HIGH and would convert. Reproduced at the base with the new tests: a lone
+`Chronicles of the Northern Kingdom (1 of 3)`, or the plain title with subtitle `Part 2 of 4`, gave
+`'HIGH' != 'LOW'`. The pipeline run gave the note `'dry run - nothing written'` with no hold.
+
+**What changed.**
+- `audiobind/markers.py`: the one installment detector. It has `INSTALLMENT_PATTERN`
+  (`\b(\d+)\s+of\s+(\d+)\b`, the shelf's pattern with capture groups), `installments(*texts)`
+  returning the `(N, M)` pairs, and `installment_mismatch(wanted, found)`. It is deliberately kept
+  out of `_PATTERNS`. `edition_mismatch` is symmetric and `tracker.py` uses it, so a folder that
+  names a position such as "Book 3 of 7" must not cast doubt on every whole-book hit.
+- `audiobind/series.py`: `_PART_TITLE_RE` is built from `markers.INSTALLMENT_PATTERN`. The
+  adaptation alternatives are unchanged, so `is_part_title` gives the same answers.
+- `audiobind/matching.py` (`_search_match`): the folder's installments are read from the same
+  original words as the edition markers. A candidate whose title or subtitle names an installment
+  gets an `edition_conflict` unless the folder names that same installment, and only if no other
+  edition marker already conflicts. That reuses the existing path: the part is ranked below a
+  whole-book candidate, it is never corroborated into first place, it is graded LOW, and the
+  pipeline note ends `- graded LOW, not converted automatically`. The note is "catalog hit is a
+  single installment (1 of 3) of the book and your folder names the whole work". When the folder
+  names another part it is "catalog hit is installment 1 of 3 and your folder says 2 of 3".
+- Docs: a paragraph in `docs/using.md` (matching section), and in `docs/match-testing.md` the E
+  `edition` reason now covers the installment.
+
+**Tests.** The new file `tests/test_match_installment.py` has 8 tests:
+- parts in `(1 of 3)`, `[2 of 3]` and `, Part 1 of 2` form, plus a dramatized part for a folder
+  that names the adaptation, are held at LOW;
+- an installment in the subtitle is held;
+- the whole book wins over its part in either catalog order;
+- a folder naming the same installment is not held, and a folder naming another one is held;
+- a whole book stays HIGH;
+- `series.is_part_title` and `markers.installments` agree, and ordinary titles are not parts;
+- the pipeline note names the installment, and the book goes to `review` without converting.
+
+Before the fix: `Ran 8 tests`, `FAILED (failures=7, errors=12)`. After: with `test_match_gates`
+and `test_series_slots`, `Ran 58 tests`, `OK`. The doc-reading tests (`test_book_tabs_doc`,
+`test_csrf`, `test_matchbench`) plus those three files: `Ran 136 tests`, `OK`.
+
+**Match bench** (`python3 -m tests.matchbench`, on the fix tree before commit):
+```
+MATCH BENCH  audiobind 0.26.18-dev2  ·  corpus 123 real rows + 55 adversarial cases  ·  frozen catalog 350 responses (314 used, 0 missing)
+D grade safety      wrong@HIGH 0 (known defects 2)   wrong@MEDIUM 0   wrong@LOW/COLL 5   right@HIGH 61   right@MEDIUM 0   right but LOW 38
+F decision          would_convert_wrong 0   would_hold_wrong 0   held a wrong pick 0   unverified writes 0   runtime unknown 0   (if AUTO_CONVERT=medium: wrong writes 0)
+  adversarial       45/55 meet the spec; known gaps 10 (still failing: 10); wrong@HIGH 1; would_convert_wrong 1 (held a wrong pick 0)
+  baseline          0 decision change(s), 0 regression(s), 0 score-only drift, 0 new wrong pick(s)
+  search cost       431 catalog searches per run (baseline 431), 0 row(s) moved - score-only, never fails the gate
+GATE: PASS
+```
+The adversarial wrong@HIGH is the existing known gap `regional_edition_unreachable_runtime_agrees`,
+not something this fix touches. Every `N of M` string in the bench data and the frozen cache is a
+dramatized-adaptation part (Red Rising, Golden Son, Light Bringer, Theft of Swords, and in
+random200: Warbreaker, Dark Age, Beyond the Shadows, Elantris). None of them is a pick the change
+moves.
+
+**Gate** on `261efd6`. Full log: `/opt/data/briefs/gates/wq-2026-12-30-matching-4-261efd6/gate.log`.
+```
+$ python3 -m unittest discover -s tests -q
+Ran 5232 tests in 1212.363s
+
+OK
+[exit 0, 1214s]
+
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+FAILURES: none
+[exit 0, 2s]
+
+$ ruff check --select E9,F63,F7,F82 .
+All checks passed!
+[exit 0, 0s]
+```
+Running `ruff check --statistics .` on the branch and on the base `96a3e3e` gives identical
+results: 1136 findings each (1045 E501, 26 I001, 19 F401, 16 B905, 4 F541, and so on), with zero
+invalid-syntax. No added line is over 110 characters. ruff is off PATH in the sandbox, so it was run
+as `/home/hermes/.hermes/home/.local/bin/ruff` by `/tmp/wq-2026-12-30-matching-4_gate.py`.
+
+**Needs decision (owner).**
+1. A whole book whose catalog title or subtitle reads "Book 1 of 3" would now be held at LOW for
+   a plain folder. The shelf's pattern cannot tell a series position from a split. There is no such
+   title in the bench data or the frozen cache. Excluding `Book|Volume N of M` would change what the
+   shelf lists as a part too, so that is left to you.
+2. The reverse direction is not held by this rule: a folder that names "(1 of 3)" with a
+   whole-book pick. The runtime gate normally catches that case (a third of the runtime). Say if
+   you want it held explicitly.
+3. Word-numbered splits ("Part One", and the known defect "King and Maxwell Part 1", a half of a
+   split edition) do not match `N of M` and are unchanged. It is still listed in
+   `known_defects.csv` and suggests at LOW → review.
+4. Related and not changed: the adversarial known gaps `production_split_dramatization_tie` and
+   `volume_vs_book_subtitle` (`_work_title` keeps the `(1 of 2)` group, so a part ties the plain
+   edition on margin). The bench still reports both as failing gaps.
 
 ## 2026-12-30-matching-2 — HIGH MATCH — A numbered series folder can match the wrong volume at HIGH
 
