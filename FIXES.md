@@ -1,4 +1,104 @@
-# FIXES — pass/wq-2026-12-29-core-3
+# FIXES — pass/wq-2026-12-29-core-4
+
+## 2026-12-29-core-4 — HIGH SECURITY — Startup cleanup recursively deletes unrelated 'attempt-*' directories
+
+Target `pass/wq-2026-12-29-core-4` in `/opt/data/wt-wq-2026-12-29-core-4`, base `85eaadb`, fix commit
+`6551715`. Source `review-2026-12-29-core-cef7bd6.md`. The cited lines resolve at the base:
+`daemon.py:330-332` calls `encode.reclaim_stale_attempts()` at start-up, `encode.py:902-925` globs
+`root.glob("attempt-*")` and `shutil.rmtree`s any ownerless directory older than `_UNOWNED_PARTS_AGE`
+(60 s), and `pipeline.py:664-666` names attempts `f"attempt-{uuid.uuid4().hex}"`.
+
+**Root cause.** The reclaimer decided ownership from the directory name alone. A directory without
+an owner file was assumed to be a pre-owner-file attempt and deleted recursively. So an unrelated
+`attempt-archive` on a shared work mount lost its contents on the first start more than 60 s after
+it was last modified. An empty `attempt.owner` file in any `attempt-*` directory counted as proof too.
+
+**What changed** (`audiobind/encode.py` only):
+- `_ATTEMPT_NAME`: a candidate must be named exactly `attempt-<32 lowercase hex>`, the name
+  `attempt_work_dir` gives an attempt. Anything else under the work root is skipped before any
+  open or stat.
+- `_attempt_marker(work_dir)`: `b"audiobind attempt <dir name>\n"`. `claim_attempt` writes it into the
+  claiming file before taking the flock and renaming the file to `attempt.owner`. So every attempt
+  Audiobind creates, including one killed mid-claim, carries a marker that names its own directory.
+- `_carries_marker(fd, dir)`: the owner must be a regular file (fstat, opened `O_NOFOLLOW`) whose
+  entire content is that directory's marker. A symlink, a directory, an empty file, or a marker
+  naming another directory fails.
+- `reclaim_stale_attempts`: recursive removal only for a correctly named directory whose
+  `attempt.owner` passes `_carries_marker` and is unlocked. The live-lock check is unchanged.
+- `_reclaim_unclaimed_attempt`: a directory with no `attempt.owner` (killed inside `claim_attempt`)
+  is removed only when all of these hold:
+  - it is older than the grace period;
+  - it holds nothing, or exactly one `.attempt.owner.<pid>` file that carries its marker and is not
+    locked.
+  
+  Removal is that file's `unlink` plus `rmdir`, never `rmtree`, so it cannot take anyone's data.
+- No doc described the reclaimer (`grep -rn reclaim docs/` finds nothing), so no doc change.
+  Docstrings are updated.
+
+**Tests** (`tests/test_audit_top5_scratch.py`):
+- The `attempt()` helper now uses real 32-hex names and writes the marker.
+- The old assertion that an ownerless directory with contents is reclaimed is removed. That case is
+  the bug.
+- `test_a_claimed_attempt_is_locked_not_just_listed` now uses a valid name. With `attempt-11ve` it
+  would pass on the name filter and never reach the lock.
+- New tests:
+  - `test_an_unrelated_attempt_archive_is_not_deleted` (`attempt-archive`, `attempt-2019`)
+  - `test_an_unrelated_dir_with_an_owner_file_is_not_deleted`
+  - `test_an_ownerless_dir_with_contents_is_not_deleted`
+  - `test_an_unmarked_owner_file_is_not_proof` (empty owner, and a marker naming another directory)
+  - `test_an_owner_symlink_or_directory_is_not_proof`
+  - `test_a_dir_killed_while_claiming_is_reclaimed_without_recursion` (empty and marked-claiming
+    directories are reclaimed; an unmarked claiming file is not)
+  - `test_claim_writes_the_marker_for_its_own_directory`
+  - `test_the_real_attempt_name_is_a_candidate` (`pipeline.attempt_work_dir()` round-trip)
+
+After the change: `python3 -m unittest tests.test_audit_top5_scratch -v`, `Ran 18 tests`, `OK`.
+
+Fails before, passes after. The edited test file was run against HEAD's `encode.py` in a temp copy
+(`/opt/data/briefs/tools/wq_2026-12-29-core-4_failbefore.py HEAD`). The three FAILs are the reported
+deletion. The ERRORs come from the new `encode._attempt_marker`, which does not exist at base:
+
+```
+FAIL: test_an_ownerless_dir_with_contents_is_not_deleted
+FAIL: test_an_unrelated_attempt_archive_is_not_deleted
+FAIL: test_an_unrelated_dir_with_an_owner_file_is_not_deleted
+ERROR: (7 tests calling encode._attempt_marker)
+Ran 18 tests in 0.034s
+FAILED (failures=3, errors=7)
+```
+
+**Gate** on `6551715` in an isolated `git archive` copy
+(`/opt/data/briefs/tools/wq_2026-12-29-core-4_gate.py`). Logs are in
+`/opt/data/briefs/gates/wq-2026-12-29-core-4-6551715/`.
+
+```
+gate for 6551715 (isolated copy /opt/data/briefs/gates/wq-2026-12-29-core-4-6551715/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5209 tests in 1204.089s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+Preflight on the same sha found no added line over 110 characters. `ruff check --statistics` on the
+changed `.py` files gives the same counts at the parent and at the fix (2 E501, 2 B905, 1 I001), so
+there is no new drift. Matchbench was not run: matching, tiering and unit selection are untouched.
+
+**Needs decision (owner)**
+- **Leftover scratch from before this fix.** Two kinds of directory are now left in place and never
+  reclaimed:
+  - one created before owner files existed;
+  - one hard-killed under v0.26.17–this fix, whose `attempt.owner` was written empty.
+
+  This is the safe choice: the marker is the only proof. The cost is that such scratch stays on the
+  work disk until someone removes it by hand. One option is to accept an empty `attempt.owner` in a
+  correctly named `attempt-<32 hex>` directory as legacy proof. That is a weaker test than the
+  reviewer asked for, so it is left for you to decide.
 
 ## 2026-12-29-core-3 — HIGH BUG — A torrent added during a scan can be converted before it finishes
 
