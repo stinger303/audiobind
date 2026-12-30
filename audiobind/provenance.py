@@ -31,6 +31,11 @@ recorded incomplete path is read, so the torrent is still asked about in the sam
 files stay deferred until qBittorrent reports it complete. A finished torrent without a row pins nothing.
 qBittorrent being down, unconfigured or answering badly gives an empty claim map and one log line;
 known incomplete paths stay deferred. A unit with no claim or known incomplete path behaves as before.
+
+2026-12-29-core-3: the scan reads the client before it lists the folder, so a torrent handed to the
+client after that read is in no map. ``Claims.refresh()`` reads state again after discovery and before
+each ingest unit; only a hash the last read did not cover sends a second request, and a path that
+completed only then is relisted before it is checked.
 """
 
 from __future__ import annotations
@@ -108,6 +113,12 @@ class Claims:
         self.by_path: dict[str, list[dict]] = {}
         #: active wishlist torrent's meta key -> last known incomplete relative path
         self.incomplete: dict[str, str] = {}
+        #: 2026-12-29-core-3: every torrent hash the last client read covered, and the paths of those
+        #: it reported complete - a torrent handed to the client after that read is in neither
+        self.watched: set[str] = set()
+        self.done: dict[str, str] = {}
+        #: paths that completed only in a refresh(): their files may have been listed before then
+        self.late: set[str] = set()
 
     # ------------------------------------------------------------------ building
     def load(self) -> None:
@@ -121,7 +132,8 @@ class Claims:
                         "unclaimed, non-deferred units are matched by name this scan", exc)
             self.by_path = {}
 
-    def _read(self) -> dict[str, list[dict]]:
+    def _watching(self) -> tuple[list[dict], set[str], dict[str, str], dict[str, str]]:
+        """(claiming rows, their hashes, recorded incomplete paths, tracked torrents) from state."""
         rows = [r for r in self.state.wishlist_all()
                 if r["status"] in CLAIMING_STATES and (r.get("torrent_hash") or "").strip()]
         hashes = {r["torrent_hash"].strip().lower() for r in rows}
@@ -130,11 +142,46 @@ class Claims:
         recorded = {k: v for k, v in self.state.get_meta_prefixed(INCOMPLETE_PREFIX).items() if v}
         tracked = {k[len(TRACKED_TORRENT_PREFIX):]: k
                    for k, v in self.state.get_meta_prefixed(TRACKED_TORRENT_PREFIX).items() if v}
+        return rows, hashes, recorded, tracked
+
+    def refresh(self) -> bool:
+        """2026-12-29-core-3: re-read the client when a torrent was handed to it after load().
+
+        A scan loads before it lists the ingest folder; a torrent added in between was in no map, so
+        its first playable track read as a finished book. Only state is read unless a hash appeared
+        that the last client read did not cover - then the client is asked again, the new torrent's
+        path is deferred while incomplete, and a path that completed only now is kept in ``late``
+        (its files may have been listed before it finished; the caller relists them). True when the
+        client was read again."""
+        if not self._loaded:
+            self.load()
+            return False
+        try:
+            _rows, hashes, recorded, tracked = self._watching()
+        except Exception as exc:  # noqa: BLE001 - the snapshot already taken still applies
+            log.warning("provenance: could not re-read wishlist downloads (%s)", exc)
+            return False
+        if not (hashes | {k[len(INCOMPLETE_PREFIX):] for k in recorded} | set(tracked)) - self.watched:
+            return False
+        before = dict(self.done)
+        try:
+            self.by_path = self._read()
+        except Exception as exc:  # noqa: BLE001 - the claims already read stand for this scan
+            log.warning("provenance: could not ask about a download sent during this scan (%s)", exc)
+            return False
+        self.late.update(rel for digest, rel in self.done.items() if before.get(digest) != rel)
+        return True
+
+    def _read(self) -> dict[str, list[dict]]:
+        rows, hashes, recorded, tracked = self._watching()
         orphans = sorted(({k[len(INCOMPLETE_PREFIX):] for k in recorded} | set(tracked)) - hashes)
         if not rows and not orphans:
             return {}  # nothing was downloaded for the wishlist: no reason to ask qBittorrent anything
         keys = {digest: INCOMPLETE_PREFIX + digest for digest in hashes | set(orphans)}
         self.incomplete = recorded
+        # 2026-12-29-core-3: refresh() asks again only for a hash not covered here - once, even when
+        # the client is unset or down (known incomplete paths stay deferred either way)
+        self.watched = set(keys)
         if watcher.client_kind() != "qbittorrent" or not watcher.qbit_url().strip():
             log.info("provenance: no qBittorrent address set - wishlist downloads are matched by name only")
             return {}
@@ -159,6 +206,8 @@ class Claims:
                 if rel and self.incomplete.get(key) != rel:
                     self.incomplete[key] = updates[key] = rel
                 continue
+            if rel:
+                self.done[digest] = rel
             if self.incomplete.pop(key, None):
                 updates[key] = None
             if digest in tracked:
@@ -184,6 +233,10 @@ class Claims:
         """A torrent was confirmed complete in this unit's path."""
         self.load()
         return self._overlaps(unit, self.by_path)
+
+    def completed_late(self, unit) -> bool:
+        """A torrent in this unit's path completed only in a refresh(), after the folder was listed."""
+        return self._overlaps(unit, self.late)
 
     @staticmethod
     def _overlaps(unit, paths) -> bool:

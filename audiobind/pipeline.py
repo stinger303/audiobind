@@ -1732,11 +1732,16 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         fresh_claims = claims is None
         if fresh_claims:
             claims = provenance.Claims(state)
+        else:
+            # 2026-12-29-core-3: this scan's map was read before the folder was listed, and books
+            # before this one took time - a torrent handed to the client since is asked about now
+            claims.refresh()
         if claims.deferred(unit):
             log("  download incomplete - waiting for completion")
             return Audit(unit=unit, action="deferred")
-        if fresh_claims and claims.completed(unit):
-            # A manual action may have listed the files before the completion query.
+        if claims.completed(unit) if fresh_claims else claims.completed_late(unit):
+            # A manual action may have listed the files before the completion query; so may a
+            # scan, for a torrent that completed after its first read.
             fresh = ingest.find_ingest_unit(unit.state_key)
             if fresh is None:
                 log("  watch folder unit changed - skipped until the next scan")

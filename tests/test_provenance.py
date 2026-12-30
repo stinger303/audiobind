@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from audiobind import catalog, daemon, encode, pipeline, prefetch, watcher
+from audiobind import catalog, daemon, encode, pipeline, prefetch, provenance, watcher
 from audiobind.catalog import Product
 from audiobind.clients.base import ClientError
 from audiobind.clients.qbittorrent import QbitClient
@@ -669,6 +669,93 @@ class TestIncompleteTorrentOutlivesItsWishlistRow(ProvenanceCase):
         again = FakeClient({H1: place()})
         self.scan_with(again)
         self.assertEqual(again.calls, [])
+
+
+class TestTorrentAddedDuringAScan(ProvenanceCase):
+    """2026-12-29-core-3: the scan reads the client before it lists the ingest folder. A torrent the
+    watcher hands to qBittorrent in between was in no claim map, so its first playable track was
+    converted as the whole book and that row blocked the complete download later."""
+
+    def added_while_listing(self, files=("01.mp3",)):
+        """discover() runs just after the watcher added the torrent and recorded its hash."""
+        real = daemon.ingest.discover
+
+        def discover():
+            self.add_torrent(FOLDER, files=files)
+            self.want(status="downloading")
+            return real()
+
+        return mock.patch.object(daemon.ingest, "discover", side_effect=discover)
+
+    def test_a_torrent_added_before_the_folder_is_listed_waits_for_completion(self):
+        client = FakeClient({H1: place(progress=0.3)})
+        with self.added_while_listing():
+            summary = self.scan_with(client)
+        self.assertIsNone(self.row(), "a partial download was checked as a book")
+        self.assertEqual(self.encode_calls, [])
+        self.assertEqual(summary["converted"], 0)
+        self.assertEqual(client.calls, [[H1]], "the new torrent is asked about once")
+        # the next scan still defers it, then converts it once the client says it is complete
+        self.scan_with(FakeClient({H1: place(progress=0.8)}))
+        self.assertIsNone(self.row())
+        self.add_torrent(FOLDER, files=("02.mp3",))
+        self.assertEqual(self.scan_with(FakeClient({H1: place()}))["converted"], 1)
+        self.assertEqual(self.encode_calls[0]["unit"].n_files, 2)
+
+    def test_a_torrent_that_finishes_after_the_first_read_is_relisted_before_conversion(self):
+        complete = FakeClient({H1: place()})
+        read_places = complete.places
+
+        def finish(hashes):
+            self.add_torrent(FOLDER, files=("02.mp3",))  # the last file lands as the client answers
+            return read_places(hashes)
+
+        with self.added_while_listing(), mock.patch.object(complete, "places", side_effect=finish):
+            summary = self.scan_with(complete)
+        self.assertEqual(summary["converted"], 1)
+        self.assertEqual(len(self.encode_calls), 1)
+        self.assertEqual(self.encode_calls[0]["unit"].n_files, 2, "converted from the first listing")
+        self.assertEqual(self.state.get_asin_override(KEY), ASIN)
+
+    def test_a_hash_recorded_after_listing_still_defers_the_book_when_its_turn_comes(self):
+        # the files were on disk when the folder was listed; the hash landed while a book before it ran
+        self.add_torrent("Another.Folder.2020", files=("x.mp3",))
+        self.add_torrent(FOLDER, files=("01.mp3",))
+        real = daemon.process_unit
+
+        def process(state, unit, **kw):
+            audit = real(state, unit, **kw)
+            if unit.state_key == "ingest:Another.Folder.2020":
+                self.want(status="downloading")
+            return audit
+
+        client = FakeClient({H1: place(progress=0.3)})
+        with mock.patch.object(daemon, "process_unit", side_effect=process):
+            self.scan_with(client)
+        self.assertIsNotNone(self.row("ingest:Another.Folder.2020"))
+        self.assertIsNone(self.row(), "a partial download was checked as a book")
+        self.assertEqual(client.calls, [[H1]])
+
+    def test_a_failed_second_read_keeps_the_claims_already_read(self):
+        self.want()
+        claims = provenance.Claims(self.state)
+        with mock.patch.object(watcher, "make_client", return_value=FakeClient({H1: place()})):
+            claims.load()
+        self.want(asin=OTHER, title="Other", digest=H2, status="downloading")
+        down = FakeClient(error=ClientError("unavailable"))
+        with mock.patch.object(watcher, "make_client", return_value=down):
+            self.assertFalse(claims.refresh())
+            self.assertFalse(claims.refresh(), "asked once, not once per book")
+        self.assertEqual(len(down.calls), 1)
+        self.assertEqual(list(claims.by_path), [FOLDER])
+
+    def test_no_new_torrent_means_no_second_client_read(self):
+        self.add_torrent(FOLDER)
+        self.add_torrent("Another.Folder.2020", files=("x.mp3",))
+        self.want(status="downloading")
+        client = FakeClient({H1: place(progress=0.5)})
+        self.scan_with(client)
+        self.assertEqual(client.calls, [[H1]])
 
 
 class TestStorage(unittest.TestCase):

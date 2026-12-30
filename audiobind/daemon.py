@@ -171,6 +171,9 @@ def scan_once(state: State, force: bool = False) -> dict:
     ingest_units = skip_dismissed(state, ingest_units)
     claims.units = ingest_units
     if ingest_units:
+        # 2026-12-29-core-3: a torrent handed to the client after load() is in no map yet - ask again
+        # about it before these paths are trusted (process_unit relists one that finished meanwhile)
+        claims.refresh()
         log.info("watch folder: %d unit(s) in %s", len(ingest_units), ingest.ingest_root())
         for unit in ingest_units:
             if claims.deferred(unit):

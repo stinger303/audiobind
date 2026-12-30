@@ -27,7 +27,9 @@ downloader's "completed" folder). For wishlist torrents whose paths qBittorrent 
 defers incomplete downloads until the client reports 100% completion, then discovers their files
 again. Known incomplete paths remain deferred if the client is unavailable. A torrent keeps being
 watched after its wishlist row is removed (another copy reached the library, or you removed it) or
-re-queued, until the client reports it complete. Wishlist acquisition
+re-queued, until the client reports it complete. A torrent the wishlist sends while a scan is
+running is asked about before its folder is checked, so it waits too; one that finished in the
+meantime is listed again before conversion. Wishlist acquisition
 (below) is optional.
 
 ## Second source
