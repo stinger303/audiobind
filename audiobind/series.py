@@ -37,7 +37,7 @@ from collections import Counter, deque
 from functools import cmp_to_key
 from pathlib import Path
 
-from . import catalog, catalog_index, matching
+from . import catalog, catalog_index, markers, matching
 from . import overrides as overrides_mod
 from .config import CONFIG
 from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, key_source
@@ -195,8 +195,8 @@ def group_rows(rows: list[dict]) -> dict[str, dict]:
 #: a title that names a part of a book or a separate production, not the book itself. Deliberately
 #: no "abridged": Audible's own abridged labels are unreliable (the complete World War Z carries one)
 _PART_TITLE_RE = re.compile(
-    r"\b\d+\s+of\s+\d+\b"  # "(1 of 3)", "Part 2 of 4"
-    r"|\bdramati[sz]ed\s+adaptation\b|\bfull[\s-]+cast\b|\bgraphic\s*audio\b"
+    markers.INSTALLMENT_PATTERN  # "(1 of 3)", "Part 2 of 4" - shared with matching (2026-12-30-matching-4)
+    + r"|\bdramati[sz]ed\s+adaptation\b|\bfull[\s-]+cast\b|\bgraphic\s*audio\b"
     r"|\baudio\s+drama\b|\bradio\s+drama\b",
     re.I,
 )

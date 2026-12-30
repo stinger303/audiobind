@@ -741,6 +741,7 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
     asks_adaptation = bool(adaptation_label(*wanted))
     # read before any bracket removal: "(Abridged)", "[Synopsis]", "(Box Set)" never reach a score
     wanted_markers = markers.edition_markers(*wanted)
+    wanted_installments = markers.installments(*wanted)
     # MATCH-COLLECTION: the folder's own name, not the scanner's readings of it, says "several books"
     collection_folder = collection_name(unit.name) or markers.SCOPE in markers.edition_markers(unit.name)
     for entry in scored.values():
@@ -760,7 +761,12 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         asked = wanted_markers
         if entry["knockoff"]:
             found, asked = found - {markers.DERIVATIVE}, asked - {markers.DERIVATIVE}
-        entry["edition_conflict"] = markers.edition_mismatch(asked, found)
+        # 2026-12-30-matching-4: one installment ("(1 of 3)") is not the complete work the folder
+        # names - the same detector the series shelf uses, read before brackets are stripped
+        entry["edition_conflict"] = markers.edition_mismatch(asked, found) or markers.installment_mismatch(
+            wanted_installments,
+            markers.installments(entry["product"].title, entry["product"].subtitle),
+        )
         # another volume than the one the folder names explicitly: ranked below every candidate
         # that is not vetoed, never corroborated into first place, and graded LOW if it still wins
         entry["veto"] = position_conflict(wanted, entry["product"], unit.series_guess,

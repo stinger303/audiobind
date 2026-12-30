@@ -69,7 +69,8 @@ record the candidate pool and the ranking. Every catalog read goes to the frozen
   covers both directions: a pick that carries an adaptation marker the folder never asked for, and a
   plain pick for a folder that names one (`missing_adaptation`). An `edition` reason (the
   folder and the pick disagree on a box set / abridged / summary marker read from the original
-  strings, brackets included) always means LOW. The reasons mirror
+  strings, brackets included, or the pick is one installment - "(1 of 3)", "Part 2 of 4", the
+  series shelf's own part detector - that the folder does not name) always means LOW. The reasons mirror
   `grade()`; a test checks the mirror against `grade()` on an 8,000-point grid.
 * **F – decision.** What the pipeline would do with each row. See "What `would_convert_wrong` means".
 

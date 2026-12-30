@@ -154,6 +154,12 @@ searched. If the catalog lists the match in the same series at another position,
 Low and its note names both book numbers. Only that series' number counts: a catalog position in
 some other series, or none at all, contradicts nothing.
 
+Some books are sold in installments, such as "The Kingdom (1 of 3)" or "Part 2 of 4". An installment
+is never filed as the complete book. When the folder names the whole work, a whole-book candidate is
+ranked above the installment. If the installment is still the match, it is graded Low and its note
+says it is a single installment. A folder that names the same installment, "The Kingdom (1 of 3)",
+is not held. The series shelf uses the same rule to list such a title as a part, not a numbered book.
+
 When two candidates score close together, both are checked against Audnex, the second catalog source.
 If Audnex has a record for the leading candidate and it gives a different title, author or runtime,
 the leader gives way to a close rival that Audnex does back. If there is no such rival, the leader

@@ -59,6 +59,32 @@ def edition_mismatch(wanted: set[str], found: set[str]) -> str:
     return ""
 
 
+#: 2026-12-30-matching-4: one installment of a book the catalog sells in several products: "(1 of 3)",
+#: "Part 2 of 4". The one detector for both the series shelf (series.is_part_title lists such a title
+#: in the extras) and the matcher (installment_mismatch holds it), so the two never disagree. Kept out
+#: of _PATTERNS: a folder that names a position ("Book 3 of 7") is no reason to doubt a whole book
+INSTALLMENT_PATTERN = r"\b(\d+)\s+of\s+(\d+)\b"
+_INSTALLMENT_RE = re.compile(INSTALLMENT_PATTERN, re.IGNORECASE)
+
+
+def installments(*texts: str) -> set[tuple[int, int]]:
+    """Every ``(N, M)`` installment ("N of M") any of ``texts`` names, read from the original strings."""
+    return {(int(n), int(m)) for t in texts for n, m in _INSTALLMENT_RE.findall(t or "")}
+
+
+def installment_mismatch(wanted: set[tuple[int, int]], found: set[tuple[int, int]]) -> str:
+    """The note when a catalog hit is one installment (``found``) and the folder (``wanted``) names the
+    complete work or another installment, else "". One direction only: the folder naming a part is
+    left to the runtime gate, and a hit that names the folder's own installment is no conflict."""
+    if not found or found & wanted:
+        return ""
+    hit = ", ".join(f"{n} of {m}" for n, m in sorted(found))
+    if not wanted:
+        return f"catalog hit is a single installment ({hit}) of the book and your folder names the whole work"
+    asked = ", ".join(f"{n} of {m}" for n, m in sorted(wanted))
+    return f"catalog hit is installment {hit} and your folder says {asked}"
+
+
 def says_unabridged(*texts: str) -> bool:
     """True when a text says "Unabridged" outright.
 
