@@ -148,6 +148,12 @@ both series. Every series the catalog lists for the book counts. Words like *Col
 or *Series* are ignored, and so is the author's name, so "The Lincoln Lawyer Collection - Michael
 Connelly" agrees with "A Lincoln Lawyer Novel". A catalog entry with no series contradicts nothing.
 
+A numbered book inside a series folder names its volume: `Author/Realm/02 - The Kingdom` and
+`Realm - 02 - The Kingdom` are Book 2 of Realm, even though the number is not part of the title
+searched. If the catalog lists the match in the same series at another position, the match is graded
+Low and its note names both book numbers. Only that series' number counts: a catalog position in
+some other series, or none at all, contradicts nothing.
+
 When two candidates score close together, both are checked against Audnex, the second catalog source.
 If Audnex has a record for the leading candidate and it gives a different title, author or runtime,
 the leader gives way to a close rival that Audnex does back. If there is no such rival, the leader

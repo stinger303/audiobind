@@ -84,6 +84,9 @@ class BookUnit:
     author_guess: str = ""
     title_guess: str = ""
     series_guess: str = ""
+    #: 2026-12-30-matching-2: the book's position in ``series_guess`` when the layout numbers it
+    #: ("Author/Realm/02 - The Kingdom", "Realm - 02 - The Kingdom"): canonical ("02" -> "2"), else ""
+    series_position_guess: str = ""
     #: set when several part-buckets (or the parent's own audio) share one parent folder:
     #: the unit is then keyed ``<parent>//#<key>`` so it cannot collide with its siblings,
     #: and it owns only its part folders - never the shared parent
@@ -857,7 +860,10 @@ def _author_score(text: str | None, *, folder: bool = False) -> float:
 #: "(Read by Jeff Hays)" / "(Narrated by ...)": a narrator, not an author
 _NARRATOR_RE = re.compile(r"\((?:read|narrated)\s+by\s+([^)]+)\)", re.I)
 #: "Dungeon Crawler Carl - 04 - The Gate of the Feral Gods": series, sequence, title
-_SERIES_DASH_SEQ_RE = re.compile(r"^(?P<series>.+?)\s+-\s+\d{1,3}(?:\.\d)?\s*-\s*(?P<title>.+)$")
+_SERIES_DASH_SEQ_RE = re.compile(
+    r"^(?P<series>.+?)\s+-\s+(?P<seq>\d{1,3}(?:\.\d)?)\s*-\s*(?P<title>.+)$")
+#: the number SEQ_RE strips from the front of a stem ("02 - ", "Book 3 ", "15.5 ")
+_SEQ_NUMBER_RE = re.compile(r"\d{1,3}(?:\.\d)?")
 #: an author_like gap below this between the two sides of "A - B" leaves the orientation open
 ORIENTATION_AMBIGUITY = 0.15
 #: a volume label without a title, in a folder name or at the start of a file stem
@@ -1100,9 +1106,24 @@ def _guess(unit: BookUnit, guess_path: str = "", ingest: bool = False) -> None:
             if norm(title) == norm(author) or _VOLUME_MARKER_RE.fullmatch(title):
                 title = ""
 
+    # 2026-12-30-matching-2: a numbered book in a series layout keeps the number SEQ_RE stripped from
+    # its title - it is the book's position in that series, which the matcher compares
+    position = ""
+    if series and not marker_layout:
+        numbered_stem = SEQ_RE.match(clean(stem))
+        if dash_seq:
+            position = dash_seq.group("seq")
+        elif numbered_stem:
+            found = _SEQ_NUMBER_RE.search(numbered_stem.group(0))
+            position = found.group(0) if found else ""
+    if position:
+        value = float(position)
+        position = str(int(value)) if value.is_integer() else f"{value:g}"
+
     unit.author_guess = _author_name(author)
     unit.title_guess = title
     unit.series_guess = series
+    unit.series_position_guess = position
     unit.narrator_guess = clean(stem_split.narrator)
 
     # "Past Tense - Lee Child": both sides look about as much like a name, so the left-is-author

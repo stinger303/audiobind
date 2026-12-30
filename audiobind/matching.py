@@ -367,7 +367,8 @@ def series_positions(*texts: str) -> tuple[set[str], set[str]]:
     return strong, weak
 
 
-def position_conflict(wanted: tuple[str, ...], product: Product) -> str:
+def position_conflict(wanted: tuple[str, ...], product: Product, series_guess: str = "",
+                      series_position: str = "") -> str:
     """The veto text when ``product`` is another volume than the one ``wanted`` (the folder's own
     words) names, else "".
 
@@ -376,12 +377,21 @@ def position_conflict(wanted: tuple[str, ...], product: Product) -> str:
     in common: a folder that names no position never vetoes anything, and a number that is part of a
     title ("Fahrenheit 451") is only weak evidence. When both sides state a position explicitly only
     those are compared: a number both titles share ("Book 2 - The Year 99" against Book 3 "The Year
-    99") never cancels the contradiction."""
+    99") never cancels the contradiction.
+
+    2026-12-30-matching-2: ``series_position`` is the position a numbered series layout gives the
+    folder ("Avery Writer/Realm/02 - The Kingdom": Book 2 of ``series_guess``), a number the scanner
+    strips from the title. It is explicit, but only about that series: it counts when the catalog's
+    sequence is the position in a series of the same name (the sequence belongs to the first-listed
+    series), and never against another series' number."""
     q_strong, q_weak = series_positions(*wanted)
     c_strong, c_weak = series_positions(product.title, product.subtitle)
     sequence = (product.sequence or "").strip()
     if re.fullmatch(r"\d{1,3}(?:\.\d+)?", sequence):
         c_strong.add(_position(sequence))
+        if (re.fullmatch(r"\d{1,3}(?:\.\d+)?", series_position or "")
+                and _sequence_series_is(series_guess, product)):
+            q_strong.add(_position(series_position))
     elif sequence:
         c_strong.update(series_positions(sequence)[0])
     if not (q_strong or c_strong):
@@ -753,7 +763,8 @@ def _search_match(unit: BookUnit, local_hours: float) -> Match:
         entry["edition_conflict"] = markers.edition_mismatch(asked, found)
         # another volume than the one the folder names explicitly: ranked below every candidate
         # that is not vetoed, never corroborated into first place, and graded LOW if it still wins
-        entry["veto"] = position_conflict(wanted, entry["product"])
+        entry["veto"] = position_conflict(wanted, entry["product"], unit.series_guess,
+                                          unit.series_position_guess)
         # one book for a folder that holds several: ranked below a candidate that is itself the
         # collection, and graded LOW if it still wins. The box-set marker already says so when the
         # folder carries it (edition_conflict); this covers "Collection", "Series", "1-5"
@@ -1206,6 +1217,14 @@ def _same_series(folder: set[str], listed: set[str]) -> bool:
     if folder <= listed or listed <= folder:
         return True
     return sim(" ".join(sorted(folder)), " ".join(sorted(listed))) >= SERIES_CONFLICT_SIM
+
+
+def _sequence_series_is(series_guess: str, product: Product) -> bool:
+    """2026-12-30-matching-2: is the series the catalog sequence numbers (the first-listed one) the
+    folder's ``series_guess``? Either name with nothing distinctive left in it is no evidence."""
+    authors = product.authors
+    folder, listed = _series_words(series_guess, authors), _series_words(product.series, authors)
+    return bool(folder and listed) and _same_series(folder, listed)
 
 
 def series_conflict(series_guess: str, product: Product) -> str:

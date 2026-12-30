@@ -90,6 +90,37 @@ class TestMatching01SeriesPosition(unittest.TestCase):
         m = run("Book 2 - The Year 99", [product("B0SYNY0000", "The Year 99")])
         self.assertEqual(m.veto, "")
 
+    def test_numbered_folder_in_a_series_folder_is_that_volume(self):
+        # 2026-12-30-matching-2: "Avery Writer/Realm/02 - The Kingdom" - the scanner strips "02" from the
+        # title, but the layout (author / series / numbered book) says Book 2 of Realm
+        m = run("Realm/02 - The Kingdom", [product("B0SYNR0001", "The Kingdom", sequence="1")])
+        self.assertEqual((m.asin, m.confidence), ("B0SYNR0001", "LOW"), vars(m))
+        self.assertIn("Book 1", m.veto)
+        self.assertIn("Book 2", m.veto)
+        # "Realm - 02 - The Kingdom": the series-dash layout carries the same position
+        m = run("Realm - 02 - The Kingdom", [product("B0SYNR0001", "The Kingdom", sequence="1")])
+        self.assertEqual((m.asin, m.confidence), ("B0SYNR0001", "LOW"), vars(m))
+        self.assertIn("Book 2", m.veto)
+        # the right volume is untouched, and wins over the wrong one
+        m = run("Realm/02 - The Kingdom", [product("B0SYNR0002", "The Kingdom", sequence="2")])
+        self.assertEqual((m.confidence, m.veto), ("HIGH", ""), vars(m))
+        m = run("Realm/02 - The Kingdom", [product("B0SYNR0001", "The Kingdom", sequence="1"),
+                                           product("B0SYNR0002", "The Kingdom", sequence="2")])
+        self.assertEqual((m.asin, m.veto), ("B0SYNR0002", ""), vars(m))
+
+    def test_numbered_folder_position_is_only_compared_within_the_folder_series(self):
+        # the catalog sequence is the position in its first-listed series: another series' number says
+        # nothing about this one, and silence on either side is no contradiction
+        other = Product(asin="B0SYNR0009", title="The Kingdom", authors=[AUTHOR], series="Kingdom Tales",
+                        sequence="1", hours=10.0, language="english")
+        m = run("Realm/02 - The Kingdom", [other])
+        self.assertEqual(m.veto, "")
+        m = run("Realm/02 - The Kingdom", [product("B0SYNR0000", "The Kingdom")])
+        self.assertEqual((m.confidence, m.veto), ("HIGH", ""), vars(m))
+        # an unnumbered book in a series folder names no position
+        m = run("Realm/The Kingdom", [product("B0SYNR0001", "The Kingdom", sequence="1")])
+        self.assertEqual((m.confidence, m.veto), ("HIGH", ""), vars(m))
+
     def test_parser(self):
         p = matching.series_positions
         self.assertEqual(p("Rise of Empire - Riyria Revelations, Book 2")[0], {"2"})
