@@ -189,6 +189,8 @@ class Audit:
     already_published: bool = False
     #: the operator approved replacing files Audiobind cannot prove it wrote at these destinations
     replace_approved: bool = False
+    #: 2026-12-29-core-5: the destination identities (by file name) the approval was given for
+    replace_identities: dict = field(default_factory=dict)
     output_collision: str = ""
     #: which names the catalog match was searched with: "folder" (the folder/file name, as
     #: always) or "embedded" (an ingest unit's own audio tags, after the folder found nothing)
@@ -750,6 +752,7 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace
             # guard recreates Gluetun, and this container shares its netns) could leave the book with
             # no audio under its own name.
             audit.replace_approved = True
+            audit.replace_identities = {Path(name).name: identity for name, identity in existing.items()}
             log("  replace: approved by the operator - the existing file is swapped at publication")
         if audit.output_collision and not audit.replace_approved:
             return None
@@ -1021,6 +1024,18 @@ def _publish_recorded(state: State, audit: Audit, formats: list[str], results: d
     audit.output_collision = _output_collision(state, audit, destinations.values(), before)
     if audit.output_collision and not audit.replace_approved:
         return None
+    if audit.output_collision and audit.replace_approved:
+        # 2026-12-29-core-5: the approval covers the files the operator saw before the encode. A
+        # destination replaced, touched or newly created since then needs a new decision.
+        changed = [Path(name).name for name, identity in before.items()
+                   if audit.replace_identities.get(Path(name).name) != identity]
+        if changed:
+            audit.replace_approved = False
+            audit.output_collision = (
+                f"Output collision: {changed[0]} already exists, but it changed after Replace was "
+                "approved. Review the existing file before approving the replace again."
+            )
+            return None
     if audit.replace_approved:
         # an approved replace still refuses a quarantined folder, and still backs the old file up
         audit.output_collision = ""

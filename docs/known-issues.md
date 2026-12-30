@@ -360,6 +360,12 @@ leaving the book with only a `.bak-` copy and no audio under its own name. The a
 ownership refusal and lets publication back the old file up and swap the new one in at once, under the
 sealed plan that already recovers from an interrupted publish.
 
+**The approval covers the files the operator saw, not whatever is there at publication.** It records
+each destination's identity (type, inode, size, mtime) when it is given. If any of them is replaced,
+rewritten or newly created during the encode, publication refuses with
+`Output collision: <name> already exists, but it changed after Replace was approved` and backs nothing
+up; the row returns to review for a new decision (2026-12-29-core-5).
+
 **Stage inside the pipeline, never in the request handler.** The first attempt staged from the row's
 `output` field, which is empty for a book that never published - so the action silently staged nothing
 and the same collision came back. The pipeline computes the destinations (`library.m4b_path`, or a saved
