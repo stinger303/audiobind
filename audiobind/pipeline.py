@@ -889,7 +889,7 @@ def _settle_publication(state: State, attempt: int, plan: dict, outcome: UnitSta
         _publication_identity(Path(path)) == identity for path, identity in expected.items()
     )
     if outcome is not None and not complete:
-        restore = []
+        restore, unresolved = [], []
         for name in plan["writes"]:
             path = Path(name)
             backup = Path(backups[name]) if name in backups else None
@@ -899,7 +899,9 @@ def _settle_publication(state: State, attempt: int, plan: dict, outcome: UnitSta
             elif before[name] is None and current == expected[name]:
                 restore.append((path, None, current))
             elif before[name] is not None and current != before[name]:
-                raise PublicationRecoveryError(f"Cannot restore {path}: its publication backup is missing")
+                # One unresolvable destination must not strand the others: restore every backup
+                # that still proves itself, then quarantine naming only what is left.
+                unresolved.append(path)
         for path, backup, current in restore:
             name = str(path)
             if name in copies and current == expected[name]:
@@ -918,6 +920,11 @@ def _settle_publication(state: State, attempt: int, plan: dict, outcome: UnitSta
                 # Preserve an external replacement before restoring the previous book.
                 os.rename(path, _backup_path(path, f"conflict-{attempt}"))
             os.replace(backup, path)
+        if unresolved:
+            if restore:
+                _sync_directory(stage.parent)
+            raise PublicationRecoveryError("; ".join(
+                f"Cannot restore {path}: its publication backup is missing" for path in unresolved))
         previous = state.get(outcome.path)
         if (previous and previous.status == "converted" and previous.output in before
                 and _publication_identity(Path(previous.output)) != before[previous.output]):

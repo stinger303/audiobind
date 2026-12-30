@@ -45,10 +45,10 @@ class PublicationRecovery(PublishCase):
             self.run_process(KEY, "updated", force=True, manual=True, reencode=True)
         return primary, original
 
-    def test_missing_backup_quarantines_without_touching_files(self):
-        primary, _ = self.interrupted_replace(lambda p: p.suffix == ".m4b")
+    def test_missing_backup_restores_the_rest_and_quarantines_it(self):
+        primary, original = self.interrupted_replace(lambda p: p.suffix == ".m4b")
+        meta = primary.parent / "metadata.json"
         next(primary.parent.glob("metadata.json.bak-*")).unlink()
-        before = {p: p.read_bytes() for p in primary.parent.rglob("*") if p.is_file()}
 
         class ScanReached(BaseException):
             pass
@@ -68,7 +68,15 @@ class PublicationRecovery(PublishCase):
         self.assertEqual(sum("Interrupted publication quarantined" in line for line in logs.output), 1)
         row = self.state.get(KEY)
         self.assertIn("backup is missing", row.note)
+        # 2026-12-29-core-1: the verified backups go back; only metadata.json is left for review
+        self.assertIn(str(meta), row.note)
+        self.assertNotIn(primary.name, row.note)
+        for path, content in original.items():
+            self.assertEqual(path.read_bytes() if path.exists() else None,
+                             None if path == meta else content, path.name)
+        self.assertEqual([p.name for p in primary.parent.glob("*.bak-*")], [])
         self.assertEqual(self.state.pending_publications(), [])
+        before = {p: p.read_bytes() for p in primary.parent.rglob("*") if p.is_file()}
         self.recover()
 
         other = "ingest:" + self.OTHER
@@ -105,6 +113,25 @@ class PublicationRecovery(PublishCase):
         self.assertEqual(self.state.publication_quarantine(KEY), "")
         self.assertNotIn("quarantined", self.state.get(KEY).note)
         self.assertEqual(before, {p: p.read_bytes() for p in primary.parent.rglob("*") if p.is_file()})
+
+    def test_sidecar_changed_after_crash_still_restores_audio_backup(self):
+        # 2026-12-29-core-1: the process dies right after backing up the audio, and another
+        # process rewrites metadata.json before restart. The audio backup is intact and must go back.
+        primary, original = self.interrupted_replace(lambda p: ".m4b.bak-" in p.name)
+        self.assertFalse(primary.exists())
+        meta = primary.parent / "metadata.json"
+        meta.write_bytes(b"edited by someone else")
+        with self.assertLogs("audiobind", level="WARNING"):
+            self.recover()
+        self.assertEqual(primary.read_bytes(), original[primary])
+        self.assertEqual(meta.read_bytes(), b"edited by someone else")
+        for path in (primary.with_suffix(".mp3"), primary.parent / "cover.jpg"):
+            self.assertEqual(path.read_bytes(), original[path], path.name)
+        self.assertEqual(list(primary.parent.glob("*.bak-*")), [])
+        reason = self.state.publication_quarantine(KEY)
+        self.assertIn(f"Cannot restore {meta}", reason)
+        self.assertNotIn(primary.name, reason)
+        self.assertEqual(self.state.pending_publications(), [])
 
     def test_crash_mid_publication_restores_previous_publication(self):
         checkpoints = {

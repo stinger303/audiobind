@@ -69,7 +69,9 @@ until ownership is resolved.
   the converted row before any destination is renamed. Startup checks every pending attempt
   before discovery. A complete set is recorded and the intent is retired in one SQLite transaction.
   An incomplete set is rolled back using the original files and the attempt is retired after restore.
-  A missing backup is detected before rollback changes any files. If recovery cannot finish,
+  A destination whose backup is missing and whose file changed cannot be proven. Rollback still
+  restores every other backup that matches its recorded identity, then quarantines the intent
+  with a reason naming only the unresolved paths. If recovery cannot finish for any other reason,
   the intent is quarantined with a reason and the scan continues. Successful replacements keep
   their backups beside the book. For cross-filesystem placement the journal records the
   destination-side copy's identity before rename. Recovery moves copies from a partial
