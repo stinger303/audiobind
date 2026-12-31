@@ -28,6 +28,8 @@ jobs:
           python-version: "3.12"
       - name: Install ffmpeg
         run: command -v ffmpeg ffprobe || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+      - name: Install node
+        run: command -v node || (sudo apt-get update -qq && sudo apt-get install -y nodejs)
       - name: Match bench (scoreboard)
         run: python -m tests.matchbench check -v
       - name: Unit tests

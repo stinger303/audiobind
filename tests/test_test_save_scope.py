@@ -118,7 +118,7 @@ def _const_source(script: str, name: str) -> str:
 def run_harness() -> dict:
     node = shutil.which("node")
     if node is None:
-        raise unittest.SkipTest("node is required to run the page-script tests")
+        raise AssertionError("node is required to run the page-script tests")
     parts = [function_source(web.SETTINGS_SCRIPT, n) for n in
              ("abSettingControl", "abSettingValue", "abSaveSettings", "abSettingsDirty", "abTileKeys")]
     parts += [_const_source(web.WATCHER_SCRIPT, "AB_TEST_SCOPE"),
