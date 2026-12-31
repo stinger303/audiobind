@@ -1,3 +1,103 @@
+# FIXES — pass/wq-2026-12-27-core-5
+
+## 2026-12-27-core-5 — MED BUG — A malformed torrent can reach the client and trigger a second download
+
+Target `pass/wq-2026-12-27-core-5` in `/opt/data/wt-wq-2026-12-27-core-5`, base `33d37f7`.
+Fix commit `8a9e062`. Source `review-2026-12-27-core-e52eb13.md`. The brief's line numbers are from
+`e52eb13`. At the base, the check is `audiobind/tracker.py:1166` (`looks_like_torrent`). The add-error
+branch is `audiobind/watcher.py:2043` (`present = digest and digest in qb.progress([digest])`) and
+`:2053` (`uncertain=present is None`).
+
+**Root cause.** There were two defects, and together they caused the second download.
+- `looks_like_torrent` only sniffed the body: `body[:1] == b"d" and b"4:info" in body`. A body that
+  was cut off, or had a non-dictionary `info`, passed that check. `qbit.info_hash` then returned `""`,
+  and the body went to the download client.
+- After an add error with that empty hash, `digest and digest in ...` evaluated to `""`, not `None`.
+  So `uncertain=False`: the handoff read as a definite refusal, and for a credit-free torrent the row
+  became eligible for auto-retry. The client might have taken the torrent before it timed out, so
+  that retry could fetch it a second time.
+
+**What changed.**
+- `audiobind/clients/torrentfile.py`: new `is_complete_torrent(body)`. It returns True only when all
+  of these hold:
+  - the whole body is exactly one complete bencoded dictionary. Trailing ASCII whitespace is
+    tolerated because it does not change the hash; any other trailing data is not;
+  - every top-level key is a byte string;
+  - `info` is present and is a dictionary;
+  - `info_hash()` is non-empty.
+
+  Truncation, bad bencode and very deep nesting (`RecursionError`) all return False instead of
+  raising.
+- `audiobind/tracker.py`: `looks_like_torrent` now uses that check, keeping the `MAX_BODY` cap.
+  `TrackerClient.download` already turns a False here into `_bad_answer`, which raises a TrackerError
+  and starts the backoff. So a malformed body never reaches the client, and the watcher's existing
+  download-failure handling takes over.
+- `audiobind/watcher.py` (the add-error branch): with no hash, `present = None`. That means "unknown",
+  so the row is held for owner review and not auto-retried. An empty hash is also no longer looked up
+  in the client. With a hash, behaviour is unchanged.
+- No doc describes the old check, so no doc changed.
+
+**Tests.**
+- New file `tests/test_torrent_complete.py` (7 tests):
+  - 10 malformed shapes are refused, both by `looks_like_torrent` and by `TrackerClient.download`
+    (which also starts the backoff). Every one of them holds `4:info`, so every one passed the old
+    check. The shapes: truncated inside info, truncated after info, missing the outer end, info not a
+    dictionary, info a string, no info key, trailing junk, two dictionaries, a non-string key, and an
+    odd key/value count;
+  - complete torrents still pass, including one with a trailing CRLF;
+  - deep nesting is refused, not raised;
+  - in the watcher, a truncated download never reaches the client;
+  - a hashless add error is held for review (`handoff_review = 1`), is never looked up, and is not
+    auto-retried after 100 hours;
+  - unchanged behaviour: a credit-free add error whose hash the client lacks is still auto-retried.
+- Fails before, passes after: with only `tracker.py` and `watcher.py` reverted to base (the new helper
+  kept), `python3 -m unittest tests.test_torrent_complete` gives `Ran 7 tests ... FAILED (failures=22)`.
+  Those are 4 tests, 20 of the failures being subtests. With the fix it is OK.
+- `tests/test_watcher_untrackable_handoff.py`: its `HASHLESS` fixture (`d7:comment8:x4:infoxe`) is now
+  refused by the tracker. These tests cover the "client took it, but no hash is known" path, so they
+  now patch `tracker.looks_like_torrent` to reach it. That path stays as a backstop. The fixture test
+  also asserts that the tracker refuses the fixture.
+- Related files run together before the commit (the new file, untrackable/uncertain handoff,
+  tracker_client, qbit, watcher, search_ladder, query_safe, vpn_guard, search_strategy_authors):
+  `Ran 279 tests ... OK`.
+
+**Gate** (`python3 -I /opt/data/briefs/tools/wq_2026-12-27-core-5_gate.py 8a9e062`, an isolated
+git-archive copy; logs in `/opt/data/briefs/gates/wq-2026-12-27-core-5-8a9e062/`):
+
+```
+gate for 8a9e062 (isolated copy /opt/data/briefs/gates/wq-2026-12-27-core-5-8a9e062/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5262 tests in 1199.564s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+$ ruff check --statistics <touched files>   (informational, repo config)
+  60	E501 	[ ] line-too-long
+   3	UP031	[ ] printf-string-formatting
+   1	I001 	[*] unsorted-imports
+  Found 64 errors.
+  [*] 1 fixable with `--fix`.
+  (exit 1)
+```
+
+The informational ruff findings are all pre-existing. Running
+`wq_2026-12-27-core-5_ruffbase.py 33d37f7 8a9e062` gives identical per-file counts at base and fix:
+torrentfile E501 1, tracker E501 6, watcher E501 53 / I001 1 / UP031 3. No new finding.
+`tests.matchbench` was not run: nothing in matching, tiering or unit selection changed.
+
+**Needs decision.**
+- Strictness. A body with non-whitespace bytes after the closing `e` is now refused. If the live
+  tracker ever pads its `.torrent` answers, every download will fail with "did not return a
+  .torrent" and back off. No live check was made; a live tracker call is a hard stop. The owner
+  decides whether that strictness stays, and should check it first if downloads start failing.
+- The check is structural only. It does not require `name`, `piece length` or `pieces` in `info`,
+  because the existing fixtures are minimal. Requiring them is the owner's call.
+
 # FIXES — pass/wq-2026-12-27-core-12
 
 ## 2026-12-27-core-12 — MED BUG — A missing cover can become an embedded cover from another edition
