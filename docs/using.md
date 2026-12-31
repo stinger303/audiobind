@@ -123,6 +123,8 @@ stays **downloaded** until you settle it. Re-download needs downloading set up f
 watcher the button is off, and the window links to **Settings > Watcher**. Audiobind refuses the
 request instead of queuing a job that nothing would fetch.
 
+**Needs your review** shows every book in each status group. Use the search box to narrow the list.
+
 **Needs your review** checks saved source paths at startup and on every scan, including
 **Check for missing sources** on the queue page. After two consecutive checks find the source
 missing, or one check finds it missing at startup, a row with no output on disk moves to

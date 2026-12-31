@@ -79,7 +79,7 @@ class TestEditAsinFallback(unittest.TestCase):
         self.assertFalse(hasattr(web, "MAX_SHELF_CARDS"))
         html = web.grouped_rows(
             [UnitState(path="A/B", status="held", title="B")],
-            lambda u, group="", paged=False: f'<tr class="urow" data-path="{u.path}" data-group="{group}">',
+            lambda u, group="": f'<tr class="urow" data-path="{u.path}" data-group="{group}">',
             lambda u: "",
         )
         self.assertIn('data-path="A/B" data-group="held"', html)

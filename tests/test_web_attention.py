@@ -120,21 +120,19 @@ class TestNeedsYouView(unittest.TestCase):
         names = re.findall(r'<option value="(\w+)"', chips(render_with([HELD, REVIEW, DONE])))
         self.assertEqual(names, ["attention", "review", "held", "converted", "all"])
 
-    def test_a_long_group_pages_behind_one_show_more_button(self):
+    def test_a_long_held_group_shows_every_book(self):
         units = [
             UnitState(path=f"A/{i:02d}", status="held", confidence="HIGH", title=f"Book {i:02d}",
                       note="runtime 12.95h vs catalog 7.50h")
             for i in range(13)
         ]
         tbody = body(render_with(units))
-        self.assertEqual(tbody.count('class="ab-more"'), 1)
-        self.assertIn(">Show 1 more held</button>", tbody)
-        self.assertEqual(len(re.findall(r'<tr class="urow"[^>]* hidden>', tbody)), 1)
+        self.assertNotRegex(tbody, r'<tr class="urow"[^>]*\shidden\b')
+        self.assertNotIn('class="ab-more-row"', tbody)
+        self.assertNotIn('class="ab-more"', tbody)
         self.assertEqual(tbody.count('<tr class="urow"'), 13)
         self.assertIn('<span class="ab-group-n">13</span>', tbody)
         self.assertIn("more than your 15 % tolerance", tbody)
-        # the more row is the group's last row
-        self.assertGreater(tbody.index('class="ab-more-row"'), tbody.rindex('<tr class="urow"'))
 
     def test_the_runtime_group_sentence_names_the_configured_tolerance(self):
         # advice.GROUP_REASONS carries the default wording; web._group_sentence swaps in the real
@@ -171,10 +169,15 @@ class TestNeedsYouView(unittest.TestCase):
         rail = quiet.split('<aside class="ab-rail">')[1].split("</aside>")[0]
         self.assertIn('<a class="ab-rail-item" href="/?status=attention">', rail)
 
-    def test_show_more_is_plain_js(self):
-        self.assertIn("function abShowMore(btn)", web.SCRIPT)
-        fn = web.SCRIPT.split("function abShowMore(btn)")[1].split("\n}\n")[0]
-        self.assertNotIn("fetch(", fn)
+    def test_all_sixteen_review_books_stay_visible(self):
+        units = [UnitState(path=f"R/{i}", status="review", title=f"Book {i}") for i in range(16)]
+        tbody = body(render_with(units))
+        self.assertEqual(tbody.count('<tr class="urow"'), 16)
+        self.assertNotRegex(tbody, r'<tr class="urow"[^>]*\shidden\b')
+        self.assertNotIn("ab-more", tbody)
+        self.assertIn('<span class="ab-group-n">16</span>', tbody)
+        self.assertNotIn("AB_GROUP_PAGE", web.SCRIPT)
+        self.assertNotIn("abShowMore", web.SCRIPT)
 
 
 class TestMockupFixPass(unittest.TestCase):
@@ -485,7 +488,7 @@ class TestViewNamesItself(unittest.TestCase):
             self.assertTrue(spans)
             self.assertEqual(set(spans), {str(col_count(page))})
         long_page = render_with(long_group)
-        self.assertIn(f'<tr class="ab-more-row" data-group="held"><td colspan="{web.TOTAL_COLUMNS}">', long_page)
+        self.assertNotIn("ab-more-row", long_page)
         self.assertIn(f'<tr class="ab-group" data-group="held"><td colspan="{web.TOTAL_COLUMNS}">', long_page)
 
     def test_a_held_row_carries_no_runtime_or_age_cell_and_its_title_has_both(self):

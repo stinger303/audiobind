@@ -459,16 +459,13 @@ td.ab-bookcell{display:flex;flex-direction:column;gap:1px;min-width:0;max-width:
 .ab-why-l{flex:none;color:var(--ab-amber);font-weight:500}
 .ab-why-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   color:var(--ab-text3);font-family:var(--ab-mono);font-size:12px;margin-left:8px}
-.ab-tbl tbody tr.ab-group:hover, .ab-tbl tbody tr.ab-more-row:hover{background:none}
+.ab-tbl tbody tr.ab-group:hover{background:none}
 .ab-tbl tbody tr.ab-group td{white-space:normal;padding:18px 8px 8px;border-bottom:none}
 .ab-group-h{display:flex;align-items:center;gap:8px}
 .ab-group-t{font-size:15px;font-weight:600;color:var(--ab-text)}
 .ab-group-n{font-family:var(--ab-mono);font-size:12px;color:var(--ab-amber);
   background:var(--ab-amber-soft);border:1px solid var(--ab-amber-a28);border-radius:4px;padding:0 5px}
 .ab-group-p{margin-top:4px;font-size:13px;color:var(--ab-text3);line-height:1.5;max-width:900px}
-.ab-tbl tbody tr.ab-more-row td{padding:6px 8px 6px 58px}
-button.ab-more{height:auto;padding:4px 0;border:none;background:none;color:var(--ab-accent-bright);font-size:14px}
-button.ab-more:hover{background:none;color:var(--ab-text)}
 .ab-allclear{flex:none;padding:0 24px 8px;font-size:13px;color:var(--ab-text3)}
 .chip.ab-alert .n{color:var(--ab-amber)}
 
@@ -542,10 +539,8 @@ button.ab-kebab:hover, button.ab-kebab[aria-expanded="true"]{color:var(--ab-text
 .ab-books[data-view="grid"] .ab-tbl tbody tr.urow>td.ab-actcol{position:absolute;top:14px;right:14px;
   width:auto;padding:0!important}
 .ab-books[data-view="grid"] .ab-tbl tbody tr.ab-group,
-.ab-books[data-view="grid"] .ab-tbl tbody tr.ab-more-row,
 .ab-books[data-view="grid"] .ab-tbl tbody tr.ab-empty{display:block;grid-column:1/-1}
 .ab-books[data-view="grid"] .ab-tbl tbody tr.ab-group>td,
-.ab-books[data-view="grid"] .ab-tbl tbody tr.ab-more-row>td,
 .ab-books[data-view="grid"] .ab-tbl tbody tr.ab-empty>td{display:block;padding-left:0}
 /* list renderer: one dense line - cover, title, author, series, status, match */
 .ab-books[data-view="list"] .ab-tbl tbody{display:block}
@@ -566,10 +561,8 @@ button.ab-kebab:hover, button.ab-kebab[aria-expanded="true"]{color:var(--ab-text
 .ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-match::before{content:none}
 .ab-books[data-view="list"] .ab-tbl tbody tr.urow>td.ab-actcol{width:auto;padding:0!important}
 .ab-books[data-view="list"] .ab-tbl tbody tr.ab-group,
-.ab-books[data-view="list"] .ab-tbl tbody tr.ab-more-row,
 .ab-books[data-view="list"] .ab-tbl tbody tr.ab-empty{display:block}
 .ab-books[data-view="list"] .ab-tbl tbody tr.ab-group>td,
-.ab-books[data-view="list"] .ab-tbl tbody tr.ab-more-row>td,
 .ab-books[data-view="list"] .ab-tbl tbody tr.ab-empty>td{display:block}
 tr.urow{scroll-margin-top:40px}
 tr.urow.ab-row-flash{outline:2px solid var(--ab-accent-bright);outline-offset:-2px;
@@ -1327,11 +1320,10 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
     -webkit-box-orient:vertical;-webkit-line-clamp:2}
   .ab-tbl .ab-why{flex-wrap:wrap;white-space:normal;column-gap:8px}
   .ab-tbl .ab-why .ab-why-sub{margin-left:0;white-space:normal;overflow-wrap:anywhere}
-  .ab-tbl tbody tr.ab-group,.ab-tbl tbody tr.ab-more-row,
+  .ab-tbl tbody tr.ab-group,
   .ab-tbl tbody tr.ab-empty{display:block}
-  .ab-tbl tbody tr.ab-group>td,.ab-tbl tbody tr.ab-more-row>td,
+  .ab-tbl tbody tr.ab-group>td,
   .ab-tbl tbody tr.ab-empty>td{display:block;width:100%}
-  .ab-tbl tbody tr.ab-more-row td{padding-left:66px}
 }
 /* The book window on phones */
 @media(max-width:640px){
@@ -2902,7 +2894,6 @@ function abApplyView() {
   const body = document.getElementById('ab-body');
   if (!body) return;
   const f = abFilters();
-  const filtering = f.terms.length;
   const rows = [...body.querySelectorAll('tr.urow')];
   let shown = 0;
   rows.forEach(row => {
@@ -2913,29 +2904,16 @@ function abApplyView() {
   rows.sort((p, q) => abCompare(p, q, abSort.column, abSort.dir));
   const heads = [...body.querySelectorAll('tr.ab-group')];
   if (heads.length) {
-    // "Needs you": sort inside each group, keep the groups in their order, page each one
+    // "Needs you": sort inside each group, keep the groups in their order
     heads.forEach(head => {
       const group = head.dataset.group;
-      const more = body.querySelector('tr.ab-more-row[data-group="' + group + '"]');
       body.appendChild(head);
-      let hits = 0, paged = 0;
+      let hits = 0;
       rows.forEach(row => {
         if (row.dataset.group !== group) return;
-        if (!row.hidden) {
-          hits += 1;
-          if (!filtering && !head.dataset.open && hits > AB_GROUP_PAGE) {
-            row.hidden = true;
-            paged += 1;
-          }
-        }
+        if (!row.hidden) hits += 1;
         body.appendChild(row);
       });
-      if (more) {
-        body.appendChild(more);
-        more.hidden = paged === 0;
-        const btn = more.querySelector('button.ab-more');
-        if (btn) btn.textContent = 'Show ' + paged + ' more ' + (btn.dataset.label || '');
-      }
       head.hidden = hits === 0;
     });
   } else {
@@ -2964,13 +2942,6 @@ function abApplyView() {
     const arrow = th.querySelector('.ab-arrow');
     if (arrow) arrow.textContent = on ? (abSort.dir === 'desc' ? '\\u25bc' : '\\u25b2') : '';
   });
-}
-const AB_GROUP_PAGE = 12;
-function abShowMore(btn) {
-  // plain unhide: every row is already on the page, nothing is fetched
-  const head = document.querySelector('tr.ab-group[data-group="' + btn.dataset.group + '"]');
-  if (head) head.dataset.open = '1';
-  abApplyView();
 }
 const AB_SORT_WORDS = {title: 'Title', why: 'Why', status: 'Status', tier: 'Match', runtime: 'Length',
                        scan: 'Recently changed'};
@@ -5051,8 +5022,6 @@ def kebab_menu(unit, data=None) -> str:
 
 STATUS_ORDER =("converted", "ready", "review", "held", "failed", "interrupted", "gone")
 MAX_ROWS = 400
-#: rows shown per "Needs you" group before its "Show N more" button
-GROUP_PAGE = 12
 
 COLUMNS = (
     # Book has no width: it is the content, so it absorbs whatever room is left and a long
@@ -11316,8 +11285,7 @@ def grouped_rows(units: list, row, detail_panel, total_columns: int = TOTAL_COLU
     """The "Needs you" table body: one header per group, most severe group first.
 
     Rows keep the order they arrive in (already sorted). A group is a status; its one
-    sentence is the one for the reason most of its rows share. Rows past GROUP_PAGE are
-    hidden behind a "Show N more" button.
+    sentence is the one for the reason most of its rows share.
     """
     detail_of = detail_of or _detail_dict
     out = []
@@ -11337,16 +11305,8 @@ def grouped_rows(units: list, row, detail_panel, total_columns: int = TOTAL_COLU
             f'<span class="ab-group-n">{len(members)}</span></div>'
             f'<p class="ab-group-p">{_html(_group_sentence(lead_key))}</p></td></tr>'
         )
-        for i, unit in enumerate(members):
-            out.append(row(unit, group=status, paged=i >= GROUP_PAGE) + detail_panel(unit))
-        more = len(members) - GROUP_PAGE
-        if more > 0:
-            out.append(
-                f'<tr class="ab-more-row" data-group="{status}"><td colspan="{total_columns}">'
-                f'<button type="button" class="ab-more" data-group="{status}" '
-                f'data-label="{title.lower()}" data-on-click="abShowMore(this)">'
-                f"Show {more} more {title.lower()}</button></td></tr>"
-            )
+        for unit in members:
+            out.append(row(unit, group=status) + detail_panel(unit))
     return "".join(out)
 
 
@@ -12319,7 +12279,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         label, line = replacement_notice(replacements.get(path))
         return f'<span class="ab-repl" title="{_attr(line)}">{_html(label)}</span>' if label else ""
 
-    def row(unit, group: str = "", paged: bool = False) -> str:
+    def row(unit, group: str = "") -> str:
         tier = str(effective_val("auto_convert") or "high")
         haystack = " ".join(filter(None, [unit.title, unit.author, unit.path]))
         data = " ".join(f'data-sort-{key}="{_attr(str(sort_value(unit, key)))}"' for key in SORT_KEYS)
@@ -12364,7 +12324,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             f'data-search="{_attr(haystack)}" data-status="{_attr(unit.status)}" '
             f'data-source="{SOURCE_INGEST if ingest else SOURCE_LIBRARY}" '
             f'data-series="{_attr(series_name or "")}"{reopen_row} '
-            f'{data}{group_attr}{" hidden" if paged else ""}>'
+            f'{data}{group_attr}>'
             f'<td class="ab-covcell">{cover_tile(unit)}</td>'
             f'<td class="ab-bookcell"><span class="ab-btitle">{_html(unit.title or unit.path)}{badge}'
             f"{row_src_badge}</span>"
