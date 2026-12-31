@@ -1,4 +1,96 @@
-# FIXES — pass/wq-2026-12-27-core-7
+# FIXES — pass/wq-2026-12-27-core-8
+
+## 2026-12-27-core-8 — MED BUG — Malformed client listings count as proof that torrents disappeared
+
+Target `pass/wq-2026-12-27-core-8` in `/opt/data/wt-wq-2026-12-27-core-8`, base `6e671bf`. Fix
+commit `b18e5bf`. Source `review-2026-12-27-core-e52eb13.md`.
+
+**Root cause.** Three adapters turned a listing answer of the wrong shape into an empty listing:
+- `transmission.py` `_get`: `... if isinstance(torrents, list) else []`. `_rpc` already turns a
+  missing or non-object `arguments` into `{}`, so this also covered "no arguments at all".
+- `deluge.py` `_status`: `data if isinstance(data, dict) else {}`, including `"result": null`.
+- `rtorrent.py` `_listing`: `for row in rows if isinstance(rows, list) else []`.
+
+Every watcher read trusts an empty result. `_mark_downloaded` passed it to `_mark_missing`, so two
+such cycles moved every `downloading` row to `error` with MISSING_NOTE, and Retry or the auto-retry
+then searched again. `_budget` counted zero unsatisfied snatches, and `_holding` counted zero
+incomplete torrents. qBittorrent's `_info` already raised `QbitError` for a non-list body, so it was
+unaffected.
+
+**What changed.** Each of the three listing calls now raises `ClientError(kind=ERROR)` ("... answered
+<method> with something unexpected ...") unless the envelope has the right type: a list for
+Transmission's `torrents`, an object for Deluge's result, an array for rTorrent's result. Only a
+valid empty listing (`[]` / `{}`) reads as empty. `watcher.py` is untouched. Its three readers
+already treat a `ClientError` as a failed read: `_mark_downloaded` leaves the rows alone and never
+reaches `_mark_missing`, `_budget` returns `Budget(unknown=True)`, and `_holding` applies no limit
+this cycle. Per-row filtering inside a valid listing is unchanged.
+
+**Test.** `tests/test_core8_malformed_listing.py`, 7 tests, run against the real adapters with the
+existing fakes:
+- Every listing read (`progress`, `incomplete`, `snatch_state`) raises `ClientError`/ERROR for each
+  malformed envelope:
+  - Transmission: no `arguments`, `arguments` a list, no `torrents` key, `torrents` null, an object
+    or a string.
+  - Deluge: result null, a list, a string or `0`.
+  - rTorrent: result a string, an int, a struct, or a reply with no value.
+- A valid empty listing still reads as `{}` / `0` / `{}`, and a valid listing still reads normally.
+- Watcher end to end, for each adapter with a malformed listing:
+  - three `_mark_downloaded` cycles leave the row `downloading` with its note, with no `missing` in
+    the summary and nothing in `_missing_seen`;
+  - `_budget` comes back `unknown=True`.
+
+**Fails before, passes after.** The commit's `audiobind/clients` was checked out from `HEAD~1` (base
+adapters) and the new file was run, then the files were restored from HEAD:
+
+```
+FAIL: test_deluge (...TestMalformedListingsRaise.test_deluge) (case='null', read='progress')
+... (one FAIL per malformed case x read, for all three adapters)
+FAIL: test_a_malformed_snatch_listing_makes_the_budget_unknown (...) (client='transmission'|'deluge'|'rtorrent')
+FAIL: test_two_malformed_reads_never_park_a_download_as_missing (...) (client='transmission'|'deluge'|'rtorrent')
+Ran 7 tests in 0.064s
+FAILED (failures=48)
+```
+
+With the fix: `Ran 7 tests ... OK`. The two valid-listing tests pass both ways, as intended. The
+existing adapter and missing-torrent tests also pass (`Ran 63 tests ... OK` for this file +
+`test_client_{transmission,deluge,rtorrent}` + `test_watcher_missing_torrent`).
+
+**Gate** for `b18e5bf`, on an isolated `git archive` copy
+(`python3 -I /opt/data/briefs/tools/wq_2026-12-27-core-8_gate.py b18e5bf`). The logs are in
+`/opt/data/briefs/gates/wq-2026-12-27-core-8-b18e5bf/`:
+
+```
+gate for b18e5bf (isolated copy /opt/data/briefs/gates/wq-2026-12-27-core-8-b18e5bf/tree)
+added lines over 110 chars: 0
+$ ruff check audiobind/clients/deluge.py audiobind/clients/rtorrent.py audiobind/clients/transmission.py tests/test_core8_malformed_listing.py  (full default+pyproject rules, informational)
+  E501 Line too long (116 > 110)
+     --> audiobind/clients/transmission.py:126:111
+  Found 8 errors.
+  (exit 1)
+$ python3 -m unittest discover -s tests -q
+  Ran 5273 tests in 1201.009s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+The 8 informational findings are all pre-existing E501 lines in the three adapters
+(`add_torrent` signatures and refusal messages), none added by this commit. The commit adds no line
+over 110 characters, and the new test file is clean.
+
+**Left for the owner (observation, no decision needed for this finding).** This fix is limited to
+the envelope, as the brief asks. Inside a valid listing, a single row that cannot be read is still
+dropped, and for a tracked hash that reads as "not listed". Examples: a Transmission item with no
+`hashString`, a Deluge value that is not an object, an rTorrent row that is not a 5-tuple, or a
+non-numeric progress. qBittorrent behaves the same way. If such rows should count as an uncertain
+read rather than an absence, that is a separate change to `_mark_missing` or the adapters.
+
+No version bump, tag, push, merge, docker build, restart or deploy.
 
 ## 2026-12-27-core-7 — MED BUG — Replacing a book can overwrite a different file than the operator approved
 
