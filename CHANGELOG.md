@@ -10,6 +10,7 @@ All notable changes to this project are documented here. This project follows
 ## [Unreleased]
 
 - **Needs your review** shows every book in each group, including groups with more than 12 books.
+- The library keeps your scroll position after Convert and Delete.
 
 ## [0.26.18] - 2026-12-31
 
@@ -2168,8 +2169,6 @@ Data safety in the state database.
   (SQLite then folds the `-wal` back in), or take a live copy with `sqlite3 audiobind.db ".backup copy.db"`.
 
 ## [Unreleased]
- 
-- **Needs your review** shows every book in each group, including groups with more than 12 books.
 
 - The ASIN link opens the right Audible page again — the old address form stopped working.
 - The Settings number-field unit labels read correctly now ("1 credit", "1 book", not "1 credits").

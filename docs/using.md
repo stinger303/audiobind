@@ -124,6 +124,7 @@ watcher the button is off, and the window links to **Settings > Watcher**. Audio
 request instead of queuing a job that nothing would fetch.
 
 **Needs your review** shows every book in each status group. Use the search box to narrow the list.
+After Convert or Delete, the page returns to your scroll position.
 
 **Needs your review** checks saved source paths at startup and on every scan, including
 **Check for missing sources** on the queue page. After two consecutive checks find the source

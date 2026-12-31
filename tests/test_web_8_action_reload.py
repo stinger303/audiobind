@@ -29,7 +29,7 @@ const els = {
   'ab-modal': {get hidden() { return STATE.modalHidden; }},
 };
 const document = {
-  activeElement: BODY,
+  activeElement: BODY, querySelectorAll: () => [],
   getElementById: id => els[id] || null,
   querySelector: sel => sel === '.ab-menu:not([hidden])' ? (STATE.menuOpen ? {} : null)
                       : sel === 'dialog[open]' ? (STATE.dialogOpen ? {} : null) : null,
@@ -37,7 +37,12 @@ const document = {
 const STORE = {};
 const sessionStorage = {setItem: (k, v) => { STORE[k] = String(v); }, getItem: k => STORE[k] || null};
 let reloads = 0;
-const location = {reload() { reloads += 1; }};
+const window = {scrollY: 731};
+let placeAtReload;
+const location = {reload() { reloads += 1; placeAtReload = JSON.parse(STORE.abPlace || 'null'); }};
+let abLegacyChoice = null, abDeleteBusy = false;
+const abDeleteTrigger = {dataset: {path: 'A/book'}};
+els['ab-modal-confirm'] = {dataset: {}, textContent: 'Delete'};
 let timers = [];
 globalThis.setTimeout = fn => { timers.push(fn); return timers.length; };
 const settle = () => new Promise(r => setImmediate(r));
@@ -59,6 +64,7 @@ function reset() {
   Object.assign(STATE, {bookHidden: true, modalHidden: true, menuOpen: false, dialogOpen: false});
   document.activeElement = BODY;
   for (const k of Object.keys(STORE)) delete STORE[k];
+  placeAtReload = null;
   reloads = 0; timers = []; abBookSeq = 0; abHoldReload = false; TOASTS.length = 0;
 }
 %(source)s
@@ -96,6 +102,7 @@ async function step(name, open, act) {
 }
 (async () => {
   await step('nothing open', {}, async reload => { reload('Done.'); await flush(3); });
+  OUT.actionPlace = placeAtReload;
   await step('own window still open', {window: true}, async reload => { reload('Done.'); await flush(3); });
   await step('another book opened', {window: true}, async reload => {
     STATE.bookHidden = true;              // the owner closes this book's window ...
@@ -158,11 +165,22 @@ async function step(name, open, act) {
   STATE.modalHidden = true;
   await flush(3);
   OUT.edition.afterClose = reloads;
+  for (const already of ['', 'gone', 'deleting']) {
+    reset();
+    STATE.modalHidden = false;
+    globalThis.fetch = async () => ({ok: true, status: 200, headers: {get: () => 'application/json'},
+                                     json: async () => ({ok: true, already})});
+    abModalConfirm();
+    await settle();
+    window.scrollY += 100;
+    await flush(2);
+    OUT['delete' + already] = placeAtReload;
+  }
   console.log(JSON.stringify(OUT));
 })();
 """
 
-NAMES = ("abBookWin", "abBookOpen", "abMenuOpen", "abJson", "abUnitOutcome", "abSettleUnit",
+NAMES = ("abModalConfirm", "abBookWin", "abBookOpen", "abMenuOpen", "abJson", "abUnitOutcome", "abSettleUnit",
          "abActionReloader", "abAsinPending", "abUnitAction", "abUseEdition")
 
 
@@ -172,7 +190,7 @@ class ActionReloadTests(unittest.TestCase):
         node = shutil.which("node")
         if node is None:
             raise AssertionError("node is required to run the page-script tests")
-        source = "\n".join([function_source(web.NAV_SCRIPT, "abModalOpen")] +
+        source = "\n".join([function_source(web.NAV_SCRIPT, n) for n in ("abModalOpen", "abKeepPlace")] +
                            [function_source(web.SCRIPT, n) for n in NAMES
                             if f"function {n}(" in web.SCRIPT])
         with tempfile.TemporaryDirectory() as tmp:
@@ -182,6 +200,14 @@ class ActionReloadTests(unittest.TestCase):
         if proc.returncode != 0:
             raise AssertionError(proc.stderr)
         cls.out = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def test_action_saves_place_before_reload(self):
+        self.assertEqual(self.out["actionPlace"], {"y": 731, "open": []})
+
+    def test_delete_saves_place_at_delayed_reload(self):
+        for i, outcome in enumerate(("", "gone", "deleting"), 1):
+            with self.subTest(outcome=outcome):
+                self.assertEqual(self.out["delete" + outcome], {"y": 731 + 100 * i, "open": []})
 
     def test_with_nothing_in_use_it_reloads_and_keeps_the_outcome(self):
         self.assertIn("nothing open", self.out, "abActionReloader is missing")

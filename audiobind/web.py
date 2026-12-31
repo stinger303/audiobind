@@ -1906,6 +1906,7 @@ function abActionReloader() {
     if (outcome) { try { sessionStorage.setItem('abFlash', outcome); } catch (e) {} }
     const go = () => {
       if (held()) { setTimeout(go, 1000); return; }
+      abKeepPlace();
       location.reload();
     };
     go();
@@ -2225,7 +2226,7 @@ function abModalConfirm() {
           : 'This book was already deleted.');
         btn.disabled = false;
         btn.textContent = label;
-        setTimeout(() => location.reload(), 500);
+        setTimeout(() => { abKeepPlace(); location.reload(); }, 500);
         return;
       }
       const source = result.source_kind === 'file' ? 'source file' :
@@ -2255,7 +2256,7 @@ function abModalConfirm() {
       }
       const outcome = messages.join(' ');
       keep(outcome);
-      setTimeout(() => location.reload(), 500);
+      setTimeout(() => { abKeepPlace(); location.reload(); }, 500);
     })
     .catch(() => {
       abToast(AB_DOWN);

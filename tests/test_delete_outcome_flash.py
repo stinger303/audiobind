@@ -35,6 +35,7 @@ const RESULT = %s;
 const JSON_OK = {status: 200, headers: {get: () => 'application/json'}};  // a JSON answer (F14)
 function fetch() { return Promise.resolve({...JSON_OK, json: () => Promise.resolve(RESULT)}); }
 let reloaded = false;
+function abKeepPlace() {}
 const location = {reload() { reloaded = true; }};
 const realTimeout = setTimeout;
 globalThis.setTimeout = (fn, ms) => { timers.push(ms); return realTimeout(fn, 0); };
