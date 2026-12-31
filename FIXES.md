@@ -1,4 +1,89 @@
-# FIXES — pass/wq-2026-12-27-core-6
+# FIXES — pass/wq-2026-12-27-core-7
+
+## 2026-12-27-core-7 — MED BUG — Replacing a book can overwrite a different file than the operator approved
+
+Target `pass/wq-2026-12-27-core-7` in `/opt/data/wt-wq-2026-12-27-core-7`, base `cdb1094`. Test
+commit `e2b6bd8`. Source `review-2026-12-27-core-e52eb13.md`.
+
+**Duplicate of a landed fix. No code change.** The cited lines resolve at HEAD (`pipeline.py:746`
+snapshot, `:754` `audit.replace_approved = True`, `:1025` `before = _publication_snapshot(...)`,
+`:1044` `audit.output_collision = ""`). But HEAD already carries `374cf9e` (2026-12-29-core-5, entry
+below), which fixes exactly this. `e52eb13` is not an ancestor of HEAD; the review was written
+against a tree without that commit. At HEAD:
+- `:755` records `audit.replace_identities`, the destination identities (type, inode, size,
+  mtime_ns; keyed by name) the approval was given for.
+- `_publish_recorded` `:1030-1041`: with a standing collision, any post-encode identity that differs
+  clears `replace_approved` and refuses with `Output collision: <name> already exists, but it changed
+  after Replace was approved...`, before an intent is created or anything is backed up. The row
+  returns to review, so a fresh Replace is needed.
+- `:1044` clears the collision only after that check passed.
+
+So the brief's expected behaviour is already met: the approval is bound to the original identities,
+and a fresh approval is needed if any of them changes. Re-fixing it would stack a second mechanism
+on the first, so `pipeline.py` is untouched.
+
+**What changed.** One regression test, in `tests/test_core5_replace_bound_to_identity.py`:
+`test_a_same_size_same_mtime_swap_during_the_encode_is_not_replaced`. The existing tests swap in a
+file of a different size or rewrite it in place. This one covers the case that relies on the inode
+alone. During the encode, another application replaces the destination with a file of **identical
+size and mtime** via temp + rename (what `rsync -t` or a tag editor does). The test asserts inside
+the swap that size and mtime really match and the inode differs. It then asserts that the replace
+is refused, that nothing was backed up, that no publication is pending, and that the stranger's
+bytes are left in place.
+
+**Fails before, passes after.** `/tmp/wq-2026-12-27-core-7_prefix_probe.py` builds a `git archive
+HEAD` copy and runs `git apply -R` on only `374cf9e`'s `pipeline.py` hunks, so the later commits
+stay intact:
+
+```
+===== worktree HEAD + new test (rc=0) =====
+test_a_same_size_same_mtime_swap_during_the_encode_is_not_replaced ... ok
+Ran 5 tests in 0.193s
+OK
+===== HEAD with 374cf9e pipeline.py hunks reverted (pre-fix) + new test (rc=1) =====
+test_a_same_size_same_mtime_swap_during_the_encode_is_not_replaced ... FAIL
+  line 109, in test_a_same_size_same_mtime_swap_during_the_encode_is_not_replaced
+AssertionError: EncodeResult(path=.../Project Hail Mary.m4b', ..., size=7, ...) is not None
+Ran 5 tests in 0.240s
+FAILED (failures=4)
+```
+
+(Pre-fix, the stranger's file was backed up and replaced. The other three failures are core-5's own
+change-during-encode tests; the control passes.)
+
+**Gate** for `e2b6bd8`, on an isolated `git archive` copy
+(`python3 -I /opt/data/briefs/tools/wq_2026-12-27-core-7_gate.py e2b6bd8`). The logs are in
+`/opt/data/briefs/gates/wq-2026-12-27-core-7-e2b6bd8/`:
+
+```
+gate for e2b6bd8 (isolated copy /opt/data/briefs/gates/wq-2026-12-27-core-7-e2b6bd8/tree)
+added lines over 110 chars: 0
+$ ruff check tests/test_core5_replace_bound_to_identity.py  (full default+pyproject rules, informational)
+  All checks passed!
+  (exit 0)
+$ python3 -m unittest discover -s tests -q
+  Ran 5266 tests in 1199.631s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+Matchbench was not run. Nothing in matching, tiering or unit selection changed (test-only commit).
+
+**Needs decision (residual, not changed).** The approval is bound to the identities seen when
+`convert_unit` **starts**, not to what the operator saw when they clicked Replace. The web
+`replace` action carries no identity (`web.py:12967-12969` → `run_manual(replace=True)`). If the
+destination changes after the click but before the book leaves the manual queue or gets
+`CONVERT_LOCK`, the approval attaches to the new file. That window is usually seconds; with a full
+queue it can be minutes. Closing it means a protocol change: record the collision identities on
+the review row, have the Replace request echo them back (or a token for them), and have
+`convert_unit` refuse on a mismatch. That changes the UI/request contract, so the owner decides
+whether it's worth it. Nothing was implemented for it here.
 
 ## 2026-12-27-core-6 — MED BUG — A partial format upgrade can be skipped indefinitely after dry run
 
