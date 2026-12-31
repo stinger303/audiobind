@@ -1,4 +1,80 @@
-# FIXES — pass/wq-2026-12-27-core-5
+# FIXES — pass/wq-2026-12-27-core-6
+
+## 2026-12-27-core-6 — MED BUG — A partial format upgrade can be skipped indefinitely after dry run
+
+Target `pass/wq-2026-12-27-core-6` in `/opt/data/wt-wq-2026-12-27-core-6`, base `3e5361e`.
+Fix commit `a3495c4`. Source `review-2026-12-27-core-e52eb13.md`. The cited lines resolve at the
+base: `pipeline.py` `rec("ready", note="dry run - nothing written")` (now `:1762`), `rec` keeping
+`kw["output"] = kept_output` (`:1699`), the `convert_unit` early returns (`:758`, `:766-769`), and
+`prefetch.py:57-58`, the skip test `return Path(previous.output).exists()`.
+
+**Root cause.** Take a book already published as M4B, with Output format switched to `M4B + MP3`
+while Dry run is on. `convert_unit` finds the M4B verified and only the MP3 to do, logs
+`[dry-run] would write ...mp3` and returns None. `nothing_written` records `ready` /
+"dry run - nothing written". Because that record has no output of its own, `rec` keeps the published
+file: the row's `output` is the M4B. Once Dry run is off, `daemon.scan_once` asks
+`prefetch.already_decided`. For a `ready` row with an output that only checked that this one file
+exists, so every ordinary scan skipped the book and the MP3 was never written. Only a forced
+re-check would have reached it.
+
+**What changed.** `audiobind/prefetch.py` `already_decided`: a `ready` row (Dry run off) counts as
+decided only when its output exists **and** every format in the current `output_format` exists beside
+it (same folder and name, its own extension). That is the same sibling rule `convert_unit` uses with
+`at=` and `pipeline.missing_beside`. `encode.formats_for` / `config.effective_val` are imported
+directly because `prefetch` does not import `pipeline`. Nothing else changed. A dry-run `ready` row
+with no output, the `DECIDED` statuses and the C3 unmeasured rule behave as before. The next
+ordinary scan re-audits the book, and `convert()` anchors on the kept M4B and adds only the MP3.
+No doc describes the skip rule at this level (`docs/configuration.md` "Output format" already says a
+book gets every requested file), so no doc changed.
+
+**Tests.** New class `TestReadyRowOwesASiblingFormat` in `tests/test_pipeline_lows.py` (3 tests).
+Each patches `config.CONFIG.output_format = "M4B + MP3"` with an empty `config._EFFECTIVE`, so a
+leaked override cannot change the setting.
+- a `ready` "dry run - nothing written" row whose output is an existing `B.m4b`, with no `B.mp3`, is
+  not decided;
+- the same row with `B.mp3` present is decided (published books are still skipped);
+- `daemon.scan_once` over that row calls `process_unit` for `A/B`.
+
+Fails before, passes after: HEAD's `prefetch.py` was put into a copy of the fixed tree
+(`/tmp/wq-2026-12-27-core-6_prefail.py`). There, `python3 -m unittest
+tests.test_pipeline_lows.TestReadyRowOwesASiblingFormat` gives `Ran 3 tests ... FAILED (failures=2)`:
+`True is not false` and `Lists differ: [] != ['A/B']`. The third test passes both ways, as intended.
+With the fix: `tests.test_pipeline_lows tests.test_prefetch` gives `Ran 35 tests ... OK`.
+
+**Gate on `a3495c4`.** Isolated `git archive` copy, runner
+`/opt/data/briefs/tools/wq_2026-12-27-core-6_gate.py`, report
+`/opt/data/briefs/gates/wq-2026-12-27-core-6-a3495c4/summary.txt`:
+
+```
+gate for a3495c4 (isolated copy /opt/data/briefs/gates/wq-2026-12-27-core-6-a3495c4/tree)
+added lines over 110 chars: 0
+$ ruff check audiobind/prefetch.py tests/test_pipeline_lows.py  (full default+pyproject rules, informational)
+  E501 Line too long (118 > 110)
+    --> tests/test_pipeline_lows.py:20:111
+  Found 1 error.
+  (exit 1)
+$ python3 -m unittest discover -s tests -q
+  Ran 5265 tests in 1205.037s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+The one E501 is line 20 (`def unit()`), which was already there before this change. No line this
+commit added is over 110 characters. `ruff` is not on PATH in this sandbox; the runner calls
+`/home/hermes/.hermes/home/.local/bin/ruff`. matchbench was not run: no matching, tiering or
+unit-selection code changed.
+
+**Needs decision (owner).** None for this finding. One adjacent behaviour was left as it is: a
+`converted` row is in `DECIDED` and is still skipped by ordinary scans after Output format gains a
+format. Adding the MP3 to already-converted books is still done through Re-check all / Retry. Making
+ordinary scans do it would re-audit a whole converted library on a format change. That is a product
+call and outside this finding.
 
 ## 2026-12-27-core-5 — MED BUG — A malformed torrent can reach the client and trigger a second download
 
