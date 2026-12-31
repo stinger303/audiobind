@@ -1459,6 +1459,13 @@ class State:
             ).fetchone()
         return row["preference"] if row else "unabridged"
 
+    def series_prefs_all(self) -> dict[str, str]:
+        """{key: preference} for every saved series, in one query (2026-12-28-web-10: the shelf used
+        to take the lock once per series). A key that is absent has the default, "unabridged"."""
+        with self._lock:
+            rows = self.connection.execute("SELECT key, preference FROM series_prefs").fetchall()
+        return {r["key"]: r["preference"] for r in rows}
+
     def series_pref_set(self, key: str, value: str) -> None:
         if value not in ("unabridged", "abridged", "any"):
             raise ValueError("Choose Unabridged, Abridged or Any.")

@@ -786,11 +786,12 @@ def aggregate(state, refresh: bool = True) -> dict:
     groups = group_rows(state.series_rows())
     cache = state.series_cache_all()
     marks = state.owned_marks()
+    prefs = state.series_prefs_all()  # 2026-12-28-web-10: one query, not one locked query per series
     shelf = list(groups.values())
     views = []
     for group in shelf:
         key = group["key"]
-        view = compute(group, cache.get(key), marks, state.series_pref_get(key))
+        view = compute(group, cache.get(key), marks, prefs.get(key, "unabridged"))
         if on_shelf(view):
             views.append(view)
     views.sort(key=_order)
