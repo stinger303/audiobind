@@ -163,9 +163,12 @@ class TransmissionClient(DownloadClient):
                 out[digest] = value
         return out
 
-    def _category(self, category: str) -> list[dict]:
+    def _category(self, category: str | None) -> list[dict]:
+        """Torrents labelled ``category``; None means every torrent, whatever its labels."""
         label = str(category or "").strip()
         items = self._get(["hashString", "percentDone", "uploadRatio", "labels"])
+        if category is None:
+            return items
         return [t for t in items if isinstance(t.get("labels"), list) and label in t["labels"]]
 
     def incomplete(self, category: str, done: float) -> int:
@@ -178,7 +181,7 @@ class TransmissionClient(DownloadClient):
                 continue
         return count
 
-    def snatch_state(self, category: str) -> dict[str, tuple[float, float]]:
+    def snatch_state(self, category: str | None) -> dict[str, tuple[float, float]]:
         out: dict[str, tuple[float, float]] = {}
         for item in self._category(category):
             digest = str(item.get("hashString") or "").lower()

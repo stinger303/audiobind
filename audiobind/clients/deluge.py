@@ -168,9 +168,11 @@ class DelugeClient(DownloadClient):
                 out[str(digest).lower()] = value
         return out
 
-    def _category(self, category: str) -> list[tuple[str, dict]]:
+    def _category(self, category: str | None) -> list[tuple[str, dict]]:
+        """Torrents with label ``category``; None means every torrent, whatever its label."""
         label = str(category or "").strip().lower()
-        data = self._status({"label": label}, ["hash", "progress", "ratio", "label"])
+        filter_dict = {} if category is None else {"label": label}
+        data = self._status(filter_dict, ["hash", "progress", "ratio", "label"])
         return [(str(h).lower(), item) for h, item in data.items() if isinstance(item, dict)]
 
     def incomplete(self, category: str, done: float) -> int:
@@ -183,7 +185,7 @@ class DelugeClient(DownloadClient):
                 continue
         return count
 
-    def snatch_state(self, category: str) -> dict[str, tuple[float, float]]:
+    def snatch_state(self, category: str | None) -> dict[str, tuple[float, float]]:
         out: dict[str, tuple[float, float]] = {}
         for digest, item in self._category(category):
             try:

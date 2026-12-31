@@ -113,9 +113,14 @@ class DownloadClient(ABC):
         Failure: ClientError (the caller logs it and applies no limit this cycle)."""
 
     @abstractmethod
-    def snatch_state(self, category: str) -> dict[str, tuple[float, float]]:
-        """``{info hash: (progress 0..1, share ratio)}`` for every torrent in ``category``. A
-        client that has no ratio for a torrent reports 0.0. Entries that cannot be read are left out.
+    def snatch_state(self, category: str | None) -> dict[str, tuple[float, float]]:
+        """``{info hash: (progress 0..1, share ratio)}`` for every torrent in ``category``, or in every
+        category when ``category`` is None. A client that has no ratio for a torrent reports 0.0.
+        Entries that cannot be read are left out.
+
+        2026-12-27-core-9: the watcher's unsatisfied-snatch budget asks with None. A recorded snatch
+        still owes seeding after the configured category changes, or when it was adopted from
+        another category, so filtering by the current category would hide it from the account limit.
 
         Failure: ClientError (the caller fails closed: no freeleech credit is spent this cycle)."""
 

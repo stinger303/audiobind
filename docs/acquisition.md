@@ -179,6 +179,9 @@ the reserve, none). A freeleech credit is never refunded, so the watcher budgets
 The numbers come from one read-only qBittorrent request per cycle plus ledgers of credits spent and
 torrents added or adopted by the watcher; the tracker is never asked. A torrent continues to count
 while it is unsatisfied even after its book is converted, removed from the wishlist, or re-queued.
+It also counts in any category: the request lists every torrent in the client, so a snatch added
+before the category setting changed, or adopted from another category, still holds the limit. Only
+the incomplete-download limit (`WATCH_MAX_INCOMPLETE`) looks at the configured category alone.
 Existing wishlist hashes are imported when the database opens. The site's own wedge count is not read,
 so the reserve is enforced against the ledger: the watcher stops spending once the last 24 hours reach
 the daily cap minus the reserve. The wishlist bar shows how many credits can be spent now; when none

@@ -208,10 +208,11 @@ class QbitClient(DownloadClient):
                 continue
         return count
 
-    def snatch_state(self, category: str) -> dict[str, tuple[float, float]]:
-        """Read-only: ``{info hash: (progress, ratio)}`` for every torrent in ``category``, in ONE request."""
+    def snatch_state(self, category: str | None) -> dict[str, tuple[float, float]]:
+        """Read-only: ``{info hash: (progress, ratio)}`` for every torrent in ``category`` (None: in every
+        category - no filter is sent, since an empty ``category`` means "uncategorized"), in ONE request."""
         out: dict[str, tuple[float, float]] = {}
-        for item in self._info({"category": category}):
+        for item in self._info({} if category is None else {"category": category}):
             if not isinstance(item, dict):
                 continue
             digest = str(item.get("hash") or "").lower()

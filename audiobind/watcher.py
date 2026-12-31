@@ -1535,7 +1535,10 @@ class Watcher:
         hashes = set(state.wishlist_snatch_hashes())
         client = make_client()
         try:
-            snatches = client.snatch_state(qbit_category())
+            # 2026-12-27-core-9: every category, not qbit_category(). A recorded hash still counts after
+            # the category setting changes or when it was adopted from another category; only the
+            # incomplete-download limit (_holding) is about the configured category.
+            snatches = client.snatch_state(None)
         except Exception as exc:  # noqa: BLE001 - whatever went wrong, the budget cannot be trusted
             log.warning("wishlist watcher: could not read snatch state from %s (%s) - no freeleech "
                         "credit will be spent this cycle", client_label(), exc)

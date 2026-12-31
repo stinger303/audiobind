@@ -182,14 +182,17 @@ class RTorrentClient(DownloadClient):
             return {}
         return {digest: progress for digest, _l, progress, _r in self._listing() if digest in wanted}
 
-    def _category(self, category: str):
+    def _category(self, category: str | None):
+        """Listing rows whose custom1 is ``category``; None means every row, whatever its custom1."""
+        if category is None:
+            return self._listing()
         label = str(category or "").strip()
         return [r for r in self._listing() if r[1] == label or urllib.parse.unquote(r[1]) == label]
 
     def incomplete(self, category: str, done: float) -> int:
         return sum(1 for _d, _l, progress, _r in self._category(category) if progress < done)
 
-    def snatch_state(self, category: str) -> dict[str, tuple[float, float]]:
+    def snatch_state(self, category: str | None) -> dict[str, tuple[float, float]]:
         return {digest: (progress, ratio) for digest, _l, progress, ratio in self._category(category)}
 
     def version(self) -> str:
