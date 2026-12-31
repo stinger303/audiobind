@@ -170,6 +170,35 @@ async function step(name, open, act) {
   STATE.modalHidden = true;
   await flush(3);
   OUT.edition.afterClose = reloads;
+
+  // 2026-12-28-web-5: the other two ways a Re-check ends - the book never moves within 15 s, or the
+  // status poll fails - reload too. Both go through the same reloader: held while another book's window
+  // is open and being typed in, and the waiting-list outcome is kept across the eventual reload.
+  const baseFetch = globalThis.fetch;
+  const realNow = Date.now;
+  for (const ending of ['timeout', 'pollError']) {
+    reset();
+    let clock = 0;
+    Date.now = () => (clock += 800);  // every poll moves the clock on, so 15 s pass in ~19 polls
+    globalThis.fetch = url => {
+      if (url === '/api/unit') {
+        return Promise.resolve({ok: true, status: 200, headers: {get: () => 'application/json'},
+                                json: () => Promise.resolve({ok: true, queued: true, position: 2})});
+      }
+      if (ending === 'pollError') return Promise.reject(new Error('down'));
+      return Promise.resolve({json: () => Promise.resolve(
+        {count: 1, units: [{path: 'A/Book', status: 'queued', note: ''}]})});
+    };
+    abUnitAction(row('A/Book'), 'recheck');
+    abBookSeq = 9; STATE.bookHidden = false; document.activeElement = input('typed, not saved');
+    await flush(60);
+    OUT[ending] = {heldReloads: reloads, flash: STORE.abFlash || null};
+    STATE.bookHidden = true; document.activeElement = BODY;
+    await flush(3);
+    OUT[ending].afterClose = reloads;
+  }
+  Date.now = realNow;
+  globalThis.fetch = baseFetch;
   for (const already of ['', 'gone', 'deleting']) {
     reset();
     STATE.modalHidden = false;
@@ -267,6 +296,15 @@ class ActionReloadTests(unittest.TestCase):
         self.assertEqual(got["flash"], "review - Runtime is 40% off the edition.")
         self.assertIn(got["flash"], got["toasts"])
         self.assertEqual(got["afterClose"], 1)
+
+    def test_a_recheck_that_times_out_or_loses_its_poll_still_waits(self):
+        # 2026-12-28-web-5: the 15 s timeout and a failed status poll end a Re-check as well
+        for ending in ("timeout", "pollError"):
+            with self.subTest(ending=ending):
+                got = self.out[ending]
+                self.assertEqual(got["heldReloads"], 0, "the reload landed on another book's unsaved edits")
+                self.assertEqual(got["flash"], "Waiting to start - 1 ahead")
+                self.assertEqual(got["afterClose"], 1)
 
     def test_choosing_an_edition_waits_for_a_delete_confirmation(self):
         got = self.out["edition"]
