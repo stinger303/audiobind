@@ -142,7 +142,11 @@ class TransmissionClient(DownloadClient):
         if ids is not None:
             arguments["ids"] = ids
         torrents = self._rpc("torrent-get", arguments).get("torrents")
-        return [t for t in torrents if isinstance(t, dict)] if isinstance(torrents, list) else []
+        # 2026-12-27-core-8: only a real list is a listing; anything else would read as "no torrents"
+        if not isinstance(torrents, list):
+            raise ClientError("Transmission answered torrent-get with something unexpected (no torrent list)",
+                              kind=ERROR)
+        return [t for t in torrents if isinstance(t, dict)]
 
     def progress(self, hashes) -> dict[str, float]:
         wanted = [str(h).lower() for h in hashes if h]

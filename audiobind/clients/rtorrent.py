@@ -162,8 +162,12 @@ class RTorrentClient(DownloadClient):
         """(hash, custom1, progress, ratio) for every torrent; rows that cannot be read are left out."""
         self._ensure()
         rows = self._call("d.multicall2", "", "main", *LISTING)
+        # 2026-12-27-core-8: only a real array is a listing; anything else would read as "no torrents"
+        if not isinstance(rows, list):
+            raise ClientError("rTorrent answered d.multicall2 with something unexpected (no torrent list)",
+                              kind=ERROR)
         out = []
-        for row in rows if isinstance(rows, list) else []:
+        for row in rows:
             try:
                 digest, custom1, done, size, ratio = row
                 progress = (float(done) / float(size)) if float(size) > 0 else 0.0

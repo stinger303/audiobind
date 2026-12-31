@@ -146,7 +146,11 @@ class DelugeClient(DownloadClient):
     def _status(self, filter_dict: dict, keys: list) -> dict:
         self._ensure()
         data = self._call("core.get_torrents_status", filter_dict, keys)
-        return data if isinstance(data, dict) else {}
+        # 2026-12-27-core-8: only a real {hash: status} map is a listing; anything else would read as empty
+        if not isinstance(data, dict):
+            raise ClientError("Deluge answered core.get_torrents_status with something unexpected "
+                              "(no torrent map)", kind=ERROR)
+        return data
 
     def progress(self, hashes) -> dict[str, float]:
         wanted = [str(h).lower() for h in hashes if h]
