@@ -89,6 +89,26 @@ class ReplaceBoundToIdentityTests(PublishCase):
         self.assert_refused(audit, result, self.m4b.name)
         self.assertEqual(self.m4b.read_bytes(), b"stranger-rewritten-longer")
 
+    def test_a_same_size_same_mtime_swap_during_the_encode_is_not_replaced(self):
+        # 2026-12-27-core-7: another application (rsync -t, a tagger writing via temp + rename) can
+        # replace the destination with a file of the same size and modification time. Only the
+        # inode tells the two apart, and the approval was given for the old one.
+        approved = self.m4b.stat()
+
+        def swap_keeping_size_and_mtime():
+            other = self.m4b.with_name("incoming.tmp")
+            other.write_bytes(b"stranger-REPLACED")
+            os.utime(other, ns=(approved.st_atime_ns, approved.st_mtime_ns))
+            os.replace(other, self.m4b)
+            now = self.m4b.stat()
+            self.assertEqual((now.st_size, now.st_mtime_ns), (approved.st_size, approved.st_mtime_ns))
+            self.assertNotEqual(now.st_ino, approved.st_ino)
+
+        self.during_encode = swap_keeping_size_and_mtime
+        audit, result = self.replace()
+        self.assert_refused(audit, result, self.m4b.name)
+        self.assertEqual(self.m4b.read_bytes(), b"stranger-REPLACED")
+
     def test_a_sidecar_that_appeared_during_the_encode_is_not_approved_with_the_audio(self):
         sidecar = self.m4b.parent / "metadata.json"
 
