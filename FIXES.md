@@ -1,3 +1,86 @@
+# FIXES — pass/wq-2026-12-27-core-10
+
+## 2026-12-27-core-10 — MED BUG — A completed download can show "waiting" for ever after conversion fails
+
+Target `pass/wq-2026-12-27-core-10` in `/opt/data/wt-wq-2026-12-27-core-10`, base `d62d729`.
+Fix commit `c48bc15`. Source `review-2026-12-27-core-e52eb13.md`. The cited code resolves at the
+base. `watcher._download_verdict` loops `for word in ("held", "review")` and otherwise returns
+`("", None)`. `prefetch.DECIDED` includes `"failed"`, so no ordinary scan retries a failed unit.
+
+**Root cause.** Take a downloaded row whose own unit (`ingest:<download_name>`) failed to convert.
+The verdict was `""`, so `resolve_library` left the row exactly as it was. The row kept saying
+`downloaded - waiting for the converted book`, gave no reason and offered no way to the book. The base
+test `test_a_unit_in_any_other_state_leaves_the_row_exactly_as_it_is` locked that in for `failed`.
+
+**What changed.**
+- `audiobind/watcher.py`: adds `FAILED_NOTE = "conversion failed - open the book to try again"` and
+  `DECISION_NOTES` (held, review, failed, in the order they win). `_download_verdict` now reports
+  `("failed", unit)` after held and review. `resolve_library` writes the first line, the unit's own
+  note (the reason) and the unit's key. This happens only through step 2, the units the download
+  itself became. A failed unit found by ASIN or by title (steps 3 and 5) is not used, because it
+  may be an older copy of the same book that the download is meant to replace. Once the named unit
+  no longer says held, review or failed (for example the owner retried it and it is pending or
+  converting), the row goes back to `DOWNLOADED_NOTE`.
+- `audiobind/state.py`: adds the wishlist column `note_unit` (`TEXT NOT NULL DEFAULT ''`) through
+  the existing additive migration list, and returns it on the row dict. `wishlist_set_note(...,
+  unit="")` stores it together with the note. It still writes nothing when both are unchanged.
+- `audiobind/web.py` (`_wishlist_row_html`): a `downloaded` row whose first note line is
+  `FAILED_NOTE` and which has a `note_unit` is marked `ab-wl-bad`. It also gets a link,
+  `<a class="ab-wl-open" href="/?book=<unit key>">Open the book to try again</a>`. `/?book=` is the
+  same link the Series page uses, and it opens that book's window, which has **Check match** and
+  **Convert**.
+- `docs/using.md`: a paragraph in the Wishlist section about downloaded rows.
+
+**Tests** (`tests/test_wishlist_held.py`, new class `TestFailedUnit`, 6 tests). `failed` is dropped
+from the "any other state" subtest list.
+- a failed download unit puts its reason and `note_unit` on the row, and a second pass writes nothing;
+- the row renders the reason and the `/?book=ingest%3A...` link, HTML-escaped;
+- a held sibling in the same multi-book download wins over a failed one;
+- once retried (the unit is `pending`), the note goes back to `DOWNLOADED_NOTE`, the unit is cleared
+  and there is no link; when the unit converts, the row leaves the wishlist;
+- a failed unit found only by ASIN or title leaves the row byte-identical;
+- a `FAILED_NOTE` note with no unit gets no link.
+
+Before the fix, the new file run against a `git archive HEAD` copy gave `Ran 38 tests`,
+`FAILED (errors=5)`: the five new behaviour tests failed, and the ASIN/title guard passed as
+intended. After the fix, the preflight ran `test_wishlist_held`, `test_wishlist_tab` and the
+doc-reading tests `test_book_tabs_doc` and `test_csrf`: `Ran 70 tests`, `OK`. In the same
+preflight, `docs/verify-page.py` ended `FAILURES: none` and no added line was over 110 characters.
+`python3 -m unittest tests.test_wishlist_held tests.test_wishlist_tab tests.test_watcher`
+gave `Ran 106 tests`, `OK`.
+
+The match bench was not run, because no matching, tiering or unit-selection code changed. Only the
+wishlist note pairing in `watcher.resolve_library` changed.
+
+**Gate** (`python3 -I /opt/data/briefs/tools/wq_2026-12-27-core-10_gate.py c48bc15`, an isolated
+`git archive` copy of the commit; logs in `/opt/data/briefs/gates/wq-2026-12-27-core-10-c48bc15/`):
+
+```
+gate for c48bc15 (isolated copy /opt/data/briefs/gates/wq-2026-12-27-core-10-c48bc15/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5238 tests in 1273.712s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+**Needs decision (owner).**
+- The link opens the book's window, not a one-click retry. A failed book there offers **Check match**
+  (re-audit and convert if it passes) and **Convert** (force). Neither is pressed for you, and which
+  one is right depends on why the book failed. A direct "Retry" button on the wishlist row would post
+  `/api/unit` from another page. I left that out; say if you want it.
+- Rows that are already stuck on a live install recover on the next `resolve_library` pass without a
+  migration step: the column is added empty, and the failed verdict writes it. Rows already held or
+  in review get their `note_unit` on that same pass (one note-only write, with the text unchanged).
+  So the reset to "waiting" now also applies to them once the owner decides and the unit starts
+  converting. Before, those notes stayed until the book converted. This is a small change in
+  behaviour beyond the finding, and the same rule as for failed.
+
 # FIXES — pass/wq-2026-12-30-matching-4
 
 ## 2026-12-30-matching-4 — HIGH MATCH — A single installment can pass as the complete audiobook
