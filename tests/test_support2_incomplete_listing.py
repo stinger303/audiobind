@@ -139,6 +139,22 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn("Disc 2", unit.listing_error)
         self.assertEqual(scoped.listing_error, unit.listing_error)
 
+    def test_an_unreadable_disc_marks_every_unit_an_uneven_set_splits_into(self):
+        # 2026-12-31-support-2: Disc 1 and Disc 3 differ more than sixfold, so they split into
+        # units of their own; the unreadable Disc 2 must still hold both, not neither
+        audio(self.book / "Disc 3" / "01.mp3", size=50_000)
+        with flaky_scandir(unlistable=[self.book / "Disc 2"]):
+            found = discover_units(self.root, [])
+            scoped = find_unit(self.root, [], "Author/Book/Disc 1")
+        split = {u.rel_path: u for u in found if u.rel_path.startswith("Author/Book/")}
+        self.assertEqual(sorted(split), ["Author/Book/Disc 1", "Author/Book/Disc 3"])
+        for rel, unit in split.items():
+            self.assertTrue(unit.listing_error.startswith("incomplete book: could not read"), rel)
+            self.assertIn("Disc 2", unit.listing_error, rel)
+        self.assertEqual(scoped.listing_error, split["Author/Book/Disc 1"].listing_error)
+        other = next(u for u in found if u.rel_path == "Author/Other Book")
+        self.assertEqual(other.listing_error, "", "an unrelated book is not held")
+
     def test_an_unreadable_folder_is_not_a_unit(self):
         with flaky_scandir(unlistable=[self.root / "Author" / "Other Book"]):
             found = discover_units(self.root, [])

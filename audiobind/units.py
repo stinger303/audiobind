@@ -384,7 +384,12 @@ def group(leaves: list[dict]) -> list[BookUnit]:
         if bucket_id[2].startswith("base:") and not _is_part_set(members):
             del buckets[bucket_id]
             for member in members:
-                buckets[(bucket_id[0], bucket_id[1], "alone:" + member["path"])] = [member]
+                alone = (bucket_id[0], bucket_id[1], "alone:" + member["path"])
+                buckets[alone] = [member]
+                # 2026-12-31-support-2: an unreadable leaf of the split set may be any one of these
+                # books' missing part, so every unit made from the split carries it
+                if bucket_id in unread:
+                    unread.setdefault(alone, []).extend(unread[bucket_id])
 
     # a parent is shared when it holds more than one bucket, or holds audio of its own
     # (it is then a leaf itself, and would get the very same path as the bucket)
