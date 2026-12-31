@@ -26,6 +26,8 @@ from .probe import (
     MEDIA_INPUT,
     PROTOCOL_WHITELIST,
     ProbeTimeout,
+    audio_packet_seconds,
+    finite_seconds,
     has_embedded_cover,
     probe,
     probe_chapters,
@@ -1230,19 +1232,22 @@ def _encode(unit, match, book, work_dir, out_path, log, copy_audio, plan, fmt, p
         log(f"  chapters: {len(chapters)} written as ID3 CHAP frames ({how})")
     else:
         tag_m4b(temp_out, tags)
-    duration = float(probe(temp_out).duration)
     chapter_count = len(probe_chapters(temp_out))
     streams = probe_streams(temp_out)
     want_codec = "mp3" if mp3 else "aac"
     audio = [s for s in streams if s.get("codec_name") == want_codec]
     if not audio:
         raise RuntimeError(f"output has no {want_codec.upper()} audio stream")
-    try:
-        # the audio itself, not the container: a chapter track can carry the container to the
-        # planned length while the audio stops short (CORE-01)
-        duration = float(audio[0].get("duration") or 0) or duration
-    except (TypeError, ValueError):
-        pass
+    # the audio itself, never the container: a chapter track can carry the container to the
+    # planned length while the audio stops short (CORE-01). 2026-12-27-core-11: with no stream
+    # duration the audio's packets are counted instead, and an output whose audio cannot be
+    # measured at all is refused - a 0 s reading must not slip under the slack of a short book
+    duration = finite_seconds(audio[0].get("duration")) or audio_packet_seconds(temp_out)
+    if not duration:
+        raise RuntimeError(
+            f"the output's {want_codec.upper()} audio length could not be measured - "
+            "it cannot be checked against the sources, so it was not published"
+        )
     # total_duration is the sum of the sources' audio streams (CORE-01d: like with like, never a
     # container a video track makes longer); a merge of the same audio matches it to
     # within container rounding, so seconds missing from a short book fail too (CORE-01)

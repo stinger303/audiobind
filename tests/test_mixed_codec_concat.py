@@ -197,7 +197,8 @@ class VerificationTests(unittest.TestCase):
             mock.patch.object(encode.catalog, "cover_url", return_value=""),
             mock.patch.object(encode, "probe", return_value=mock.Mock(duration=output)),
             mock.patch.object(encode, "probe_chapters", return_value=[{}]),
-            mock.patch.object(encode, "probe_streams", return_value=streams or [{"codec_name": "aac"}]),
+            mock.patch.object(encode, "probe_streams",
+                              return_value=streams or [{"codec_name": "aac", "duration": output}]),
             mock.patch.object(encode, "tag_m4b"),  # the fake ffmpeg writes no real mp4
         ):
             return encode.encode(self.unit, self.match, {"title": "T"}, self.root / "work", self.root / "o.m4b",

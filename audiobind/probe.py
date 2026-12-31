@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -243,6 +244,70 @@ def probe_streams(path: str | Path, timeout: int = LIST_PROBE_TIMEOUT, raise_on_
         return _answer(result).get("streams", []) or []
     except ValueError:
         return []
+
+
+#: reading every packet header of a long output (no decoding) takes seconds to a minute; the cap
+#: is for a wedged ffprobe, like LIST_PROBE_TIMEOUT
+PACKET_PROBE_TIMEOUT = 900
+
+
+def finite_seconds(value) -> float:
+    """``value`` as a positive, finite number of seconds, or 0.0 ("N/A", "nan", "inf", <= 0, junk)."""
+    try:
+        seconds = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return seconds if math.isfinite(seconds) and seconds > 0 else 0.0
+
+
+def audio_packet_seconds(path: str | Path, timeout: int = PACKET_PROBE_TIMEOUT) -> float:
+    """The first audio stream's length summed from its own packets; 0.0 when it cannot be read.
+
+    2026-12-27-core-11: the independent measurement for an output whose audio stream reports no
+    duration. The container's duration is never a substitute - a chapter track carries it to the
+    planned length while the audio stops short. A packet whose duration is unreadable makes the
+    whole answer 0.0 (unmeasured), never a shorter sum."""
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                *MEDIA_INPUT,
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "packet=duration_time",
+                "-of",
+                "csv=p=0",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        log.warning("ffprobe packet read timed out after %ss on %s: its audio length is unknown",
+                    timeout, path)
+        return 0.0
+    except (subprocess.SubprocessError, OSError):
+        return 0.0
+    if result.returncode != 0:
+        log.debug("ffprobe exited %s: %s", result.returncode, (result.stderr or "").strip()[-300:])
+        return 0.0
+    total = 0.0
+    for line in (result.stdout or "").splitlines():
+        line = line.strip().rstrip(",")
+        if not line:
+            continue
+        try:
+            seconds = float(line)
+        except ValueError:  # "N/A"
+            return 0.0
+        if not math.isfinite(seconds) or seconds < 0:
+            return 0.0
+        total += seconds  # a zero-length packet adds nothing, and is no reason to refuse
+    return finite_seconds(total)
 
 
 def has_embedded_cover(path: str | Path) -> bool:

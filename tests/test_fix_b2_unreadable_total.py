@@ -43,7 +43,8 @@ class TestB2UnreadableFileIsNamed(EncodeHarness):
             mock.patch.object(encode.catalog, "cover_url", return_value=""),
             mock.patch.object(encode, "probe", return_value=mock.Mock(duration=10800.0)),
             mock.patch.object(encode, "probe_chapters", return_value=[{}]),
-            mock.patch.object(encode, "probe_streams", return_value=[{"codec_name": "aac"}]),
+            mock.patch.object(encode, "probe_streams",
+                              return_value=[{"codec_name": "aac", "duration": "10800.0"}]),
         ):
             return encode.encode(self.unit, self.match, {"title": "T"}, self.work, self.out,
                                  log=lambda *_: None, plan=self.plan(0), publish=True)

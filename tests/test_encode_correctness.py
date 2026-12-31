@@ -58,7 +58,8 @@ class EncodeHarness(unittest.TestCase):
             mock.patch.object(encode.catalog, "cover_url", return_value=url),
             mock.patch.object(encode, "probe", return_value=mock.Mock(duration=output)),
             mock.patch.object(encode, "probe_chapters", return_value=[{}]),
-            mock.patch.object(encode, "probe_streams", return_value=[{"codec_name": "aac"}]),
+            mock.patch.object(encode, "probe_streams",
+                              return_value=[{"codec_name": "aac", "duration": output}]),
             mock.patch.object(encode, "has_embedded_cover", return_value=True),
             mock.patch.object(encode, "tag_m4b"),  # the fake ffmpeg writes no real mp4
         ):

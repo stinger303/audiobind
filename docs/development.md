@@ -56,6 +56,12 @@ until ownership is resolved.
   before ffmpeg runs, naming the file. Summing it as 0 s would make the check blame the merge
   ("files were dropped") for a file that was never measured. A nonzero ffprobe exit counts as
   "could not read", even when it printed valid JSON: `probe.py` parses output only from exit 0.
+* **The output's side of that check is its audio, never its container.** A chapter track can
+  carry the container to the planned length while the audio stops short. `encode` takes the audio
+  stream's own positive, finite duration. Without one it sums the audio's packet durations
+  (`probe.audio_packet_seconds`). If neither gives a length, the output is refused. Treating a
+  missing reading as 0 s would let a short book pass, because 0 s against 8 s is inside the 10 s
+  slack.
 * **Audiobookshelf rewrites `metadata.json`** when it scans the new book. Losing our extra
   `duration` key is the app adopting the book, not a failed write. Publication checks existing
   audio and companions before encoding. Verified audio for the edition allows publication to
