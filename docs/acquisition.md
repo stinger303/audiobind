@@ -100,7 +100,12 @@ also say what their last connection test showed: passed (with when), failed (a r
 a client sign-in that did not work), or not run since the settings were saved. Each failed or missing test
 links back to the step whose **Save and test** repeats it. The screen sends nothing itself; it reads the
 stored results (Settings > Watcher's **Test** for the download client counts too). **What happens now**
-appears only once both tests have passed; until then the screen says **Not confirmed yet**. Changing the
+appears only once both tests have passed; until then the screen says **Not confirmed yet**. It also
+follows the watcher's own holds, the same ones the Watching tile shows. A paused watcher gets **Paused**,
+and tracker download preview gets **Preview only**: books are searched for and reported, but nothing goes
+to the client. When the IP guard is on (a home or session address is set), the address has to be known. If
+the last check could not find it, the screen says **Not fetching yet**, because the watcher stops every
+round. If it was never checked, the screen says **Not confirmed yet** and links to step 3. Changing the
 client's address, sign-in or type forgets its old test result. Until every tracker box in step 4 is filled
 in there is no wishlist yet, so the screen's main button reads **Finish tracker setup** and goes back to step
 4; once they are in, it reads **Open your wishlist**.

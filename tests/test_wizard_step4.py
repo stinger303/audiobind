@@ -477,6 +477,55 @@ class TestTheEnd(Step4Case):
         self.assertIn("Not fetching yet.", text)
         self.assertIn("your session was created for another address", text)
 
+    def test_a_paused_watcher_never_promises_a_download(self):
+        # 2026-12-28-web-8: both tests passed, but the watcher is paused - the box says so instead
+        self.complete()
+        watcher.WATCHER.set_paused(self.state, True)
+        self.addCleanup(setattr, watcher.WATCHER, "_paused", False)  # the state is per test; the flag is not
+        text = self.text(self.done())
+        self.assertIn("The watcher is paused", text)
+        self.assertIn("Paused. Everything is set up, but the watcher is paused", text)
+        self.assertNotIn("What happens now", text)
+        self.assertNotIn("hands the torrent", text)
+
+    def test_preview_never_promises_a_download(self):
+        self.complete()
+        with mock.patch.object(watcher.CONTROL, "_watcher_dry_run", True):
+            text = self.text(self.done())
+        self.assertIn("Tracker download preview is on.", text)
+        self.assertIn("Preview only.", text)
+        self.assertIn("hands nothing to qBittorrent until you turn off Preview tracker downloads", text)
+        self.assertNotIn("What happens now", text)
+        self.assertNotIn("hands the torrent", text)
+
+    def test_a_guarded_address_that_could_not_be_found_is_not_ready(self):
+        # the IP guard is on and its last check found no address: the watcher refuses every round
+        self.complete()
+        self.expect(SEEN)
+        self.check_again([egress.EgressError("lookup failed")])
+        page = self.done()
+        text = self.text(page)
+        self.assertIn("could not be found, and the IP guard is on, so the watcher searches nothing", text)
+        self.assertIn("Not fetching yet.", text)
+        self.assertNotIn("What happens now", text)
+        self.assertIn('class="ab-bad"', page)
+
+    def test_a_guarded_address_never_checked_is_not_confirmed(self):
+        self.complete()
+        self.expect(SEEN)
+        self.state.set_meta(watcher.META_EGRESS, {})  # the guard is on, the address was never looked up
+        text = self.text(self.done())
+        self.assertIn("has not been checked yet. The IP guard is on", text)
+        self.assertIn("Not confirmed yet.", text)
+        self.assertNotIn("What happens now", text)
+
+    def test_an_unknown_address_with_the_guard_off_still_says_what_happens(self):
+        self.complete()
+        self.state.set_meta(watcher.META_EGRESS, {})
+        text = self.text(self.done())
+        self.assertIn("has not been found yet", text)
+        self.assertIn("What happens now", text)
+
     def test_the_end_is_kept_across_a_restart(self):
         self.done()
         self.assertEqual(wizard.read(self.state)["step"], wizard.DONE)

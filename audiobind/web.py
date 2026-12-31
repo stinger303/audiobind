@@ -10466,8 +10466,20 @@ def _wizard_done(state) -> str:
                                           f'<a href="{wizard_mod.PATH}?step=1">Step 1</a> '
                                           "shows how to set it."))
     view = wizard_mod.address_view(state)
+    # 2026-12-28-web-8: the watcher's own pause, preview and IP-guard conditions (the hold the Watching tile
+    # and the Watcher header read) choose the closing box, so it never promises a download they stop
+    wstat = watcher_mod.WATCHER.status(state)
+    hold, armed = overview_mod.watch_hold(wstat), wstat["egress_guard"] != "off"
     step3 = f'<a href="{wizard_mod.PATH}?step=3">Step 3</a>'
-    if not view["ip"]:
+    if not view["ip"] and armed and view["failed"]:
+        lines.append(_wizard_check(False, "The address your tracker sees could not be found, and the IP "
+                                          "guard is on, so the watcher searches nothing until it can check "
+                                          f"it. {step3} checks it again."))
+    elif not view["ip"] and armed:
+        lines.append(_wizard_check(None, "The address your tracker sees has not been checked yet. The IP "
+                                         "guard is on, so the watcher checks it before it searches and stops "
+                                         f"if it cannot. {step3} checks it now."))
+    elif not view["ip"]:
         lines.append(_wizard_check(None, f"The address your tracker sees has not been found yet. {step3} "
                                          "checks it."))
     elif view["verdict"] in ("mismatch", "home"):
@@ -10480,21 +10492,33 @@ def _wizard_done(state) -> str:
         closing = (" It matches your session's address." if view["verdict"] == "match" else "")
         lines.append(_wizard_check(True, f"Your tracker sees <code class=\"ab-wiz-ip\">{_html(view['ip'])}"
                                          f"</code> (checked {_html(view['checked'])}).{closing}"))
-    if watcher_mod.WATCHER.paused(state):
+    if wstat["paused"]:
         lines.append(_wizard_check(None, "The watcher is paused, so nothing is searched until you resume it "
                                          "on Settings &rarr; Watcher."))
-    if CONTROL.watcher_dry_run:
+    if wstat["watcher_dry_run"]:
         lines.append(_wizard_check(
             None, "Tracker download preview is on. Each round reports what it would add."
         ))
-    ready = not missing and client_ready and st["ok"] and view["verdict"] not in ("mismatch", "home")
-    verified = watcher_mod.session_state(state) == "signed_in" and client_test == "passed"
+    ready = (not missing and client_ready and st["ok"] and view["verdict"] not in ("mismatch", "home")
+             and hold != "guard")
+    # with the IP guard on, an address never seen is not a verified one: the first round may stop on it
+    verified = (watcher_mod.session_state(state) == "signed_in" and client_test == "passed"
+                and not (armed and not view["ip"]))
     if ready and not wizard_mod.read(state)["dismissed"]:
         state.set_meta(wizard_mod.META_DISMISSED, True)  # finished: the Library card has nothing to ask
-    if ready and not verified:
+    if ready and hold == "paused":
+        nxt = ('<div class="ab-hintbox" id="ab-wiz-next-steps" role="status"><b>Paused.</b> '
+               "Everything is set up, but the watcher is paused, so nothing is searched or downloaded until "
+               "you resume it on Settings &rarr; Watcher.</div>")
+    elif ready and not verified:
         nxt = ('<div class="ab-hintbox" id="ab-wiz-next-steps" role="status"><b>Not confirmed yet.</b> '
-               "Everything is saved, but a connection test above has not passed, so searches or downloads "
-               "may fail. Repeat the test from the link on its line.</div>")
+               "Everything is saved, but a check above has not passed, so searches or downloads "
+               "may fail. Repeat it from the link on its line.</div>")
+    elif ready and hold == "preview":
+        nxt = ('<div class="ab-hintbox" id="ab-wiz-next-steps" role="status"><b>Preview only.</b> '
+               "Audiobind searches your tracker for the books on your wishlist and reports what it would "
+               f"add, but hands nothing to {_html(label)} until you turn off Preview tracker downloads on "
+               "Settings &rarr; Watcher.</div>")
     elif ready:
         interval, per_round = watcher_mod.watch_interval_min(), watcher_mod.watch_max_per_cycle()
         nxt = (
