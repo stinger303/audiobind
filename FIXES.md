@@ -1,4 +1,94 @@
-# FIXES — pass/wq-2026-12-27-core-8
+# FIXES — pass/wq-2026-12-27-core-9
+
+## 2026-12-27-core-9 — MED BUG — Unsatisfied snatches disappear from the budget after a category change
+
+Target `pass/wq-2026-12-27-core-9` in `/opt/data/wt-wq-2026-12-27-core-9`, base `a4ae6b2`. Fix
+commit `3c10234`. Source `review-2026-12-27-core-e52eb13.md`.
+
+**Root cause.** `Watcher._budget` read `client.snatch_state(qbit_category())` and counted the
+recorded hashes (`state.wishlist_snatch_hashes()`) that appeared in that listing. Every adapter
+filters `snatch_state` by the category: qBittorrent `_info({"category": ...})`, a Deluge `label`
+filter, Transmission `labels`, rTorrent `custom1`. Two cases hid a recorded torrent from
+`WATCH_MAX_UNSATISFIED` even though it was still seeding and its hash was still recorded:
+- the category setting was changed after the torrent was added;
+- the torrent was adopted from another category.
+A hidden torrent read the same as "the client forgot it", which counts as satisfied.
+
+**What changed.**
+- `snatch_state(category)` now also accepts `None`, meaning every category, on all four adapters:
+  - qBittorrent sends no `category` key, because an empty `category=` means "uncategorized";
+  - Deluge sends an empty filter dict;
+  - Transmission and rTorrent skip the label / custom1 match in `_category`.
+- A named category filters exactly as before.
+- `Watcher._budget` now asks `snatch_state(None)` and still counts only recorded hashes, so other
+  torrents in the client are never counted.
+- `_holding` / `incomplete(qbit_category(), ...)` (`WATCH_MAX_INCOMPLETE`) still reads only the
+  configured category, as the brief asks.
+- The `clients/base.py` contract docstring and `docs/acquisition.md` (the budget paragraph) say so.
+
+**Test.** `tests/test_core9_snatch_categories.py` has 17 tests: one class per adapter, using the
+real adapter over the conformance test's fake transport (`test_client_conformance` harnesses). Two
+recorded snatches are set up, one in `audiobooks` and one in `mam-old`, plus an unrecorded torrent.
+- `_budget` counts both unsatisfied recorded snatches (2), and `_unsatisfied_hold` holds at limit 2.
+- A satisfied snatch in the other category is not counted.
+- `_holding` ignores incomplete torrents outside the configured category and holds on one inside it.
+- `snatch_state(None)` lists both categories, and `snatch_state("audiobooks")` still filters.
+- qBittorrent: `snatch_state(None)` calls `_info({})`, with no category key.
+
+**Fails before, passes after.** `audiobind/` was checked out from `3c10234~1` and the new file was
+run. Then `audiobind/` was restored from `3c10234`:
+
+```
+base adapters + watcher:  Ran 17 tests in 0.269s   FAILED (failures=9)
+fix (3c10234):           Ran 17 tests in 0.276s   OK
+```
+
+The 9 failures cover every adapter: the cross-category budget and the `None` listing, plus the
+qBittorrent no-key check. The 8 that pass both ways are the guards (the satisfied snatch, and the
+incomplete limit staying category-scoped). The related files also pass: this file plus
+`test_client_conformance`, `test_watcher_budget`, `test_qbit`, `test_client_{deluge,transmission,
+rtorrent}`, `test_core8_malformed_listing` and `test_download_client_settings` gave `Ran 161 tests ... OK`.
+
+**Gate** for `3c10234`, on an isolated `git archive` copy
+(`python3 -I /opt/data/briefs/tools/wq_2026-12-27-core-9_gate.py 3c10234`). The logs are in
+`/opt/data/briefs/gates/wq-2026-12-27-core-9-3c10234/`:
+
+```
+gate for 3c10234 (isolated copy /opt/data/briefs/gates/wq-2026-12-27-core-9-3c10234/tree)
+added lines over 110 chars: 0
+$ ruff check audiobind/clients/base.py audiobind/clients/deluge.py audiobind/clients/qbittorrent.py audiobind/clients/rtorrent.py audiobind/clients/transmission.py audiobind/watcher.py tests/test_core9_snatch_categories.py  (full default+pyproject rules, informational)
+  E501 Line too long (115 > 110)
+      --> audiobind/watcher.py:2136:111
+  Found 79 errors.
+  [*] 2 fixable with `--fix`.
+  (exit 1)
+$ python3 -m unittest discover -s tests -q
+  Ran 5290 tests in 1285.361s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+The 79 informational findings are all pre-existing: 74 E501, 3 UP031 and 2 I001. `ruff check` on
+the same six source files at base `a4ae6b2` gives the identical breakdown, and the new test file
+is clean. An earlier version of this commit (`0e181cb`) added one line over 110 characters in
+`deluge.py` and an unsorted import block in the test. That version also passed the suite
+(`Ran 5290 tests in 1297.666s OK`, `FAILURES: none`, syntax ruff clean). The commit was amended
+to fix both problems, and the gate above is the re-run on the amended sha.
+
+**Left for the owner (observation, no decision needed for this finding).** The budget read now
+fetches the client's whole torrent list once per cycle instead of one category. That is still one
+request, with no hash list in the URL, so it does not grow with the snatch ledger. On a very large
+seedbox the answer is bigger, though. Asking by hash instead (as `progress()` does) is the
+alternative, but the recorded-hash list is never pruned, so a qBittorrent GET would grow without
+bound.
+
+No version bump, tag, push, merge, docker build, restart or deploy.
 
 ## 2026-12-27-core-8 — MED BUG — Malformed client listings count as proof that torrents disappeared
 
