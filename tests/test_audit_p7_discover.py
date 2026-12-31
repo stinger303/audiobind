@@ -453,6 +453,51 @@ console.log(JSON.stringify({timeout, down: line.textContent,
         self.assertIn("Could not reach Audiobind", out["down"])
         self.assertTrue(out["retry"])
 
+    def test_a_later_poll_that_fails_ends_in_retry_not_stuck_busy(self):
+        # 2026-12-28-web-6: only the first request had a catch; a poll from the timer that rejected (network
+        # down, or a 503 whose body is not JSON) left the results dimmed, "Searching" up, and no Retry.
+        out = self.run_harness("""
+const ends = {};
+for (const [name, lose] of [
+    ['network', i => waiters[i].rej(new TypeError('Failed to fetch'))],
+    ['not_json', i => waiters[i].res({status: 503,
+                                      json: () => Promise.reject(new SyntaxError('bad json'))})]]) {
+  results.innerHTML = '<section>old results</section>';
+  const first = requests.length;
+  abDiscRun('dune', '', '', false);
+  await tick();
+  say(first, {id: 'j9', state: 'running'});
+  await tick(); await tick();
+  lose(first + 1);
+  await tick(); await tick();
+  ends[name] = {text: line.textContent, retry: line.children.some(c => c.name === 'button'),
+                busy: results.attrs['aria-busy'] || null, stale: results.classes.has('ab-disc-stale'),
+                html: results.innerHTML, polls: requests.length - first};
+}
+// a later poll of a search the user moved on from says nothing over the current one
+abDiscRun('old', '', '', false);
+await tick();
+const old = requests.length - 1;
+say(old, {id: 'j10', state: 'running'});
+await tick(); await tick();
+abDiscRun('new', '', '', false);
+await tick();
+waiters[old + 1].rej(new TypeError('Failed to fetch'));
+await tick(); await tick();
+ends.moved_on = {text: line.textContent, busy: results.attrs['aria-busy'] || null};
+console.log(JSON.stringify(ends));
+""")
+        for name in ("network", "not_json"):
+            with self.subTest(name):
+                end = out[name]
+                self.assertEqual(end["polls"], 2)
+                self.assertIn("Could not reach Audiobind", end["text"])
+                self.assertTrue(end["retry"])
+                self.assertIsNone(end["busy"])
+                self.assertFalse(end["stale"])
+                self.assertEqual(end["html"], "<section>old results</section>")
+        self.assertEqual(out["moved_on"], {"text": "Searching the Audible catalog…", "busy": "true"})
+
     def test_an_answer_for_a_search_you_moved_on_from_is_dropped(self):
         out = self.run_harness("""
 abDiscRun('first', '', '', false);

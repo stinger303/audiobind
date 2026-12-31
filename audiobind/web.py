@@ -6891,14 +6891,15 @@ function abDiscRun(title, author, narrator, retry, genre) {
     }
     if (job.state === 'timeout') { fail('The catalog is taking too long to answer.'); return; }
     fail(job.error || 'That search did not work.');
+  }).catch(() => {
+    // on every poll, not only the first: a later one runs from a timer, outside the first request's chain
+    if (current()) fail('Could not reach Audiobind.');
   });
   const query = genre ? new URLSearchParams({genre: genre})
     : new URLSearchParams({title: title || '', author: author || ''});
   if (!genre && narrator) query.set('narrator', narrator);
   if (retry) query.set('retry', '1');
-  step(route + '?' + query.toString(), 400).catch(() => {
-    if (current()) fail('Could not reach Audiobind.');
-  });
+  step(route + '?' + query.toString(), 400);
 }
 // ---- categories: the chip row. A chip is a catalogue browse run as a job, like a search. With no results
 // area on the page yet (the For you landing) it is an ordinary page load of /discover?genre=<key>.
