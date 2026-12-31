@@ -10,7 +10,7 @@ All notable changes to this project are documented here. This project follows
 ## [Unreleased]
 
 - **Needs your review** shows every book in each group, including groups with more than 12 books.
-- The library keeps your scroll position after Convert and Delete.
+- The library keeps your scroll position after Convert and Delete, in the list's own scroll area.
 
 ## [0.26.18] - 2026-12-31
 

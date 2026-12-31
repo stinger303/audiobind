@@ -49,7 +49,8 @@ class LibrarySearchRefreshTests(unittest.TestCase):
     def run_script(self, checks):
         node = shutil.which("node")
         self.assertIsNotNone(node, "node is required to run the page-script tests")
-        nav_functions = ("abModalOpen", "abPlaceLocked", "abKeepPlace", "abReloadKeepPlace", "abRestorePlace")
+        nav_functions = ("abModalOpen", "abPlaceLocked", "abScrollBox", "abKeepPlace", "abReloadKeepPlace",
+                         "abRestorePlace")
         page_functions = ("abSearchBox", "abSearchChanged", "abFilters", "abBusy", "abWatchState", "tick")
         sources = [HARNESS]
         for script in (web.NAV_SCRIPT, web.SCRIPT):

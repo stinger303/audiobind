@@ -1535,11 +1535,17 @@ function abPlaceLocked() {
   return abModalOpen() || !!document.querySelector('dialog[open]') ||
     !!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
+// the library page scrolls inside <main class="ab-main">, not the window: window.scrollY is
+// always 0 there, so the place has to come from that element's own scrollTop
+function abScrollBox() {
+  return document.querySelector('main.ab-main');
+}
 function abKeepPlace() {
   const box = document.getElementById('ab-search');
+  const scroller = abScrollBox();
   try {
     sessionStorage.setItem('abPlace', JSON.stringify({
-      y: Math.round(window.scrollY || 0),
+      y: Math.round((scroller ? scroller.scrollTop : window.scrollY) || 0),
       open: Array.from(document.querySelectorAll('details[open][id]')).map(d => d.id),
       query: box ? box.value : undefined
     }));
@@ -1661,6 +1667,12 @@ function abRestorePlace() {
   }
   (place.open || []).forEach(id => { const d = document.getElementById(id); if (d) d.open = true; });
   if (!place.y) return;  // top of the page is where it already is: nothing to put back
+  const scroller = abScrollBox();
+  if (scroller) {
+    scroller.scrollTop = place.y;
+    requestAnimationFrame(() => { scroller.scrollTop = place.y; });  // covers late-arriving covers
+    return;
+  }
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   window.scrollTo(0, place.y);
   requestAnimationFrame(() => window.scrollTo(0, place.y));  // covers late-arriving covers

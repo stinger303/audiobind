@@ -32,12 +32,17 @@ const document = {
   activeElement: BODY, querySelectorAll: () => [],
   getElementById: id => els[id] || null,
   querySelector: sel => sel === '.ab-menu:not([hidden])' ? (STATE.menuOpen ? {} : null)
-                      : sel === 'dialog[open]' ? (STATE.dialogOpen ? {} : null) : null,
+                      : sel === 'dialog[open]' ? (STATE.dialogOpen ? {} : null)
+                      : sel === 'main.ab-main' ? scroller : null,
 };
 const STORE = {};
 const sessionStorage = {setItem: (k, v) => { STORE[k] = String(v); }, getItem: k => STORE[k] || null};
 let reloads = 0;
-const window = {scrollY: 731};
+// the library page scrolls inside <main class="ab-main">; window.scrollY never moves there
+const scroller = {scrollTop: 731};
+const window = {scrollY: 0};
+const history = {};
+globalThis.requestAnimationFrame = fn => fn();
 let placeAtReload;
 const location = {reload() { reloads += 1; placeAtReload = JSON.parse(STORE.abPlace || 'null'); }};
 let abLegacyChoice = null, abDeleteBusy = false;
@@ -172,10 +177,14 @@ async function step(name, open, act) {
                                      json: async () => ({ok: true, already})});
     abModalConfirm();
     await settle();
-    window.scrollY += 100;
+    scroller.scrollTop += 100;
     await flush(2);
     OUT['delete' + already] = placeAtReload;
   }
+  // and the reloaded page puts that element back where it was
+  scroller.scrollTop = 0;
+  abRestorePlace();
+  OUT.restored = scroller.scrollTop;
   console.log(JSON.stringify(OUT));
 })();
 """
@@ -190,7 +199,8 @@ class ActionReloadTests(unittest.TestCase):
         node = shutil.which("node")
         if node is None:
             raise AssertionError("node is required to run the page-script tests")
-        source = "\n".join([function_source(web.NAV_SCRIPT, n) for n in ("abModalOpen", "abKeepPlace")] +
+        source = "\n".join([function_source(web.NAV_SCRIPT, n)
+                            for n in ("abModalOpen", "abScrollBox", "abKeepPlace", "abRestorePlace")] +
                            [function_source(web.SCRIPT, n) for n in NAMES
                             if f"function {n}(" in web.SCRIPT])
         with tempfile.TemporaryDirectory() as tmp:
@@ -208,6 +218,10 @@ class ActionReloadTests(unittest.TestCase):
         for i, outcome in enumerate(("", "gone", "deleting"), 1):
             with self.subTest(outcome=outcome):
                 self.assertEqual(self.out["delete" + outcome], {"y": 731 + 100 * i, "open": []})
+
+    def test_the_reloaded_page_puts_the_scrolling_main_back(self):
+        # the place is saved and restored from main.ab-main's scrollTop, never window.scrollY
+        self.assertEqual(self.out["restored"], 1031)
 
     def test_with_nothing_in_use_it_reloads_and_keeps_the_outcome(self):
         self.assertIn("nothing open", self.out, "abActionReloader is missing")
