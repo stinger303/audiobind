@@ -605,6 +605,9 @@ Delete removes symbolic links in the book folder without following them. It acce
 parent inside the library and refuses paths that escape the library. Special entries such as
 named pipes stay in place and are listed after the other source files are deleted.
 A delete that detects a late arrival during staging restores the staged files and keeps the row.
+If a file it moved aside cannot be put back, the delete stops and keeps the book and its converted
+copy. The message names each path still under its hidden `.<name>.audiobind-delete-…` name.
+Restarting Audiobind puts these back once the cause (a permission, a new file at the old name) is fixed.
 
 The confirmation covers the book as the window showed it. Another tab might replace or re-convert
 the book while the window is open, or its source or output files might change. In that case

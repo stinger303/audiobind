@@ -13449,6 +13449,10 @@ def move_aside(paths: list[Path], journal: Path | None = None) -> tuple[dict[Pat
     each - a link is moved, never followed). On the first failure the ones already moved are put
     back, so either all of them moved ({path: trash}, None) or none did ({}, the error).
 
+    2026-12-28-web-3: one that could not be put back is returned with the error ({path: trash}
+    of the stranded ones, the error) - the caller must stop the delete, never read it as "none
+    moved". Its journal entry stays for the startup recovery.
+
     WEBAPI-02c: with a ``journal``, every path -> trash pair is written there (durably) before the
     first rename; a journal that cannot be written stops the delete before anything moved."""
     planned = {path: path.with_name(f".{path.name}.audiobind-delete-{os.getpid()}-{os.urandom(4).hex()}")
@@ -13467,9 +13471,9 @@ def move_aside(paths: list[Path], journal: Path | None = None) -> tuple[dict[Pat
         try:
             os.rename(path, trash)
         except OSError as exc:
-            put_back(moved)
+            left = set(put_back(moved))
             settle_journal(journal, planned)
-            return {}, exc
+            return {p: t for p, t in moved.items() if t in left}, exc
         moved[path] = trash
     return moved, None
 
@@ -15365,6 +15369,36 @@ class Handler(BaseHTTPRequestHandler):
             log = logging.getLogger("audiobind")
             journal = delete_journal(self.state)  # WEBAPI-02c: where each move aside is recorded first
 
+            def send_stranded(stranded: list[Path], **extra) -> None:
+                # 2026-12-28-web-3: a path that could not be put back is still under its hidden
+                # name: stop here - the row and the journal entry stay (the startup recovery
+                # retries), and the answer names each path instead of saying it stayed put
+                def shown(trash: Path) -> str:
+                    for root in (lib_root, out_root):
+                        if trash.is_relative_to(root):
+                            return trash.relative_to(root).as_posix()
+                    return trash.name
+                names = [shown(trash) for trash in stranded]
+                log.error("HARD DELETE %s; stopped, could not put back: %s", rel,
+                          ", ".join(map(str, stranded)))
+                self._send(500, json.dumps({
+                    "ok": False,
+                    "error": "the delete was stopped: Audiobind could not put back "
+                    f"{len(names)} item(s) it had moved aside, still under a hidden name: "
+                    f"{', '.join(names)}. The book was kept; restart Audiobind to put them back "
+                    "(details are in the Audiobind log).",
+                    "stranded_paths": names,
+                    "source_removed": False,
+                    **extra,
+                }).encode(), "application/json")
+
+            def restore_failed(*staged: dict[Path, Path], **extra) -> bool:
+                """Put each staged set back; True (and the answer sent) when any path could not go."""
+                stranded = [trash for moved in staged for trash in put_back(moved, journal)]
+                if stranded:
+                    send_stranded(stranded, **extra)
+                return bool(stranded)
+
             # The book and output-folder claims span the purge and state write. The
             # publication lock protects revalidation and staging against journal recovery.
             # C2: what the source is, so neither the reasons below nor the page call a loose file a folder
@@ -15521,9 +15555,14 @@ class Handler(BaseHTTPRequestHandler):
                     if error is None:
                         source_staged = staged_entries(source_trash, lib_root, current)
                         if not staged_matches(source_trash, lib_root, source_staged):
-                            put_back(source_trash, journal)
-                            self._send(409, SOURCE_CHANGED, "application/json")
+                            if not restore_failed(source_trash):
+                                self._send(409, SOURCE_CHANGED, "application/json")
                             return
+                    elif source_trash:
+                        # 2026-12-28-web-3: a rename failed and an earlier one could not be undone
+                        log.error("HARD DELETE %s; source could not be moved aside: %s", rel, error)
+                        send_stranded(list(source_trash.values()))
+                        return
                     elif error.errno == errno.EROFS or "Read-only" in str(error):
                         source_kept_reason = "your source library is mounted read-only"
                         log.info("HARD DELETE %s; source kept: %s", rel, error)
@@ -15566,8 +15605,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not changed and Path(CONFIG.output_root).resolve() != out_root:
                         changed = "the output folder was re-pointed"
                     if changed:
-                        put_back(source_trash, journal)  # nothing is removed yet: the source comes back whole
                         log.error("HARD DELETE %s; output not removed, the path changed on disk: %s", rel, changed)
+                        # nothing is removed yet: the source comes back whole
+                        if restore_failed(source_trash):
+                            return
                         self._send(
                             409,
                             json.dumps(
@@ -15619,13 +15660,16 @@ class Handler(BaseHTTPRequestHandler):
                         output_entries[(out_trash / name).relative_to(out_root).as_posix()] != out_wrote[name]
                         for name in own
                     )) or (out_wrote is None and output_entries != legacy_entries):
-                        put_back(source_trash, journal)
-                        self._send(409, OUTPUT_CHANGED, "application/json")
+                        if not restore_failed(source_trash):
+                            self._send(409, OUTPUT_CHANGED, "application/json")
                         return
                     output_trash, error = move_aside(moves, journal)
                     if error is not None:
-                        put_back(source_trash, journal)
                         log.error("HARD DELETE %s; could not move the output aside %s: %s", rel, out_trash, error)
+                        stranded = list(output_trash.values()) + put_back(source_trash, journal)
+                        if stranded:
+                            send_stranded(stranded)
+                            return
                         self._send(500, json.dumps({
                             "ok": False,
                             "error": f"the converted copy could not be removed ({_os_error_code(error)}; "
@@ -15637,9 +15681,8 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     output_staged = staged_entries(output_trash, out_root, output_entries)
                     if not staged_matches(output_trash, out_root, output_staged):
-                        put_back(output_trash, journal)
-                        put_back(source_trash, journal)
-                        self._send(409, OUTPUT_CHANGED, "application/json")
+                        if not restore_failed(output_trash, source_trash):
+                            self._send(409, OUTPUT_CHANGED, "application/json")
                         return
                 else:
                     log.info("HARD DELETE %s; output -> none", rel)
@@ -15662,7 +15705,14 @@ class Handler(BaseHTTPRequestHandler):
                     log.info("HARD DELETE %s; source removed: %s", rel, ", ".join(map(str, source_trash)))
                 else:
                     remaining = {f for f in trashed_before if os.path.lexists(f)}
-                    put_back(source_trash, journal)
+                    stranded = put_back(source_trash, journal)
+                    if stranded:
+                        # 2026-12-28-web-3: never read this as "kept" and go on to purge the output
+                        # and drop the row - the source sits under a hidden name nobody would see
+                        log.error("HARD DELETE %s; source removal failed: %s", rel, error)
+                        send_stranded(stranded + put_back(output_trash, journal),
+                                      source_partial=remaining != trashed_before)
+                        return
                     failure = None
                     if remaining != trashed_before:
                         # some files are already gone: never call that "kept", and keep the row
@@ -15689,8 +15739,8 @@ class Handler(BaseHTTPRequestHandler):
                             "details are in the Audiobind log"
                         })
                     if failure is not None:
-                        put_back(output_trash, journal)
-                        self._send(failure[0], json.dumps(failure[1]).encode(), "application/json")
+                        if not restore_failed(output_trash, source_partial=remaining != trashed_before):
+                            self._send(failure[0], json.dumps(failure[1]).encode(), "application/json")
                         return
 
             if output_trash:
@@ -15708,8 +15758,9 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError as exc:
                     # the book is NOT forgotten: the row stays so the operator can see the
                     # converted copy is still there, fix the cause and delete again
-                    put_back(output_trash, journal)
                     log.error("HARD DELETE %s; could not remove output %s: %s", rel, out_trash, exc)
+                    if restore_failed(output_trash, source_removed=source_removed):
+                        return
                     self._send(
                         500,
                         json.dumps(
