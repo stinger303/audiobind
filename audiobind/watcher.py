@@ -2039,10 +2039,15 @@ class Watcher:
             digest = qb.add_torrent(torrent, filename, category)
         except ClientError as exc:
             digest = intent["hash"]
-            try:
-                present = digest and digest in qb.progress([digest])
-            except ClientError:
-                present = None  # 2026-12-20-core-5: unknown - it may be in the client after all
+            if not digest:
+                # 2026-12-27-core-5: no hash to ask the client about, so whether it took the torrent is
+                # unknown - never "not present", which would make the row eligible for automatic retry
+                present = None
+            else:
+                try:
+                    present = digest in qb.progress([digest])
+                except ClientError:
+                    present = None  # 2026-12-20-core-5: unknown - it may be in the client after all
             if not present:
                 state.settle_tracker_handoff(
                     asin, WISHLIST_ERROR,

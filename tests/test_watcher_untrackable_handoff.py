@@ -13,13 +13,14 @@ import time
 import unittest
 from unittest import mock
 
-from audiobind import qbit, watcher
+from audiobind import qbit, tracker, watcher
 from audiobind.clients.base import ClientError
 from audiobind.state import WISHLIST_DOWNLOADING, WISHLIST_ERROR
 from tests.test_watcher import FakeQbit, answer, entry
 from tests.test_watcher_uncertain_handoff import UncertainHandoffCase
 
-#: passes the tracker's .torrent check ("4:info" in a bencoded dict) but has no info dictionary
+#: has no info dictionary. It passed the tracker's old ``"4:info" in body`` sniff; since 2026-12-27-core-5
+#: the tracker refuses it, so these tests lift that check to reach the (now defence-only) untrackable path
 HASHLESS = b"d7:comment8:x4:infoxe"
 
 
@@ -42,11 +43,13 @@ class TestUntrackableSend(UncertainHandoffCase):
         self.want()
         self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, HASHLESS))
         with mock.patch.object(watcher, "make_qbit", lambda: HashlessQbit()), \
-                mock.patch.object(watcher, "make_tracker", side_effect=AssertionError("client is preset")):
+                mock.patch.object(watcher, "make_tracker", side_effect=AssertionError("client is preset")), \
+                mock.patch.object(tracker, "looks_like_torrent", lambda body: True):
             return self.w.run_cycle(self.state, trigger="test")
 
     def test_the_fixture_has_no_hash(self):
         self.assertEqual(qbit.info_hash(HASHLESS), "")
+        self.assertFalse(tracker.looks_like_torrent(HASHLESS), "the tracker no longer lets it through")
 
     def test_a_send_with_no_hash_is_an_error_held_for_review(self):
         summary = self.send()
@@ -71,7 +74,8 @@ class TestUntrackableSend(UncertainHandoffCase):
     def test_a_send_with_a_hash_still_reads_downloading(self):
         self.want()
         self.fake_tracker(answer(entry(1001, "Project Hail Mary")), (200, {}, HASHLESS))
-        self.cycle()  # FakeQbit answers with a hash
+        with mock.patch.object(tracker, "looks_like_torrent", lambda body: True):
+            self.cycle()  # FakeQbit answers with a hash
         self.assertEqual((self.row()["status"], self.row()["torrent_hash"]), (WISHLIST_DOWNLOADING, "f" * 40))
 
 

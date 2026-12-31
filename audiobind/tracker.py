@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from . import __version__, markers, tracker_route
+from .clients.torrentfile import is_complete_torrent
 from .config import effective_val
 from .matching import adaptation_label, runtime_ok, series_positions
 from .state import HOURS_CATALOG, HOURS_USER
@@ -1162,8 +1163,11 @@ def _retry_after(headers: dict) -> float:
 
 
 def looks_like_torrent(body: bytes) -> bool:
-    """A .torrent is a bencoded dictionary with an info dictionary in it."""
-    return bool(body) and len(body) <= MAX_BODY and body[:1] == b"d" and b"4:info" in body
+    """A .torrent is one complete bencoded dictionary with an info dictionary in it.
+
+    2026-12-27-core-5: the whole structure is parsed, not sniffed - a truncated body used to pass on
+    ``d`` + ``4:info`` and reach the client with no info hash."""
+    return bool(body) and len(body) <= MAX_BODY and is_complete_torrent(body)
 
 
 def resolve_user_agent(setting: str = "") -> str:

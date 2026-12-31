@@ -45,6 +45,35 @@ def info_hash(torrent: bytes) -> str:
     return ""
 
 
+def is_complete_torrent(torrent: bytes) -> bool:
+    """The whole body is one complete bencoded dictionary whose ``info`` value is a dictionary.
+
+    2026-12-27-core-5: a truncated download still starts with ``d`` and may still hold ``4:info``;
+    it must not reach the client, where an add error would leave nobody able to say what was taken.
+    Trailing ASCII whitespace is tolerated (it does not change the info hash); anything else is not.
+    """
+    try:
+        if not isinstance(torrent, (bytes, bytearray)) or torrent[:1] != b"d":
+            return False
+        end = _skip(torrent, 0)
+        if torrent[end:].strip():
+            return False
+        i, has_info = 1, False
+        while torrent[i:i + 1] != b"e":
+            if not torrent[i:i + 1].isdigit():
+                return False  # a dictionary key is always a byte string
+            key_end = _skip(torrent, i)
+            colon = torrent.index(b":", i)
+            if torrent[colon + 1:key_end] == b"info":
+                has_info = torrent[key_end:key_end + 1] == b"d"
+                if not has_info:
+                    return False
+            i = _skip(torrent, key_end)
+    except (ValueError, IndexError, RecursionError):
+        return False
+    return has_info and bool(info_hash(torrent))
+
+
 def is_hex_hash(value) -> bool:
     """A v1 (40) or v2 (64) hex info hash."""
     return isinstance(value, str) and len(value) in (40, 64) and all(c in "0123456789abcdefABCDEF" for c in value)
