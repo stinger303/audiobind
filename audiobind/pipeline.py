@@ -782,6 +782,8 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace
                 raise Stopped("stopped by operator")
             # one chapter plan (one ffprobe per file) shared by the encoder and metadata.json
             plan = _chapter_plan(unit, match.asin, audit)
+            # 2026-12-27-core-12: one cover fetch per attempt, so every format embeds the same art or none
+            artwork = encode.Artwork(work_dir / "cover.jpg")
             results = {}
             for fmt in todo:
                 if CONTROL.stop_requested:
@@ -802,6 +804,7 @@ def _convert_unit(audit, log, cancelled, heartbeat, reencode, at, state, replace
                     fmt=fmt,
                     publish=False,
                     sequence=sequence,
+                    artwork=artwork,
                 )
             duration = results.get(formats[0], results[todo[0]]).duration
             if cancelled is not None and cancelled():
@@ -1039,18 +1042,30 @@ def _publish_recorded(state: State, audit: Audit, formats: list[str], results: d
     if audit.replace_approved:
         # an approved replace still refuses a quarantined folder, and still backs the old file up
         audit.output_collision = ""
+    owned = _owned_before(state.get(audit.unit.state_key), audit.match.asin)
+    # 2026-12-27-core-12: a book replaced without new artwork must not keep the old cover.jpg beside
+    # it (another edition's art). It is backed up like any replaced file and not put back, unless it
+    # is provably the cover Audiobind wrote for this same edition in this folder.
+    retire = []
+    if (cover not in writes and before[str(cover)] is not None
+            and any(before[str(destinations[fmt])] is not None for fmt in formats)
+            and not (owned is not None and owned[0].resolve() == folder
+                     and owned[1].get(cover.name) == before[str(cover)][-2:])):
+        retire.append(cover)
     stamp = time.strftime("%Y%m%dT%H%M%S")
-    backups = {str(path): str(_backup_path(path, stamp)) for path in writes if before[str(path)] is not None}
+    backups = {str(path): str(_backup_path(path, stamp)) for path in [*writes, *retire]
+               if before[str(path)] is not None}
     new_dirs = []
     parent = folder
     root = Path(CONFIG.output_root).resolve()
     while not parent.exists():
         new_dirs.append(str(parent))
         parent = parent.parent
+    # a retired path is one of the plan's writes whose expected identity is "absent": recovery
+    # restores its backup on an incomplete publication exactly as it does for a replaced file
     plan = {"stage": str(stage), "before": before, "backups": backups,
-            "writes": [str(path) for path in writes], "expected": {},
+            "writes": [str(path) for path in [*writes, *retire]], "expected": {},
             "new_dirs": [name for name in new_dirs if root in Path(name).parents]}
-    owned = _owned_before(state.get(audit.unit.state_key), audit.match.asin)
     for path in (cover, meta):
         identity = before[str(path)]
         if (path in writes and identity is not None
@@ -1073,6 +1088,8 @@ def _publish_recorded(state: State, audit: Audit, formats: list[str], results: d
             with staged.open("rb") as handle:
                 os.fsync(handle.fileno())
             expected[str(path)] = _publication_identity(staged)
+        for path in retire:
+            expected[str(path)] = None
         _sync_directory(stage)
         _sync_directory(folder)
         for name, identity in before.items():
@@ -1090,6 +1107,8 @@ def _publish_recorded(state: State, audit: Audit, formats: list[str], results: d
                 backup = backups.get(str(folder / name))
                 if backup is not None:
                     audit.wrote[Path(backup).name] = identity
+        for path in retire:
+            audit.wrote.pop(path.name, None)
         first = next(iter(paths))
         result = dataclasses.replace(results.get(first, results[formats[0]]), path=primary,
                                      size=expected[str(destinations[first])][-2], cover=None)
@@ -1135,7 +1154,11 @@ def _publish_recorded(state: State, audit: Audit, formats: list[str], results: d
     for path in writes:
         log(f"  published {path}")
     for name, backup in backups.items():
-        log(f"  replaced {Path(name).name}; the previous file is kept at {backup}")
+        if Path(name) in retire:
+            log(f"  removed {Path(name).name}: no cover was found for this book; "
+                f"the previous file is kept at {backup}")
+        else:
+            log(f"  replaced {Path(name).name}; the previous file is kept at {backup}")
     return result
 
 

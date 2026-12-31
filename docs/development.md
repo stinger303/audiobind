@@ -66,6 +66,12 @@ until ownership is resolved.
   `duration` key is the app adopting the book, not a failed write. Publication checks existing
   audio and companions before encoding. Verified audio for the edition allows publication to
   refresh a regular `metadata.json` or `cover.jpg` even if another tool changed it.
+* **One cover per attempt, and never a stale one.** The cover is fetched once per attempt
+  (`encode.Artwork`) and every format uses that result, so an M4B + MP3 run embeds the same art in
+  both or in neither. When existing audio is replaced and no cover was found, the `cover.jpg`
+  already in the folder is backed up to `.bak-<timestamp>` and not put back, because it may belong
+  to another edition. The exception is a cover Audiobind provably wrote for this same edition in
+  this folder, which stays. An interrupted publication restores the backed-up cover with the rest.
 
 * **Schema upgrades serialize writers.** Column inspection, additive migrations, backfills
   and the field-lock bootstrap marker commit in one SQLite write transaction.

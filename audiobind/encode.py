@@ -50,6 +50,18 @@ class EncodeResult:
     cover: Path | None = None  # the downloaded cover, copied beside the book on publish
 
 
+@dataclass
+class Artwork:
+    """One attempt's cover art, fetched once and shared by every format the attempt encodes.
+
+    2026-12-27-core-12: each format used to fetch its own cover, so an m4b + mp3 run could embed
+    art in one file and not the other. The first encode fetches it into ``path``; the rest reuse
+    that answer, found or not."""
+    path: Path
+    fetched: bool = False
+    found: bool = False
+
+
 #: never encode below the configured floor, never chase a source above this ceiling
 BITRATE_CEILING = 320
 
@@ -1065,6 +1077,7 @@ def encode(
     fmt: str = "m4b",
     publish: bool = True,
     sequence: str = "",
+    artwork: Artwork | None = None,
 ) -> EncodeResult:
     """Run ffmpeg. Raises RuntimeError when the result fails verification.
 
@@ -1074,10 +1087,13 @@ def encode(
 
     ``plan`` is the chapter plan the caller already built (``plan_chapters``); it is only
     worked out here when the caller did not pass one.
+
+    ``artwork`` is the attempt's shared cover (``Artwork``); without one the cover is fetched into
+    ``work_dir`` for this encode alone.
     """
     try:
         return _encode(unit, match, book, work_dir, out_path, log=log, copy_audio=copy_audio, plan=plan,
-                       fmt=fmt, publish=publish, sequence=sequence)
+                       fmt=fmt, publish=publish, sequence=sequence, artwork=artwork)
     finally:
         # CORE-01c: a mixed-codec join's PCM goes however the encode ends, also for a direct caller
         # with no pipeline cleanup around it (a no-op when nothing was decoded)
@@ -1100,7 +1116,8 @@ def _join_mismatch(plan: ChapterPlan) -> str:
     return ", ".join(reasons)
 
 
-def _encode(unit, match, book, work_dir, out_path, log, copy_audio, plan, fmt, publish, sequence):
+def _encode(unit, match, book, work_dir, out_path, log, copy_audio, plan, fmt, publish, sequence,
+            artwork=None):
     if CONTROL.stop_requested:
         raise Stopped("stopped by operator")
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -1133,9 +1150,13 @@ def _encode(unit, match, book, work_dir, out_path, log, copy_audio, plan, fmt, p
     metadata_file = work_dir / "meta.txt"
     tags = write_ffmetadata(metadata_file, book, match, chapters)
 
-    cover_file = work_dir / "cover.jpg"
-    has_cover = catalog.download(catalog.cover_url(book, match.asin), str(cover_file))
-    log(f"  cover: {'ok' if has_cover else 'not found'}")
+    if artwork is None:
+        artwork = Artwork(work_dir / "cover.jpg")
+    if not artwork.fetched:
+        artwork.found = catalog.download(catalog.cover_url(book, match.asin), str(artwork.path))
+        artwork.fetched = True
+        log(f"  cover: {'ok' if artwork.found else 'not found'}")
+    cover_file, has_cover = artwork.path, artwork.found
 
     temp_out = work_dir / f"output.{fmt}"
     if mp3:
