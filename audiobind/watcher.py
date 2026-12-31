@@ -842,6 +842,12 @@ def use_current_ip(state) -> tuple[bool, str]:
 #: Note text only - the row stays ``downloaded`` (WISHLIST_TRANSITIONS is not touched).
 HELD_NOTE = "held - needs your decision"
 REVIEW_NOTE = "in review - needs your decision"
+#: 2026-12-27-core-10: the first line when the download's own unit failed to convert. A failed unit is
+#: decided (prefetch.DECIDED): no ordinary scan retries it, so "waiting for the converted book" would
+#: wait for ever. The Wishlist links the row to the book (``note_unit``), whose window runs it again.
+FAILED_NOTE = "conversion failed - open the book to try again"
+#: the unit states a downloaded row's note reports, in the order they win, and each one's first line
+DECISION_NOTES = {"held": HELD_NOTE, "review": REVIEW_NOTE, "failed": FAILED_NOTE}
 
 
 def _in_library(unit) -> bool:
@@ -879,12 +885,14 @@ def _fresh_download_units(units: list, row: dict) -> list:
 def _download_verdict(units: list) -> tuple[str, object]:
     """What a downloaded row's units say: ``("in_library", None)`` when every one is in the library,
     ``("held", unit)`` / ``("review", unit)`` for the first unit waiting on the owner (held before
-    review), ``("", None)`` otherwise - the row is left exactly as it is."""
+    review), then ``("failed", unit)`` for the first one whose conversion failed (2026-12-27-core-10:
+    only the download's own units say this - a failed unit found by ASIN or title may be an old copy),
+    ``("", None)`` otherwise."""
     if not units:
         return "", None
     if all(_in_library(u) for u in units):
         return WISHLIST_IN_LIBRARY, None
-    for word in ("held", "review"):
+    for word in DECISION_NOTES:
         for unit in units:
             if unit.status == word:
                 return word, unit
@@ -893,7 +901,7 @@ def _download_verdict(units: list) -> tuple[str, object]:
 
 def _decision_note(word: str, unit) -> str:
     """The row's note for a unit that waits on the owner: the state line, then the unit's own note."""
-    head = HELD_NOTE if word == "held" else REVIEW_NOTE
+    head = DECISION_NOTES[word]
     own = " ".join((unit.note or "").split())
     return f"{head}\n{own}" if own else head
 
@@ -945,7 +953,10 @@ def resolve_library(state) -> list[str]:
     and only units saved after its torrent was grabbed - ``_fresh_download_units``); (3) a ``held`` / ``review`` unit with its ASIN;
     (4) a library unit with its title and first author; (5) a ``held`` / ``review`` unit with them.
     A unit in the library takes the row off; a ``held`` or ``review`` unit puts its state and its own
-    note on the row (the status stays ``downloaded``); anything else leaves the row exactly as it is.
+    note on the row (the status stays ``downloaded``), and so does a ``failed`` unit the download
+    became (step 2 only, 2026-12-27-core-10); the note's unit is recorded (``note_unit``). Anything
+    else leaves the row exactly as it is, except that a note naming a unit goes back to
+    DOWNLOADED_NOTE once that unit no longer says it.
     Rows in any other status are paired by (1) and (4) only, as before. The name is read from the row
     only - it is recorded when the download finishes, never fetched here."""
     from .discover import LibraryIndex  # discover pulls in the catalog; only needed here
@@ -997,12 +1008,18 @@ def resolve_library(state) -> list[str]:
                 verdict = WISHLIST_IN_LIBRARY
             if not verdict and (pick := hold.owner(product)):  # 5. title and first author, waiting
                 verdict, unit = pick["status"], state.get(pick["path"])
-        if verdict in ("held", "review") and unit is not None:
+        if verdict in DECISION_NOTES and unit is not None:
             note = _decision_note(verdict, unit)
-            if state.wishlist_set_note(row["asin"], note, expect=WISHLIST_DOWNLOADED):
+            if state.wishlist_set_note(row["asin"], note, expect=WISHLIST_DOWNLOADED, unit=unit.path):
                 log.info("wishlist: %s - its unit %s is %s, waiting on you", row["title"], unit.path, verdict)
             continue
         if verdict != WISHLIST_IN_LIBRARY:
+            # 2026-12-27-core-10: a note this pass wrote for a unit that has moved on (a failed book the
+            # owner retried is converting again) no longer holds; the row is waiting once more
+            if row["status"] == WISHLIST_DOWNLOADED and row.get("note_unit"):
+                if state.wishlist_set_note(row["asin"], DOWNLOADED_NOTE, expect=WISHLIST_DOWNLOADED):
+                    log.info("wishlist: %s - its unit %s is no longer waiting on you", row["title"],
+                             row["note_unit"])
             continue
         if state.wishlist_remove(row["asin"]):
             moved.append(row["asin"])

@@ -7658,9 +7658,17 @@ def _wishlist_row_html(row: dict) -> str:
     by = f'<div class="ab-disc-a">By {_disc_names(row["authors"])}</div>' if row.get("authors") else ""
     note = ""
     if row.get("note"):
-        bad = " ab-wl-bad" if status in ("error", "not_found") else ""
+        # 2026-12-27-core-10: the download's book failed to convert - its reason, and a link to the
+        # book, whose window runs it again (no scan ever retries a failed book by itself)
+        failed = (status == "downloaded" and bool(row.get("note_unit"))
+                  and str(row["note"]).split("\n", 1)[0] == watcher_mod.FAILED_NOTE)
+        bad = " ab-wl-bad" if status in ("error", "not_found") or failed else ""
         # AB-WISHLIST-HELD: a note may carry a second line (the unit's own note under its state)
         lines = "<br>".join(_html(line) for line in str(row["note"]).split("\n"))
+        if failed:
+            href = "/?book=" + quote(str(row["note_unit"]), safe="")
+            lines += (f'<br><a class="ab-wl-open" href="{_attr(href)}" title="Open the book: Check match '
+                      f'or Convert there runs it again.">Open the book to try again</a>')
         note = f'<div class="ab-wl-note{bad}">{lines}</div>'
     label, hover = WISHLIST_CHIPS.get(status, (status.upper(), ""))
     retry = (

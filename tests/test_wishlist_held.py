@@ -117,7 +117,7 @@ class TestTheFiveCases(Case):
 
 class TestPairingRule(Case):
     def test_a_unit_in_any_other_state_leaves_the_row_exactly_as_it_is(self):
-        for status in ("pending", "converting", "failed", "gone"):
+        for status in ("pending", "converting", "gone"):  # failed: TestFailedUnit
             with self.subTest(status=status):
                 self.downloaded()
                 self.unit(status=status, output="", note="busy")
@@ -241,6 +241,68 @@ class TestPairingRule(Case):
 
     def test_the_transition_table_is_untouched(self):
         self.assertEqual(WISHLIST_TRANSITIONS[WISHLIST_DOWNLOADED], frozenset({"in_library"}))
+
+
+class TestFailedUnit(Case):
+    """2026-12-27-core-10: the download's own unit failed to convert. A failed unit is decided
+    (prefetch.DECIDED), so no scan retries it and "waiting for the converted book" waited for ever."""
+
+    def test_a_failed_download_unit_puts_its_reason_on_the_row(self):
+        self.downloaded()
+        self.unit(status="failed", output="", note="ffmpeg exited 1: Invalid data found")
+        self.assertEqual(watcher.resolve_library(self.state), [])
+        row = self.state.wishlist_get(WWZ)
+        self.assertEqual(row["status"], WISHLIST_DOWNLOADED, "no new status")
+        self.assertEqual(row["note"], f"{watcher.FAILED_NOTE}\nffmpeg exited 1: Invalid data found")
+        self.assertEqual(row["note_unit"], WWZ_KEY)
+        once = self.raw()
+        watcher.resolve_library(self.state)
+        self.assertEqual(self.raw(), once, "a second pass writes nothing")
+
+    def test_the_row_links_to_the_failed_book(self):
+        self.downloaded()
+        self.unit(status="failed", output="", note="encode <failed>")
+        watcher.resolve_library(self.state)
+        html = web._wishlist_row_html(self.state.wishlist_get(WWZ))
+        link = '<a class="ab-wl-open" href="/?book=ingest%3AWorld%20War%20Z%20by%20Max%20Brooks"'
+        self.assertIn(f'<div class="ab-wl-note ab-wl-bad">{watcher.FAILED_NOTE}<br>encode &lt;failed&gt;<br>'
+                      + link, html)
+
+    def test_a_held_unit_wins_over_a_failed_one_in_the_same_download(self):
+        self.downloaded(name="Box Set")
+        self.unit(path="ingest:Box Set/Book 1", status="failed", output="", note="broke")
+        self.unit(path="ingest:Box Set/Book 2", status="held", output="", note="pick")
+        watcher.resolve_library(self.state)
+        row = self.state.wishlist_get(WWZ)
+        self.assertEqual((row["note"], row["note_unit"]), ("held - needs your decision\npick",
+                                                           "ingest:Box Set/Book 2"))
+
+    def test_a_retried_unit_puts_the_row_back_to_waiting(self):
+        self.downloaded()
+        self.unit(status="failed", output="", note="broke")
+        watcher.resolve_library(self.state)
+        self.unit(status="pending", output="", note="")  # the owner pressed Check match
+        self.assertEqual(watcher.resolve_library(self.state), [])
+        row = self.state.wishlist_get(WWZ)
+        self.assertEqual((row["note"], row["note_unit"]), (watcher.DOWNLOADED_NOTE, ""))
+        html = web._wishlist_row_html(row)
+        self.assertNotIn("ab-wl-open", html)
+        self.unit(status="converted")
+        self.assertEqual(watcher.resolve_library(self.state), [WWZ])
+
+    def test_a_failed_unit_found_only_by_asin_or_title_says_nothing(self):
+        """An old failed copy of the same book is not this download's unit."""
+        self.downloaded(name="")
+        self.unit(path="Brooks/World War Z", status="failed", output="", asin=WWZ, title="World War Z",
+                  note="old copy broke")
+        before = self.raw()
+        self.assertEqual(watcher.resolve_library(self.state), [])
+        self.assertEqual(self.raw(), before)
+
+    def test_a_plain_failed_looking_note_without_a_unit_has_no_link(self):
+        self.downloaded()
+        self.state.wishlist_set_note(WWZ, watcher.FAILED_NOTE, expect=WISHLIST_DOWNLOADED)
+        self.assertNotIn("ab-wl-open", web._wishlist_row_html(self.state.wishlist_get(WWZ)))
 
 
 class TestReplacementByName(Case):

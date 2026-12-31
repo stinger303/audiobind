@@ -526,6 +526,10 @@ class State:
             # 2026-12-20-core-5: 1 = a tracker handoff ended without knowing whether its freeleech
             # credit was spent. Auto-retry never takes such a row; only an explicit Retry clears it.
             ("handoff_review", "INTEGER NOT NULL DEFAULT 0"),
+            # 2026-12-27-core-10: the state key of the unit a ``downloaded`` row's note reports (held,
+            # review or failed), written only with that note by wishlist_set_note. The Wishlist links a
+            # failed unit's row to its book. "" = the note names no unit.
+            ("note_unit", "TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in existing:
                 self.connection.execute(f"ALTER TABLE wishlist ADD COLUMN {name} {ddl}")
@@ -1770,6 +1774,7 @@ class State:
             "search_title": row["search_title"] or "",
             "download_name": row["download_name"] or "",
             "replaces": row["replaces"] or "",
+            "note_unit": row["note_unit"] or "",
         }
 
     def wishlist_add(self, item: dict) -> bool:
@@ -2057,14 +2062,16 @@ class State:
                 (float(at), str(tid)),
             )
 
-    def wishlist_set_note(self, asin: str, note: str, *, expect: str) -> bool:
+    def wishlist_set_note(self, asin: str, note: str, *, expect: str, unit: str = "") -> bool:
         """AB-WISHLIST-HELD: replace a row's note and nothing else - not its status, its timestamps or
-        its counters - and only while the row is still in ``expect``. A note equal to the stored one
-        writes nothing. True when the note changed."""
+        its counters - and only while the row is still in ``expect``. ``unit`` (2026-12-27-core-10) is
+        the state key of the unit the note reports, "" for none; it is stored with the note. A note and
+        unit equal to the stored ones write nothing. True when either changed."""
         with self._lock:
             cursor = self.connection.execute(
-                "UPDATE wishlist SET note = ? WHERE asin = ? AND status = ? AND note IS NOT ?",
-                (str(note), asin, expect, str(note)))
+                "UPDATE wishlist SET note = ?, note_unit = ? WHERE asin = ? AND status = ? "
+                "AND (note IS NOT ? OR note_unit IS NOT ?)",
+                (str(note), str(unit), asin, expect, str(note), str(unit)))
         return cursor.rowcount > 0
 
     def _record_snatch_hash_locked(self, digest: str | None) -> None:

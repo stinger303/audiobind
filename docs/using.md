@@ -446,6 +446,11 @@ different ASIN. When the paired book waits on you, the row says so instead of "w
 converted book": **held - needs your decision** or **in review - needs your decision**, with the
 book's own note on the second line. The row stays **downloaded**; decide on the book and the row
 follows. Rows downloaded before 0.26.7-dev31 have no name recorded and pair by ASIN and title only.
+When the download's own book failed to convert, the row says **conversion failed - open the book to
+try again**, with the reason underneath and a link to that book. A failed book is never retried by a
+scan, so use **Check match** or **Convert** in its window. Once the book is converting again, the row
+goes back to "waiting for the converted book". Only the book the download itself became can mark the row
+failed. An older failed copy found by ASIN or title does not.
 
 A downloaded book is pinned to the ASIN Audiobind fetched. When the files turn out to be another
 edition of the same book (the file is 13.9h and the pinned edition is the 6.0h abridgement), Audiobind
