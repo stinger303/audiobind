@@ -1,4 +1,99 @@
-# FIXES — pass/wq-2026-12-27-core-10
+# FIXES — pass/wq-2026-12-27-core-11
+
+## 2026-12-27-core-11 — MED BUG — Output verification can accept a missing duration or a truncated book
+
+Target `pass/wq-2026-12-27-core-11` in `/opt/data/wt-wq-2026-12-27-core-11`, base `5614e0c`.
+Fix commit `06a0434`. Source `review-2026-12-27-core-e52eb13.md`. The brief's line numbers are from
+`e52eb13`. At the base, the same code is at `audiobind/encode.py` 1233-1249, and `duration_slack`
+is at 1050.
+
+**Root cause.** `_encode` set `duration = float(probe(temp_out).duration)`. It then did
+`duration = float(audio[0].get("duration") or 0) or duration`. `probe()` returns the audio stream's
+duration if there is one, and otherwise the *container's*. So an output whose AAC/MP3 stream gave no
+duration was measured by its container. A chapter track can carry the container to the planned
+length while the audio stops short. When both readings were 0, `abs(0 - 8) = 8` fell inside
+`duration_slack(8, 1) = 10.05`, and an eight-second book was published unmeasured.
+
+**What changed.**
+- `audiobind/probe.py` gets two new functions:
+  - `finite_seconds(value)` returns a positive, finite number of seconds. "N/A", "nan", "inf",
+    values of 0 or less, and junk all give 0.0.
+  - `audio_packet_seconds(path)` runs ffprobe with `-select_streams a:0 -show_entries
+    packet=duration_time -of csv=p=0`. It uses the same `MEDIA_INPUT` protocol and demuxer
+    whitelist as every other probe, and sums the packet durations. A packet with an unreadable,
+    non-finite or negative duration makes the whole answer 0.0 (unmeasured), never a shorter sum.
+    A zero-length packet just adds nothing. A non-zero exit, a timeout (`PACKET_PROBE_TIMEOUT =
+    900` s) or an ffprobe that cannot be run also gives 0.0. Reading the packets decodes nothing.
+- `audiobind/encode.py` (`_encode`): the output is measured as
+  `finite_seconds(audio[0]["duration"]) or audio_packet_seconds(temp_out)`. The container fallback
+  through `probe(temp_out)` is gone. If neither gives a length, it raises `RuntimeError("the output's
+  AAC audio length could not be measured - it cannot be checked against the sources, so it was not
+  published")`. That happens before the slack comparison and before publication. Tolerances are
+  unchanged.
+- `docs/development.md`, "Notes on correctness": a new bullet. It says the output side of the check
+  is its audio, never its container, and that an unmeasurable output is refused.
+- Five test harnesses gave the output's length only through the mocked `probe()` (the container
+  path) and gave the stream no duration, which is exactly the case now refused. They now put that
+  length on the audio stream, as ffprobe does for a real m4b or mp3. The files are
+  `test_encode_correctness`, `test_fix_b2_unreadable_total`, `test_mixed_codec_concat`,
+  `test_output_format` and `test_pcm_scratch`. Their assertions are unchanged.
+
+**Tests.** The new file `tests/test_core11_output_audio_measured.py` has 9 tests:
+- an 8 s book whose output measures 0 s (container 0, no stream duration, no packets) is refused
+  with "could not be measured";
+- a 600 s container carried by the chapter track, with packets summing to 300 s, fails as "files
+  were dropped during the merge";
+- the stream durations `N/A`, `nan`, `inf`, `-5`, `0`, `""` and `junk` fall back to the packet count:
+  600.02 s passes, and 0 s is refused;
+- a valid stream duration never triggers a packet count;
+- `audio_packet_seconds` sums packets, and its ffprobe call carries `a:0` and `-format_whitelist`;
+- a packet of `N/A`, `nan`, `inf` or `-0.02` gives 0.0;
+- no packets, a non-zero exit, a timeout or an ffprobe that cannot run all give 0.0;
+- `finite_seconds` behaves at the edges above;
+- on a real AAC m4a of 12 s, made with ffmpeg, the packets count to 12.0 ± 0.1 s, and a missing
+  file gives 0.0.
+
+Before the fix, the new file run against a `git archive HEAD` copy gave `Ran 9 tests`,
+`FAILED (failures=7, errors=13)`. Both headline cases failed with `RuntimeError not raised`. The
+fallback cases failed with `Expected 'mock' to have been called once. Called 0 times`, and the probe
+unit tests errored because the functions did not exist. After the fix, the new file and the encode
+and probe test files gave `Ran 141 tests`, `OK`. Those files are `test_encode_correctness`,
+`test_fix_b2_unreadable_total`, `test_mixed_codec_concat`, `test_output_format`, `test_pcm_scratch`,
+`test_duration_like_for_like`, `test_ffmpeg_hardening`, `test_probe_audio_stream` and
+`test_probe_exit_status`.
+
+Preflight (`/opt/data/briefs/tools/wq_2026-12-27-core-11_preflight.py`):
+- `ruff check --statistics` matches the base exactly: 1045 E501, 26 I001, 19 F401, 16 B905,
+  4 F541, and so on, 1136 in total on both sides;
+- no added line is over 110 characters;
+- the only non-E501 findings in the touched files are 6 B905s that were already there;
+- `docs/verify-page.py` ends `FAILURES: none`.
+
+The match bench was not run, because no matching, tiering or unit-selection code changed.
+
+**Gate** (`python3 -I /opt/data/briefs/tools/wq_2026-12-27-core-11_gate.py 06a0434`, an isolated
+`git archive` copy of the commit; logs in `/opt/data/briefs/gates/wq-2026-12-27-core-11-06a0434/`):
+
+```
+gate for 06a0434 (isolated copy /opt/data/briefs/gates/wq-2026-12-27-core-11-06a0434/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5247 tests in 1207.434s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+**For the owner** (not a decision this fix needs, just behaviour to know about):
+- An output whose audio stream gives no duration is now read packet by packet. On a long book this
+  adds seconds to about a minute of verification. Real AAC-in-MP4 and Xing-tagged MP3 outputs give
+  a stream duration, so this should be rare.
+- An output that cannot be measured at all now fails instead of publishing. If one ever shows up
+  on Tower, the failure says so in plain words ("could not be measured"); it does not say "dropped".
 
 ## 2026-12-27-core-10 — MED BUG — A completed download can show "waiting" for ever after conversion fails
 
