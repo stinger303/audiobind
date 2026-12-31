@@ -22,7 +22,8 @@ import logging
 import threading
 from pathlib import Path
 
-from . import catalog, matching
+from . import catalog, encode, matching
+from .config import effective_val
 from .control import CONTROL
 from .units import BookUnit
 
@@ -45,9 +46,11 @@ def refused_unmeasured(previous) -> bool:
 def already_decided(previous) -> bool:
     """True when a normal (non-forced) scan has nothing new to do for this row.
 
-    A "ready" row whose output file already exists was published before - re-matching it
+    A "ready" row whose requested files all exist was published before - re-matching it
     against the catalog every scan only costs lookups. A dry-run "ready" row (no output)
-    is not skipped: it must convert once dry run is switched off.
+    is not skipped: it must convert once dry run is switched off. Neither is one that kept
+    a published file while a requested sibling format is still missing (2026-12-27-core-6:
+    a dry run of an M4B -> M4B + MP3 upgrade records the M4B, and the MP3 is still owed).
     """
     if previous.status == "held" and refused_unmeasured(previous):
         # C3: B2 declined to verify it - checked again, so a replaced file is picked up
@@ -55,7 +58,9 @@ def already_decided(previous) -> bool:
     if previous.status in DECIDED:
         return True
     if previous.status == "ready" and previous.output and not CONTROL.dry_run:
-        return Path(previous.output).exists()
+        primary = Path(previous.output)
+        formats = encode.formats_for(effective_val("output_format"))
+        return primary.exists() and all(primary.with_suffix(f".{fmt}").exists() for fmt in formats)
     return False
 
 

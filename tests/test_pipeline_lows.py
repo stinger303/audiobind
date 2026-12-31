@@ -1,5 +1,6 @@
 """v0.14.4 pipeline LOWs: pin message, forced dry run, convert race, ready rows re-audited."""
 
+import dataclasses
 import json
 import pathlib
 import tempfile
@@ -7,7 +8,7 @@ import threading
 import unittest
 from unittest import mock
 
-from audiobind import advice, daemon, matching, pipeline, prefetch
+from audiobind import advice, config, daemon, matching, pipeline, prefetch
 from audiobind.catalog import Product
 from audiobind.control import CONTROL
 from audiobind.state import State, UnitState
@@ -160,6 +161,47 @@ class TestReadyRowsSkipped(StateCase):
         ):
             summary = daemon.scan_once(self.state)
         self.assertEqual(summary["seen"], 0)
+
+
+def both_formats():
+    """The owner's setting is M4B + MP3, with no saved override in the way."""
+    return mock.patch.multiple(config, CONFIG=dataclasses.replace(config.CONFIG, output_format="M4B + MP3"),
+                               _EFFECTIVE={})
+
+
+class TestReadyRowOwesASiblingFormat(StateCase):
+    """2026-12-27-core-6: a dry run of an M4B -> M4B + MP3 upgrade records "ready" with the kept M4B
+    as its output. Once dry run is off, the missing MP3 must still be converted."""
+
+    def setUp(self):
+        super().setUp()
+        self.out = self.root / "B.m4b"
+        self.out.write_text("m4b")
+        self.row = UnitState(path="A/B", status="ready", output=str(self.out),
+                             note="dry run - nothing written")
+        CONTROL.set_dry_run(False)
+
+    def test_a_ready_row_missing_a_requested_format_is_rechecked(self):
+        with both_formats():
+            self.assertFalse(prefetch.already_decided(self.row))
+
+    def test_a_ready_row_with_every_requested_format_is_decided(self):
+        self.out.with_suffix(".mp3").write_text("mp3")
+        with both_formats():
+            self.assertTrue(prefetch.already_decided(self.row))
+
+    def test_the_scan_takes_up_the_missing_mp3(self):
+        self.state.save(self.row)
+        seen = []
+        with (
+            both_formats(),
+            mock.patch.object(daemon, "discover_units", return_value=[unit()]),
+            mock.patch.object(daemon, "process_unit",
+                              side_effect=lambda _s, u, **_kw: seen.append(u.state_key)
+                              or pipeline.Audit(unit=u, action="skip")),
+        ):
+            daemon.scan_once(self.state)
+        self.assertEqual(seen, ["A/B"])
 
 
 if __name__ == "__main__":
