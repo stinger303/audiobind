@@ -1,4 +1,110 @@
-# FIXES — pass/wq-2026-12-27-core-11
+# FIXES — pass/wq-2026-12-27-core-12
+
+## 2026-12-27-core-12 — MED BUG — A missing cover can become an embedded cover from another edition
+
+Target `pass/wq-2026-12-27-core-12` in `/opt/data/wt-wq-2026-12-27-core-12`, base `3271fb5`.
+Fix commit `3e5d971`. Source `review-2026-12-27-core-e52eb13.md`. The brief's lines are from
+`e52eb13`. At the base, the per-format fetch is `audiobind/encode.py:1137`
+(`has_cover = catalog.download(...)`, inside `_encode`, whose public wrapper `encode()` is at 1056).
+The publication check is `audiobind/pipeline.py:1015`
+(`if any(result.cover is not None for result in results.values()):`).
+
+**Root cause.** There were two separate defects.
+- Each format's `_encode` called `catalog.download` for its own cover. In an M4B + MP3 run, the m4b
+  could get art while the mp3's fetch failed, or the other way round, so the two files did not match.
+- `_publish_recorded` added `cover.jpg` to the publication only when some format had a cover.
+  Otherwise it never touched the existing `cover.jpg`. An approved Replace with another edition
+  whose cover fetch failed therefore published the new audio beside the previous edition's
+  `cover.jpg`. That file is what the Covers report, `/cover` and Audiobookshelf show.
+
+**What changed.**
+- `audiobind/encode.py`:
+  - New dataclass `Artwork(path, fetched, found)`.
+  - `encode()` and `_encode()` take `artwork=None`. With an `Artwork`, the first encode fetches the
+    cover into `artwork.path`, and every later encode reuses that answer, found or not. Without one
+    (a direct caller), the old behaviour stays: the cover is fetched into `work_dir/cover.jpg`.
+  - Verification is unchanged: when there is a cover, it must be embedded.
+- `audiobind/pipeline.py` (`_convert_unit`): one `encode.Artwork(work_dir / "cover.jpg")` per attempt,
+  at the attempt root. It is passed to every format's encode, and `release_attempt` removes it with
+  the rest of the attempt.
+- `audiobind/pipeline.py` (`_publish_recorded`): adds a `retire` list. It holds `cover.jpg` when all
+  of these are true:
+  - no new cover is being written;
+  - a `cover.jpg` exists;
+  - at least one destination audio file being written already exists, so this is a replace or a
+    re-encode, not just adding a missing format;
+  - the existing cover is **not** provably Audiobind's file for this same ASIN in this folder.
+    The proof is `_owned_before` (the manifest identity matches). `_owned_before` is now computed a
+    few lines earlier, so this condition can use it.
+- How a retired cover is handled:
+  - It is backed up to `cover.jpg.bak-<stamp>`, like any replaced file.
+  - It is listed in the journal's `writes` with an expected identity of `None` (absent). The
+    existing recovery restores its backup on an incomplete publication, as it does for replaced
+    audio. No change to `_settle_publication` was needed.
+  - It is dropped from `audit.wrote`.
+  - The log reads `removed cover.jpg: no cover was found for this book; the previous file is kept
+    at <backup>`.
+- `docs/development.md`, "Notes on correctness": a new bullet, "One cover per attempt, and never a
+  stale one".
+
+**Tests.** The new file `tests/test_core12_cover_once_per_attempt.py` has 8 tests:
+- the real `encode.encode` for m4b then mp3 with one shared `Artwork`, where the second download
+  would have failed: one fetch, and both results and both ffmpeg commands carry the same cover;
+- the same with the first fetch failing: one fetch, and neither format has a cover;
+- `convert_unit` passes one and the same `Artwork` to both formats of an attempt;
+- an approved Replace of another edition with no cover found: `cover.jpg` is gone, the backup holds
+  the old cover, the log names the backup, the row's manifest has no `cover.jpg`, and no publication
+  is left pending;
+- the same Replace with a cover found still replaces `cover.jpg`;
+- an interrupted retirement (placing the m4b fails after the backups): both the old m4b and the old
+  cover are restored, no `.bak` is left behind, and the journal is settled;
+- a re-encode of the same edition with no cover found keeps its own `cover.jpg`, with no backup;
+- adding a missing MP3 with no cover found leaves an owner-changed `cover.jpg` untouched.
+
+Before the fix, with the source reverted to `HEAD` and the new test file kept, the run gave
+`Ran 8 tests`, `FAILED (failures=1, errors=3)`. The three errors were the `artwork` keyword and
+`encode.Artwork` not existing. The failure was "the previous edition's cover was left beside the new
+audio". The other four tests guard behaviour that must not change, and pass both before and after.
+After the fix, the new file plus `test_docs_links`, `test_book_tabs_doc`, `test_output_format`,
+`test_d1_data_safety`, `test_core5_replace_bound_to_identity`, `test_covers`, `test_series_covers` and
+`test_ffmpeg_hardening` gave `Ran 148 tests`, `OK`.
+
+Preflight (`/opt/data/briefs/tools/wq_2026-12-27-core-12_ruffstats.py`, `git archive` copies):
+- `ruff check --statistics` is identical at `3271fb5` and `3e5d971`: 1045 E501, 26 I001, 19 F401,
+  16 B905, 14 UP031, 4 F541 and so on, `Found 1136 errors.` on both sides, with no invalid-syntax;
+- the only non-E501 findings in the touched files are 2 B905s, at `encode.py:331` and `:348`.
+  They were already there, on lines this fix does not touch;
+- no added line is over 110 characters.
+
+The match bench was not run, because no matching, tiering or unit-selection code changed.
+
+**Gate** (`python3 -I /opt/data/briefs/tools/wq_2026-12-27-core-12_gate.py 3e5d971`, an isolated
+`git archive` copy of the commit; logs in `/opt/data/briefs/gates/wq-2026-12-27-core-12-3e5d971/`):
+
+```
+gate for 3e5d971 (isolated copy /opt/data/briefs/gates/wq-2026-12-27-core-12-3e5d971/tree)
+$ python3 -m unittest discover -s tests -q
+  Ran 5255 tests in 1206.430s
+  OK
+  (exit 0)
+$ VERIFY_PORT=18099 python3 docs/verify-page.py
+  FAILURES: none
+  (exit 0)
+$ ruff check --select E9,F63,F7,F82 .
+  All checks passed!
+  (exit 0)
+```
+
+**Needs decision (owner).** These choices were made on the safe side; confirm or change them:
+- A replace with no cover found **removes** an unproven `cover.jpg` (it is backed up, never
+  deleted). The book then shows no cover until a later re-encode finds one. The alternative is to
+  keep it and flag it. That was not chosen, because it is exactly the stale cover this finding is
+  about.
+- A same-edition re-encode keeps `cover.jpg` only when the manifest proves Audiobind wrote it. A
+  cover the owner put there by hand, or one from a row written before the manifest existed, is
+  retired on a re-encode whose fetch fails. Say if a same-ASIN re-encode should always keep it.
+- Adding only a missing format never touches `cover.jpg`, even when this attempt found no cover.
+  If the existing file is not the right art, nothing here reports that.
 
 ## 2026-12-27-core-11 — MED BUG — Output verification can accept a missing duration or a truncated book
 
