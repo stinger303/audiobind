@@ -14,3 +14,5 @@ work/
 
 # one-shot write-up reports stay local, never in the repo
 /*-report.md
+# local fix log: internal working notes, not for the public tree
+FIXES.md

@@ -26,6 +26,12 @@
   <MinVer>6.12</MinVer>
   <License>MIT</License>
   <Changes>
+### 0.26.18
+* Discover books by author or narrator from your library: pick an author or narrator, or type a narrator in the search form, and see all their books with each book's genres.
+* An optional second tracker source in Settings &gt; Watcher, off by default, with an origin-bound API key and a one-search connection test.
+* Matching fixes: author-name tags match on the name alone, numbered series folders keep their position, a single installment is never matched as the complete book, and a download pin only moves to another edition of the same work.
+* Download and conversion fixes: a torrent added during a scan waits for completion, unfinished downloads stay deferred, Replace approvals are bound to the destination files, and an output is verified against its measured audio.
+* Hardening and interface fixes: download-client passwords are bound to the saved address, an unhandled public path answers 404 instead of the library page, a delete needs an explicit JSON true, and a re-check banner names the book's actual hold reason.
 ### 0.26.16
 * Series "Coming soon": a volume Audible lists with a future release date no longer counts as missing; the shelf chip and the Coming soon panel show it and its date.
 * Cover thumbnails: the Series and Library pages load small cached covers instead of full-size originals (132 MB to under 1 MB on the Series page).

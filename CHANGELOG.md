@@ -9,12 +9,9 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
-- Audio tags shaped "Book Title - Author" now match on the author's name alone, and co-author
-  lists compare per name, so a right book is no longer held at Low confidence over its author
-  string. A "Title: Series, Book N" suffix gets a second title reading.
+## [0.26.18] - 2026-12-31
 
-- Settings > Watcher now offers a second source, off by default, with an origin-bound API key
-  and a one-search connection test. Automatic searches and downloads are unchanged.
+**Discover books by author or narrator, an optional second tracker source, and a wide batch of matching, download and safety fixes.**
 
 ### Discover books by author or narrator
 
@@ -25,6 +22,66 @@ All notable changes to this project are documented here. This project follows
   credit them, and only editions in your library's language.
 - The search job, the API and the page URL all carry the narrator (`?title=&author=&narrator=`).
 - Each result row shows the book's two broadest genres after the ASIN, with the full genre list on hover.
+
+### A second tracker source
+
+- Settings > Watcher now offers an optional second source, off by default, with an origin-bound API
+  key and a one-search connection test. Automatic searches and downloads are unchanged.
+
+### Matching
+
+- Audio tags shaped "Book Title - Author" now match on the author's name alone, and co-author lists
+  compare per name, so a right book is no longer held at Low confidence over its author string. A
+  "Title: Series, Book N" title tag is read as a second title reading.
+- A numbered series folder keeps its position and is compared with the catalog's.
+- A single installment is never matched as the complete audiobook.
+- A download pin moves only to another edition of the same work, rechecked against its record.
+
+### Downloads, conversions and delete safety
+
+- A torrent added during a scan waits for completion before it is converted, and an unfinished
+  torrent stays deferred after its wishlist row is removed or re-queued.
+- A replacement's download name never pairs with the copy it replaces, and a Replace approval is
+  bound to the destination identities it was given for, so a same-size, same-mtime swap is not replaced.
+- A pause or shutdown saved mid-cycle stops the next tracker download before it is sent; a Stop that
+  kills ffmpeg stays recorded on its attempt through a Resume.
+- An output is verified against its measured audio, never a missing reading; a ready row is decided
+  only when every requested format is on disk; a cover is fetched once per attempt and a stale cover
+  is retired on replace.
+- The whole .torrent is parsed before handoff, an add with no hash to confirm is uncertain, a
+  malformed client listing raises an error instead of reading as empty, and unsatisfied snatches are
+  counted across every category.
+- Start-up cleanup deletes only attempt directories Audiobind provably created; recovery restores
+  every verified backup before quarantining the rest.
+
+### Settings and API hardening
+
+- Each download-client password and the reset secret are bound to the saved container address, and
+  secret bindings are computed inside the settings write's own transaction.
+- An unhandled public path answers 404, never the library page; icon dispatch uses the auth check's
+  normalized path.
+- A delete is confirmed only by JSON true, and a metadata save with missing, unknown-only or
+  non-text fields is refused.
+- A queued ASIN choice is held until its pin is saved, and a library search past 32 words is
+  refused with a message instead of an SQLite error.
+- A wizard's loopback save and client verdict apply only to the settings it tested; Save and test
+  saves only its own tile plus the settings the test needs.
+
+### Interface and setup fixes
+
+- The ASIN box shows the saved pin and names the last matched edition when it differs; Convert is
+  off while a pasted ASIN is unapplied, and a book with no Audible entry is told it needs an ASIN.
+- A re-check banner names the book's actual hold reason; a cut-down hold note names the download
+  client, the files that stay and Re-queue; a full credit window says when the next credit frees up.
+- The Watcher header reads the Watching tile's hold; an idle poll while paused keeps Scan and
+  Re-match all disabled; dry-run books count as planned, not converted.
+- The setup guide offers Finish tracker setup until the wishlist exists; the session Test says when
+  the session could not be checked.
+- A downloaded row whose book failed to convert says so and links to the book; opening a book reads
+  its own wishlist job and reuses the series shelf per revision; the synopsis is measured again when
+  Overview is shown.
+- The Discover book dialog stacks cover over title on phones; the first-run mount table says `:ro`
+  protects the source but Delete can still remove the converted copy.
 
 ## [0.26.17] - 2026-12-27
 
