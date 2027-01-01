@@ -11,6 +11,8 @@ All notable changes to this project are documented here. This project follows
 
 - **Needs your review** shows every book in each group, including groups with more than 12 books.
 - The library keeps your scroll position after Convert and Delete, in the list's own scroll area.
+- A book's other volumes in the same series no longer count as a rival for the match margin, so a clean in-series match no longer parks at Medium for review.
+- Convert, Choose the exact Audible edition, Use this edition and Remove from library close the book's panel at once instead of keeping it on screen until the work finishes.
 
 ## [0.26.18] - 2026-12-31
 

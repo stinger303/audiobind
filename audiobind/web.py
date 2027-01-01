@@ -1967,6 +1967,21 @@ function abAsinTyped(input) {
       : b.dataset.idleTitle;
   });
 }
+// 2027-01-01-ux-2: an action inside a popup closes that popup at once. Convert / Choose the exact
+// Audible edition / Remove from library / Re-download sit in the book's window (and the delete
+// confirmation over it); the window stayed up for seconds while the request ran and the outcome was
+// polled, which made every click look frozen. The toast says what is happening and the page reloads
+// once the book has moved. Only the popup the button lives in closes: a row's menu action closes nothing.
+function abCloseActionWindows(el) {
+  const modal = document.getElementById('ab-modal');
+  if (modal && !modal.hidden && el && el === abDeleteTrigger) {
+    modal.hidden = true;
+    if (typeof abInertSync === 'function') abInertSync();
+  }
+  const win = abBookWin();
+  const own = el && el.closest ? el.closest('#ab-bookwin') : null;
+  if (win && !win.hidden && own) abCloseBook();
+}
 function abUnitAction(btn, action) {
   const el = btn.closest('[data-path]');
   if (!el) return;
@@ -2024,6 +2039,7 @@ its audio.`)) return;
   }
   const label = btn.textContent;
   const reload = abActionReloader();  // 2026-12-26-web-8: never over another book's edits
+  if (typeof abCloseActionWindows === 'function') abCloseActionWindows(btn);  // 2027-01-01-ux-2
   btn.disabled = true;
   btn.textContent = 'working…';
   abToast(note);
@@ -2255,6 +2271,7 @@ function abModalConfirm() {
         keep(result.already === 'deleting'
           ? 'This book is already being deleted in another tab.'
           : 'This book was already deleted.');
+        if (typeof abCloseActionWindows === 'function') abCloseActionWindows(trigger);  // 2027-01-01-ux-2
         btn.disabled = false;
         btn.textContent = label;
         setTimeout(() => { abKeepPlace(); location.reload(); }, 500);
@@ -2287,6 +2304,7 @@ function abModalConfirm() {
       }
       const outcome = messages.join(' ');
       keep(outcome);
+      if (typeof abCloseActionWindows === 'function') abCloseActionWindows(trigger);  // 2027-01-01-ux-2
       setTimeout(() => { abKeepPlace(); location.reload(); }, 500);
     })
     .catch(() => {
@@ -2330,6 +2348,7 @@ function abUseEdition(btn) {
   if (!path || !asin) return;
   const label = btn.textContent;
   const reload = abActionReloader();  // 2026-12-26-web-8: never over another book's edits
+  if (typeof abCloseActionWindows === 'function') abCloseActionWindows(btn);  // 2027-01-01-ux-2
   btn.disabled = true;
   btn.textContent = 'setting\\u2026';
   abToast('setting ASIN ' + asin + ' - re-checking\\u2026');
