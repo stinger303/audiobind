@@ -254,6 +254,38 @@ def scan_once(state: State, force: bool = False) -> dict:
     return {"seen": seen, "converted": converted, "planned": planned, "held": held, "failed": failed}
 
 
+def scan_failure_reason(exc: BaseException) -> str:
+    """2026-12-28-F03: one sentence for the status page - what failed and what to check."""
+    root = str(CONFIG.library_root)
+    if isinstance(exc, OSError):
+        why = exc.strerror or str(exc)
+        name = exc.filename
+        if name and os.path.abspath(str(name)) == os.path.abspath(root):
+            why = why.removeprefix("library root cannot be listed: ")  # units.discover's own wording
+            return (f"the library folder {root} cannot be listed ({why}) - "
+                    "check that it is mounted and readable")
+        where = f" ({name})" if name else ""
+        return (f"a file or folder could not be read or written: {why}{where} - "
+                "the container log has the details")
+    if isinstance(exc, sqlite3.Error):
+        return f"the state database failed: {exc} - check that /config is writable and not full"
+    return f"an unexpected error ({type(exc).__name__}: {exc}) - the container log has the details"
+
+
+def record_scan_failure(state: State, exc: BaseException) -> None:
+    """Store why the last pass ended early, for the header line and /api/state. ``run_id`` is the pass's
+    run row when it was opened (and left unfinished); 0 when the pass failed before opening one."""
+    try:
+        last = state.last_run()
+        run_id = int(last["id"]) if last and not last.get("finished_at") else 0
+        reason = scan_failure_reason(exc)
+        if len(reason) > 400:
+            reason = reason[:399] + "…"
+        state.set_meta(web.SCAN_ERROR_KEY, {"at": time.time(), "reason": reason, "run_id": run_id})
+    except Exception:  # noqa: BLE001 - the database itself may be what failed; the log has the scan error
+        log.warning("the scan failure could not be recorded for the status page", exc_info=True)
+
+
 def resolve_wishlist(state: State) -> None:
     """Wishlist rows whose book is now converted become "in_library" (local only, idempotent;
     runs whether or not the watcher is on - a book can arrive by a manual bookmark too)."""
@@ -372,8 +404,9 @@ def run() -> None:
         force = CONTROL.consume_scan()
         try:
             scan_once(state, force=force)
-        except Exception:  # noqa: BLE001 - never let the loop die
+        except Exception as exc:  # noqa: BLE001 - never let the loop die
             log.exception("scan failed")
+            record_scan_failure(state, exc)  # 2026-12-28-F03: the page says so, not only the log
         refresh_series(state)
         # AB-INDEX-RETRIEVAL: between scans, never during one; a no-op unless Enhanced matching is on and the
         # last check is older than its interval (and it re-checks the manual queue itself)

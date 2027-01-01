@@ -239,6 +239,7 @@ body{
 .ab-status .ab-dot{width:6px;height:6px;border-radius:50%;
   background:var(--ab-green);box-shadow:0 0 6px var(--ab-green-a70)}
 .ab-status small,.ab-scan-age{font-size:13px;font-weight:400;color:var(--ab-text3)}
+.ab-scan-age.ab-scan-fail{color:var(--ab-red)}
 .ab-topbar .ab-right{margin-left:auto;display:flex;align-items:center;gap:12px}
 
 .ab-ingest-warning{margin:10px 24px;overflow-wrap:anywhere}
@@ -3052,6 +3053,20 @@ function abScanFinishedToast(d) {
   // scan that finished moments before it loaded; a pass seen running is announced when its run row
   // is finished (the row closes just after the scanning flag drops, so that may take one more poll)
   const lr = d.last_run || {};
+  // 2026-12-28-F03: a pass that ended with an error closes no run row, so it is announced from
+  // scan_error instead - once, with its reason - and the header line beside the scan age says so
+  const se = d.scan_error || null, errAt = se && se.at ? se.at : 0;
+  const line = document.getElementById('ab-scan-fail');
+  if (line && !errAt) { line.hidden = true; line.textContent = ''; }
+  const seenAt = abScanFinishedToast.errAt;
+  abScanFinishedToast.errAt = errAt;
+  if (errAt && errAt !== seenAt && (seenAt !== undefined || Date.now() / 1000 - errAt <= 20)) {
+    if (line) { line.textContent = 'Last scan failed just now: ' + se.reason; line.hidden = false; }
+    abPassRun = 0;
+    abScanToastDone = true;
+    abToast('Scan failed: ' + se.reason);
+    return;
+  }
   if (d.scan && d.scan.scanning) {
     abScanToastDone = true;
     if (lr.id && !lr.finished_at) abPassRun = lr.id;
@@ -3566,7 +3581,7 @@ PAGE = """<!doctype html>
     <span class="ab-status{health_stale}">
       <span class="ab-dot"></span>{health_text}<small>&middot; {service_check_in}</small>
     </span>
-    <span class="ab-scan-age">{scan_freshness}</span>
+    <span class="ab-scan-age">{scan_freshness}</span>{scan_failed}
   </header>
 
 {ingest_warning}
@@ -12262,6 +12277,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
     scan_freshness = "No scan has finished"
     if finished_run:
         scan_freshness = "Last scan finished " + _fmt_age(max(0, time.time() - finished_run["finished_at"]))
+    scan_failed = _scan_failure_line(scan_failure(state))
 
     # nothing needs you: one line above the table, no box, no icon
     allclear = ""
@@ -12598,6 +12614,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         health_text=health_text,
         service_check_in=service_check_in,
         scan_freshness=scan_freshness,
+        scan_failed=scan_failed,
         rail_total=visible_total,
         series_item=_series_rail_item(series_shelf["missing_total"]),
         discover_item=_discover_rail_item(state),
@@ -12687,6 +12704,32 @@ def _rail_numbers(state) -> dict:
     }
 
 
+# 2026-12-28-F03: daemon.record_scan_failure stores why a pass ended early ({at, reason, run_id})
+SCAN_ERROR_KEY = "last_scan_error"
+
+
+def scan_failure(state) -> dict | None:
+    """The last scan failure, while no pass has finished since it; None otherwise."""
+    err = state.get_meta(SCAN_ERROR_KEY)
+    if not isinstance(err, dict) or not err.get("at"):
+        return None
+    done = state.last_run(finished_only=True)
+    if done and (done.get("finished_at") or 0) >= err["at"]:
+        return None
+    return {"at": float(err["at"]), "reason": str(err.get("reason") or "the scan stopped with an error"),
+            "run_id": int(err.get("run_id") or 0)}
+
+
+def _scan_failure_line(failure: dict | None) -> str:
+    """Beside "Last scan finished ...": always on the page (hidden when there is nothing to say), so the
+    status poll can fill it in when a pass fails after the page loaded."""
+    if not failure:
+        return '<span class="ab-scan-age ab-scan-fail" id="ab-scan-fail" role="status" hidden></span>'
+    age = _fmt_age(max(0, time.time() - failure["at"]))
+    return (f'<span class="ab-scan-age ab-scan-fail" id="ab-scan-fail" role="status">'
+            f"Last scan failed {age}: {_html(failure['reason'])}</span>")
+
+
 def snapshot(state) -> dict:
     set_effective(state)
     return {
@@ -12699,6 +12742,7 @@ def snapshot(state) -> dict:
         "rail": _rail_numbers(state),
         "stats": library_stats(state),
         "last_run": state.last_run() or {},
+        "scan_error": scan_failure(state),  # 2026-12-28-F03: null unless the last pass failed
         "heartbeat_age_seconds": state.heartbeat_age(),
         "library_root": str(CONFIG.library_root),
         "output_root": str(CONFIG.output_root),
