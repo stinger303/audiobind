@@ -100,7 +100,10 @@ Clicking a book (or Enter on a focused row) opens its window: cover, status, mat
   the box holds an ASIN you haven't applied, **Convert** is turned off. Its confirmation names
   the edition it will use (ASIN, title and narrator). The box shows the edition you chose, even
   before its re-check has run; when that differs from the edition last matched, the last match is
-  named beside it as **Last matched edition**.
+  named beside it as **Last matched edition**. After **Convert**, **Re-check** or **Retry now** the
+  page reloads to show the result. The reload waits while a **Metadata** box differs from what was
+  last saved, or while the ASIN box has changed since you pressed the button. It goes ahead once you
+  save, put the value back, or close the window. Closing the window discards the edit.
 - **Files** - your source files and what the conversion made (or will make), and the
   **Publication quarantine** section when one applies.
 - **History** - what Audiobind keeps about the book: its status and since when, the last message,

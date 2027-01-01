@@ -1901,12 +1901,30 @@ function abSettleUnit(path, done) {
 // as abFlash, so the reloaded page says it again, and waits while a window, menu, confirmation or box is
 // in use - except the action's own: its window still open on the same book, or the box Enter was pressed
 // in, unchanged.
+// 2027-01-01-ux-1: the action's own window is not free just because the focus left its boxes. Type a new
+// title after Convert, Tab to Save metadata, and the focus is on a button; the reload used to land there
+// and wipe the edit. It now also waits while any metadata box in the open window differs from what was
+// last saved (Save metadata moves that baseline), or the ASIN box was changed after the action started.
+// Saving, putting the value back, or closing the window (which discards it) lets the reload go.
 function abActionReloader() {
   const seq = abBookSeq;
   const box = document.activeElement;
   const typed = box && 'value' in box ? box.value : null;
+  const winAt = abBookWin();
+  const asinBox = winAt && typeof winAt.querySelector === 'function'
+    ? winAt.querySelector('input[data-asin]') : null;
+  const asinTyped = asinBox ? asinBox.value : null;
+  const unsaved = () => {
+    const win = abBookWin();
+    if (!win || win.hidden || typeof win.querySelectorAll !== 'function') return false;
+    const edits = [...win.querySelectorAll('.ab-edit input.ab-in')];
+    if (edits.some(i => String(i.value).trim() !== String(i.defaultValue || '').trim())) return true;
+    const asin = win.querySelector('input[data-asin]');
+    return !!(asin && asin === asinBox && asin.value !== asinTyped);
+  };
   const held = () => {
     if (abBookOpen() && abBookSeq !== seq) return true;
+    if (unsaved()) return true;
     if (abMenuOpen() || abModalOpen() || document.querySelector('dialog[open]')) return true;
     const el = document.activeElement;
     if (!el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return false;
@@ -2666,8 +2684,10 @@ function abSaveMeta(btn) {
   const path = panel.dataset.path;
   const feedback = panel.querySelector('.ab-fb');
   const fields = {};
+  const sent = [];
   panel.querySelectorAll('input.ab-in').forEach(input => {
     fields[input.dataset.field] = input.value.trim();
+    sent.push([input, fields[input.dataset.field]]);
   });
   btn.disabled = true;
   feedback.className = 'ab-fb';
@@ -2682,6 +2702,8 @@ function abSaveMeta(btn) {
         feedback.textContent = res.body.error || 'could not save';
         return;
       }
+      // 2027-01-01-ux-1: what was sent is now the saved baseline; a box typed in since stays unsaved
+      sent.forEach(([input, value]) => { input.defaultValue = value; });
       feedback.className = 'ab-fb ab-good';
       feedback.textContent = res.body.custom.length
         ? 'saved and locked - applied on the next conversion'
