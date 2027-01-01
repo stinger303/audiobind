@@ -475,6 +475,12 @@ fit are marked, and each has **Use this edition**. A runtime that fits is never 
 with another title or author is never chosen. A pin you set yourself is never moved, but it lists the editions
 the same way when your files disagree with it.
 
+When two or more wishlist downloads land in the same folder, nothing is pinned. The book is held with
+the reason **Downloads share a folder**, and its panel names each competing title and ASIN. The open
+question is which book the folder holds, not its runtime. Check which book the files are, paste its
+ASIN and press **Choose the exact Audible edition**. A re-check that finds the folder still claimed
+says *still claimed by more than one download* and names the titles again.
+
 The pin is never moved onto a cut-down reading of the book it names. That means an edition shorter than
 three quarters of the pinned edition's runtime, or one the catalogue labels abridged that is not longer
 than the pin. The book is held instead, and the note gives both lengths and both ASINs. Its Wishlist row

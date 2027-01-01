@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -324,6 +325,30 @@ def conflict_note(claim: Claim) -> str:
     named = ", ".join(f'"{claim.titles.get(a) or a}" ({a})' for a in claim.asins)
     return (f"{len(claim.asins)} wishlist downloads landed in this folder: {named}. "
             "Set the right ASIN on the book to continue.")
+
+
+#: 2027-01-01-ux-3: conflict_note, read back so the screen can explain the hold as a question of which
+#: book the folder holds (it used to fall through to "Runtime differs" and "Press Convert")
+_CONFLICT_NOTE = re.compile(
+    r"^(?P<n>\d+) wishlist downloads landed in this folder: (?P<named>.*?)\. "
+    r"Set the right ASIN on the book to continue\.",
+    re.S,
+)
+_CONFLICT_NAMED = re.compile(r'"(?P<title>.*?)" \((?P<asin>[^()\s]+)\)(?:, (?=")|$)', re.S)
+
+
+def is_conflict_note(note: str) -> bool:
+    return bool(_CONFLICT_NOTE.match((note or "").strip()))
+
+
+def conflict_claims(note: str) -> list[tuple[str, str]]:
+    """The (asin, title) pairs a conflict_note names, in its order; [] for any other note. A title
+    conflict_note had to stand in with the ASIN comes back as ""."""
+    found = _CONFLICT_NOTE.match((note or "").strip())
+    if not found:
+        return []
+    pairs = [(m.group("asin"), m.group("title")) for m in _CONFLICT_NAMED.finditer(found.group("named"))]
+    return [(asin, "" if title == asin else title) for asin, title in pairs]
 
 
 def gone_note(asin: str) -> str:

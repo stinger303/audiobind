@@ -42,6 +42,7 @@ from .advice import (
     ATTENTION_STATUSES,
     GROUP_REASONS,
     GROUP_TITLES,
+    download_conflict,
     explain,
     group_order,
     narrator_conflict,
@@ -11939,6 +11940,17 @@ def render_detail(state, unit) -> str:
                     "Your files are read by {m}; {a} is read by {t}."
                 ).format(m=_html(conflict["file"]), a=_html(conflict["asin"]),
                          t=_html(" and ".join(conflict["catalog"])))
+            elif hold_key == "download_conflict":
+                # 2027-01-01-ux-3: a shared download folder is a question of which book it holds
+                claimed = " and ".join(
+                    _html(f'"{title}" ({asin})' if title else asin)
+                    for asin, title in download_conflict(unit.note) if title or asin
+                ) or "more than one book"
+                btxt = (
+                    "<b>Re-checked &mdash; still claimed by more than one download.</b> "
+                    f"The wishlist downloaded {claimed} into this folder. Choose the right ASIN "
+                    "for the book it really holds."
+                )
             elif hold_key in ("runtime_short", "runtime_long", "runtime_gap"):
                 btxt = (
                     "<b>Re-checked &mdash; still not a runtime match.</b> "

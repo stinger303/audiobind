@@ -72,6 +72,9 @@ def rendered_copy():
         ("held", "HIGH", "incomplete book: Disc 2 missing - found Disc 1, 3", {}, "high"),
         ("held", "NONE", "no catalog match for 'Book'", {}, "high"),
         _narrator_case(),
+        ("held", "", provenance.conflict_note(provenance.Claim(
+            asins=["B0PVAAAAAA", "B0VNBBBBBB"],
+            titles={"B0PVAAAAAA": "Private Vegas", "B0VNBBBBBB": "Vegas Nights"})), {}, "high"),
         ("held", "HIGH", "runtime 9.74h vs catalog 3.45h",
          {"source": {"hours": 9.74}, "match": {"hours": 3.45}}, "high"),
         ("held", "MEDIUM", "1 unreadable; runtime 1.38h vs catalog 7.72h", {"source": {"files": 18}}, "high"),

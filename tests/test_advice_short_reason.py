@@ -35,6 +35,10 @@ CASES = (
     # 2026-12-17-ux-3: a narrator hold is an edition question, never "Runtime differs"
     ("held", "LOW", "this file is read by Jeff Hays, and B0KFBBBBBB is read by Dick Hill. Is this the "
      "right recording?", None, "narrator_conflict", "Different narrator"),
+    # 2027-01-01-ux-3: a folder two wishlist downloads claim is a question of which book, not its length
+    ("held", "", '2 wishlist downloads landed in this folder: "Private Vegas" (B0PVAAAAAA), "Vegas '
+     'Nights" (B0VNBBBBBB). Set the right ASIN on the book to continue.', None, "download_conflict",
+     "Downloads share a folder"),
     ("held", "HIGH", "runtime mismatch", None, "runtime_gap", "Runtime differs"),
     ("held", "HIGH", "", None, "runtime_gap", "Runtime differs"),
     ("held", "MEDIUM", DAMAGED_HELD, None, "damaged_files", "Damaged files"),

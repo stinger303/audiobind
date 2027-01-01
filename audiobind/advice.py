@@ -82,6 +82,22 @@ def _readers(names) -> str:
     return " and ".join(names)
 
 
+def download_conflict(note: str) -> list[tuple[str, str]]:
+    """2027-01-01-ux-3: the (asin, title) pairs of the wishlist downloads that all landed in a held
+    book's folder (provenance.conflict_note), or [] when it was held for something else."""
+    if not provenance.is_conflict_note(note):
+        return []
+    return provenance.conflict_claims(note) or [("", "")]
+
+
+def _claimed(pairs) -> str:
+    """'"Private Vegas" (B0X) and "Vegas Nights" (B0Y)'; a title-less download is its ASIN alone."""
+    names = [f'"{title}" ({asin})' if title else asin for asin, title in pairs if title or asin]
+    if not names:
+        return "more than one book"
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 # --- the one-line WHY cell and the "Needs you" groups (0.21.0) -----------------------------
 
 #: the statuses that wait on the operator: the "Needs you" view lists exactly these
@@ -139,6 +155,12 @@ GROUP_REASONS = {
         "Held",
         "Your files name a different narrator than the Audible edition we found. Choose the "
         "edition that matches your recording before anything is written.",
+    ),
+    "download_conflict": (
+        "Held",
+        "More than one wishlist download landed in the same folder, so Audiobind can't tell which "
+        "book it holds. Paste the ASIN of the book that is really there and press Choose the exact "
+        "Audible edition.",
     ),
     "runtime_short": ("Held", _RUNTIME_HEADER),
     "runtime_long": ("Held", _RUNTIME_HEADER),
@@ -224,6 +246,9 @@ def short_reason(status, confidence="", note="", detail=None) -> tuple[str, str]
             return "incomplete_book", "Disc or part missing"
         if lower.startswith("no catalog match"):
             return "no_catalog_match", "No catalog match"
+        if download_conflict(note):
+            # 2027-01-01-ux-3: held before any match - which book is in the folder, not its length
+            return "download_conflict", "Downloads share a folder"
         if narrator_conflict(note, detail):
             # held for a different recording, not for its length
             return "narrator_conflict", "Different narrator"
@@ -251,6 +276,8 @@ def reason_numbers(status, confidence="", note="", detail=None) -> str:
     if key == "narrator_conflict":
         conflict = narrator_conflict(note, detail)
         return f"{conflict['file']} vs {_readers(conflict['catalog'])}"
+    if key == "download_conflict":
+        return " vs ".join(title or asin for asin, title in download_conflict(note) if title or asin)
     if key == "damaged_files":
         bad, _total = _unreadable(note or "", detail)
         parts = [f"{bad} file{'' if bad == 1 else 's'} unreadable"] if bad else []
@@ -382,6 +409,18 @@ def _explain_base(
             f"{note[0].upper()}{note[1:]}. Nothing in the catalog looked like this folder's title, "
             "so no other book's title was put on it.",
             "Find the book on Audible, paste its ASIN and press Choose the exact Audible edition.",
+        )
+
+    claims = download_conflict(note) if status == "held" else []
+    if claims:
+        # 2027-01-01-ux-3: never "Sure the files are complete? Press Convert." - the open question
+        # is which book the folder holds, and Convert does not answer it
+        return (
+            f"More than one wishlist download landed in this folder: {_claimed(claims)}. Audiobind "
+            "can't tell which of these books the files are, so nothing was matched and no ASIN was "
+            "set - this is a question of which book the folder holds, not of its runtime.",
+            "Check which book the files really are, paste its ASIN and press Choose the exact "
+            "Audible edition.",
         )
 
     conflict = narrator_conflict(note, detail) if status == "held" else {}
