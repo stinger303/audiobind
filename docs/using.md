@@ -36,6 +36,12 @@ Edits made while a save is in progress stay unsaved until the next Save. This al
 and to the setup guide's tracker step. Automatic page reloads after saving are skipped while unsaved
 edits remain.
 
+**Settings → Library → Backups** shows the last successful snapshot and how much space the copies use.
+Audiobind saves the state database daily in `STATE_DIR/backups` (normally `/config/backups`) and keeps
+seven verified copies by default. Choose **Snapshot now** to save a copy immediately, even if daily
+snapshots are off. Copies include pins, wishlist entries and saved passwords, and exclude audio.
+Keep a separate, protected copy on another device in case the drive fails.
+
 | Tab | Tiles |
 |---|---|
 | **Library** | **1 Output folder**: the Output path and the converted-book count. **Check** writes one hidden test file into the output folder and deletes it. It never touches books, and it refuses to run if the output folder overlaps the library, or cannot be compared with it (a folder path that cannot be resolved). **2 Publishing rules**: quality profile, output format, quality floor and the Audiobookshelf naming layout (Preview / Apply). **3 Scanning**: scan interval, CPU priority, **Books converting at once** (1-6, default 2) and **Waiting list size** (0-500, default 100) - both apply on Save, no restart; a value outside the range is pulled back in and the save says so - and the library **Dry run** switch. **Optional** (collapsed): auto-convert tier, wrong-edition tolerance, Hardcover evidence, **Enhanced matching** (a local community recording index: one *unverified* line in the Match tab for a book the match could not settle; off by default, never changes a grade) and Reset |

@@ -9,6 +9,9 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+- **Backups** in Settings → Library saves and verifies daily state snapshots, keeps the newest seven
+  by default, and shows the last result. Choose **Snapshot now** to make a manual copy.
+
 - **Needs your review** shows every book in each group, including groups with more than 12 books.
 - The library keeps your scroll position after Convert and Delete, in the list's own scroll area.
 - A book's other volumes in the same series no longer count as a rival for the match margin, so a clean in-series match no longer parks at Medium for review.
