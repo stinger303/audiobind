@@ -941,6 +941,32 @@ def _series_names(product: Product) -> set[str]:
     return {k for k in (_series_key(n) for n in (product.series_names or [product.series])) if k}
 
 
+def _volumes(product: Product) -> set[str]:
+    """The volumes the catalogue says this product is: its sequence number when it has one, else the
+    explicit "Book N" its title or subtitle names. Empty when the catalogue says neither."""
+    position = _catalog_position(product)
+    if position:
+        return {position}
+    strong, _weak = series_positions(product.title, product.subtitle)
+    return strong
+
+
+def _series_sibling(a: Product, b: Product) -> bool:
+    """2027-01-01-matching-1: ``a`` and ``b`` are different volumes of one series - the catalogue
+    lists both in a series of the same name and their volumes are known and different.
+
+    Such a rival is not ambiguity about WHICH book this is: the two titles differ only by a number
+    the catalogue names, so the similarity that makes it a rival is the scorer's blindness to that
+    number ("Mage Tank 2: A LitRPG Adventure" and "Mage Tank 4: A LitRPG Adventure" score 0.97 each
+    way). Callers use it only to keep the rival out of the margin (_pick_and_margin,
+    _promotion_margin), and only when the pick's own title reads better than the sibling's, so a
+    folder that names no volume never turns two equally-scored volumes into a confident pick."""
+    if not (_series_names(a) & _series_names(b)):
+        return False
+    mine, theirs = _volumes(a), _volumes(b)
+    return bool(mine and theirs and not (mine & theirs))
+
+
 def _other_work(candidate: Product, pin: Product) -> str:
     """2026-12-30-matching-1: why ``candidate`` is not another edition of the work ``pin`` names, or ""
     when the titles and the catalogue are evidence that it is. A shared title head alone is no evidence:
@@ -1293,7 +1319,9 @@ def _promotion_margin(ranked: list[dict], pick: dict) -> float:
     """``pick``'s margin over the strongest rival that counts (_pick_and_margin's rivals), never
     negative: a promoted candidate often scores below the pick it replaced."""
     rivals = [s["score"] for s in ranked if s is not pick and not s["knockoff"]
-              and not _same_work(s["product"], pick["product"])]
+              and not _same_work(s["product"], pick["product"])
+              and not (_series_sibling(s["product"], pick["product"])
+                       and pick["title_sim"] > s["title_sim"])]
     return round(max(pick["score"] - max(rivals, default=0.0), 0.0), 3)
 
 
@@ -1778,7 +1806,8 @@ def _pick_and_margin(ranked: list[dict]) -> tuple[dict, float]:
     """The best candidate and its margin over the strongest rival that counts.
 
     Rivals that never count: other editions of the same work (duplicate editions are not
-    ambiguity) and knockoffs (catalog junk is not ambiguity either). With no rival left the
+    ambiguity), knockoffs (catalog junk is not ambiguity either), and another volume of the pick's
+    own series the pick's title reads better than (see _series_sibling). With no rival left the
     margin is the best score itself - decisive.
 
     When rivals sit within CORROBORATION_WINDOW of the best, the best and those rivals are
@@ -1795,6 +1824,10 @@ def _pick_and_margin(ranked: list[dict]) -> tuple[dict, float]:
             s
             for s in ranked
             if s is not pick and not s["knockoff"] and not _same_work(s["product"], pick["product"])
+            # another volume of the pick's series is not ambiguity when the pick's title reads
+            # better than it: only a rival the title evidence cannot separate still counts
+            and not (_series_sibling(s["product"], pick["product"])
+                     and pick["title_sim"] > s["title_sim"])
         ]
 
     rivals = rivals_of(best)
