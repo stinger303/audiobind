@@ -61,6 +61,8 @@ class TestEnvDefaultsAreLive(EnvCase):
                 "output_format": CONFIG.output_format.upper(),
                 "audio_bitrate": CONFIG.audio_bitrate.lower(),
                 "runtime_delta": 40,
+                "backup_enabled": CONFIG.backup_enabled,
+                "backup_keep": CONFIG.backup_keep,
                 "scan_interval": 2,
                 "nice": 5,
                 "region": CONFIG.region,
