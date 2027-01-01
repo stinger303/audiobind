@@ -460,6 +460,8 @@ class Config:
     #: ADOPT-ROOTS: output folders this install no longer writes to, in the order they are tried when
     #: a legacy row's file is looked for (OUTPUT_FALLBACK_ROOTS). Empty = legacy adoption is off
     output_fallback_roots: tuple[Path, ...] = ()
+    backup_enabled: str = "on"
+    backup_keep: int = 7
     state_dir: Path = Path("/config")
     #: rotating log file; "" = no file log (LOG_FILE unset = <state_dir>/audiobind.log)
     log_file: str = "/config/audiobind.log"
@@ -627,6 +629,8 @@ class Config:
             library_root=Path(_env("LIBRARY_ROOT", "/library")),
             output_root=Path(_env("OUTPUT_ROOT", "/output")),
             output_fallback_roots=_fallback_roots(_env("OUTPUT_FALLBACK_ROOTS", ""), rejected),
+            backup_enabled="off" if _env("BACKUP_ENABLED", "on").strip().lower() == "off" else "on",
+            backup_keep=max(1, min(30, _env_int("BACKUP_KEEP", 7))),
             state_dir=Path(_env("STATE_DIR", "/config")),
             # unset = the default file under STATE_DIR; set but empty = file log off
             log_file=_env("LOG_FILE", str(Path(_env("STATE_DIR", "/config")) / "audiobind.log")),
@@ -768,7 +772,7 @@ _EFFECTIVE: dict[str, object] = {}
 GENERAL_SETTING_KEYS = ("auto_convert", "audio_bitrate", "runtime_delta", "scan_interval", "nice", "region",
                         "expected_egress", "vip", "watch_interval", "watch_per_cycle", "output_format",
                         "wedge_reserve", "wedge_per_cycle", "wedge_per_day", "watch_max_unsatisfied",
-                        "manual_workers", "manual_queue_max")
+                        "manual_workers", "manual_queue_max", "backup_enabled", "backup_keep")
 
 #: 0.21.0-dev5: the watcher's connection settings, editable on the Settings page (Watcher section).
 #: TRACKER_PROXY and TRACKER_HOME_IP stay container-only.
@@ -814,6 +818,8 @@ SETTING_MAP: dict[str, str] = {
     "auto_convert": "auto_convert",
     "audio_bitrate": "audio_bitrate",
     "runtime_delta": "max_runtime_delta",
+    "backup_enabled": "backup_enabled",
+    "backup_keep": "backup_keep",
     "scan_interval": "scan_interval_min",
     "nice": "nice",
     "region": "region",
@@ -844,6 +850,8 @@ SETTING_TYPES: dict[str, type] = {
     "output_format": str,
     "audio_bitrate": str,
     "runtime_delta": int,  # percentage (5-50), divided by 100 at use
+    "backup_enabled": str,
+    "backup_keep": int,
     "scan_interval": int,
     "nice": int,
     "region": str,
@@ -886,12 +894,14 @@ SETTING_CHOICES: dict[str, tuple[str, ...]] = {
     "ip_updater": IP_UPDATER_MODES,
     "hardcover_evidence": HARDCOVER_EVIDENCE_MODES,
     "abt_enabled": ("off", "on"),
+    "backup_enabled": ("off", "on"),
     "index_enabled": INDEX_ENABLED_MODES,
 }
 
 #: (min, max) for the numeric settings, widened to include the environment value
 SETTING_BOUNDS: dict[str, tuple[int, int]] = {
     "runtime_delta": (5, 50),
+    "backup_keep": (1, 30),
     "scan_interval": (1, 1440),
     "nice": (0, 19),
     "watch_interval": (10, 1440),  # == WATCH_INTERVAL_BOUNDS
@@ -924,6 +934,8 @@ def setting_env_defaults() -> dict[str, object]:
         "output_format": str(CONFIG.output_format or "M4B").upper(),
         "audio_bitrate": str(CONFIG.audio_bitrate).lower(),
         "runtime_delta": int(round(CONFIG.max_runtime_delta * 100)),
+        "backup_enabled": CONFIG.backup_enabled,
+        "backup_keep": CONFIG.backup_keep,
         "scan_interval": int(CONFIG.scan_interval_min),
         "nice": int(CONFIG.nice),
         "region": str(CONFIG.region).lower(),
