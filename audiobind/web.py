@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from . import __version__, absscan, matching
-from . import abs_layout, catalog, catalog_index
+from . import abs_layout, backups, catalog, catalog_index
 from . import ingest as ingest_mod
 from . import auth as auth_mod
 from . import discover as discover_mod
@@ -4416,7 +4416,7 @@ function abSaveSettings(fbId, quiet, only) {
 
 function abResetSettings() {
   if (!confirm('Reset conversion, scanning, catalog and Watcher limits and guard?\\n\\n' +
-               'Conversion and CPU settings, scan and Watcher schedules, Audible store, and Watcher ' +
+               'Conversion, CPU, backups, scan and Watcher schedules, Audible store, and Watcher ' +
                'limits, membership tier and allowed IP will use the values from the container ' +
                'environment.')) return;
   const fb = document.getElementById('ab-reset-general-fb');
@@ -9315,6 +9315,25 @@ function abTestAbs() {
     });
 }
 
+async function abSnapshotNow() {
+  const btn = document.getElementById('ab-snapshot');
+  const fb = document.getElementById('ab-snapshot-feedback');
+  btn.disabled = true;
+  fb.textContent = 'Saving and checking the snapshot…';
+  try {
+    const response = await fetch('/api/backup/now', {method:'POST',
+      headers:{'Content-Type':'application/json'}, body:'{}'});
+    if (response.status === 401) { location.href = '/login'; return; }
+    const result = await response.json();
+    if (result.status) document.getElementById('ab-backup-status').textContent = result.status;
+    fb.textContent = result.ok ? 'Saved ' + result.file : result.error;
+  } catch {
+    fb.textContent = 'Could not confirm the snapshot. Refresh Settings to check before trying again.';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function abTestSession() {
   const fb = document.getElementById('ab-test-session-fb');
   const btn = document.getElementById('ab-test-session');
@@ -9710,6 +9729,23 @@ def _scan_dry_switch(preview: bool) -> str:
     )
 
 
+_BACKUP_HELP = "Check free space and write permissions in the state folder."
+
+
+def _backup_status(state, files) -> str:
+    last = state.get_meta("backup_last")
+    failure = state.get_meta("backup_last_error")
+    when = "never"
+    if last:
+        when = time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(last["at"]))
+        when += f' ({last["size"] / 1024:,.1f} KiB)'
+    total = sum(item["size"] for item in files)
+    status = f"Last successful snapshot: {when}. Stored snapshots: {len(files)} ({total / 1024:,.1f} KiB)."
+    if failure:
+        status += f' Last error: {failure["error"]}. {_BACKUP_HELP}'
+    return status
+
+
 def _library_tab(state, books: int, fields: dict[str, str]) -> str:
     """Settings > Library: 1 Output folder, 2 Publishing rules, 3 Scanning, then the Optional group.
     ``fields`` are the existing setting controls (data-setting wrappers), keyed by setting."""
@@ -9775,6 +9811,11 @@ def _library_tab(state, books: int, fields: dict[str, str]) -> str:
     return (
         '<section class="ab-ov ab-ov-settings" aria-label="Library settings">'
         + render_tiles("library", tiles)
+        + '<section id="ab-backups"><h3>Backups</h3>'
+        + fields["backup_enabled"] + fields["backup_keep"] + _tile_save("ab-backups")
+        + '<p id="ab-backup-status">' + _html(_backup_status(state, backups.list_snapshots())) + '</p>'
+        + '<button type="button" class="btn" id="ab-snapshot" data-on-click="abSnapshotNow()">'
+        'Snapshot now</button> <span id="ab-snapshot-feedback" role="status"></span></section>'
         + render_optional("library", "match threshold, edition tolerance, Hardcover evidence, reset",
                           optional)
         + "</section>"
@@ -11117,6 +11158,13 @@ def _settings_builders(state) -> dict:
             hint="Holds books for review when their length differs from Audible by more than this.",
         )
     )
+    key = "backup_enabled"
+    fields[key] = _setting_select(key, SETTING_LABELS[key], setting_effective(key), setting_choices(key),
+                                  custom(key), setting_env(key), titlecase=True,
+                                  hint="Save app data daily, including passwords. Audio is excluded.")
+    key = "backup_keep"
+    fields[key] = _setting_number(key, SETTING_LABELS[key], setting_effective(key), *setting_bounds(key),
+                                  "snapshots", custom(key), setting_env(key))
     lo, hi = setting_bounds("scan_interval")
     fields["scan_interval"] = (
         _setting_number(
@@ -11330,6 +11378,8 @@ OUTPUT_FORMAT_HINT = (
 #: the page label of each numeric setting, for save errors ("Scan interval: use a whole number ...")
 SETTING_LABELS = {
     "runtime_delta": "Wrong-edition tolerance",
+    "backup_enabled": "Daily snapshots",
+    "backup_keep": "Snapshots to keep",
     "scan_interval": "Scan interval",
     "nice": "CPU priority (nice)",
     "watch_interval": "Check the wishlist every",
@@ -11648,6 +11698,7 @@ POST_ONLY_ROUTES = {
     "/api/credentials": "creating a credential is a POST",
     "/api/credentials/revoke": "revoking a credential is a POST",
     "/api/unit": "unit actions are a POST",
+    "/api/backup/now": "snapshots require a POST",
     "/api/settings": "settings are saved with a POST",
     "/api/series/prefer": "series preferences are saved with a POST",
     "/api/wishlist/remove": "this wishlist action is a POST",
@@ -11677,6 +11728,7 @@ ROUTE_SCOPES = {
     "/api/credentials/revoke": auth_mod.OWNER,
     # library, control and settings
     "/api/unit": "write",  # and /api/unit/<anything>, see route_scope()
+    "/api/backup/now": "write",
     "/api/settings": "write",
     "/api/series": "write",
     "/api/series/prefer": "write",
@@ -16213,6 +16265,7 @@ class Handler(BaseHTTPRequestHandler):
                           ("region", str.lower), ("vip", str.upper), ("tracker_search_method", str.upper),
                           ("tracker_search_encoding", str.lower), ("download_client", str.lower),
                           ("ip_updater", str.lower), ("hardcover_evidence", str.lower),
+                          ("backup_enabled", str.lower),
                           ("abt_enabled", str.lower), ("index_enabled", str.lower)):
             if key not in settings:
                 continue
@@ -16225,7 +16278,8 @@ class Handler(BaseHTTPRequestHandler):
                 validated[key] = fold(match)
 
         # numbers: whole numbers inside the bounds (widened to fit the env value)
-        for key in ("runtime_delta", "scan_interval", "nice", "watch_interval", "watch_per_cycle",
+        for key in ("backup_keep",
+                    "runtime_delta", "scan_interval", "nice", "watch_interval", "watch_per_cycle",
                     "wedge_reserve", "wedge_per_cycle", "wedge_per_day", "watch_max_unsatisfied",
                     "watch_max_incomplete", "manual_workers", "manual_queue_max", "index_max_age_days"):
             if key not in settings:
@@ -16888,6 +16942,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         # P1-5: settings, series and control match the whole normalised path, never a prefix - a
         # misspelled or retired route is a 404, not somebody else's valid action
+        if path == "/api/backup/now":
+            if self._read_json() is None:
+                return
+            if CONTROL.scanning:
+                result = dict(ok=False, error="A scan is running. Try again when it finishes.")
+            else:
+                try:
+                    result = backups.run_now(self.state)
+                    if not result["ok"]:
+                        result["error"] += ". " + _BACKUP_HELP
+                except Exception:
+                    logging.getLogger("audiobind").exception("Snapshot status unavailable")
+                    result = dict(ok=False, error="Could not confirm the snapshot. " + _BACKUP_HELP)
+            files = backups.list_snapshots()
+            result["snapshots"] = files
+            result["status"] = _backup_status(self.state, files)
+            self._send(200 if result["ok"] else 409, json.dumps(result).encode(), "application/json")
+            return
         if path == "/api/settings":
             self._handle_settings()
             return
