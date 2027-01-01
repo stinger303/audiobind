@@ -102,6 +102,19 @@ class TestNeedsYouView(unittest.TestCase):
         self.assertIn("No scan has finished", page)
         self.assertEqual(page.count('class="ab-allclear"'), 1)
 
+    def test_explicit_review_address_with_nothing_left_keeps_its_option_selected(self):
+        # 2026-12-28-web-9: reloading ?status=attention after the last review item cleared still shows the
+        # review view; its option stays in the filter, selected at (0), so the browser does not fall back to
+        # the first remaining option and show "All" above an empty table
+        for status in ("attention", "needs-you"):
+            two = UnitState(path="A/2", status="converted", title="Two", hours=1)
+            page = render_with([DONE, two], status)
+            select = chips(page)
+            self.assertIn('<option value="attention" selected>Needs your review (0)</option>', select)
+            self.assertEqual(select.count(" selected"), 1, select)
+            self.assertIn('<option value="all">All (2)</option>', select)
+            self.assertNotIn("61 Hours", body(page))  # the results are the review view's, matching the select
+
     def test_fresh_heartbeat_uses_the_previous_finished_scan(self):
         with tempfile.TemporaryDirectory() as tmp, closing(State(pathlib.Path(tmp))) as state:
             with mock.patch.object(web.time, "time", return_value=1000):

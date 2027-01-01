@@ -12239,7 +12239,10 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         return f'<option value="{value}"{on}>{label} ({n})</option>'
 
     options = []
-    if attention_count:
+    # 2026-12-28-web-9: the view the page shows keeps its option even at zero, as each status below does -
+    # an explicit ?status=attention (or a gone-book notice) with nothing left to review used to drop it, and
+    # the browser then selected the first remaining option ("All") above the empty review table
+    if attention_count or attention:
         options.append(status_option("attention", "Needs your review", attention_count))
     ordered = [n for n in STATUS_ORDER if n in ATTENTION_STATUSES] + [
         n for n in STATUS_ORDER if n not in ATTENTION_STATUSES
