@@ -620,6 +620,13 @@ the book while the window is open, or its source or output files might change. I
 **DELETE PERMANENTLY** deletes nothing. The window shows what Delete would remove now and asks
 you to confirm again.
 
+While a delete runs, the window cannot be closed, because closing it would not stop the delete.
+If Audiobind has not answered after 45 seconds, the window reads **Delete outcome unknown**: some,
+all or none of the files may be gone. **Close** works again, and the other button is **Check
+status**, never a second delete. It reports the book deleted (and reloads the page), still being
+deleted, or still here; only a book still here is offered **DELETE PERMANENTLY** again, with what a
+delete would remove now.
+
 If Audiobind cannot verify the published files of an older row, it lists the exact paths before
 deleting anything and asks once more: **Delete book and these files**, **Delete book, keep these
 files**, or **Stop - delete nothing** (Escape and clicking outside the window also stop). Removing a

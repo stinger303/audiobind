@@ -2137,6 +2137,12 @@ function abOpenDeleteModal(trigger, note) {
     .then(abJson)
     .then(result => {
       if (!current()) return;
+      if (result && result.ok && result.deleting) {
+        // 2027-01-01-ux-2: a delete of this book is still running on the server; Delete stays disabled
+        warning.textContent =
+          'This book is still being deleted. Close this window and check again in a moment.';
+        return;
+      }
       if (result && result.ok && result.summary && result.revision) {
         warning.textContent = result.summary;
         if (note) warning.textContent = note + ' ' + result.summary;
@@ -2157,6 +2163,20 @@ function abOpenDeleteModal(trigger, note) {
 // F06: set from DELETE PERMANENTLY until the outcome: Cancel, Escape and the backdrop cannot back out
 // of a delete the server is already doing, so they do nothing rather than pretend to
 let abDeleteBusy = false;
+// 2027-01-01-ux-2: F06 held the window shut for as long as the delete ran, and a server that stopped
+// answering held it shut for ever, with every button disabled. Each delete request now waits this long;
+// then the window says the outcome is unknown, lets the operator close it, and its button checks the
+// book's status instead of deleting again. {trigger} while that is the state, else null.
+const AB_DELETE_WAIT_MS = 45000;
+let abDeleteUnknown = null;
+// ``promise``, or after ``ms`` a rejection {abStalled: true} - and ``ctl`` (an AbortController) is aborted
+function abDeadline(promise, ms, ctl) {
+  let timer = 0;
+  const stall = new Promise((_, reject) => {
+    timer = setTimeout(() => { if (ctl) ctl.abort(); reject({abStalled: true}); }, ms);
+  });
+  return Promise.race([promise, stall]).finally(() => clearTimeout(timer));
+}
 // F15: while the modal asks about output files Audiobind cannot verify, this is the answer's
 // resolver. Nothing has been deleted at that point, so Cancel, Escape and the backdrop all mean Stop.
 let abLegacyChoice = null;
@@ -2200,6 +2220,7 @@ function abLegacyKeep() {
 function abModalCancel() {
   if (abLegacyChoice) { abLegacyChoice('stop'); return; }
   if (abDeleteBusy) return;
+  if (typeof abDeleteUnknown !== 'undefined' && abDeleteUnknown) abDeleteUnknownEnd();
   document.getElementById('ab-modal').hidden = true;
   if (typeof abInertSync === 'function') abInertSync();  // F12: before focus goes back
   if (abDeleteTrigger) abDeleteTrigger.focus();
@@ -2207,6 +2228,8 @@ function abModalCancel() {
 
 function abModalConfirm() {
   if (abLegacyChoice) { abLegacyChoice('remove'); return; }  // F15: "Delete book and these files"
+  // 2027-01-01-ux-2: after a delete that never answered, this button is "Check status", never a retry
+  if (typeof abDeleteUnknown !== 'undefined' && abDeleteUnknown) { abDeleteCheckStatus(); return; }
   const path = abDeleteTrigger ? abDeleteTrigger.dataset.path : '';
   if (!path) return;
   const trigger = abDeleteTrigger;
@@ -2225,9 +2248,17 @@ function abModalConfirm() {
   busy(true);
   btn.textContent = removeOnly ? 'removing\u2026' : 'deleting\u2026';
   abToast(removeOnly ? 'removing from Audiobind\u2026' : 'deleting permanently\u2026');
-  const sendDelete = extra => fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({action:'delete', path: path, confirm: true, revision: revision, ...extra})})
-    .then(abJson);
+  // 2027-01-01-ux-2: every request has a deadline. Giving up on the answer does not stop a delete the
+  // server has started, so a stall is reported as "outcome unknown" (abDeleteStalled), not as a failure
+  const wait = typeof AB_DELETE_WAIT_MS === 'number' ? AB_DELETE_WAIT_MS : 45000;
+  const sendDelete = extra => {
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const asked = fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({action:'delete', path: path, confirm: true, revision: revision, ...extra}),
+      signal: ctl ? ctl.signal : undefined})
+      .then(abJson);
+    return typeof abDeadline === 'function' ? abDeadline(asked, wait, ctl) : asked;
+  };
   // F05: an outcome a reload follows is saved too, so the next page shows it again (abShowFlash)
   const keep = text => { abToast(text); try { sessionStorage.setItem('abFlash', text); } catch (e) {} };
   sendDelete({})
@@ -2307,11 +2338,90 @@ function abModalConfirm() {
       if (typeof abCloseActionWindows === 'function') abCloseActionWindows(trigger);  // 2027-01-01-ux-2
       setTimeout(() => { abKeepPlace(); location.reload(); }, 500);
     })
-    .catch(() => {
+    .catch(err => {
+      if (err && err.abStalled) {
+        busy(false);  // Close works again; the open window still holds every background reload
+        abDeleteStalled(trigger, Math.round(wait / 1000));
+        return;
+      }
       abToast(AB_DOWN);
       btn.disabled = false;
       btn.textContent = label;
       busy(false);
+    });
+}
+
+// 2027-01-01-ux-2: the delete did not answer in time. Files may be gone, partly gone or untouched, so
+// the window says so, Close works, and the only other button asks the server what is left.
+function abDeleteStalled(trigger, seconds) {
+  abDeleteUnknown = {trigger: trigger};
+  const btn = document.getElementById('ab-modal-confirm');
+  const cancel = document.getElementById('ab-modal-cancel');
+  document.getElementById('ab-modal-title').textContent = 'Delete outcome unknown';
+  document.getElementById('ab-modal-warning').textContent = 'The server has not answered for ' + seconds +
+    ' seconds. Audiobind cannot tell whether any files were removed - all, some or none may be gone. ' +
+    'Check the status before you try to delete again.';
+  btn.textContent = 'Check status';
+  btn.disabled = false;
+  if (cancel) { cancel.textContent = 'Close'; cancel.disabled = false; }
+  abToast('Delete outcome unknown - check the status before you try again.');
+  if (btn.focus) btn.focus();
+}
+function abDeleteUnknownEnd() {
+  abDeleteUnknown = null;
+  const cancel = document.getElementById('ab-modal-cancel');
+  if (cancel) cancel.textContent = 'Cancel';
+}
+// 2027-01-01-ux-2: the status check is the delete preflight. The book's row is removed last, so no row
+// means the delete finished; a row under a delete claim means it is still running; a row with no claim
+// means it did not finish, and only then is Delete offered again - on the disk as it is now.
+function abDeleteCheckStatus() {
+  const stalled = abDeleteUnknown;
+  if (!stalled) return;
+  const trigger = stalled.trigger;
+  const btn = document.getElementById('ab-modal-confirm');
+  const warning = document.getElementById('ab-modal-warning');
+  const still = () => abDeleteUnknown === stalled && !document.getElementById('ab-modal').hidden;
+  const again = text => {
+    if (!still()) return;
+    warning.textContent = text;
+    btn.textContent = 'Check status';
+    btn.disabled = false;
+  };
+  btn.disabled = true;
+  btn.textContent = 'checking…';
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const asked = fetch('/api/delete-preflight?path=' + encodeURIComponent(trigger.dataset.path || ''),
+                      {cache: 'no-store', signal: ctl ? ctl.signal : undefined})
+    .then(r => r.status === 404 ? {gone: true} : abJson(r));
+  abDeadline(asked, AB_DELETE_WAIT_MS, ctl)
+    .then(result => {
+      if (!still()) return;
+      if (result && result.gone) {
+        const text = 'This book was deleted - it is no longer in Audiobind.';
+        abDeleteUnknownEnd();
+        warning.textContent = text;  // the button stays disabled until the reload
+        abToast(text);
+        try { sessionStorage.setItem('abFlash', text); } catch (e) {}
+        setTimeout(() => { abKeepPlace(); location.reload(); }, 500);
+        return;
+      }
+      if (result && result.ok && result.deleting) {
+        again('The server is still deleting this book. Wait a moment, then check again.');
+        return;
+      }
+      if (result && result.ok && result.summary) {
+        abDeleteUnknownEnd();
+        abOpenDeleteModal(trigger, 'The last delete did not finish and this book is still here. ' +
+          'Some files may already be gone - this is what a delete would remove now:');
+        return;
+      }
+      again('The status could not be checked (' + ((result && result.error) || 'no answer') +
+            '). Check again, or close this window and reload the page.');
+    })
+    .catch(() => {
+      again('The status could not be checked - Audiobind did not answer. Check again, or close this ' +
+            'window and reload the page.');
     });
 }
 
@@ -13387,6 +13497,9 @@ def delete_preflight(state, rel: str) -> dict | None:
         "revision": revision,
         # 2026-12-17-ux-5: the modal softens its button to "Remove from library" only when this is False
         "deletes_files": deletes_files,
+        # 2027-01-01-ux-2: a delete of this book is running now (its answer may never have reached the
+        # page), so the window offers no second delete and the status check says "still deleting"
+        "deleting": CONTROL.deleting(rel),
     }
 
 
