@@ -9,7 +9,7 @@ import signal
 import sqlite3
 import time
 
-from . import abs_layout, catalog_index, drift, encode, ingest, provenance, queue_reconcile, web
+from . import abs_layout, backups, catalog_index, drift, encode, ingest, provenance, queue_reconcile, web
 from . import series as series_mod
 from . import watcher as watcher_mod
 from .config import CONFIG, deprecated_env_lines, effective_val, rejected_env_lines, set_effective
@@ -354,6 +354,16 @@ def install_sigterm() -> None:
     signal.signal(signal.SIGTERM, _on_sigterm)
 
 
+def _check_backup(state) -> None:
+    try:
+        if not CONTROL.scanning:
+            result = backups.maybe_run(state)
+            if result and not result["ok"]:
+                log.warning("State snapshot failed: %s", result["error"])
+    except Exception:
+        log.exception("Could not check state backups")
+
+
 def run() -> None:
     """Loop forever, honouring SCAN_INTERVAL_MIN."""
     install_sigterm()
@@ -394,9 +404,11 @@ def run() -> None:
     watcher_mod.WATCHER.start(state)
 
     set_effective(state)
+    _check_backup(state)
     while True:
         if CONTROL.paused:
             paused_tick(state)
+            _check_backup(state)
             continue
 
         # a Re-check all click re-audits decided books; anything clicked during a scan triggers another.
@@ -417,6 +429,7 @@ def run() -> None:
         interval_s = max(60, effective_val("scan_interval_min") * 60)
         deadline = time.time() + interval_s
         while time.time() < deadline and not CONTROL.paused and not CONTROL.scan_requested():
+            _check_backup(state)
             chunk = min(15, deadline - time.time())
             if chunk <= 0:
                 break
