@@ -12,7 +12,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import __version__, abs_layout, coveraudit, daemon, drift
+from . import __version__, abs_layout, backups, coveraudit, daemon, drift
 from . import auth as auth_mod
 from .config import CONFIG, effective_val, set_effective
 from .control import CONTROL
@@ -108,8 +108,15 @@ def _spreadsheet_safe(value):
     return value
 
 
-def cmd_audit(args) -> int:
+def _open_state() -> State:
+    result = backups.apply_pending_restore(CONFIG.state_dir)
     state = State(CONFIG.state_dir)
+    backups.record_result(state, result)
+    return state
+
+
+def cmd_audit(args) -> int:
+    state = _open_state()
     set_effective(state)
     units = discover_units(CONFIG.library_root, CONFIG.ignore_globs)
     print(f"{len(units)} unit(s) under {CONFIG.library_root}")
@@ -152,7 +159,7 @@ def cmd_audit(args) -> int:
 
 
 def cmd_scan(args) -> int:
-    state = State(CONFIG.state_dir)
+    state = _open_state()
     _restore_saved(state)
     result = daemon.scan_once(state, force=args.force)
     print(json.dumps(result))
@@ -160,7 +167,7 @@ def cmd_scan(args) -> int:
 
 
 def cmd_convert(args) -> int:
-    state = State(CONFIG.state_dir)
+    state = _open_state()
     _restore_saved(state)
     try:
         abs_layout.recover(state)
@@ -200,7 +207,7 @@ def cmd_daemon(args) -> int:
 
 
 def cmd_health(args) -> int:
-    state = State(CONFIG.state_dir)
+    state = _open_state()
     set_effective(state)
     age = state.heartbeat_age()
     limit = effective_val("scan_interval_min") * 60 * 2.5 + 300
@@ -235,7 +242,7 @@ def cmd_reset_password(args) -> int:
             file=sys.stderr,
         )
         return 2
-    state = State(CONFIG.state_dir)
+    state = _open_state()
     try:
         current = state.get_credentials()
         if args.username is not None:
@@ -278,7 +285,7 @@ def _adopt_legacy() -> list[tuple[str, str]]:
         pending = drift.legacy_roots(state)
     if not pending:
         return []
-    state = State(CONFIG.state_dir)
+    state = _open_state()
     try:
         # the read-only look above already logged any unreadable path: one line per run
         return drift.adopt_legacy_outputs(state, log_unreadable=False)

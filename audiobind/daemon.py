@@ -367,7 +367,9 @@ def _check_backup(state) -> None:
 def run() -> None:
     """Loop forever, honouring SCAN_INTERVAL_MIN."""
     install_sigterm()
+    restore_result = backups.apply_pending_restore(CONFIG.state_dir)
     state = State(CONFIG.state_dir)
+    backups.record_result(state, restore_result)
     CONFIG.ensure_dirs()
     # AUDIT-TOP5-2: scratch an earlier hard-killed attempt left behind; a locked (live) one is never touched
     for stale in encode.reclaim_stale_attempts():
