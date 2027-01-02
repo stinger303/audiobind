@@ -177,7 +177,7 @@ def confirm_hours(state, limit: int = 0, skip=(), asked: list | None = None) -> 
         row = state.wishlist_get(asin)
         stored, given = float((row or {}).get("hours") or 0), catalog_hours(asin)
         if stored > 0 and given > 0 and abs(stored - given) / given <= HOURS_CONFIRM_TOLERANCE \
-                and state.wishlist_confirm_hours(asin):
+                and state.wishlist_confirm_hours(asin, stored):
             done.append(asin)
             log.info("wishlist: %s runtime %.2fh confirmed by the catalogue", asin, stored)
     return done

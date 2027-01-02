@@ -1930,13 +1930,21 @@ class State:
                 "UPDATE wishlist SET hours = ?, hours_source = ? WHERE asin = ?", (value, source, asin))
         return cursor.rowcount > 0
 
-    def wishlist_confirm_hours(self, asin: str) -> bool:
-        """The catalogue confirmed this row's stored runtime: its source becomes ``HOURS_CATALOG``. The
-        number itself is not touched. True when the row changed."""
+    def wishlist_confirm_hours(self, asin: str, hours: float) -> bool:
+        """The catalogue confirmed ``hours``, the runtime read from this row before the lookup: its
+        source becomes ``HOURS_CATALOG``. The number itself is not touched. Only a row that still holds
+        exactly ``hours`` with source ``HOURS_UNKNOWN`` changes - an edit made while the catalogue was
+        asked is not vouched for by an answer about the old number. True when the row changed."""
+        try:
+            value = float(hours)
+        except (TypeError, ValueError):
+            return False
+        if value <= 0:
+            return False
         with self._lock:
             cursor = self.connection.execute(
-                "UPDATE wishlist SET hours_source = ? WHERE asin = ? AND hours > 0 AND hours_source != ?",
-                (HOURS_CATALOG, asin, HOURS_CATALOG))
+                "UPDATE wishlist SET hours_source = ? WHERE asin = ? AND hours = ? AND hours_source = ?",
+                (HOURS_CATALOG, asin, value, HOURS_UNKNOWN))
         return cursor.rowcount > 0
 
     def wishlist_unconfirmed_hours(self) -> list[str]:

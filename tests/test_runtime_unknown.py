@@ -149,6 +149,38 @@ class TestConfirmHours(StateCase):
             self.assertEqual(discover.confirm_hours(self.state), [])
         asked.assert_not_called()
 
+    def edited_during_lookup(self, hours, source):
+        """The catalogue answers 10 h for a 10 h unknown row, but the row is edited while it is asked."""
+        self.add_unknown(hours=10.0)
+
+        def lookup(asin):
+            self.assertTrue(self.state.wishlist_set_hours(asin, hours, source))
+            return 10.0
+
+        with mock.patch.object(discover, "catalog_hours", side_effect=lookup):
+            self.assertEqual(discover.confirm_hours(self.state), [])
+        row = self.state.wishlist_get("B000000001")
+        return row["hours"], row["hours_source"]
+
+    def test_a_runtime_edited_during_the_lookup_is_not_confirmed(self):
+        """2026-12-30-matching-11: a 10 h answer must not vouch for a 15 h value typed meanwhile."""
+        self.assertEqual(self.edited_during_lookup(15.0, "unknown"), (15.0, "unknown"))
+
+    def test_an_owner_edit_during_the_lookup_keeps_its_source(self):
+        self.assertEqual(self.edited_during_lookup(15.0, "user"), (15.0, "user"))
+        self.assertEqual(self.state.wishlist_get("B000000001")["hours_source"], "user")
+
+    def test_a_same_number_owner_edit_during_the_lookup_keeps_its_source(self):
+        self.assertEqual(self.edited_during_lookup(10.0, "user"), (10.0, "user"))
+
+    def test_confirm_needs_the_number_that_was_checked(self):
+        self.add_unknown(hours=10.0)
+        self.assertFalse(self.state.wishlist_confirm_hours("B000000001", 15.0))
+        self.assertFalse(self.state.wishlist_confirm_hours("B000000001", 0))
+        self.assertEqual(self.state.wishlist_get("B000000001")["hours_source"], "unknown")
+        self.assertTrue(self.state.wishlist_confirm_hours("B000000001", 10.0))
+        self.assertEqual(self.state.wishlist_get("B000000001")["hours_source"], "catalog")
+
 
 AUTHOR = "James Patterson"
 NAME = "Missing aka Private Sydney"
