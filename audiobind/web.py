@@ -15853,7 +15853,7 @@ class Handler(BaseHTTPRequestHandler):
                        "application/json")
             return None
         if self.state.get_split(unit.rel_path, unit.source) is not None:
-            self._send(409, b'{"error":"This folder is already split into books."}', "application/json")
+            self._send(409, b'{"error":"This folder is already split into books - reload the page."}', "application/json")
             return None
         return row, unit
 
@@ -15896,7 +15896,7 @@ class Handler(BaseHTTPRequestHandler):
             slug = split_slug(name)
             if not slug or slug in slugs or not files or set(files) - present or used & set(files) \
                     or len(set(files)) != len(files):
-                self._send(400, b'{"error":"Each book needs its own name and files from this folder."}',
+                self._send(400, b'{"error":"Give each book its own name and files from this folder, then try again."}',
                            "application/json")
                 return
             slugs.add(slug)
