@@ -100,6 +100,16 @@ class TestRender(unittest.TestCase):
         self.state.close()
         self.dir.cleanup()
 
+    def test_keyboard_listeners_follow_book_field_focus(self):
+        page = inline_assets(render_with_details(self.state, "all"))
+        helper = page.split("function abKeepFieldVisible(event) {", 1)[1].split("function abBookWin()", 1)[0]
+        self.assertIn("document.addEventListener('focusin', abKeepFieldVisible)", helper)
+        self.assertIn("if (!viewport ||", helper)
+        self.assertIn("field.addEventListener('blur'", helper)
+        for event in ("resize", "scroll"):
+            self.assertIn(f"viewport.addEventListener('{event}', reveal)", helper)
+            self.assertIn(f"viewport.removeEventListener('{event}', reveal)", helper)
+
     def test_shows_every_book_not_just_a_page_of_them(self):
         page = render_with_details(self.state, "all")
         for i in range(6):

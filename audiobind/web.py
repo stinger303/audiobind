@@ -2725,6 +2725,36 @@ function abApplyEdition(btn, fillBlanks) {
 // window is never older than the click that opened it.
 let abBookReturn = null;
 let abBookSeq = 0;
+// Keep the keyboard clearance in the scroller until the viewport expands. Removing it
+// on blur would clamp scrollTop and jump away from the last field.
+function abKeepFieldVisible(event) {
+  const viewport = window.visualViewport;
+  const field = event.target;
+  if (!viewport || !field.matches('#ab-bookwin-body input, #ab-bookwin-body textarea')) return;
+  const body = field.closest('#ab-bookwin-body');
+  function reveal() {
+    const box = body.getBoundingClientRect();
+    const top = Math.max(box.top, viewport.offsetTop) + 10;
+    const edge = Math.min(box.bottom, viewport.offsetTop + viewport.height);
+    const bottom = edge - 10;
+    field.closest('section.dd').style.marginBottom = Math.max(0, box.bottom - edge) + 'px';
+    const rect = field.getBoundingClientRect();
+    const group = field.closest('.ab-field, .ab-pinrow') || field.parentElement;
+    const hint = group.querySelector('[role="alert"], .ab-error, .ab-hint, .ab-pinhint');
+    const end = Math.max(rect.bottom, hint ? hint.getBoundingClientRect().bottom : 0);
+    if (rect.top < top) body.scrollTop += rect.top - top;
+    else if (end > bottom) body.scrollTop += Math.min(end - bottom, rect.top - top);
+  }
+  viewport.addEventListener('resize', reveal);
+  viewport.addEventListener('scroll', reveal);
+  field.addEventListener('blur', function () {
+    viewport.removeEventListener('resize', reveal);
+    viewport.removeEventListener('scroll', reveal);
+  }, {once:true});
+  if (viewport.height < window.innerHeight) reveal();
+}
+document.addEventListener('focusin', abKeepFieldVisible);
+
 function abBookWin() { return document.getElementById('ab-bookwin'); }
 function abBookOpen() { const w = abBookWin(); return !!(w && !w.hidden); }
 function abBookNote(body, text, retry) {

@@ -5,6 +5,7 @@
 ## Reviewing a list
 
 Use **Retry cover** under a missing cover in Overview. If there is no ASIN, choose an edition in Match first.
+On phones, the book window scrolls to keep the field and its hint above the keyboard.
 
 Open a book in the Library table or grid. **Previous** and **Next** follow the filtered order across pages.
 After a decision, press **Next** to continue where you left off. Close the window to return to the last book.
