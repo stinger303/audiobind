@@ -227,6 +227,10 @@ cycle with no restart):
    differently). A query that would repeat an earlier one is skipped - and so is a third rung that is just
    the whole short title again - so a row with no author sends two. Each is an ordinary request through the
    same spacing and backoff.
+   Before ranking or adopting a previously snatched torrent, the watcher skips releases rejected
+   for this ASIN by tracker ID or available info hash. A hash first learned from the downloaded
+   torrent is checked again before adding it to the client. A credit already spent still counts.
+   The last non-empty search supplies up to 12 entries for **Releases seen**, including misses.
    The query text is cleaned first (`tracker.query_title`): bracketed or parenthesised tags
    (`[Dramatized Adaptation]`, `(Unabridged)`, `(1 of 3)`, `(M4B)`), a leading or trailing edition marker and
    digits-only words are dropped, so the tracker is never asked for `Light Bringer (1 of 3)`. A text that is

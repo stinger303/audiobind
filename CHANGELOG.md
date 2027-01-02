@@ -9,6 +9,9 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+- **Wishlist releases (0.26.19-dev7)** — Reject or unblock individual releases per book.
+  Re-queue remembers rejections, including downloads held for a pinned edition runtime mismatch.
+
 - **Delete recovery (0.26.19-dev6)** — Restore deleted source and converted files from
   Settings → Trash for seven days by default. Choose 0–90 days for new deletes. Zero keeps
   immediate permanent deletion. Restore refuses occupied destinations.

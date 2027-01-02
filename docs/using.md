@@ -505,6 +505,14 @@ another). Removing the book in Audiobind keeps the files in the watch folder and
 Then press **Re-queue** on the Wishlist row. Without that first step, Re-queue can send a second copy
 beside the cut-down one.
 
+Open **Releases seen** on a Wishlist row to review up to 12 results from its last non-empty
+search. **Reject** skips that release for this book (ASIN) on future searches, including after
+**Re-queue**. A download held because its runtime disagrees with the pinned edition is rejected
+automatically when Audiobind can tie the files to the download and knows its tracker ID or hash.
+Other holds still need your decision. **Unblock** makes the release eligible again under the usual
+matching rules. Older rejections stay available even when the next search returns different results.
+Neither action removes files or torrents from the download client or changes your credit history.
+
 Each row's runtime line says where the number came from: **catalog** (Audible's listing), **user** (a number
 you gave through the API) or **unknown** (nobody can say - rows from before Audiobind recorded this stay
 unknown until the catalogue gives the same number). An unknown runtime is never used to accept or refuse a
