@@ -702,8 +702,8 @@ def _tier(proof: str) -> int:
 
 
 def release_hash(torrent: Torrent) -> str:
-    for field in ("info_hash", "infohash", "infoHash", "torrent_hash", "hash"):
-        value = torrent.raw.get(field)
+    for name in ("info_hash", "infohash", "infoHash", "infoHashV1", "torrent_hash", "hash"):
+        value = torrent.raw.get(name)
         if isinstance(value, str) and value.strip():
             return value.strip().lower()
     return ""

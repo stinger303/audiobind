@@ -1012,19 +1012,15 @@ def resolve_library(state) -> list[str]:
                 verdict, unit = pick["status"], state.get(pick["path"])
         if verdict in DECISION_NOTES and unit is not None:
             note = _decision_note(verdict, unit)
-            # Only the two download-pin runtime stops identify a wrong release. Never infer
-            # this from a library title match, missing runtime, or an unrelated review hold.
-            tid, digest = row["tracker_tid"], row["torrent_hash"]
-            if (own_download and verdict == "held" and (tid or digest)
-                    and note.split("\n", 1)[-1].startswith('Downloaded as "')
-                    and f'({row["asin"]})' in note
-                    and ("a cut-down reading" in note or " and that edition is " in note)):
-                note += "\nAdded this release to the book's rejected list."
-                # An unchanged hold must not undo a subsequent manual Unblock.
-                if row["note"] != note or row["note_unit"] != unit.path:
-                    state.block_release(row["asin"], tid, digest, row["download_name"],
-                                        "Runtime mismatch: " + unit.note.split(". ", 1)[0], "held_edition")
-            if state.wishlist_set_note(row["asin"], note, expect=WISHLIST_DOWNLOADED, unit=unit.path):
+            reason = ""
+            if own_download and verdict == "held" and (row["tracker_tid"] or row["torrent_hash"]):
+                from .provenance import held_runtime_reason
+
+                reason = held_runtime_reason(unit.note or "", row["asin"])
+                if reason:
+                    note += "\nAdded this release to the book's rejected list."
+            if state.wishlist_set_note(row["asin"], note, expect=WISHLIST_DOWNLOADED,
+                                       unit=unit.path, reject_reason=reason):
                 log.info("wishlist: %s - its unit %s is %s, waiting on you", row["title"], unit.path, verdict)
             continue
         if verdict != WISHLIST_IN_LIBRARY:
@@ -1963,8 +1959,8 @@ class Watcher:
                 continue
             blocked = set()
             for release in state.blocked_releases(asin):
-                for prefix, field in (("tid:", "tracker_tid"), ("hash:", "torrent_hash")):
-                    if token := release[field]:
+                for prefix, column in (("tid:", "tracker_tid"), ("hash:", "torrent_hash")):
+                    if token := release[column]:
                         blocked.update((token, prefix + token))
             candidates = []
             pick, why = tracker.select_candidate(

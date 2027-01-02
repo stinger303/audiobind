@@ -376,6 +376,21 @@ def contradiction_note(title: str, asin: str, local_hours: float, edition_hours:
             f"{_hours(edition_hours)}. Is this the right file?")
 
 
+def held_runtime_reason(note: str, asin: str) -> str:
+    """Recognise the two persisted download-pin runtime stops, including pre-upgrade notes."""
+    prefix = f'({asin}) - '
+    if not note.startswith('Downloaded as "') or prefix not in note:
+        return ""
+    message = note.rsplit(prefix, 1)[1]
+    match = re.match(r"this file is ([0-9.]+h) and that edition is ([0-9.]+h)", message)
+    if match:
+        return f"Runtime mismatch: files {match[1]}, pinned edition {match[2]}"
+    match = re.match(r"that edition is ([0-9.]+h) and this file is ([0-9.]+h)", message)
+    if match and "cut-down reading" in message:
+        return f"Runtime mismatch: files {match[2]}, pinned edition {match[1]}"
+    return ""
+
+
 def resolved_note(resolved: dict) -> str:
     """AB-EDITION-RESOLVE: the download pin was moved to the one edition of the same work that fits the
     files. Both editions' lengths and the file's, to the hundredth: the deciding numbers, not a summary."""

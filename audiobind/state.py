@@ -2089,16 +2089,22 @@ class State:
                 (float(at), str(tid)),
             )
 
-    def wishlist_set_note(self, asin: str, note: str, *, expect: str, unit: str = "") -> bool:
+    def wishlist_set_note(self, asin: str, note: str, *, expect: str, unit: str = "",
+                          reject_reason: str = "") -> bool:
         """AB-WISHLIST-HELD: replace a row's note and nothing else - not its status, its timestamps or
         its counters - and only while the row is still in ``expect``. ``unit`` (2026-12-27-core-10) is
         the state key of the unit the note reports, "" for none; it is stored with the note. A note and
         unit equal to the stored ones write nothing. True when either changed."""
-        with self._lock:
+        with self._lock, self._txn():
             cursor = self.connection.execute(
                 "UPDATE wishlist SET note = ?, note_unit = ? WHERE asin = ? AND status = ? "
                 "AND (note IS NOT ? OR note_unit IS NOT ?)",
                 (str(note), str(unit), asin, expect, str(note), str(unit)))
+            # Record a new hold only once. Polling an unchanged unit must respect Unblock.
+            if cursor.rowcount and reject_reason:
+                row = self.wishlist_get(asin)
+                self.block_release(asin, row["tracker_tid"], row["torrent_hash"], row["download_name"],
+                                   reject_reason, "held_edition")
         return cursor.rowcount > 0
 
     def _record_snatch_hash_locked(self, digest: str | None) -> None:
