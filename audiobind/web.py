@@ -1080,6 +1080,9 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
 .ab-disc-row:nth-child(even){background:var(--ab-surface2)}
 .ab-disc-row img.ab-gone{visibility:hidden}
 .ab-disc-meta{flex:1;min-width:0}
+.ab-releases{white-space:normal;overflow-wrap:anywhere;margin-top:.5em}
+.ab-releases summary{cursor:pointer}
+.ab-releases li{margin-block:.5em}
 .ab-disc-t{font-size:14.5px;font-weight:600;letter-spacing:-.1px;color:var(--ab-text);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ab-disc-a{font-size:12.5px;color:var(--ab-text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -6708,6 +6711,27 @@ function abUnwant(btn) {
       });
   }).catch(() => { abToast(AB_DOWN); btn.disabled = false; });
 }
+function abRelease(btn) {
+  const row = btn.closest('[data-asin]');
+  const key = btn.dataset.key;
+  const body = {asin: row.dataset.asin, tid: btn.dataset.tid, key};
+  btn.disabled = true;
+  abPost(key ? '/api/wishlist/unblock' : '/api/wishlist/reject', body)
+    .then(out => {
+      if (!out.ok) { abToast(out.res.error); btn.disabled = false; return; }
+      const template = document.createElement('template');
+      template.innerHTML = out.res.html;
+      const next = template.content.firstElementChild;
+      row.replaceWith(next);
+      const details = next.querySelector('.ab-releases');
+      if (details) {
+        details.open = true;
+        details.querySelector('summary').focus();
+      } else { abWishlistKeepFocus(next); }
+      abToast(key ? 'Release unblocked' : 'Release rejected for this book');
+    })
+    .catch(() => { btn.disabled = false; abToast('Refresh the wishlist to check this release.'); });
+}
 // Retry: a not-found / failed wishlist book goes back to wanted for the next watcher cycle
 function abRetry(btn) {
   const row = btn.closest('[data-asin]');
@@ -7790,7 +7814,41 @@ def _watcher_bar(status: dict) -> str:
     return f'<div class="ab-disc-bar" id="ab-watch-bar"><span>{text}</span>{link}</div>'
 
 
-def _wishlist_row_html(row: dict) -> str:
+def _release_html(state, asin):
+    candidates = state.wishlist_candidates(asin)
+    blocks = state.blocked_releases(asin)
+    if not candidates and not blocks:
+        return ""
+    shown = set()
+    lines = []
+
+    def add(name, size, status, tid, key):
+        action = "Unblock" if key else "Reject"
+        lines.append(
+            f'<li>{_html(name)} · {_html(size or "size unknown")} · {_html(status)} '
+            f'<button type="button" data-key="{_attr(key)}" data-tid="{_attr(tid)}" '
+            f'aria-label="{action} {_attr(name)}" data-on-click="abRelease(this)">{action}</button></li>'
+        )
+
+    for item in candidates:
+        tid = str(item["tid"])
+        key = next((b["release_key"] for b in blocks if b["tracker_tid"] == tid or
+                    (b["torrent_hash"] and b["torrent_hash"] == item.get("torrent_hash"))), "")
+        shown.add(key)
+        status = item.get("verdict", "seen")
+        if status == "blocked":
+            status = "seen"
+        add(item.get("name") or "#" + tid, item.get("size"), "rejected" if key else status, tid, key)
+    for block in blocks:
+        key = block["release_key"]
+        if key not in shown:
+            add(block["release_name"] or key, "", "rejected", block["tracker_tid"], key)
+    heading = "Releases seen" if candidates else "Rejected releases"
+    return f'<details class="ab-releases"><summary>{heading}</summary><ul>{"".join(lines)}</ul></details>'
+
+
+def _wishlist_row_html(row: dict, state=None) -> str:
+    releases = _release_html(state, row["asin"]) if state else ""
     origins = {"search": "from Search", "for_you": "from For you", "series": "from Series", "api": "from the API"}
     asin = row["asin"]
     status = row.get("status") or "wanted"
@@ -7850,7 +7908,7 @@ def _wishlist_row_html(row: dict) -> str:
         f'data-search="{_attr(custom or row["title"])}" data-custom="{_attr(custom)}">'
         f'{_cover_box(src, "ab-disc-cov")}'
         f'<div class="ab-disc-meta"><div class="ab-disc-t" title="{_attr(row["title"])}">{_html(row["title"])}</div>'
-        f'{searching}{by}<div class="ab-disc-m">{" &#183; ".join(facts)}</div>{note}</div>'
+        f'{searching}{by}<div class="ab-disc-m">{" &#183; ".join(facts)}</div>{note}{releases}</div>'
         f'<span class="ab-disc-pill ab-wl-{_attr(status)}" title="{_attr(hover)}">{_html(label)}</span>'
         f'<span class="ab-wl-acts">{retry}{requeue}{edit}'
         f'<button title="Take this book off your wishlist." aria-label="Remove from wishlist: {_attr(row["title"])}" '
@@ -7901,7 +7959,7 @@ def _discover_wishlist_body(state) -> str:
         '<section class="ab-disc-panel" aria-label="Wishlist"><h3 id="ab-wl-head" tabindex="-1">Wishlist'
         f'<span class="ab-wl-total">{n} {_plural(n, "book", "books")}</span>'
         f'<span class="ab-disc-why">{breakdown}</span></h3>'
-        + "".join(_wishlist_row_html(r) for r in rows) + "</section>" + WISHLIST_CONFIRM_DIALOG
+        + "".join(_wishlist_row_html(r, state) for r in rows) + "</section>" + WISHLIST_CONFIRM_DIALOG
     )
 
 
@@ -11847,6 +11905,8 @@ POST_ONLY_ROUTES = {
     "/api/series/prefer": "series preferences are saved with a POST",
     "/api/wishlist/remove": "this wishlist action is a POST",
     "/api/wishlist/retry": "this wishlist action is a POST",
+    "/api/wishlist/reject": "this wishlist action is a POST",
+    "/api/wishlist/unblock": "this wishlist action is a POST",
     "/api/wishlist/requeue": "this wishlist action is a POST",
     "/api/wishlist/title": "this wishlist action is a POST",
     "/api/discover/want-series": "adding a series to the wishlist is a POST",
@@ -11883,6 +11943,8 @@ ROUTE_SCOPES = {
     "/api/wishlist": "write",
     "/api/wishlist/remove": "write",
     "/api/wishlist/retry": "write",
+    "/api/wishlist/reject": "write",
+    "/api/wishlist/unblock": "write",
     "/api/wishlist/requeue": "write",
     "/api/wishlist/title": "write",
     "/api/discover/want-series": "write",
@@ -16674,6 +16736,29 @@ class Handler(BaseHTTPRequestHandler):
         body = {"ok": True, **result, "count": self.state.wishlist_count()}
         self._send(200, json.dumps(body).encode(), "application/json")
 
+    def _handle_wishlist_release(self, unblock):
+        payload = self._read_json()
+        if payload is None:
+            return
+        asin = str(payload.get("asin", "")).strip().upper()
+        row = self.state.wishlist_get(asin) if valid_asin(asin) else None
+        if not row:
+            self._send(404, b'{"error":"Add the book to your wishlist first."}', "application/json")
+            return
+        if unblock:
+            changed = self.state.unblock_release(asin, str(payload.get("key", "")))
+        else:
+            tid = str(payload.get("tid", "")).strip()
+            item = next((c for c in self.state.wishlist_candidates(asin) if str(c["tid"]) == tid), None)
+            changed = item and self.state.block_release(
+                asin, tid, item.get("torrent_hash", ""), item.get("name", ""), source="manual")
+        if not changed:
+            self._send(409, b'{"error":"Refresh the wishlist and choose a current release."}',
+                       "application/json")
+            return
+        body = {"ok": True, "html": _wishlist_row_html(self.state.wishlist_get(asin) or row, self.state)}
+        self._send(200, json.dumps(body).encode(), "application/json")
+
     def _handle_wishlist_retry(self) -> None:
         """POST /api/wishlist/retry: a not_found / error row goes back to wanted."""
         payload = self._read_json()
@@ -17184,6 +17269,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/wishlist/remove":
             self._handle_wishlist(remove=True)
+            return
+        if path in ("/api/wishlist/reject", "/api/wishlist/unblock"):
+            self._handle_wishlist_release(path.endswith("/unblock"))
             return
         if path == "/api/wishlist/retry":
             self._handle_wishlist_retry()
