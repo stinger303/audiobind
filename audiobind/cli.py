@@ -12,7 +12,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import __version__, abs_layout, backups, coveraudit, daemon, drift
+from . import __version__, abs_layout, backups, coveraudit, daemon, drift, rebuildaudit
 from . import auth as auth_mod
 from .config import CONFIG, effective_val, set_effective
 from .control import CONTROL
@@ -322,6 +322,37 @@ def cmd_library_drift(args) -> int:
     return 0
 
 
+REBUILD_LABELS = {
+    "metadata_missing": "metadata.json missing",
+    "metadata_unreadable": "metadata.json unreadable",
+    "metadata_incomplete": "metadata.json incomplete",
+    "cover_missing": "cover.jpg missing",
+    "cover_unreadable": "cover.jpg unreadable",
+    "m4b_missing": "m4b missing or unreadable",
+    "m4b_untagged": "m4b without title/artist",
+}
+
+
+def cmd_library_rebuild(args) -> int:
+    with State.read_only(CONFIG.state_dir) as state:
+        report = rebuildaudit.report(state)
+    if args.json:
+        print(json.dumps(report))
+        return 0
+    counts = report["counts"]
+    print(f"Rebuild audit - {report['published']} published books")
+    print(f"  {'ok':<27} {counts['ok']}")
+    for problem in rebuildaudit.PROBLEMS:
+        print(f"  {REBUILD_LABELS[problem]:<27} {counts[problem]}")
+    if not report["offenders"]:
+        print("Every published book is self-describing.")
+        return 0
+    print("Books at risk if Audiobookshelf's data is lost:")
+    for entry in report["offenders"]:
+        print(f"  {entry['path']}   {', '.join(entry['problems'])}")
+    return 0
+
+
 def cmd_cover_audit(args) -> int:
     with State.read_only(CONFIG.state_dir) as state:
         report = coveraudit.report(state)
@@ -379,6 +410,11 @@ def main(argv: list[str] | None = None) -> int:
     library_sub.add_parser(
         "adopt", help="record the older output folder each legacy row's file was found in"
     ).set_defaults(func=cmd_library_adopt)
+    rebuild_parser = library_sub.add_parser(
+        "rebuild", help="report published books that could not rebuild without Audiobookshelf's database"
+    )
+    rebuild_parser.add_argument("--json", action="store_true", help="emit JSON")
+    rebuild_parser.set_defaults(func=cmd_library_rebuild)
 
     covers = sub.add_parser("covers", help="read-only cover reports")
     covers_sub = covers.add_subparsers(dest="covers_command", required=True)

@@ -49,8 +49,7 @@ def tearDownModule():
     _m4b_cache.clear()
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
-class TestRebuildAudit(DriftCase):
+class RebuildFixture(DriftCase):
     def book(self, name, asin="", meta=META, cover=COVER, tags=("Good Book", "An Author"), m4b=True):
         folder = self.out / name
         folder.mkdir()
@@ -66,6 +65,10 @@ class TestRebuildAudit(DriftCase):
 
     def problems(self, report, name):
         return next((o["problems"] for o in report["offenders"] if o["path"] == name), [])
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+class TestRebuildAudit(RebuildFixture):
 
     def test_ok_book_is_counted_and_not_listed(self):
         self.book("Good", "B000000001")
