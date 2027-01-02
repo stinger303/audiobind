@@ -986,6 +986,7 @@ def resolve_library(state) -> list[str]:
     for row in pending:
         product = {"asin": row["asin"], "title": row["title"], "authors": row["authors"]}
         by_asin = {"asin": row["asin"], "title": "", "authors": []}
+        own_download = False
         verdict, unit = "", None
         # P3-replace: a replacement row is paired against everything except the book it replaces
         idx, hold = index, held
@@ -1002,6 +1003,7 @@ def resolve_library(state) -> list[str]:
                 if row.get("replaces"):  # 2026-12-27-core-2: never the old copy under the same name
                     found = _fresh_download_units(found, row)
                 verdict, unit = _download_verdict(found)
+                own_download = bool(verdict)
             if not verdict and (pick := hold.owner(by_asin)):  # 3. the ASIN, waiting on the owner
                 verdict, unit = pick["status"], state.get(pick["path"])
             if not verdict and idx.owner(product):  # 4. title and first author, in the library
@@ -1010,6 +1012,18 @@ def resolve_library(state) -> list[str]:
                 verdict, unit = pick["status"], state.get(pick["path"])
         if verdict in DECISION_NOTES and unit is not None:
             note = _decision_note(verdict, unit)
+            # Only the two download-pin runtime stops identify a wrong release. Never infer
+            # this from a library title match, missing runtime, or an unrelated review hold.
+            tid, digest = row["tracker_tid"], row["torrent_hash"]
+            if (own_download and verdict == "held" and (tid or digest)
+                    and note.split("\n", 1)[-1].startswith('Downloaded as "')
+                    and f'({row["asin"]})' in note
+                    and ("a cut-down reading" in note or " and that edition is " in note)):
+                note += "\nAdded this release to the book's rejected list."
+                # An unchanged hold must not undo a subsequent manual Unblock.
+                if row["note"] != note or row["note_unit"] != unit.path:
+                    state.block_release(row["asin"], tid, digest, row["download_name"],
+                                        "Runtime mismatch: " + unit.note.split(". ", 1)[0], "held_edition")
             if state.wishlist_set_note(row["asin"], note, expect=WISHLIST_DOWNLOADED, unit=unit.path):
                 log.info("wishlist: %s - its unit %s is %s, waiting on you", row["title"], unit.path, verdict)
             continue
@@ -1825,6 +1839,8 @@ class Watcher:
             state.wishlist_record_check(
                 asin, f"already snatched, but its .torrent could not be read ({when}): {exc}", miss=False)
             raise
+        if state.release_blocked(asin, pick.tid, digest):
+            return self._not_found(state, row, "1 rejected release(s) skipped", when)
         name = ""
         try:
             if digest:
@@ -1945,8 +1961,17 @@ class Watcher:
                 # rung, then the next row, go on. Auth, backoff, route and network errors still propagate.
                 refusals.append(str(exc))
                 continue
-            pick, why = tracker.select_candidate(row, torrents, vip=bool(_setting("tracker_vip")),
-                                                 can_spend=client.can_spend, adopt_snatched=True)
+            blocked = set()
+            for release in state.blocked_releases(asin):
+                for prefix, field in (("tid:", "tracker_tid"), ("hash:", "torrent_hash")):
+                    if token := release[field]:
+                        blocked.update((token, prefix + token))
+            candidates = []
+            pick, why = tracker.select_candidate(
+                row, torrents, vip=bool(_setting("tracker_vip")), can_spend=client.can_spend,
+                adopt_snatched=True, blocked=blocked, candidates=candidates)
+            if torrents:
+                state.wishlist_candidates_put(asin, candidates)
             if pick is not None:
                 break  # the first rung that yields an acceptable candidate ends the ladder
             whys.append(why)
@@ -2038,6 +2063,9 @@ class Watcher:
             budget.spent_cycle += 1
             budget.spent_day += 1  # the day cap and reserve must see this cycle's spends too
             budget.spends.append(intent["spent_at"])
+        if state.release_blocked(asin, pick.tid, intent["hash"]):
+            state.settle_tracker_handoff(asin, None)
+            return self._not_found(state, row, "1 rejected release(s) skipped", when)
         try:
             digest = qb.add_torrent(torrent, filename, category)
         except ClientError as exc:

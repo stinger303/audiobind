@@ -701,8 +701,17 @@ def _tier(proof: str) -> int:
     return 0 if proof.startswith(MEDIUM) else 1
 
 
+def release_hash(torrent: Torrent) -> str:
+    for field in ("info_hash", "infohash", "infoHash", "torrent_hash", "hash"):
+        value = torrent.raw.get(field)
+        if isinstance(value, str) and value.strip():
+            return value.strip().lower()
+    return ""
+
+
 def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_spend: bool = True,
-                     adopt_snatched: bool = False) -> tuple[Torrent | None, str]:
+                     adopt_snatched: bool = False, blocked: set[str] | frozenset[str] = frozenset(),
+                     candidates: list[dict] | None = None) -> tuple[Torrent | None, str]:
     """(the torrent to fetch, why) or (None, why not) for one wishlist row.
 
     A candidate must be an audio torrent you have not snatched, whose title scores at least
@@ -737,9 +746,18 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
     skipped_vip = 0
     adoptable = []
     rejected: list[str] = []
+    skipped_blocks = 0
+    misses = []
     for index, torrent in enumerate(torrents):
+        tid, digest = str(torrent.tid), release_hash(torrent)
+        if (tid in blocked or "tid:" + tid in blocked
+                or (digest and (digest in blocked or "hash:" + digest in blocked))):
+            skipped_blocks += 1
+            misses.append((torrent, "blocked", "Previously rejected"))
+            continue
         match = title_match(title, torrent.name)
         score = match.score
+        misses.append((torrent, "skipped", f"title {score:.2f}"))
         # a title short of TITLE_MATCH stands only on corroboration (author + runtime), and then
         # still goes through every gate below: wrong_product, snatched, membership
         proof = ""
@@ -774,6 +792,7 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
                  or series_conflict(row, torrent))
         if wrong:
             # a confident title score on another product is a wrong book, never a near miss
+            misses[-1] = (torrent, "rejected", wrong)
             rejected.append(f"#{torrent.tid} {torrent.name!r} rejected: {wrong}")
             continue
         # a runtime the tracker states and the row disagrees with is another edition - an abridged
@@ -781,6 +800,7 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
         # short of the bar, so a well-titled abridged rip was accepted at the strongest rank.
         verdict, note, _wanted = runtime_evidence(row, torrent)
         if verdict == "conflict":
+            misses[-1] = (torrent, "rejected", note)
             rejected.append(f"#{torrent.tid} {torrent.name!r} rejected: {note}")
             continue
         unabridged = markers.says_unabridged(torrent.name)
@@ -798,6 +818,23 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
         key = (_tier(proof), torrent.numfiles > 0, series_exact(row, torrent), unabridged, score, free,
                torrent.is_m4, -index)
         ranked.append((key, torrent, proof or f"title {score:.2f}"))
+    if candidates is not None:
+        seen = set()
+
+        def remember(torrent, verdict, why):
+            tid = str(torrent.tid)
+            if not tid or tid in seen or len(seen) >= 12:
+                return
+            seen.add(tid)
+            candidates.append(dict(tid=tid, name=torrent.name, hours=torrent.hours, size=torrent.size,
+                                   snatched=torrent.snatched, torrent_hash=release_hash(torrent),
+                                   verdict=verdict, why=why))
+
+        for group in (ranked, adoptable if adopt_snatched else []):
+            for _, candidate, evidence in sorted(group, key=lambda r: r[0], reverse=True):
+                remember(candidate, "accepted", evidence)
+        for candidate, tag, reason in misses:
+            remember(candidate, tag, reason)
     if not ranked and adopt_snatched and adoptable:
         key, torrent, evidence = max(adoptable, key=lambda r: r[0])
         bits = [evidence, f"{torrent.numfiles} file(s)"]
@@ -805,6 +842,8 @@ def select_candidate(row: dict, torrents: list[Torrent], vip: bool = False, can_
             bits.append("series match")
         return torrent, f"#{torrent.tid} {torrent.name!r} ({', '.join(bits)}) - already snatched"
     if not ranked:
+        if skipped_blocks:
+            return None, f"{skipped_blocks} rejected release(s) skipped"
         if skipped_vip:
             return None, f"only match(es) need a membership tier this account does not have ({skipped_vip}) - skipped"
         if skipped_snatched:
@@ -948,7 +987,7 @@ def ladder_miss(ladder: list[tuple[str, str]], whys: list[str]) -> str:
         return whys[0] if whys else "no results"
 
     def weight(why: str) -> tuple[int, float]:
-        if why.startswith("only match(es)"):
+        if why.startswith("only match(es)") or "rejected release(s) skipped" in why:
             return 0, 0.0
         if why.startswith("#"):
             return 1, 0.0
