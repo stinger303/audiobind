@@ -75,6 +75,8 @@ class LiveServerCase(unittest.TestCase):
         self.lib.mkdir()
         self.out.mkdir()
         self.state = State(self.root / "state")
+        self.addCleanup(setattr, CONFIG, "state_dir", CONFIG.state_dir)
+        CONFIG.state_dir = self.root / "state"
         # QUEUE-DEPTH: a manual action left running or waiting by an earlier test holds no slot here
         # (the old per-test semaphore re-creation gave the same isolation)
         web.MANUAL_QUEUE.reset()

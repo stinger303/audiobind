@@ -132,6 +132,7 @@ class LiveLows(LiveServerCase):
 
     # -- delete errors never echo raw OSError text ----------------------------------------
 
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_output_removal_error_is_generic(self):
         published = self.out / "Author" / "Book" / "Book.m4b"
         published.parent.mkdir(parents=True)

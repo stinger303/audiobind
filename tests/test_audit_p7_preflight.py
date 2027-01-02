@@ -74,7 +74,7 @@ class RenderDoesNoDeleteWork(LiveServerCase):
         status, body = self.request("/api/delete-preflight?path=Author/Book%200")
         self.assertEqual(status, 200, body)
         self.assertTrue(body["ok"])
-        self.assertIn("This permanently deletes Book 0", body["summary"])
+        self.assertIn("Book 0 goes to Trash", body["summary"])
         self.assertIn("will delete the source folder if it still matches the last scan.", body["summary"])
 
     def test_the_endpoint_needs_a_sign_in_and_knows_unknown_books(self):
@@ -171,12 +171,13 @@ const tick = () => new Promise(r => setTimeout(r, 5));
   const ingest = n => ({dataset: {path: 'ingest:Torrent ' + n, source: 'ingest'}, focus() {}});
   const cases = [['library', trigger(6), true], ['ingestDeletes', ingest(7), true],
                  ['ingestKeeps', ingest(8), false], ['ingestUnsaid', ingest(9), undefined],
-                 ['libraryKeeps', trigger(10), false]];
+                 ['libraryKeeps', trigger(10), false], ['trash', trigger(11), true]];
   for (const [name, who, deletes] of cases) {
     els['ab-modal'].hidden = false;
     abOpenDeleteModal(who);
     out[name + 'Waiting'] = labels();
-    answer(pending.length - 1, {ok: true, summary: 'W', revision: 'r', deletes_files: deletes});
+    answer(pending.length - 1, {ok: true, summary: 'W', revision: 'r',
+                                 trash_days: name === 'trash' ? 7 : 0, deletes_files: deletes});
     await tick();
     out[name] = labels();
   }
@@ -221,6 +222,7 @@ class DeleteModalWaitsForTheWarning(unittest.TestCase):
         deleted the published copy. Every book opens on the permanent wording; only a server answer
         that nothing is deleted (deletes_files false) softens a watch-folder book's button."""
         out = self.run_harness()
+        self.assertEqual(out["trash"]["button"], "DELETE BOOK")
         permanent = {"button": "DELETE PERMANENTLY", "deletes": "1"}
         for name in ("library", "ingestDeletes", "ingestUnsaid", "libraryKeeps"):
             for when in (name + "Waiting", name):

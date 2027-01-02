@@ -38,6 +38,7 @@ MARKERS = {
     "watcher": 'data-setting="qbit_url"',
     "account": 'data-acct="password"',
     "advanced": 'data-setting="region"',
+    "trash": 'data-setting="trash_retention_days"',
 }
 
 
@@ -119,7 +120,7 @@ class TestTabs(TabsCase):
                 self.assertEqual(active_panel(page)[0], tab)
                 self.assertIn(f'<a class="chip on" href="/settings?tab={tab}" aria-current="page">', page)
 
-    def test_tab_bar_is_four_plain_links_in_order_with_one_on(self):
+    def test_tab_bar_is_five_plain_links_in_order_with_one_on(self):
         page = full_settings(self.state, "watcher")
         bar = page.split('<nav class="chips ab-tabs" aria-label="Settings sections">')[1].split("</nav>")[0]
         self.assertEqual(
@@ -127,7 +128,8 @@ class TestTabs(TabsCase):
             '<a class="chip" href="/settings?tab=library">Library</a>'
             '<a class="chip on" href="/settings?tab=watcher" aria-current="page">Watcher</a>'
             '<a class="chip" href="/settings?tab=account">Account</a>'
-            '<a class="chip" href="/settings?tab=advanced">Advanced</a>',
+            '<a class="chip" href="/settings?tab=advanced">Advanced</a>'
+            '<a class="chip" href="/settings?tab=trash">Trash</a>',
         )
         notice = "Changes take effect on the next scan or conversion."
         library = active_panel(full_settings(self.state, "library"))[1]
@@ -148,7 +150,7 @@ class TestTabs(TabsCase):
 
 class TestOneForm(TabsCase):
     def test_every_setting_is_in_the_form_exactly_once_whatever_the_tab(self):
-        for tab in ("library", "watcher", "account", "advanced", "nonsense"):
+        for tab in ("library", "watcher", "account", "advanced", "trash", "nonsense"):
             with self.subTest(tab=tab):
                 page = full_settings(self.state, tab)
                 keys = re.findall(r'data-setting="(\w+)"', the_form(page))

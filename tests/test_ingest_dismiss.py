@@ -134,6 +134,7 @@ class TestIngestDeleteRemovesOutputOnly(IngestWebCase):
         self.assertIsNotNone(self.state.get("Author/Book"))
         self.assertTrue((self.lib / "Author" / "Book" / "01.mp3").exists())
 
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_output_removal_failure_keeps_the_row_like_a_library_delete(self):
         # dev15: a failed removal is a failure - the row is kept and the key is NOT dismissed
         out = self.published()

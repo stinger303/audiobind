@@ -28,7 +28,7 @@ from . import abs_layout, backups, catalog, catalog_index
 from . import ingest as ingest_mod
 from . import auth as auth_mod
 from . import discover as discover_mod
-from . import drift, queue_reconcile
+from . import drift, queue_reconcile, trash as trash_mod
 from .units import split_unit_key
 from . import hardcover as hardcover_mod
 from . import ipupdate as ipupdate_mod
@@ -2118,7 +2118,7 @@ function abOpenDeleteModal(trigger, note) {
   const warning = document.getElementById('ab-modal-warning');
   const titleEl = document.getElementById('ab-modal-title');
   // 2026-12-17-ux-5: a watch-folder book's converted copy is published audio, and deleting it is as
-  // permanent as any other delete. The modal opens on the permanent wording for every book and softens
+  // subject to the same retention as library audio. The server supplies the window and softens
   // to "Remove from library" only when the server answers that no file will be deleted.
   titleEl.textContent = ingest ? 'Delete the converted copy?' : 'Delete this book?';
   warning.textContent = 'Checking what this delete will remove\u2026';
@@ -2148,6 +2148,7 @@ function abOpenDeleteModal(trigger, note) {
         warning.textContent = result.summary;
         if (note) warning.textContent = note + ' ' + result.summary;
         confirmBtn.dataset.revision = result.revision;
+        if (result.trash_days) confirmBtn.textContent = 'DELETE BOOK';
         if (ingest && result.deletes_files === false) {
           titleEl.textContent = 'Remove from Audiobind?';
           confirmBtn.textContent = 'Remove from library';
@@ -2248,7 +2249,8 @@ function abModalConfirm() {
   btn.disabled = true;
   busy(true);
   btn.textContent = removeOnly ? 'removing\u2026' : 'deleting\u2026';
-  abToast(removeOnly ? 'removing from Audiobind\u2026' : 'deleting permanently\u2026');
+  abToast(removeOnly ? 'removing from Audiobind\u2026' :
+    label === 'DELETE BOOK' ? 'deleting book…' : 'deleting permanently\u2026');
   // 2027-01-01-ux-2: every request has a deadline. Giving up on the answer does not stop a delete the
   // server has started, so a stall is reported as "outcome unknown" (abDeleteStalled), not as a failure
   const wait = typeof AB_DELETE_WAIT_MS === 'number' ? AB_DELETE_WAIT_MS : 45000;
@@ -3876,6 +3878,7 @@ SETTINGS_PAGE = """<!doctype html>
     {library_panel}
     {watcher_panel}
     {advanced_panel}
+    {trash_panel}
     <div class="ab-editbar ab-editbar-tight"{savebar_hidden}>
       <button class="ab-save" type="submit">Save settings</button>
       <span class="ab-fb" id="ab-settings-fb" role="status"></span>
@@ -9024,6 +9027,34 @@ function abAbsPreview() {
     fb.textContent = 'could not reach the daemon';
   });
 }
+function abTrashAsk(btn) {
+  abRestoreTrigger = btn;
+  const restore = btn.dataset.action === 'restore';
+  const title = btn.parentElement.querySelector('strong').textContent;
+  document.getElementById('ab-modal-title').textContent =
+    restore ? 'Restore ' + title + '?' : 'Delete ' + title + ' permanently?';
+  document.getElementById('ab-modal-warning').textContent = restore ?
+    'Files return to their original paths. Existing files will stay untouched.' : 'This cannot be undone.';
+  document.getElementById('ab-modal-confirm').textContent = btn.textContent;
+  document.getElementById('ab-modal').hidden = false;
+  if (typeof abInertSync === 'function') abInertSync();
+  document.getElementById('ab-modal-cancel').focus();
+}
+async function abTrashRun({id, action}) {
+  const fb = document.getElementById('ab-trash-feedback');
+  fb.textContent = 'Working…';
+  try {
+    const response = await fetch('/api/trash/' + action, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id})
+    });
+    const result = await response.json();
+    if (result.html) document.getElementById('ab-trash-rows').innerHTML = result.html;
+    fb.textContent = result.ok ? (action === 'restore' ?
+      'The book is back and will be re-scanned on the next scan.' : 'Deleted permanently.') : result.error;
+  } catch {
+    fb.textContent = 'Refresh Trash to check the result.';
+  }
+}
 let abRestoreTrigger = null;
 function abRestoreAsk(btn) {
   abRestoreTrigger = btn;
@@ -9080,9 +9111,10 @@ function abModalCancel() {
 }
 function abModalConfirm() {
   if (abRestoreTrigger) {
-    const name = abRestoreTrigger.dataset.name;
+    const data = abRestoreTrigger.dataset;
     abModalCancel();
-    abRestore(name);
+    if (data.action) abTrashRun(data);
+    else abRestore(data.name);
     return;
   }
   const planId = abAbsPlanId;
@@ -11159,6 +11191,37 @@ function abToast(text) {
 """
 
 
+def _trash_rows():
+    rows = []
+    for entry in trash_mod.list_entries():
+        key = _attr(entry["id"])
+        title = _html(str(entry.get("title") or entry["id"]))
+        date = time.strftime("%Y-%m-%d", time.localtime(entry["created_at"]))
+        size = sum(int(f["size"]) for t in entry["targets"] for f in t["files"])
+        days = max(0, int(-((time.time() - entry["expires_at"]) // 86400)))
+        ready = entry["state"] == "ready" and days > 0
+        status = f"{days} day{'s' if days != 1 else ''} left" if days else "Expired"
+        if entry["state"] != "ready":
+            status = entry["state"].capitalize()
+        rows.append(
+            f'<div class="ab-ov-card"><strong>{title}</strong>'
+            f'<p>Deleted {date} · {size:,} bytes · {status}</p>'
+            f'<button type="button" class="btn" data-id="{key}" data-action="restore" '
+            f'data-on-click="abTrashAsk(this)"{"" if ready else " disabled"}>Restore</button> '
+            f'<button type="button" class="btn danger" data-id="{key}" data-action="purge" '
+            'data-on-click="abTrashAsk(this)">Delete permanently</button></div>')
+    return "".join(rows) or "<p>Trash is empty.</p>"
+
+
+def _trash_section(custom):
+    key = "trash_retention_days"
+    field = _setting_number(key, "Trash retention", setting_effective(key), *setting_bounds(key),
+                            "days", custom, setting_env(key),
+                            hint="0 turns Trash off. New deletes are then permanent.")
+    return (f'<h2>Trash</h2>{field}<p id="ab-trash-feedback" role="status"></p>'
+            f'<div id="ab-trash-rows">{_trash_rows()}</div>')
+
+
 def _settings_builders(state) -> dict:
     """tab name -> a function that builds that tab's panel body (P7: only the one asked for is called)."""
     set_effective(state)
@@ -11293,6 +11356,7 @@ def _settings_builders(state) -> dict:
         "library": lambda: _library_tab(state, library_stats(state)["converted"], fields),
         "watcher": lambda: _watcher_tab(state),
         "advanced": lambda: _advanced_tab(region),
+        "trash": lambda: _trash_section(custom("trash_retention_days")),
         "account": lambda: _account_tab(state),
     }
 
@@ -11342,6 +11406,7 @@ def render_settings(state, tab: str = "") -> str:
         library_panel=panel("library"),
         watcher_panel=panel("watcher"),
         advanced_panel=panel("advanced"),
+        trash_panel=panel("trash"),
         account_panel=panel("account"),
         savebar_hidden=" hidden" if tab == "account" else "",
     )
@@ -11361,7 +11426,8 @@ DISCOVER_BOOK_ROUTE = "/api/discover/book"
 SETTINGS_PANEL_ROUTE = "/api/settings-panel"
 
 #: the Settings page's tabs, in order: (?tab= value, label). The first is the default.
-SETTINGS_TABS = (("library", "Library"), ("watcher", "Watcher"), ("account", "Account"), ("advanced", "Advanced"))
+SETTINGS_TABS = (("library", "Library"), ("watcher", "Watcher"), ("account", "Account"),
+                 ("advanced", "Advanced"), ("trash", "Trash"))
 
 #: Review build: the acquisition source (the tracker, its download client, guard and IP updater, and the
 #: container-only tracker values on Advanced) is not rendered on the Settings page; the Watcher tab shows
@@ -11454,6 +11520,7 @@ SETTING_LABELS = {
     "backup_enabled": "Daily snapshots",
     "backup_keep": "Snapshots to keep",
     "scan_interval": "Scan interval",
+    "trash_retention_days": "Trash retention",
     "nice": "CPU priority (nice)",
     "watch_interval": "Check the wishlist every",
     "watch_per_cycle": "Books per cycle",
@@ -11774,6 +11841,8 @@ POST_ONLY_ROUTES = {
     "/api/backup/now": "snapshots require a POST",
     "/api/backup/restore": "snapshots require a POST",
     "/api/backup/restore/cancel": "snapshots require a POST",
+    "/api/trash/restore": "restoring files requires a POST",
+    "/api/trash/purge": "purging files requires a POST",
     "/api/settings": "settings are saved with a POST",
     "/api/series/prefer": "series preferences are saved with a POST",
     "/api/wishlist/remove": "this wishlist action is a POST",
@@ -11806,6 +11875,8 @@ ROUTE_SCOPES = {
     "/api/backup/now": "write",
     "/api/backup/restore": "write",
     "/api/backup/restore/cancel": "write",
+    "/api/trash/restore": "write",
+    "/api/trash/purge": "write",
     "/api/settings": "write",
     "/api/series": "write",
     "/api/series/prefer": "write",
@@ -13518,9 +13589,8 @@ def _delete_confirmation(unit, ingest_row: bool, output_counts: Counter, memo: d
 
 
 def _delete_warning(unit, ingest_row: bool, output_counts: Counter,
-                    memo: dict | None = None) -> tuple[str, bool]:
-    """The delete warning, and whether confirming it deletes files from disk (2026-12-17-ux-5: the
-    modal's button says DELETE PERMANENTLY whenever it does, a watch-folder book included)."""
+                    memo: dict | None = None, days=None) -> tuple[str, bool]:
+    """Return the warning and whether confirmation removes files from their current location."""
     try:
         # 2026-12-17-ux-5: name the source files that stay, so "delete" is not read as reaching them
         source = (f"Your source files in {ingest_mod.source_dir(unit.path)} stay untouched and keep "
@@ -13532,9 +13602,15 @@ def _delete_warning(unit, ingest_row: bool, output_counts: Counter,
         output = _delete_output_confirmation(unit, output_counts)
     except (OSError, RuntimeError):
         output = "Output files stay unless Audiobind can verify they are safe to delete."
-    # The warning states the permanence first: what this actually destroys, then what survives.
+    # State the recovery window first, then name the files that stay.
     name = (unit.title or unit.path).strip()
     removes_files = source.startswith("Audiobind will delete") or output.startswith("Only unchanged")
+    if days is None:
+        days = effective_val("trash_retention_days")
+    if days and (removes_files or output.startswith("Files Audiobind cannot verify")):
+        period = "day" if days == 1 else "days"
+        return (f"{name} goes to Trash. Restore deleted files for {days} {period} from Settings → Trash. "
+                f"{source} {output}"), removes_files
     if removes_files:
         lead = f"This permanently deletes {name}: your files go with it."
         tail = "This cannot be undone."
@@ -13561,7 +13637,7 @@ def _delete_inventory(read) -> object:
         return f"unreadable: {type(exc).__name__}"
 
 
-def delete_revision(unit) -> str:
+def delete_revision(unit, days=None) -> str:
     """2026-12-19-web-3: a digest of everything a delete of ``unit`` acts on - the row itself (its
     output, its recorded source ownership) and the files on disk it would take: the source targets'
     inventory and the output folder's files with their [size, mtime_ns].
@@ -13604,7 +13680,10 @@ def delete_revision(unit) -> str:
                     for name in pipeline_mod.folder_files(folder)}
 
         output = _delete_inventory(read_output)
-    material = json.dumps({"row": row, "source": source, "output": output}, sort_keys=True, default=str)
+    if days is None:
+        days = effective_val("trash_retention_days")
+    material = json.dumps({"days": days, "row": row, "source": source, "output": output},
+                          sort_keys=True, default=str)
     return hashlib.sha256(material.encode()).hexdigest()
 
 
@@ -13627,13 +13706,15 @@ def delete_preflight(state, rel: str) -> dict | None:
     ingest_row = is_ingest_row(unit)
     # 2026-12-19-web-3: taken before the wording reads the disk, so a change while it is being
     # built moves the book off this revision and the confirm is refused rather than trusted
-    revision = delete_revision(unit)
-    summary, deletes_files = _delete_warning(unit, ingest_row, output_counts, {})
+    days = effective_val("trash_retention_days")
+    revision = delete_revision(unit, days)
+    summary, deletes_files = _delete_warning(unit, ingest_row, output_counts, {}, days)
     return {
         "ok": True,
         "path": unit.path,
         "ingest": ingest_row,
         "summary": summary,
+        "trash_days": days,
         # 2026-12-19-web-3: the confirm sends this back; the executor deletes only at this revision
         "revision": revision,
         # 2026-12-17-ux-5: the modal softens its button to "Remove from library" only when this is False
@@ -15777,7 +15858,8 @@ class Handler(BaseHTTPRequestHandler):
                 # built from. A book replaced, re-converted or changed on disk since then is a book
                 # nobody reviewed: refuse, and the dialog asks again with the current warning.
                 shown = payload.get("revision")
-                if shown is not None and shown != delete_revision(unit_state):
+                days = effective_val("trash_retention_days")
+                if shown is not None and shown != delete_revision(unit_state, days):
                     log.info("HARD DELETE %s; stopped before removing anything: changed since the "
                              "confirmation was shown", rel)
                     self._send(409, json.dumps({"error": DELETE_REVISION_CHANGED, "revision_changed": True,
@@ -15891,7 +15973,13 @@ class Handler(BaseHTTPRequestHandler):
                         source_kept_reason = f"Left special source entries in place: {names}"
                         source_kind = "files"
                         log.warning("HARD DELETE %s; %s", rel, source_kept_reason)
-                    source_trash, error = move_aside(targets, journal)
+                    # Moving a directory across parents needs write access to the directory
+                    # itself. Keep read-only sources while still handling writable output.
+                    if days and any(not t.is_symlink() and t.is_dir() and not os.access(t, os.W_OK)
+                                    for t in targets):
+                        error = PermissionError(errno.EACCES, "Source directory is read-only")
+                    else:
+                        source_trash, error = move_aside(targets, journal)
                     if error is None:
                         source_staged = staged_entries(source_trash, lib_root, current)
                         if not staged_matches(source_trash, lib_root, source_staged):
@@ -16029,7 +16117,29 @@ class Handler(BaseHTTPRequestHandler):
 
             # Each staged target sits under a hidden name beside its own. On failure, restore
             # what remains before releasing the per-unit claim.
-            if source_trash:
+            if days and (source_trash or output_trash):
+                pending = []
+                for kind, moved, root, inventory in (
+                    ("source", source_trash, lib_root, source_staged),
+                    ("output", output_trash, out_root, output_staged),
+                ):
+                    if moved and not staged_matches(moved, root, inventory):
+                        if not restore_failed(source_trash, output_trash):
+                            self._send(409, SOURCE_CHANGED if kind == "source" else OUTPUT_CHANGED,
+                                       "application/json")
+                        return
+                    for original, hidden in moved.items():
+                        def remove(path=hidden, base=root, entries=inventory):
+                            remove_trashed(path, base, entries)
+                        pending.append((kind, original, hidden, remove))
+                outcome = trash_mod.stage(self.state, unit_state, pending, days=days)
+                if not outcome["ok"]:
+                    if not restore_failed(source_trash, output_trash):
+                        self._send(500, json.dumps(outcome).encode(), "application/json")
+                    return
+                source_removed = bool(source_trash)
+                settle_journal(journal, {**source_trash, **output_trash})
+            elif source_trash:
                 trashed_before = {str(lib_root / name) for name, identity in source_staged.items()
                                   if identity is not None}
                 error = None
@@ -16083,7 +16193,7 @@ class Handler(BaseHTTPRequestHandler):
                             self._send(failure[0], json.dumps(failure[1]).encode(), "application/json")
                         return
 
-            if output_trash:
+            if not days and output_trash:
                 try:
                     for trash in output_trash.values():
                         remove_trashed(trash, out_root, output_staged)
@@ -16355,7 +16465,7 @@ class Handler(BaseHTTPRequestHandler):
                 validated[key] = fold(match)
 
         # numbers: whole numbers inside the bounds (widened to fit the env value)
-        for key in ("backup_keep",
+        for key in ("backup_keep", "trash_retention_days",
                     "runtime_delta", "scan_interval", "nice", "watch_interval", "watch_per_cycle",
                     "wedge_reserve", "wedge_per_cycle", "wedge_per_day", "watch_max_unsatisfied",
                     "watch_max_incomplete", "manual_workers", "manual_queue_max", "index_max_age_days"):
@@ -17049,6 +17159,15 @@ class Handler(BaseHTTPRequestHandler):
             result["snapshots"] = files
             result["html"] = _restore_section(self.state, files)
             result["status"] = _backup_status(self.state, files)
+            self._send(200 if result["ok"] else 409, json.dumps(result).encode(), "application/json")
+            return
+        if path in ("/api/trash/restore", "/api/trash/purge"):
+            body = self._read_json()
+            if body is None:
+                return
+            action = trash_mod.restore if path.endswith("/restore") else trash_mod.purge
+            result = action(body.get("id"))
+            result["html"] = _trash_rows()
             self._send(200 if result["ok"] else 409, json.dumps(result).encode(), "application/json")
             return
         if path == "/api/settings":

@@ -252,6 +252,7 @@ class WebApi02bSlowRemovalOutsideTheLockTests(DeleteCase):
         return sorted(p.name for p in [*self.src.parent.iterdir(), *self.out_book.parent.iterdir()]
                       if p.name not in ("Book",))
 
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_the_lock_is_free_during_the_removal_and_when_the_answer_is_sent(self):
         real_rename, real_remove, real_send = web.os.rename, web.remove_trashed, web.Handler._send
         renamed_locked, free_while_removing, sent_locked = [], [], []

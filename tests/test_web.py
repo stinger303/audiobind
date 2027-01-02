@@ -303,6 +303,8 @@ class TestDeleteUI(unittest.TestCase):
         self.assertNotIn('id="ab-shelf"', page)
 
     def test_confirm_strip_warns_of_permanent_deletion(self):
+        self.addCleanup(setattr, CONFIG, "trash_retention_days", CONFIG.trash_retention_days)
+        CONFIG.trash_retention_days = 0
         page = render_with_details(self.state)
         # the warning leads with the permanence (fetched when Delete opens, P7), and the second step is
         # an explicit button
@@ -335,6 +337,8 @@ class TestDeleteHandler(unittest.TestCase):
         self.lib.mkdir()
         self.out.mkdir()
         self.state = State(self.root / "state")
+        self.addCleanup(setattr, CONFIG, "state_dir", CONFIG.state_dir)
+        CONFIG.state_dir = self.root / "state"
         self.saved = (CONFIG.library_root, CONFIG.output_root, CONFIG.web_port)
         CONFIG.library_root, CONFIG.output_root = self.lib, self.out
         CONFIG.web_port = 0

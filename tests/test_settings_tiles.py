@@ -240,7 +240,8 @@ class TestAccountAndAdvanced(SettingsCase):
 class TestTabSwitching(SettingsCase):
     def test_tabs_and_links_are_unchanged(self):
         self.assertEqual(web.SETTINGS_TABS, (("library", "Library"), ("watcher", "Watcher"),
-                                             ("account", "Account"), ("advanced", "Advanced")))
+                                             ("account", "Account"), ("advanced", "Advanced"),
+                                             ("trash", "Trash")))
         bar = self.page("account").split('aria-label="Settings sections">')[1].split("</nav>")[0]
         self.assertEqual(re.findall(r'href="([^"]+)"', bar), [f"/settings?tab={t}" for t in TABS])
 

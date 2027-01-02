@@ -80,6 +80,7 @@ class DeleteOwnershipTests(LiveServerCase):
         self.assertEqual(body["output"], "removed")
         self.assertFalse(folder.exists())
 
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_failed_output_removal_keeps_the_row_and_says_so(self):  # M1
         folder = self.out / "A" / "Book"
         touch(str(folder / "Book.m4b"), b"m4b")

@@ -210,6 +210,7 @@ class DeleteRegressionTests(LiveServerCase):
         self.assertIsNotNone(self.state.get(key))
         self.assertFalse(self.state.is_dismissed(key))
 
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_p0_09_manual_queue_cannot_claim_ingest_during_purge(self):
         key = "ingest:Book"
         output = self.out / "Book" / "Book.m4b"

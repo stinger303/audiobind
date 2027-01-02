@@ -193,6 +193,7 @@ class WebApi02cDeleteIntentIsDurableTests(DeleteCase):
         self.assertEqual(listing(self.out_book), ["Book.m4b"])
         self.assertFalse(self.journal().exists())
 
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_a_normal_delete_records_the_intent_before_removing_and_leaves_none_behind(self):
         seen = []
         real = web.remove_trashed

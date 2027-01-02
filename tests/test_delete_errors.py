@@ -21,6 +21,7 @@ def touch(path):
 
 
 class TestDeleteErrors(LiveServerCase):
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_error_text_with_quotes_and_backslashes_is_valid_json(self):
         touch(str(self.lib / "Author" / "Book" / "01.mp3"))
         self.state.save(audited_row(self.lib, UnitState(path="Author/Book", status="review")))
@@ -34,6 +35,7 @@ class TestDeleteErrors(LiveServerCase):
         self.assertIsNotNone(self.state.get("Author/Book"))
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions")
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_partial_delete_is_reported_and_the_row_is_kept(self):
         for part in (1, 2):
             touch(str(self.lib / "Author" / f"Foo Part {part}" / "01.mp3"))
@@ -83,6 +85,7 @@ class TestDeleteErrors(LiveServerCase):
             return real(trash, root, entries)
         return remove
 
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_partial_count_is_taken_from_the_staged_names(self):
         # 2026-12-19-web-7: the survivors sit under their hidden staging names until put_back, so
         # they must be counted there - counting the renamed-away originals reports "6 of 6".
@@ -103,6 +106,7 @@ class TestDeleteErrors(LiveServerCase):
         self.assertIsNotNone(self.state.get("Author//#foo"))
         self.assertTrue((out_book / "Foo.m4b").exists())
 
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_a_failure_before_any_removal_is_kept_not_partial(self):
         self._three_part_unit()
         with mock.patch.object(web, "remove_trashed", side_effect=self._fail_on_call(1)):
@@ -117,6 +121,7 @@ class TestDeleteErrors(LiveServerCase):
                              ["01.mp3", "02.mp3"])
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions")
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_permission_denied_is_reported_separately_from_read_only(self):
         src = self.lib / "Author" / "Book"
         touch(str(src / "01.mp3"))
@@ -131,6 +136,7 @@ class TestDeleteErrors(LiveServerCase):
         self.assertIn("permission", body["source_kept_reason"])
         self.assertNotIn("read-only", body["source_kept_reason"])
 
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_read_only_mount_says_read_only(self):
         touch(str(self.lib / "Author" / "Book" / "01.mp3"))
         self.state.save(audited_row(self.lib, UnitState(path="Author/Book", status="review")))

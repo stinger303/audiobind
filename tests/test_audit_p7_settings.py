@@ -20,7 +20,7 @@ except ImportError:
     from tests.test_settings_tabs import MARKERS, TabsCase, active_panel
 
 BUILDERS = {"library": "_library_tab", "watcher": "_watcher_tab", "advanced": "_advanced_tab",
-            "account": "_account_tab"}
+            "account": "_account_tab", "trash": "_trash_section"}
 
 
 class OnlyTheRequestedPanelIsBuilt(TabsCase):

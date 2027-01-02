@@ -627,7 +627,7 @@ check("series: after Want all, the panel says they are all wanted",
       "All 2 on your wishlist" in spage and 'data-on-click="abSeriesWantAll(this)"' not in spage)
 check("series: the wishlist lists them from the series", "Personal" in get("/discover/wishlist"))
 
-# ---- Settings (0.21.0-dev5: four tabs; each check reads the tab it belongs to, inside its visible panel)
+# ---- Settings (0.21.0-dev5: five tabs; each check reads the tab it belongs to, inside its visible panel)
 print("settings page:")
 
 
@@ -646,9 +646,13 @@ library_tab = active_panel(settings_page)
 account_page = get("/settings?tab=account")
 account_tab = active_panel(account_page)
 advanced_tab = active_panel(get("/settings?tab=advanced"))
+trash_tab = active_panel(get("/settings?tab=trash"))
+check("settings: Trash retention and empty state",
+      'data-setting="trash_retention_days"' in trash_tab and "Trash is empty." in trash_tab)
 tab_bar = settings_page.split('<nav class="chips ab-tabs" aria-label="Settings sections">')[1].split("</nav>")[0]
-check("settings: the tab bar lists Library, Watcher, Account, Advanced in order, Library marked on by default",
-      re.findall(r'href="/settings\?tab=(\w+)"', tab_bar) == ["library", "watcher", "account", "advanced"]
+check("settings: the tab bar lists Library, Watcher, Account, Advanced, Trash in order",
+      re.findall(r'href="/settings\?tab=(\w+)"', tab_bar)
+      == ["library", "watcher", "account", "advanced", "trash"]
       and '<a class="chip on" href="/settings?tab=library" aria-current="page">Library</a>' in tab_bar
       and tab_bar.count(" on\"") == 1, tab_bar[:300])
 check("settings: ?tab=account marks Account and shows its panel",

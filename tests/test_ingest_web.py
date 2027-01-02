@@ -108,9 +108,10 @@ class TestIngestRows(IngestWebCase):
         self.assertNotIn(">Remove from library</button>", library_row)
         self.assertNotIn('data-source="ingest"', library_row)
         self.assertEqual(library_row.count('data-source="library"'), 1)  # the row only
-        self.assertIn("This permanently ", web.delete_preflight(self.state, "Author/Book")["summary"])
+        self.assertIn("Library Book goes to Trash",
+                      web.delete_preflight(self.state, "Author/Book")["summary"])
 
-    def test_ux5_ingest_delete_of_a_published_copy_is_permanent_and_names_the_source(self):
+    def test_ux5_ingest_delete_trashes_the_published_copy_and_names_the_source(self):
         """2026-12-17-ux-5: deleting a watch-folder book's converted copy deletes published audio. The
         preflight must say so (the modal's button reads DELETE PERMANENTLY from it) and name the source
         files that stay."""
@@ -121,8 +122,8 @@ class TestIngestRows(IngestWebCase):
                                               output=str(folder / "Project Hail Mary.m4b"))))
         found = web.delete_preflight(self.state, KEY)
         self.assertIs(found["deletes_files"], True)
-        self.assertIn("This permanently deletes Project Hail Mary", found["summary"])
-        self.assertIn("This cannot be undone.", found["summary"])
+        self.assertIn("Project Hail Mary goes to Trash", found["summary"])
+        self.assertIn("Restore deleted files for 7 days from Settings → Trash.", found["summary"])
         source = str(self.ingest_root / TORRENT)
         self.assertIn(f"Your source files in {source} stay untouched", found["summary"])
 

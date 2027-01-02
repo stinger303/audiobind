@@ -87,6 +87,7 @@ class DeleteStopsWhenARollbackFailsTests(DeleteCase):
             status, body = self.delete()
         self.assert_stopped(status, body)
 
+    @mock.patch("audiobind.config.CONFIG.trash_retention_days", 0)
     def test_a_refused_purge_with_an_undo_failing_stops_the_delete(self):
         real_remove, real_rename = web.remove_trashed, web.os.rename
 
