@@ -45,7 +45,8 @@ class SplitStoreTest(unittest.TestCase):
         self.assertIsNone(self.state.get_split("Pack"))
 
     def test_empty_groups_are_not_stored(self):
-        self.state.save_split("Pack", SOURCE_LIBRARY, [{"name": "", "files": ["a"]}, {"name": "B", "files": []}])
+        blank = [{"name": "", "files": ["a"]}, {"name": "B", "files": []}]
+        self.state.save_split("Pack", SOURCE_LIBRARY, blank)
         self.assertEqual(self.state.get_split("Pack")["groups"], [])
 
     def test_survives_reopening(self):

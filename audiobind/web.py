@@ -15864,7 +15864,10 @@ class Handler(BaseHTTPRequestHandler):
         if found is None:
             return
         _row, unit = found
-        groups = split_groups(unit.files, lambda path: pipeline_mod.probe_tags(pipeline_mod.media_path(unit, path)), unit)
+        def tags(path):
+            return pipeline_mod.probe_tags(pipeline_mod.media_path(unit, path))
+
+        groups = split_groups(unit.files, tags, unit)
         shown = []
         for name, files in groups or []:
             seconds = 0.0

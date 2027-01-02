@@ -54,7 +54,8 @@ class DetectorTest(unittest.TestCase):
         self.assertEqual([g[0] for g in got], ["Hero", "Well"])
 
     def test_filename_runs(self):
-        names = [f"Mistborn 0{b} - {t} - ch0{c}.mp3" for b, t in ((1, "Hero"), (2, "Well")) for c in (3, 1, 2)]
+        books = ((1, "Hero"), (2, "Well"))
+        names = [f"Mistborn 0{b} - {t} - ch0{c}.mp3" for b, t in books for c in (3, 1, 2)]
         got = units.split_groups(self.files(*names), reader({}))
         self.assertEqual([g[0] for g in got], ["Mistborn 01 - Hero", "Mistborn 02 - Well"])
         self.assertEqual([os.path.basename(f) for f in got[0][1]],

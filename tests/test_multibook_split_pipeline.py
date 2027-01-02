@@ -41,7 +41,8 @@ class AuditHookTests(unittest.TestCase):
         with (
             mock.patch.object(CONFIG, "library_root", pathlib.Path("/b")),
             mock.patch.object(pipeline, "probe",
-                              return_value=Probe(duration=hours * 3600 if ok else 0.0, codec="mp3", channels="2")),
+                              return_value=Probe(duration=hours * 3600 if ok else 0.0, codec="mp3",
+                                               channels="2")),
             mock.patch.object(pipeline, "probe_tags", side_effect=read),
             mock.patch.object(matching, "match_unit", return_value=match or matching.Match()),
             mock.patch.object(catalog, "chapters", return_value=[]),
@@ -95,7 +96,8 @@ class AuditHookTests(unittest.TestCase):
             units.Part(name="Disc 2", files=[f"/b/Pack/Disc 2/{n}" for n in WELL])])
         with (
             mock.patch.object(CONFIG, "library_root", pathlib.Path("/b")),
-            mock.patch.object(pipeline, "probe", return_value=Probe(duration=3600.0, codec="mp3", channels="2")),
+            mock.patch.object(pipeline, "probe",
+                              return_value=Probe(duration=3600.0, codec="mp3", channels="2")),
             mock.patch.object(pipeline, "probe_tags", side_effect=album_tags) as reads,
             mock.patch.object(matching, "match_unit", return_value=matching.Match()),
         ):

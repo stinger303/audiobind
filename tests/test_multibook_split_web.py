@@ -31,7 +31,8 @@ class SplitWebCase(LiveServerCase):
         for name in HERO + WELL:
             touch(str(self.lib / "Author" / "Pack" / name))
         for patch in (
-            mock.patch.object(pipeline, "probe", return_value=Probe(duration=3600.0, codec="mp3", channels="2")),
+            mock.patch.object(pipeline, "probe",
+                              return_value=Probe(duration=3600.0, codec="mp3", channels="2")),
             mock.patch.object(pipeline, "probe_tags", side_effect=album_tags),
         ):
             patch.start()
@@ -60,7 +61,8 @@ class ButtonTests(SplitWebCase):
         self.assertNotIn(BUTTON, self.detail("Author/Solo"))
 
     def test_not_once_the_folder_has_a_stored_split(self):
-        self.state.save_split(ROW, SOURCE_LIBRARY, [dict(name="Hero", files=HERO), dict(name="Well", files=WELL)])
+        both = [dict(name="Hero", files=HERO), dict(name="Well", files=WELL)]
+        self.state.save_split(ROW, SOURCE_LIBRARY, both)
         self.assertNotIn(BUTTON, self.detail())
 
     def test_not_on_a_book_of_a_split_folder(self):
@@ -110,14 +112,16 @@ class ConfirmTests(SplitWebCase):
         status, body = self.post({"action": "split", "path": ROW, "groups": self.groups()})
         self.assertEqual((status, body["split"]), (200, 2))
         stored = self.state.get_split(ROW, SOURCE_LIBRARY)
-        self.assertEqual((stored["origin"], [g["name"] for g in stored["groups"]]), ("owner", ["Hero", "The Well"]))
+        self.assertEqual((stored["origin"], [g["name"] for g in stored["groups"]]),
+                         ("owner", ["Hero", "The Well"]))
         self.assertIsNone(self.state.get(ROW))
 
     def test_the_stored_split_makes_the_next_discovery_emit_the_books(self):
         self.post({"action": "split", "path": ROW, "groups": self.groups()})
         found = units.apply_splits(units.discover_units(self.lib, []), self.state.all_splits(), self.lib)[0]
         self.assertEqual(sorted(u.rel_path for u in found),
-                         [f"{ROW}{units.BUCKET_SEPARATOR}book:hero", f"{ROW}{units.BUCKET_SEPARATOR}book:the-well"])
+                         [f"{ROW}{units.BUCKET_SEPARATOR}book:hero",
+                          f"{ROW}{units.BUCKET_SEPARATOR}book:the-well"])
 
     def test_no_media_is_written(self):
         before = sorted(str(p) for p in self.lib.rglob("*"))
