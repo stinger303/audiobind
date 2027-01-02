@@ -506,6 +506,8 @@ button.ab-kebab:hover, button.ab-kebab[aria-expanded="true"]{color:var(--ab-text
 .ab-cov-ini{user-select:none;pointer-events:none}
 .ab-cov-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 .ab-cov-img.ab-gone{display:none}
+.ab-art{width:132px;flex:none;font-size:13px;overflow-wrap:anywhere}
+.ab-art .ab-retry-cover{margin-top:6px;padding:4px;font-size:13px;height:auto;white-space:normal}
 .ab-cov.ab-cov-big{width:132px;border-radius:8px;font-size:37px}
 .ab-books[data-view="table"] .ab-covcell .ab-cov{width:34px;height:34px}
 .ab-seriescell{font-size:13px;color:var(--ab-text3)}
@@ -1260,6 +1262,7 @@ a.ab-series-tile:focus-visible{outline:2px solid var(--ab-accent-bright);outline
   .ab-bookwin{padding:12px}
   .ab-bookwin-dialog{max-height:calc(100vh - 24px)}
   .ab-bw-head{flex-wrap:wrap;gap:14px}
+  .ab-art{width:88px}
   .ab-bw-head .ab-cov.ab-cov-big{width:88px;font-size:26px}
   .ab-bw-actions .ab-bw-delete{margin-left:0}
   /* P8, wishlist rows (the only .ab-disc-row with data-status). The cover, the pill and the actions do not
@@ -3198,7 +3201,51 @@ function abEditAsin(btn) {
   location.href = '/?status=' + encodeURIComponent(el.dataset.status || '') +
     '&q=' + encodeURIComponent(path) + '&open=' + encodeURIComponent(path);
 }
+document.addEventListener('load', function (event) {
+  const img = event.target;
+  if (!img.matches || !img.matches('.ab-art img')) return;
+  img.classList.remove('ab-gone');
+  const action = img.closest('.ab-art').querySelector('.ab-cover-action');
+  if (!img.dataset.manual) action.hidden = true;
+}, true);
+
+async function abRetryCover(btn) {
+  if (btn.hasAttribute('aria-disabled')) return;
+  const img = btn.closest('.ab-art').querySelector('img');
+  const note = btn.nextElementSibling;
+  btn.setAttribute('aria-disabled', 'true');
+  img.dataset.manual = '1';
+  img.loading = 'eager';
+  note.textContent = 'Checking…';
+  try {
+    const response = await fetch('/api/cover/retry', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({asin:btn.dataset.cover})
+    });
+    const data = await response.json();
+    if (!response.ok || !data.src) {
+      note.textContent = data.error || 'Cover unavailable. Check the edition in Match.';
+      btn.removeAttribute('aria-disabled');
+      return;
+    }
+    img.src = data.src + '&retry=' + Date.now();
+    await img.decode();
+    img.classList.remove('ab-gone');
+    btn.textContent = 'Cover updated';
+    btn.removeAttribute('aria-label');
+    note.textContent = '';
+  } catch {
+    note.textContent = 'Could not load the cover. Try again later.';
+    btn.removeAttribute('aria-disabled');
+  }
+}
 function abCoverFail(img) {
+  const art = img.closest('.ab-art');
+  if (art) {
+    art.querySelector('.ab-cover-action').hidden = false;
+    img.classList.add('ab-gone');
+    if (img.dataset.manual) return;
+  }
   // A new book's cover is downloaded in the background on its first request, so that request 404s
   // (covers.on_disk). Ask again a few times, widening the gap, instead of hiding the image at once.
   const tried = Number(img.dataset.covTry || 0);
@@ -3207,7 +3254,7 @@ function abCoverFail(img) {
     if (!img.dataset.covSrc) img.dataset.covSrc = img.getAttribute('src') || '';
     const base = img.dataset.covSrc;
     setTimeout(function () {
-      if (!img.isConnected || !base) return;
+      if (!img.isConnected || !base || img.dataset.manual) return;
       img.setAttribute('src', base + (base.indexOf('?') >= 0 ? '&' : '?') + 'r=' + (tried + 1));
     }, [600, 1200, 2000, 3000, 4000, 6000][tried] || 6000);
     return;
@@ -5955,7 +6002,7 @@ def _tile_title(unit) -> str:
     return unit.title or (unit.path or "").rstrip("/").rsplit("/", 1)[-1]
 
 
-def cover_tile(unit, big: bool = False) -> str:
+def cover_tile(unit, big: bool = False, pin: str = "") -> str:
     """LIBRARY-REDESIGN: the cover, or a gradient tile with the book's initials - never a broken image.
 
     The tile is chosen from the title alone (crc32), so the same book always gets the same tile. A
@@ -5965,13 +6012,27 @@ def cover_tile(unit, big: bool = False) -> str:
     tile = zlib.crc32(title.strip().lower().encode()) % COVER_TILES
     initials = _html(cover_initials(title))
     cls = f"ab-cov ab-tile-{tile}" + (" ab-cov-big" if big else "")
-    src = cover_src(unit)
+    src = asin_cover_src(pin, THUMB_LIBRARY) if pin and not unit.output else cover_src(unit)
     img = ""
     if src:
         alt = _attr(f"cover of {unit.title or unit.path}")
         img = (f'<img class="ab-cov-img" src="{src}" alt="{alt}" loading="lazy" decoding="async" '
                'width="300" height="300" data-on-error="abCoverFail(this)">')
-    return f'<div class="{cls}"><span class="ab-cov-ini" aria-hidden="true">{initials}</span>{img}</div>'
+    art = f'<span class="ab-cov-ini" aria-hidden="true">{initials}</span>{img}'
+    tile_html = f'<div class="{cls}">{art}</div>'
+    if not big:
+        return tile_html
+    asin = pin or unit.asin
+    action = "Match this book to get its ASIN first."
+    if asin:
+        action = (
+            f'<button type="button" class="ab-retry-cover" data-cover="{_attr(asin)}" '
+            f'aria-label="Retry cover for {_attr(unit.title or unit.path)}" '
+            'data-on-click="abRetryCover(this)">Retry cover</button>'
+        )
+    hidden = " hidden" if src else ""
+    return (f'<div class="ab-art">{tile_html}<div class="ab-cover-action"{hidden}>{action}'
+            '<div role="status"></div></div></div>')
 
 
 def status_pill(status: str) -> str:
@@ -12696,6 +12757,7 @@ ROUTE_SCOPES = {
     "/api/credentials/revoke": auth_mod.OWNER,
     # library, control and settings
     "/api/recheck-failed": "write",
+    "/api/cover/retry": "write",
     "/api/unit": "write",  # and /api/unit/<anything>, see route_scope()
     "/api/backup/now": "write",
     "/api/backup/restore": "write",
@@ -13261,7 +13323,7 @@ def render_detail(state, unit) -> str:
     )
     head = (
         '<header class="ab-bw-head">'
-        + cover_tile(unit, big=True)
+        + cover_tile(unit, big=True, pin=asin_pin)
         + '<div class="ab-bw-headmain">'
         + f'<h2 class="ab-bw-title">{_html(unit.title or unit.path)}</h2>'
         + f'<p class="ab-bw-author">{_html(unit.author or "") or DASH}</p>'
@@ -18263,6 +18325,15 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_credentials(revoke=path.endswith("/revoke"))
             return
         # B10: the path segment, never a bare prefix - /api/units is another route's name
+        if path == "/api/cover/retry":
+            body = self._read_json()
+            if body is None:
+                return
+            asin = body.get("asin")
+            image, error = covers_mod.retry_cover(self.state, asin)
+            result = {"error": error} if error else {"src": asin_cover_src(image.stem, THUMB_LIBRARY)}
+            self._send(409 if error else 200, json.dumps(result).encode(), "application/json")
+            return
         if path == "/api/recheck-failed":
             self._handle_failed_checks()
             return

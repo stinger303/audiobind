@@ -208,7 +208,7 @@ def may_fetch(state: State, asin: str) -> bool:
     )
 
 
-def fetch_by_asin(state: State, asin: str) -> Path | None:
+def fetch_by_asin(state: State, asin: str, *, retry: bool = False) -> Path | None:
     """Return a cached cover for this ASIN, downloading it once if we have never tried."""
     if not valid_asin(asin):
         return None
@@ -218,7 +218,7 @@ def fetch_by_asin(state: State, asin: str) -> Path | None:
         return path  # served from disk forever after
     if not may_fetch(state, asin):
         return None
-    if _miss_is_fresh(asin):
+    if not retry and _miss_is_fresh(asin):
         return None
     try:
         cache_dir().mkdir(parents=True, exist_ok=True)
@@ -228,6 +228,8 @@ def fetch_by_asin(state: State, asin: str) -> Path | None:
     if catalog.download(stored_image_url(state, asin), str(temp)):
         try:
             temp.replace(path)
+            if retry:
+                _miss_path(asin).unlink(missing_ok=True)
             maybe_prune(state)
             return path
         except OSError:
@@ -238,6 +240,28 @@ def fetch_by_asin(state: State, asin: str) -> Path | None:
         pass
     _record_miss(asin)
     return None
+
+
+def retry_cover(state: State, asin: str) -> tuple[Path | None, str]:
+    """Share the normal serial download queue, bypassing only this book's negative cache."""
+    if not isinstance(asin, str) or not valid_asin(asin) or not state.has_asin(asin.strip().upper()):
+        return None, "Unknown ASIN. Check the edition in Match."
+    done = threading.Event()
+    result = None
+
+    def refresh():
+        nonlocal result
+        try:
+            result = fetch_by_asin(state, asin, retry=True)
+        finally:
+            done.set()
+
+    series.REFRESHER.warm(refresh)
+    if not done.wait(45):
+        return None, "The cover is still queued. Check again in a minute."
+    if result is None:
+        return None, "Could not fetch this cover. Check the edition in Match or try again later."
+    return result, ""
 
 
 def request_warm(state: State, asin: str) -> bool:

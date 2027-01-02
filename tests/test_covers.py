@@ -65,6 +65,32 @@ class CoverBase(unittest.TestCase):
 
 
 class TestCoverCache(CoverBase):
+    def test_retry_bypasses_only_one_miss(self):
+        a, b = "B005EHN61O", "B005EHN61P"
+        self.fake_download(ok=False)
+        for asin in (a, b):
+            self.known(asin)
+            self.assertIsNone(covers.fetch_by_asin(self.state, asin))
+        self.assertIn("Match", covers.retry_cover(self.state, a)[1])
+        self.fake_download()
+        image, reason = covers.retry_cover(self.state, a)
+        self.assertEqual(reason, "")
+        self.assertEqual(image.read_bytes(), JPEG)
+        self.assertIsNone(covers.fetch_by_asin(self.state, b))
+        self.assertEqual(len(self.downloads), 4)
+
+    def test_retry_markup(self):
+        book = UnitState(path="A", status="review", title="A Book")
+        tile = web.cover_tile(book, big=True)
+        self.assertIn("Match this book to get its ASIN first.", tile)
+        self.assertNotIn("Retry cover", tile)
+        pinned = web.cover_tile(book, big=True, pin="B005EHN61O")
+        self.assertIn('aria-label="Retry cover for A Book"', pinned)
+        self.assertEqual(web.route_scope("POST", "/api/cover/retry"), "write")
+        self.assertIn("img.src = data.src + '&retry='", web.SCRIPT)
+        self.assertIn("await img.decode();", web.SCRIPT)
+        self.assertIn("note.textContent = data.error", web.SCRIPT)
+
     def test_asin_is_validated_before_touching_the_filesystem(self):
         self.assertTrue(covers.valid_asin("B005EHN61O"))
         self.assertFalse(covers.valid_asin("../../etc/passwd"))
