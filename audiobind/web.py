@@ -13598,7 +13598,7 @@ def delete_revision(unit) -> str:
 
         def read_output():
             folder = published.parent.resolve()
-            if folder == Path(CONFIG.output_root).resolve() or not folder.is_dir():
+            if Path(CONFIG.output_root).resolve() not in folder.parents or not folder.is_dir():
                 return {published.name: pipeline_mod.file_identity(published)}
             return {name: pipeline_mod.file_identity(folder / name)
                     for name in pipeline_mod.folder_files(folder)}
