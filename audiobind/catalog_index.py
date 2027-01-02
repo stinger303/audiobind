@@ -772,11 +772,13 @@ def _discard_leftovers(*paths: Path) -> None:
         _discard(*paths)
 
 
-def _commit(meta: dict) -> None:
+def _commit(meta: dict, *, rotate: bool = True) -> None:
     """Swap the verified, unpacked index in. The live file is replaced atomically; the compressed copy it
-    came from becomes the one rollback copy and the one before that is deleted."""
+    came from becomes the one rollback copy and the one before that is deleted. ``rotate=False`` (the same
+    release fetched again over a damaged live file) replaces the compressed copy and leaves the rollback
+    copy alone."""
     moves = [(_tmp_path(), db_path())]
-    if _gz_path().exists():
+    if rotate and _gz_path().exists():
         moves.append((_gz_path(), _prev_path()))
     moves.append((_part_path(), _gz_path()))
     _install(moves, meta)
@@ -828,10 +830,15 @@ def _refresh_locked(current: dict, now: float) -> dict:
     if not found:
         raise ValueError("the checksum file has no sha256 in it")
     expected = found.group(0).lower()
-    live_ok = db_path().is_file()
-    if live_ok and current.get("sha256") == expected:
+    # a matching record only vouches for the bytes it was written for: a truncated or damaged live file of the
+    # same release is fetched again (2026-12-30-matching-10), not reported current while lookups find nothing
+    live_problem = validate(db_path()) if db_path().is_file() else "absent"
+    same_release = current.get("sha256") == expected
+    if same_release and not live_problem:
         _write_current({**current, "checked_at": now})
         return _result("current", f"already current ({current.get('tag') or 'latest'})")
+    if same_release and live_problem != "absent":
+        log.warning("catalog index: the installed copy is not usable (%s); fetching it again", live_problem)
     if current.get("skip_sha") == expected:
         _write_current({**current, "checked_at": now})
         return _result("current", "already current (that release was rolled back; waiting for a newer one)")
@@ -865,10 +872,16 @@ def _refresh_locked(current: dict, now: float) -> dict:
         log.warning("catalog index: downloaded file refused: %s", problem)
         return _result("failed", "failed: the downloaded file is not a usable index "
                                  f"({problem}); the existing index was kept")
+    # reinstalling the release already recorded keeps the one real previous copy (and its record) for rollback
+    reinstall = actual == current.get("sha256")
+    prev = current.get("prev") if reinstall else (
+        {k: current.get(k) for k in ("tag", "sha256", "size")} if current.get("sha256") else None)
     meta = {"tag": src["tag"], "sha256": actual, "size": total, "fetched_at": now, "checked_at": now,
-            "prev": {k: current.get(k) for k in ("tag", "sha256", "size")} if current.get("sha256") else None}
+            "prev": prev}
+    if reinstall and current.get("skip_sha"):
+        meta["skip_sha"] = current["skip_sha"]
     _set_progress(phase="installing")
-    _commit(meta)
+    _commit(meta, rotate=not reinstall)
     return _result("downloaded", f"downloaded {total / 1e6:.1f} MB ({src['tag'] or 'latest'})",
                    mb=round(total / 1e6, 1))
 

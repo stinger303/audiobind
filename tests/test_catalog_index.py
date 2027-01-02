@@ -529,6 +529,42 @@ class TestRefresh(IndexCase):
         self.assertIn("already current", result["message"])
         self.assertFalse(net.downloaded())
 
+    def test_a_damaged_live_file_of_the_same_release_is_fetched_again(self):
+        """2026-12-30-matching-10: the record's checksum still matches upstream, but the live file was
+        truncated; "Update index now" reinstalls it instead of reporting it current."""
+        self.run_refresh(FakeNet(self.gz1, tag="one"), force=True)
+        self.run_refresh(FakeNet(self.gz2, tag="two"), force=True)
+        data = catalog_index.db_path().read_bytes()
+        catalog_index.db_path().write_bytes(data[:len(data) // 3])
+        catalog_index.reset()
+        with self.assertLogs("audiobind", level="WARNING"):
+            self.assertEqual(catalog_index.lookup(title="Brand New Book"), [])
+        net = FakeNet(self.gz2, tag="two")
+        with self.assertLogs("audiobind", level="WARNING") as logged:
+            result = self.run_refresh(net, force=True)
+        self.assertEqual((result["ok"], result["outcome"]), (True, "downloaded"), result)
+        self.assertTrue(net.downloaded())
+        self.assertTrue(any("not usable" in r.getMessage() for r in logged.records))
+        self.assertEqual(catalog_index.db_path().read_bytes(), self.src2.read_bytes())
+        self.assertEqual(catalog_index.lookup(title="Brand New Book")[0]["work_id"], "w-new")
+        # the rollback copy is still the release before, not a second copy of this one
+        self.assertEqual(self.dir_files(), KEPT_WITH_PREVIOUS)
+        self.assertEqual((catalog_index.index_dir() / "meta.sqlite.gz.prev").read_bytes(), self.gz1)
+        self.assertEqual(catalog_index._read_current()["prev"]["sha256"], sha(self.gz1))
+        self.assertEqual(catalog_index.rollback()["outcome"], "downloaded")
+        self.assertEqual(catalog_index.db_path().read_bytes(), self.src.read_bytes())
+
+    def test_a_damaged_first_release_is_fetched_again_with_no_rollback_copy_made(self):
+        self.run_refresh(FakeNet(self.gz1), force=True)
+        catalog_index.db_path().write_bytes(b"not a database " * 300)
+        catalog_index.reset()
+        with self.assertLogs("audiobind", level="WARNING"):
+            result = self.run_refresh(FakeNet(self.gz1), force=True)
+        self.assertEqual(result["outcome"], "downloaded", result)
+        self.assertEqual(self.dir_files(), ["current.json", "meta.sqlite", "meta.sqlite.gz"])
+        self.assertIsNone(catalog_index._read_current()["prev"])
+        self.assertEqual(len(catalog_index.lookup(asin="B0KILLFLR1")), 1)
+
     def test_at_most_one_check_per_max_age(self):
         self.run_refresh(FakeNet(self.gz1), force=True)
         net = FakeNet(self.gz2)
