@@ -9024,6 +9024,33 @@ function abAbsPreview() {
     fb.textContent = 'could not reach the daemon';
   });
 }
+let abRestoreTrigger = null;
+function abRestoreAsk(btn) {
+  abRestoreTrigger = btn;
+  document.getElementById('ab-modal-title').textContent = 'Restore ' + btn.dataset.name + '?';
+  document.getElementById('ab-modal-warning').textContent =
+    'The live database stays unchanged now. On the next start, Audiobind will snapshot the current ' +
+    'database first, then replace it with this copy. The staged restore expires in 7 days.';
+  document.getElementById('ab-modal-confirm').textContent = 'Stage restore';
+  document.getElementById('ab-modal').hidden = false;
+  if (typeof abInertSync === 'function') abInertSync();
+  document.getElementById('ab-modal-cancel').focus();
+}
+async function abRestore(name) {
+  const fb = document.getElementById('ab-snapshot-feedback');
+  fb.textContent = name ? 'Checking snapshot…' : 'Cancelling restore…';
+  try {
+    const response = await fetch('/api/backup/restore' + (name ? '' : '/cancel'), {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})
+    });
+    if (response.status === 401) { location.href = '/login'; return; }
+    const result = await response.json();
+    if (result.html) document.getElementById('ab-restore').innerHTML = result.html;
+    fb.textContent = result.ok ? '' : result.error;
+  } catch {
+    fb.textContent = 'Refresh Settings to check the staged restore before restarting.';
+  }
+}
 let abAbsTrigger = null;
 function abAbsAsk() {
   if (!abAbsPlanId) return;
@@ -9039,12 +9066,25 @@ function abAbsAsk() {
 }
 function abModalCancel() {
   if (document.getElementById('ab-modal-confirm').disabled) return;
+  if (abRestoreTrigger) {
+    document.getElementById('ab-modal').hidden = true;
+    if (typeof abInertSync === 'function') abInertSync();
+    abRestoreTrigger.focus();
+    abRestoreTrigger = null;
+    return;
+  }
   document.getElementById('ab-abs-preview').disabled = false;
   document.getElementById('ab-modal').hidden = true;
   if (typeof abInertSync === 'function') abInertSync();  // F12: before focus goes back
   if (abAbsTrigger) abAbsTrigger.focus();
 }
 function abModalConfirm() {
+  if (abRestoreTrigger) {
+    const name = abRestoreTrigger.dataset.name;
+    abModalCancel();
+    abRestore(name);
+    return;
+  }
   const planId = abAbsPlanId;
   if (!planId) return;
   abAbsPlanId = null;
@@ -9325,6 +9365,7 @@ async function abSnapshotNow() {
       headers:{'Content-Type':'application/json'}, body:'{}'});
     if (response.status === 401) { location.href = '/login'; return; }
     const result = await response.json();
+    if (result.html) document.getElementById('ab-restore').innerHTML = result.html;
     if (result.status) document.getElementById('ab-backup-status').textContent = result.status;
     fb.textContent = result.ok ? 'Saved ' + result.file : result.error;
   } catch {
@@ -9732,6 +9773,37 @@ def _scan_dry_switch(preview: bool) -> str:
 _BACKUP_HELP = "Check free space and write permissions in the state folder."
 
 
+def _restore_section(state, files):
+    def when(at):
+        return time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(at))
+
+    pending = backups.pending_restore()
+    last = state.get_meta("restore_last")
+    parts = []
+    if pending:
+        parts.append(
+            '<p role="status">Restore staged: restart Audiobind to apply it. '
+            f'Staged {when(pending["staged_at"])}, expires {when(pending["expires_at"])}. '
+            f'{_html(pending["source_name"])} '
+            '<button type="button" class="btn" data-on-click="abRestore()">Cancel staged restore</button></p>'
+        )
+    if last:
+        if last["ok"]:
+            message = (f'Database restored from {last["file"]} at {when(last["at"])}. '
+                       f'Previous database kept as {last["pre_restore"]}.')
+        elif last.get("skipped"):
+            message = f'Restore skipped: {last["skipped"]}. Stage a snapshot again.'
+        else:
+            message = last["error"]
+        parts.append("<p>" + _html(message) + "</p>")
+    for item in files:
+        name = item["name"]
+        parts.append(f'<p>{_html(name)} ({item["size"] / 1024:,.1f} KiB) '
+                     f'<button type="button" class="btn" data-name="{_attr(name)}" '
+                     'data-on-click="abRestoreAsk(this)">Restore</button></p>')
+    return "".join(parts)
+
+
 def _backup_status(state, files) -> str:
     last = state.get_meta("backup_last")
     failure = state.get_meta("backup_last_error")
@@ -9814,6 +9886,7 @@ def _library_tab(state, books: int, fields: dict[str, str]) -> str:
         + '<section id="ab-backups"><h3>Backups</h3>'
         + fields["backup_enabled"] + fields["backup_keep"] + _tile_save("ab-backups")
         + '<p id="ab-backup-status">' + _html(_backup_status(state, backups.list_snapshots())) + '</p>'
+        + '<div id="ab-restore">' + _restore_section(state, backups.list_snapshots()) + '</div>'
         + '<button type="button" class="btn" id="ab-snapshot" data-on-click="abSnapshotNow()">'
         'Snapshot now</button> <span id="ab-snapshot-feedback" role="status"></span></section>'
         + render_optional("library", "match threshold, edition tolerance, Hardcover evidence, reset",
@@ -11699,6 +11772,8 @@ POST_ONLY_ROUTES = {
     "/api/credentials/revoke": "revoking a credential is a POST",
     "/api/unit": "unit actions are a POST",
     "/api/backup/now": "snapshots require a POST",
+    "/api/backup/restore": "snapshots require a POST",
+    "/api/backup/restore/cancel": "snapshots require a POST",
     "/api/settings": "settings are saved with a POST",
     "/api/series/prefer": "series preferences are saved with a POST",
     "/api/wishlist/remove": "this wishlist action is a POST",
@@ -11729,6 +11804,8 @@ ROUTE_SCOPES = {
     # library, control and settings
     "/api/unit": "write",  # and /api/unit/<anything>, see route_scope()
     "/api/backup/now": "write",
+    "/api/backup/restore": "write",
+    "/api/backup/restore/cancel": "write",
     "/api/settings": "write",
     "/api/series": "write",
     "/api/series/prefer": "write",
@@ -16942,6 +17019,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         # P1-5: settings, series and control match the whole normalised path, never a prefix - a
         # misspelled or retired route is a 404, not somebody else's valid action
+        if path in ("/api/backup/restore", "/api/backup/restore/cancel"):
+            body = self._read_json()
+            if body is None:
+                return
+            if path.endswith("/cancel"):
+                result = dict(ok=backups.cancel_pending())
+                if not result["ok"]:
+                    result["error"] = "Check state directory permissions and cancel again before restarting."
+            else:
+                result = backups.stage_restore(self.state, body.get("name"))
+            result["html"] = _restore_section(self.state, backups.list_snapshots())
+            self._send(200 if result["ok"] else 409, json.dumps(result).encode(), "application/json")
+            return
         if path == "/api/backup/now":
             if self._read_json() is None:
                 return
@@ -16957,6 +17047,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = dict(ok=False, error="Could not confirm the snapshot. " + _BACKUP_HELP)
             files = backups.list_snapshots()
             result["snapshots"] = files
+            result["html"] = _restore_section(self.state, files)
             result["status"] = _backup_status(self.state, files)
             self._send(200 if result["ok"] else 409, json.dumps(result).encode(), "application/json")
             return
