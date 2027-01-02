@@ -124,6 +124,16 @@ CREATE TABLE IF NOT EXISTS sessions (
     version    INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS blocked_releases (
+    asin TEXT NOT NULL, release_key TEXT NOT NULL, tracker_tid TEXT NOT NULL DEFAULT '',
+    torrent_hash TEXT NOT NULL DEFAULT '', release_name TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'manual', created_at REAL NOT NULL,
+    PRIMARY KEY (asin, release_key)
+);
+CREATE TABLE IF NOT EXISTS wishlist_candidates (
+    asin TEXT NOT NULL, tid TEXT NOT NULL, payload TEXT NOT NULL, seen_at REAL NOT NULL,
+    PRIMARY KEY (asin, tid)
+);
 CREATE TABLE IF NOT EXISTS wishlist (
     asin        TEXT PRIMARY KEY,
     title       TEXT NOT NULL,
@@ -2104,6 +2114,59 @@ class State:
         with self._lock:
             rows = self.connection.execute("SELECT torrent_hash FROM snatch_hashes").fetchall()
         return [r[0] for r in rows]
+
+    def block_release(self, asin, tracker_tid="", torrent_hash="", release_name="", reason="",
+                      source="manual") -> bool:
+        tid = str(tracker_tid or "").strip()
+        digest = str(torrent_hash or "").strip().lower()
+        if not asin or not (tid or digest):
+            return False
+        key = "tid:" + tid if tid else "hash:" + digest
+        with self._lock:
+            return self.connection.execute(
+                "INSERT OR IGNORE INTO blocked_releases "
+                "(asin, release_key, tracker_tid, torrent_hash, release_name, reason, source, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (asin, key, tid, digest, release_name, reason, source, time.time()),
+            ).rowcount == 1
+
+    def blocked_releases(self, asin) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self.connection.execute(
+                "SELECT * FROM blocked_releases WHERE asin = ? ORDER BY created_at", (asin,))]
+
+    def all_blocked_releases(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self.connection.execute(
+                "SELECT * FROM blocked_releases ORDER BY created_at")]
+
+    def unblock_release(self, asin, release_key) -> bool:
+        with self._lock:
+            return self.connection.execute(
+                "DELETE FROM blocked_releases WHERE asin = ? AND release_key = ?", (asin, release_key)
+            ).rowcount == 1
+
+    def release_blocked(self, asin, tracker_tid="", torrent_hash="") -> bool:
+        tid = str(tracker_tid or "").strip()
+        digest = str(torrent_hash or "").strip().lower()
+        return any((tid and tid == r["tracker_tid"]) or (digest and digest == r["torrent_hash"])
+                   for r in self.blocked_releases(asin))
+
+    def wishlist_candidates_put(self, asin, items):
+        seen = time.time()
+        with self._lock, self._txn():
+            self.connection.execute("DELETE FROM wishlist_candidates WHERE asin = ?", (asin,))
+            self.connection.executemany(
+                "INSERT OR IGNORE INTO wishlist_candidates VALUES (?, ?, ?, ?)",
+                [(asin, str(item["tid"]), json.dumps(dict(item, rank=i)), seen)
+                 for i, item in enumerate(items[:12])],
+            )
+
+    def wishlist_candidates(self, asin) -> list[dict]:
+        with self._lock:
+            items = [json.loads(r[0]) for r in self.connection.execute(
+                "SELECT payload FROM wishlist_candidates WHERE asin = ?", (asin,))]
+        return sorted(items, key=lambda item: item.pop("rank"))
 
     def wishlist_record_check(self, asin: str, note: str, miss: bool) -> int | None:
         """A search that changed nothing about a "wanted" row: store when it was checked and
