@@ -98,7 +98,7 @@ class TestRebuildAudit(RebuildFixture):
 
     def test_each_incomplete_field_is_flagged(self):
         variants = [{**META, "title": ""}, {**META, "authors": []}, {**META, "asin": " "},
-                    {**META, "chapters": []}, {**META, "duration": 0}, {**META, "duration": True}]
+                    {**META, "chapters": []}]
         for number, meta in enumerate(variants):
             with self.subTest(number=number):
                 self.book(f"inc{number}", meta=meta)
@@ -107,6 +107,13 @@ class TestRebuildAudit(RebuildFixture):
         # a JSON list is a different kind of broken: not an object at all
         self.book("list", meta="[1, 2]")
         self.assertEqual(self.problems(rebuildaudit.report(self.state), "list"), ["metadata_unreadable"])
+
+    def test_metadata_without_duration_is_complete(self):
+        # Audiobookshelf rewrites metadata.json and drops duration; the book still rebuilds
+        self.book("noduration", meta={k: v for k, v in META.items() if k != "duration"})
+        report = rebuildaudit.report(self.state)
+        self.assertEqual(self.problems(report, "noduration"), [])
+        self.assertEqual(report["counts"]["metadata_incomplete"], 0)
 
     def test_missing_m4b_skips_the_tag_check(self):
         self.book("Gone", m4b=False)

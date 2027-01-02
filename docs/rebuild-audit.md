@@ -21,7 +21,9 @@ verifies them after the fact. One of the loudest community pains, smallest build
 
 1. `metadata.json` exists in the book's output folder.
 2. It parses as a JSON object and carries: non-empty `title`, non-empty `authors` list,
-   non-empty `asin`, a `chapters` list with at least one entry, `duration` > 0.
+   non-empty `asin`, a `chapters` list with at least one entry. `duration` is not required:
+   Audiobookshelf rewrites `metadata.json` on its own scans and drops it (measured on the
+   live library, 2027-01-02: 553 of 555 files had no `duration`).
 3. `cover.jpg` exists and reads as an image with usable dimensions (reuse the cover-audit
    dimension reader; a missing or unreadable cover is one problem kind).
 4. The `.m4b` exists and `probe_tags` reports a non-empty `title` and `artist` tag.

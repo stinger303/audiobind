@@ -46,7 +46,8 @@ def _metadata_problem(folder: Path | None) -> str | None:
         return "metadata_unreadable"
     if not isinstance(data, dict):
         return "metadata_unreadable"
-    authors, chapters, duration = data.get("authors"), data.get("chapters"), data.get("duration")
+    authors, chapters = data.get("authors"), data.get("chapters")
+    # duration is not required: Audiobookshelf rewrites metadata.json on its own scans and drops it
     complete = (
         _text(data.get("title"))
         and isinstance(authors, list)
@@ -54,9 +55,6 @@ def _metadata_problem(folder: Path | None) -> str | None:
         and _text(data.get("asin"))
         and isinstance(chapters, list)
         and len(chapters) > 0
-        and isinstance(duration, (int, float))
-        and not isinstance(duration, bool)
-        and duration > 0
     )
     return None if complete else "metadata_incomplete"
 

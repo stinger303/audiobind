@@ -9,6 +9,7 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+- **0.26.19-dev14** — Rebuild audit no longer marks a book incomplete when `metadata.json` has no `duration`. Audiobookshelf drops that field on its own scans (553 of 555 files on the live library), which made the report flag nearly every book.
 - **0.26.19-dev13** — Check that every published book could rebuild without Audiobookshelf's database: `audiobind library rebuild`, or **Check library files** in Settings → Library. It only reads.
 - **0.26.19-dev12** — Retry a missing cover from the book window without reapplying the edition.
 - Keep the active book field and its hint above the phone keyboard.
