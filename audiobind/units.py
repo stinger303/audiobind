@@ -39,6 +39,10 @@ RESERVED_KEY_PREFIX = "ingest:"
 # buckets apart from one another and from the ambiguous historical hash keys.
 LITERAL_HASH_PREFIX = "././"
 BUCKET_SEPARATOR = "//#"
+#: AB-MULTIBOOK-SPLIT: the bucket of a book split out of a flat folder holding several books
+BOOK_BUCKET_PREFIX = "book:"
+#: a folder with more audio files than this is never split (and never tag-read for it)
+SPLIT_MAX_FILES = 400
 
 
 def split_unit_key(key: str) -> tuple[str, str, str]:
@@ -726,7 +730,8 @@ def _leaf_bucket_keys(leaf: dict) -> set[str]:
             _bucket_keys(prior_key, _part_base(leaf["name"], marker, norm))[1]}
 
 
-def bucket_present(root: str | Path, ignore: list[str], rel: str, *, loose: bool = True) -> bool | None:
+def bucket_present(root: str | Path, ignore: list[str], rel: str, *, loose: bool = True,
+                   split_files: list[str] | None = None) -> bool | None:
     """Whether a part folder (or loose part file) of the grouped unit keyed ``rel`` is still on disk.
 
     2026-12-23-matching-15: the shared parent of ``<parent>//#<bucket>`` outlives the books in it,
@@ -749,6 +754,18 @@ def bucket_present(root: str | Path, ignore: list[str], rel: str, *, loose: bool
     parent = _walked_dir(str(root), parts, ignore)
     if parent is None:
         return None
+    if bucket.startswith(BOOK_BUCKET_PREFIX):
+        # AB-MULTIBOOK-SPLIT: a book split out of a flat folder: its files are the stored group's,
+        # directly in the folder. Without the stored names nothing can be told.
+        if not split_files:
+            return None
+        files, failed = audio_listing(parent)
+        if failed is None:
+            return None
+        names = {os.path.basename(path) for path in files}
+        if names & set(split_files):
+            return True
+        return None if failed else False
     leaves = []
     try:
         with os.scandir(parent) as entries:
@@ -1165,3 +1182,188 @@ def looks_like_collection(unit: BookUnit, file_hours: list[float]) -> bool:
     elif 1 < unit.n_files <= 20 and shortest > COLLECTION_FILE_HOURS:
         return True
     return collection_name(unit.name if unit.key else os.path.basename(unit.path))
+
+
+# ------------------------------------------------------------------ splitting a multi-book folder
+# AB-MULTIBOOK-SPLIT (docs/multibook-split.md): one flat folder whose own files make up several
+# books becomes one unit per book. Files never move; each unit owns a slice of the folder's files.
+
+#: "CD1-05", "Disc 2 - 13": the disc and the track on it
+_DISC_TRACK_RE = re.compile(r"\b(?:cd|disc|disk)\s*\.?\s*(\d+)(?:\s*[-_.]\s*(\d+))?\b", re.I)
+#: "ch03", "Chapter 12", "Track 3", "Trk07"
+_CHAPTER_RE = re.compile(r"\b(?:chapter|chap|ch|track|trk)\s*\.?\s*[-_]?\s*(\d+)\b", re.I)
+_LEADING_NUMBER_RE = re.compile(r"^\s*(\d{1,4})(?:\s*[-_.)]\s*|\s+)")
+_TRAILING_NUMBER_RE = re.compile(r"[\s\-_.]+(\d{1,4})\s*$")
+_EDGE_SEPARATORS = " -_.,;:|/\\"
+
+
+def _strip_track_markers(stem: str) -> tuple[str, tuple[int, ...]]:
+    """``Mistborn 01 - Hero - ch03`` -> (``Mistborn 01 - Hero``, (3,)): the name without its
+    track / chapter / disc markers, and the numbers they carried (the file's place in its book).
+
+    A number in the middle of the name is the book's own ("Mistborn 01") and stays. A bare number
+    is taken as the track only at the very start ("01 - Hero") or, failing that, the very end.
+    """
+    numbers: list[int] = []
+
+    def take(match: re.Match) -> str:
+        numbers.extend(int(g) for g in match.groups() if g)
+        return " "
+
+    text = _DISC_TRACK_RE.sub(take, stem)
+    text = _CHAPTER_RE.sub(take, text)
+    if not numbers:
+        lead = _LEADING_NUMBER_RE.match(text)
+        if lead:
+            numbers.append(int(lead.group(1)))
+            text = text[lead.end():]
+        else:
+            tail = _TRAILING_NUMBER_RE.search(text)
+            if tail:
+                numbers.append(int(tail.group(1)))
+                text = text[:tail.start()]
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"(?:\s*[-_.,;:|]\s*){2,}", " - ", text)
+    return text.strip(_EDGE_SEPARATORS), tuple(numbers)
+
+
+def _track_order(path: str) -> tuple:
+    """Track number when the file name carries one, else the natural name order."""
+    base = os.path.basename(path)
+    _name, numbers = _strip_track_markers(os.path.splitext(base)[0])
+    return (0, numbers, natkey(base)) if numbers else (1, (), natkey(base))
+
+
+def _group_title_ok(name: str) -> bool:
+    return bool(name and norm(name) and clean(clean_torrent_name(name)))
+
+
+def _partition(files: list[str], values: dict[str, str]) -> list[tuple[str, list[str]]] | None:
+    """Group ``files`` by their value, in first-seen order. None unless every file has a value and
+    every value is shared by 2+ files: a partial partition is not a partition."""
+    buckets: dict[str, list[str]] = {}
+    names: dict[str, str] = {}
+    for path in files:
+        value = values.get(path, "")
+        key = norm(value)
+        if not key:
+            return None
+        buckets.setdefault(key, []).append(path)
+        names.setdefault(key, value)
+    if any(len(members) < 2 for members in buckets.values()):
+        return None
+    return [(names[key], members) for key, members in buckets.items()]
+
+
+def split_groups(folder_files: list[str], tag_reader: Callable[[str], dict | None],
+                 unit: BookUnit | None = None) -> list[tuple[str, list[str]]] | None:
+    """The books one flat folder's audio files make up: [(group name, files in track order)], or None.
+
+    ``tag_reader(path)`` gives a file's tag dict ({} when it has none) or None when the file could
+    not be read. Signals, in order: the album tag, a title tag shared by 2+ files, then runs of the
+    file name once its track / chapter markers are removed. The first signal that puts EVERY file in
+    a group decides; the signals are never mixed in one folder. Fail closed: None unless there are
+    at least 2 groups, every file is in exactly one of them, no file was unreadable and every group
+    name gives a title. ``unit`` is the folder's unit: one built from part-marked sibling folders
+    (or from a shared bucket) is never split.
+    """
+    if unit is not None and (unit.multi_part or unit.key):
+        return None
+    files = list(folder_files)
+    if len(files) < 2 or len(files) > SPLIT_MAX_FILES or len(set(files)) != len(files):
+        return None
+    tags: dict[str, dict] = {}
+    for path in files:  # one read per file, cached by path
+        read = tag_reader(path)
+        if read is None:
+            return None
+        tags[path] = {str(k).lower(): str(v).strip() for k, v in read.items() if v}
+    found = _partition(files, {f: clean(tags[f].get("album", "")) for f in files})
+    if found is None:
+        found = _partition(files, {f: clean(tags[f].get("title", "")) for f in files})
+    if found is None:
+        stems = {f: _strip_track_markers(os.path.splitext(os.path.basename(f))[0])[0] for f in files}
+        found = _partition(files, stems)
+        if found is not None:
+            found = [(clean(name), members) for name, members in found]
+    if found is None or len(found) < 2:
+        return None
+    if sum(len(members) for _name, members in found) != len(files):
+        return None
+    if not all(_group_title_ok(name) for name, _members in found):
+        return None
+    return [(name, sorted(members, key=_track_order)) for name, members in found]
+
+
+def split_slug(name: str) -> str:
+    """The stable key part of a split book: its normalized name."""
+    return norm(name).replace(" ", "-")
+
+
+def split_record(groups: list[tuple[str, list[str]]]) -> list[dict]:
+    """The storable form of a split: each group's name and its files' base names."""
+    return [dict(name=name, files=[os.path.basename(f) for f in members]) for name, members in groups]
+
+
+def split_units(folder: BookUnit, record: list[dict]) -> list[BookUnit]:
+    """One BookUnit per stored group of ``folder`` (a flat folder's unit), keyed
+    ``<rel_dir>//#book:<slug>``. Files that are gone drop out; a group with none left is not a unit."""
+    present = {os.path.basename(path): path for path in folder.files}
+    units: list[BookUnit] = []
+    seen: set[str] = set()
+    for group_ in record:
+        name = str(group_.get("name", "")).strip()
+        slug = split_slug(name)
+        files = [present[n] for n in group_.get("files", []) if n in present]
+        if not files or not slug or slug in seen:
+            continue
+        seen.add(slug)
+        unit = BookUnit(
+            path=folder.path,
+            name=name,
+            parent=folder.path,
+            parts=[Part(name=os.path.basename(folder.path), files=files)],
+            key=BOOK_BUCKET_PREFIX + slug,
+            rel_path=f"{folder.rel_path}{BUCKET_SEPARATOR}{BOOK_BUCKET_PREFIX}{slug}",
+            source=folder.source,
+            resolve_media=folder.resolve_media,
+            listing_error=folder.listing_error,
+        )
+        # author and series come from the folders above, as for a part bucket; the title is the group's
+        _guess(unit, os.path.join(folder.rel_path, name), ingest=folder.source == SOURCE_INGEST)
+        unit.title_guess = name
+        units.append(unit)
+    return units
+
+
+def apply_splits(units: list[BookUnit], splits: list[dict], root: str | Path,
+                 source: str = SOURCE_LIBRARY) -> tuple[list[BookUnit], list[str]]:
+    """Replace each stored-split folder's unit by its book units: (new list, folders to forget).
+
+    ``splits``: dicts with ``folder``, ``source`` and ``groups`` (State.all_splits()). A split for
+    another source is ignored. A split is forgotten (second value) only when its folder is gone
+    from disk or none of its files remain; a folder that merely could not be read keeps its split
+    and its unit. A folder no longer a plain flat folder (part-marked siblings appeared) keeps its
+    unit and the split waits.
+    """
+    by_folder = {u.rel_path: u for u in units if u.source == source and not u.key and not u.multi_part}
+    out = list(units)
+    forget: list[str] = []
+    for split in splits:
+        if split.get("source") != source:
+            continue
+        folder = split["folder"]
+        if not os.path.isdir(os.path.join(str(root), folder)):
+            forget.append(folder)
+            continue
+        base = by_folder.get(folder)
+        if base is None:
+            continue
+        books = split_units(base, split["groups"])
+        if not books:
+            if not base.listing_error:
+                forget.append(folder)
+            continue
+        out = [u for u in out if u is not base] + books
+    out.sort(key=lambda u: (u.path, u.key))
+    return out, forget
