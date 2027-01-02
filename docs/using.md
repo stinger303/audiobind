@@ -42,6 +42,14 @@ seven verified copies by default. Choose **Snapshot now** to save a copy immedia
 snapshots are off. Copies include pins, wishlist entries and saved passwords, and exclude audio.
 Keep a separate, protected copy on another device in case the drive fails.
 
+### Restoring a backup
+
+In **Settings → Library → Backups**, choose **Restore** beside a snapshot and confirm. You can
+**Cancel staged restore** before restarting. The request expires after seven days. Restart the
+Audiobind container in Unraid, then return to **Backups** to see the result. Audiobind saves
+the current database first as `backups/audiobind.db.pre-restore-<timestamp>`. These safety
+copies stay outside daily rotation. Restoring also rolls back saved passwords and settings.
+
 | Tab | Tiles |
 |---|---|
 | **Library** | **1 Output folder**: the Output path and the converted-book count. **Check** writes one hidden test file into the output folder and deletes it. It never touches books, and it refuses to run if the output folder overlaps the library, or cannot be compared with it (a folder path that cannot be resolved). **2 Publishing rules**: quality profile, output format, quality floor and the Audiobookshelf naming layout (Preview / Apply). **3 Scanning**: scan interval, CPU priority, **Books converting at once** (1-6, default 2) and **Waiting list size** (0-500, default 100) - both apply on Save, no restart; a value outside the range is pulled back in and the save says so - and the library **Dry run** switch. **Optional** (collapsed): auto-convert tier, wrong-edition tolerance, Hardcover evidence, **Enhanced matching** (a local community recording index: one *unverified* line in the Match tab for a book the match could not settle; off by default, never changes a grade) and Reset |

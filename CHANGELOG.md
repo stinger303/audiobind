@@ -9,6 +9,10 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+- **Restoring backups (0.26.19-dev5)** — Settings can validate and stage a snapshot for the next
+  start. Cancel within seven days before restart. Audiobind saves the previous database first
+  and reports the outcome in Settings.
+
 - **Backups** in Settings → Library saves and verifies daily state snapshots, keeps the newest seven
   by default, and shows the last result. Choose **Snapshot now** to make a manual copy.
 
