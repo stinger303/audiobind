@@ -1,4 +1,5 @@
 """Private, verified copies of the state database."""
+import fcntl
 import hashlib
 import json
 import logging
@@ -9,11 +10,11 @@ import sqlite3
 import tempfile
 import threading
 import time
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 from .config import CONFIG, effective_val
-from .state import SCHEMA_GENERATION, WriterBusy, file_claim
+from .state import SCHEMA_GENERATION, WriterBusy
 
 PENDING_NAME = "audiobind.db.restore-pending"
 PENDING_META = PENDING_NAME + ".json"
@@ -243,11 +244,25 @@ def cancel_pending() -> bool:
             return False
 
 
+@contextmanager
+def _state_dir_claim(state_dir: Path):
+    """Exclusive claim on the state directory: the same inode a live State holds shared."""
+    handle = os.open(state_dir, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise WriterBusy() from exc
+        yield
+    finally:
+        os.close(handle)
+
+
 def apply_pending_restore(state_dir: Path) -> dict | None:
     if not state_dir.exists():
         return None
     try:
-        with _lock, file_claim(state_dir / ".restore.lock"):
+        with _lock, _state_dir_claim(state_dir):
             return _apply(state_dir)
     except WriterBusy:
         # Another process (typically the daemon) still owns a connection.

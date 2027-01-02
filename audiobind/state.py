@@ -381,8 +381,11 @@ def file_claim(path: Path, *, shared: bool = False, blocking: bool = False):
 class State:
     def __init__(self, directory: Path):
         directory.mkdir(parents=True, exist_ok=True)
-        # Hold a shared claim for this connection, including CLI health probes.
-        self._restore_claim = (directory / ".restore.lock").open("a")
+        # Hold a shared claim on the STATE DIRECTORY for this connection, including CLI health
+        # probes. The directory is the locked inode (not a separate lock file): unlinking a
+        # lock file while its descriptor is open leaves a .fuse_hidden entry on FUSE mounts,
+        # which breaks temp-dir cleanup in tests and leaves litter behind.
+        self._restore_claim = os.open(directory, os.O_RDONLY)
         fcntl.flock(self._restore_claim, fcntl.LOCK_SH)
         self.path = directory / "audiobind.db"
         # autocommit + a lock: several threads share this connection, and SQLite cannot nest
@@ -2519,5 +2522,7 @@ class State:
 
     def close(self) -> None:
         self.connection.close()
-        if hasattr(self, "_restore_claim"):
-            self._restore_claim.close()
+        claim = getattr(self, "_restore_claim", None)
+        if claim is not None:
+            os.close(claim)
+            self._restore_claim = None
