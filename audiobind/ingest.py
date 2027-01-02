@@ -20,14 +20,16 @@ from pathlib import Path
 
 from .config import CONFIG, effective_val
 from .probe import probe_tags
-from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, key_source
+from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, SOURCE_LIBRARY, key_source
 from .units import (
+    BOOK_BUCKET_PREFIX,
     BookUnit,
     clean_torrent_name,
     discover_ingest_units,
     find_ingest_unit_under,
     find_unit,
     split_unit_key,
+    split_units,
 )
 from .util import clean
 
@@ -184,9 +186,26 @@ def find_ingest_unit(key: str) -> BookUnit | None:
     return find_ingest_unit_under(root, CONFIG.ignore_globs, rel)  # 2026-12-19-web-13: not the whole folder
 
 
-def find_any_unit(key: str) -> BookUnit | None:
-    """The unit on disk behind a state key, from whichever root its source names."""
-    if is_ingest(key):
+def find_any_unit(key: str, state=None) -> BookUnit | None:
+    """The unit on disk behind a state key, from whichever root its source names.
+
+    AB-MULTIBOOK-SPLIT: a ``book:`` key is one book of a split folder; it is found through the
+    folder's stored split, which ``state`` supplies (None: such a key is not found).
+    """
+    ingested = is_ingest(key)
+    rel = rel_of(key)
+    folder, separator, bucket = split_unit_key(rel)
+    if separator and bucket.startswith(BOOK_BUCKET_PREFIX):
+        split = state.get_split(folder, SOURCE_INGEST if ingested else SOURCE_LIBRARY) if state else None
+        root = ingest_root()
+        if ingested:
+            base = find_ingest_unit_under(root, CONFIG.ignore_globs, folder) if root else None
+        else:
+            base = find_unit(CONFIG.library_root, CONFIG.ignore_globs, folder)
+        if split is None or base is None or base.key or base.multi_part:
+            return None
+        return next((u for u in split_units(base, split["groups"]) if u.rel_path == rel), None)
+    if ingested:
         return find_ingest_unit(key)
     return find_unit(CONFIG.library_root, CONFIG.ignore_globs, key)
 

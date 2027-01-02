@@ -29,6 +29,8 @@ from .units import (
     find_unit,
     library_path_key,
     looks_like_collection,
+    split_groups,
+    split_record,
     narrator_from_tags,
     owned_paths,
     split_unit_key,
@@ -224,6 +226,9 @@ class Audit:
     #: AB-STALE-NOTE: Convert anyway took this book past its tier/hold (_process_unit's forced branch).
     #: Read only when a ``converted`` row is written, to drop the note's "not converted" claim
     forced: bool = False
+    #: AB-MULTIBOOK-SPLIT: the books a flat folder's files make up (units.split_groups) when the folder
+    #: matched nothing and split cleanly; empty otherwise. process_unit stores it and drops the folder row
+    split: list = field(default_factory=list)
     #: 2026-12-24-support-8: the status process_unit actually recorded for this check ("converted",
     #: "ready", "review", "held", "failed", "interrupted"), or "" when nothing was recorded. The CLI
     #: exit status is read from this, never from the confidence tier
@@ -236,7 +241,8 @@ class Audit:
         return matching.runtime_ok(self.hours, self.match.product.hours, effective_val("max_runtime_delta"))
 
 
-def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, pin_source: str = "") -> Audit:
+def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, pin_source: str = "",
+               allow_split: bool = False) -> Audit:
     """Read-only assessment: durations, codecs, catalog match, what we would do.
 
     ``pin_failures``: how many checks in a row ``asin_override`` has had no catalog data (see
@@ -343,7 +349,16 @@ def audit_unit(unit: BookUnit, asin_override: str = "", pin_failures: int = 0, p
     # each file's own length; nothing when one went unmeasured (the total is unknown then too)
     file_hours = [] if timed_out else [audit.durations[f] / 3600 for f in unit.files if f in audit.durations]
     collection_possible = audit.match.title_only or audit.confidence in ("LOW", "NONE")
-    if collection_possible and looks_like_collection(unit, file_hours):
+    if (allow_split and collection_possible and audit.confidence not in ("HIGH", "MEDIUM")
+            and not asin_override and not unit.multi_part and not unit.key
+            and not audit.unreadable and not timed_out):
+        # AB-MULTIBOOK-SPLIT: a flat folder that matched no single book may be several; the one new
+        # probe cost is a tag read per file, only here
+        audit.split = split_groups(
+            unit.files, lambda path: probe_tags(media_path(unit, path)), unit) or []
+        if audit.split:
+            audit.notes.append(f"{len(audit.split)} books in one folder - split into one book each")
+    if not audit.split and collection_possible and looks_like_collection(unit, file_hours):
         audit.confidence = "COLLECTION"
     if searched and audit.confidence == "HIGH":
         # AB-NARRATOR-MATCH: last, so it can only take HIGH away - never give it
@@ -1829,12 +1844,23 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
         audit = audit_unit(
             unit, asin_override,
             pin_failures=state.get_pin_failures(unit.state_key) if asin_override and not pin_source else 0,
+            # AB-MULTIBOOK-SPLIT: never when the owner forced this folder through or set its metadata
+            **({"allow_split": True} if not force and not state.get_overrides(unit.state_key) else {}),
             **({"pin_source": pin_source} if pin_source else {}),
         )
     except (SourceContainmentError, catalog.InvalidProduct) as exc:
         audit = Audit(unit=unit, notes=[str(exc)])
         log(f"  review: {exc}")
         rec("review", note=str(exc))
+        state.heartbeat()
+        return audit
+    if audit.split and not dismissed() and not state.publication_quarantine(unit.state_key):
+        # AB-MULTIBOOK-SPLIT: one folder, several books. The split is stored and the folder's own row
+        # dropped - it is not one book, so it leaves the queue; the next scan emits the books
+        state.save_split(unit.rel_path, unit.source, split_record(audit.split), "auto")
+        state.delete(unit.state_key)
+        log(f"  split into {len(audit.split)} books: {', '.join(name for name, _files in audit.split)}")
+        audit.action = "split"
         state.heartbeat()
         return audit
     resolved = audit.match.edition_resolved.get("asin", "")

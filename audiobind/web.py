@@ -16628,7 +16628,7 @@ class Handler(BaseHTTPRequestHandler):
     def _prepare_manual(self, rel: str, action: str, payload: dict):
         """Validate one manual action before it is admitted: (unit, asin), or None after sending the
         refusal. Runs on the request thread, so a waiting action is refused now, not when it starts."""
-        unit = ingest_mod.find_any_unit(rel)
+        unit = ingest_mod.find_any_unit(rel, self.state)
         if unit is None and not ingest_mod.is_ingest(rel) and self.state.get(rel) is not None:
             unit = pipeline_mod.find_source_alias(rel)
         if unit is None:

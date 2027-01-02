@@ -27,8 +27,8 @@ from .config import CONFIG, deprecated_env_lines, effective_val, rejected_env_li
 from .control import CONTROL
 from .pipeline import process_unit, recover_publications
 from .prefetch import PREFETCH, already_decided, next_eligible
-from .state import SOURCE_INGEST, State, UnitState, WriterBusy
-from .units import BookUnit, discover_units, is_single_file, split_unit_key
+from .state import SOURCE_INGEST, SOURCE_LIBRARY, State, UnitState, WriterBusy
+from .units import BookUnit, apply_splits, discover_units, is_single_file, split_unit_key
 
 log = logging.getLogger("audiobind")
 
@@ -149,6 +149,20 @@ def skip_legacy_keys(state: State, units: list[BookUnit]) -> list[BookUnit]:
     return kept
 
 
+def with_splits(state: State, units: list[BookUnit], root, source: str) -> list[BookUnit]:
+    """AB-MULTIBOOK-SPLIT: each stored-split folder's unit replaced by one unit per book. A split
+    whose folder is gone, or whose files are all gone, is forgotten. Read-only on the source."""
+    splits = [split for split in state.all_splits() if split["source"] == source]
+    if not splits or not units:
+        # nothing discovered is never proof that a folder is gone: an unmounted root lists as empty
+        return units
+    books, forget = apply_splits(units, splits, root, source)
+    for folder in forget:
+        log.info("split of %s forgotten - the folder or its files are gone", folder)
+        state.clear_split(folder, source)
+    return books
+
+
 def scan_once(state: State, force: bool = False) -> dict:
     """One pass over the library (and the ingest folder, when INGEST_DIR is set).
 
@@ -167,7 +181,8 @@ def scan_once(state: State, force: bool = False) -> dict:
     queue_reconcile.reconcile(state)
     run_id = state.start_run()
     state.heartbeat()  # "last scan" should read fresh the moment a pass begins
-    units = discover_units(CONFIG.library_root, CONFIG.ignore_globs)
+    units = with_splits(state, discover_units(CONFIG.library_root, CONFIG.ignore_globs),
+                        CONFIG.library_root, SOURCE_LIBRARY)
     log.info("scan: %d unit(s) on disk", len(units))
     # Read completion before listing files: a torrent that finishes during this request must be
     # discovered with its final file set. Incomplete paths never enter the audit or prefetch loop.
@@ -177,6 +192,8 @@ def scan_once(state: State, force: bool = False) -> dict:
         claims.load()
     # ingest units (empty when INGEST_DIR is unset) go through the very same loop below
     ingest_units = ingest.discover()
+    if root is not None:
+        ingest_units = with_splits(state, ingest_units, root, SOURCE_INGEST)
     prune_dismissals(state)
     # dismissed before anything reads them: never checked, prefetched or converted again
     ingest_units = skip_dismissed(state, ingest_units)

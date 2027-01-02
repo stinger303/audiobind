@@ -10,14 +10,16 @@ from pathlib import Path
 
 from .config import CONFIG
 from .ingest import configured_dir, rel_of
-from .state import INGEST_KEY_PREFIX, State, UnitState
+from .state import INGEST_KEY_PREFIX, SOURCE_INGEST, SOURCE_LIBRARY, State, UnitState
 from .units import (
+    BOOK_BUCKET_PREFIX,
     BUCKET_SEPARATOR,
     LITERAL_HASH_PREFIX,
     _skip,
     audio_files,
     bucket_present,
     library_path_key,
+    split_slug,
     split_unit_key,
 )
 
@@ -78,6 +80,18 @@ def source_exists(root: Path, key: str, *, exists=Path.exists) -> bool:
             return False
 
 
+def split_book_files(state: State, key: str, *, ingest: bool) -> list[str] | None:
+    """AB-MULTIBOOK-SPLIT: the stored file names of the book a ``book:`` key names; None otherwise."""
+    folder, _separator, bucket = split_unit_key(key)
+    if not bucket.startswith(BOOK_BUCKET_PREFIX):
+        return None
+    split = state.get_split(folder, SOURCE_INGEST if ingest else SOURCE_LIBRARY)
+    for group in (split or {}).get("groups", []):
+        if split_slug(group.get("name", "")) == bucket[len(BOOK_BUCKET_PREFIX):]:
+            return list(group.get("files", []))
+    return None
+
+
 def missing_sources(state: State) -> list[PathEntry]:
     """Rows whose source folder is gone. A converted row whose published file still exists is not
     one: the source was removed after a successful conversion, which is the normal end state."""
@@ -100,7 +114,8 @@ def missing_sources(state: State) -> list[PathEntry]:
             # 2026-12-23-matching-15: the shared parent of a grouped unit outlives the book; only
             # its own part folders say whether its source is there. Unreadable is not missing.
             BUCKET_SEPARATOR in relative
-            and bucket_present(root, CONFIG.ignore_globs, relative, loose=not ingest) is False
+            and bucket_present(root, CONFIG.ignore_globs, relative, loose=not ingest,
+                               split_files=split_book_files(state, relative, ingest=ingest)) is False
         ):
             found.append(PathEntry(key))
     return sorted(found)
