@@ -104,7 +104,8 @@ class PublicationRecovery(PublishCase):
             handler._handle_unit()
             return handler._send.call_args.args[:2]
 
-        self.assertEqual(action("delete", other, confirm=True)[0], 200)
+        with mock.patch.object(CONFIG, "state_dir", self.state.path.parent):
+            self.assertEqual(action("delete", other, confirm=True)[0], 200)
         self.assertFalse(other_output.exists())
         self.assertEqual(action("dismiss_publication_quarantine", KEY)[0], 409)
         status, reply = action("dismiss_publication_quarantine", KEY, confirm=True)
