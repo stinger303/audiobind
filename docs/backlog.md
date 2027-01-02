@@ -5,6 +5,22 @@ Ideas folded in from a side-by-side test of **Listenarr** (grabber) and
 2026-11-08. Items are research, not commitments — pull them into a version
 scope one at a time.
 
+## Community pain scan — 2027-01-01
+
+From the Reddit/GitHub review in docs/community-pain-scan-2027-01-01.md (1,674 posts,
+700 Audiobookshelf enhancement issues). Ranked, none built yet:
+
+1. **ABS rebuild audit** — is every published book self-describing on disk? (S)
+2. **Duplicate and edition-twin report** over the output library. (S)
+3. **Chapter plausibility audit and repair queue.** (M)
+4. **Edition-twin series collision audit** — plain vs dramatized in one series folder. (S)
+5. **Ebook companion pairing** — copy a matching epub beside the published m4b. (M)
+6. **Local-index rescue for untagged packs** — identify CD01T01 / Libby rips by runtime. (L)
+
+Rejected for now: ASR chapter detection, library-wide conform/rename tool. Already
+covered: m4b merge, canonical layout, series gaps, cover audit CLI, drift CLI, wishlist
+already-in-library guard.
+
 ## 0.21.0 — account-protection budgets (SHIPPED in 0.21.0-dev1)
 
 1. **Snatch-slot / wedge budgeting** — SHIPPED in 0.21.0-dev1. The watcher
