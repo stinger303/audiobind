@@ -29,7 +29,7 @@ from . import ingest as ingest_mod
 from . import auth as auth_mod
 from . import discover as discover_mod
 from . import drift, queue_reconcile, trash as trash_mod
-from .units import split_unit_key
+from .units import BUCKET_SEPARATOR, split_groups, split_slug, split_unit_key
 from . import hardcover as hardcover_mod
 from . import ipupdate as ipupdate_mod
 from . import overrides as overrides_mod
@@ -815,6 +815,12 @@ button.ab-lock.ab-lock-off:hover{color:var(--ab-text3);background:var(--ab-veil-
 .ab-modal-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;flex:none;}
 .ab-modal-actions .btn{max-width:100%;height:auto;min-height:30px;padding-top:5px;padding-bottom:5px;
   white-space:normal;overflow-wrap:anywhere;text-align:center;justify-content:center;}
+.ab-split-list{flex:0 1 auto;min-height:0;overflow-y:auto;margin:0 0 16px;padding:0;list-style:none;}
+.ab-split-list li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;
+  border-bottom:1px solid var(--ab-border);}
+.ab-split-list input[type=text]{flex:1 1 200px;min-width:0;}
+.ab-split-meta{color:var(--ab-text3);font-size:12.5px;}
+.ab-modal-dialog.ab-split-dialog{max-width:560px;}
 .ab-progsub{font-size:13px;color:var(--ab-text3);text-transform:none;letter-spacing:0;}
 .ab-statbar{height:8px;border-radius:99px;background:var(--ab-surface);overflow:hidden;}
 .ab-statfill{display:block;height:100%;border-radius:99px;background:var(--ab-accent);}
@@ -1525,7 +1531,7 @@ function abModalOpen() {
 // and the wishlist confirm sit INSIDE <main>, so inerting <main> alone would disable them too. Topmost first:
 // the confirm (#ab-modal) can open over the book window. Every open and close calls this, and a close calls
 // it BEFORE handing focus back, because focus() on an inert element does nothing.
-const AB_MODAL_IDS = ['ab-modal', 'ab-disc-book', 'ab-bookwin'];
+const AB_MODAL_IDS = ['ab-split', 'ab-modal', 'ab-disc-book', 'ab-bookwin'];
 let abInerted = [];
 function abInertSync() {
   abInerted.forEach(el => { el.inert = false; });
@@ -2101,6 +2107,126 @@ function abBookTitle(path) {
 }
 function unitDelete(btn) {
   abOpenDeleteModal(btn);
+}
+// AB-MULTIBOOK-SPLIT: Split into books... asks the server which books the folder holds (tags and file
+// names, read only), shows them for the owner to rename or untick, and stores the split on Confirm.
+// Nothing is moved or written: each book is a unit that owns some of the folder's files.
+let abSplitTrigger = null;
+function abSplitClose() {
+  const box = document.getElementById("ab-split");
+  if (box) box.remove();
+  abHoldReload = false;
+  if (typeof abInertSync === "function") abInertSync();
+  if (abSplitTrigger && abSplitTrigger.focus) abSplitTrigger.focus();
+}
+function abSplitSend(body) {
+  return fetch("/api/unit", {method: "POST", headers: {"Content-Type": "application/json"},
+                             body: JSON.stringify(body)})
+    .then(r => abJson(r).then(res => ({ok: r.ok, res: res})));
+}
+function abSplitBooks(btn) {
+  const el = btn.closest("[data-path]");
+  if (!el) return;
+  abSplitTrigger = btn;
+  btn.disabled = true;
+  abToast("looking for the books in this folder…");
+  abSplitSend({action: "split_preview", path: el.dataset.path})
+    .then(out => {
+      btn.disabled = false;
+      if (!out.ok) { abToast(out.res.error || "that did not work"); return; }
+      abSplitOpen(el.dataset.path, out.res);
+    })
+    .catch(() => { btn.disabled = false; abToast(AB_DOWN); });
+}
+function abSplitOpen(path, res) {
+  abSplitClose();
+  const groups = res.groups || [];
+  const box = document.createElement("div");
+  box.id = "ab-split";
+  box.className = "ab-modal";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "ab-split-title");
+  const back = document.createElement("div");
+  back.className = "ab-modal-backdrop";
+  back.addEventListener("click", abSplitClose);
+  const card = document.createElement("div");
+  card.className = "ab-modal-dialog ab-split-dialog";
+  const title = document.createElement("h3");
+  title.id = "ab-split-title";
+  title.textContent = "Split into books";
+  const note = document.createElement("p");
+  note.textContent = groups.length
+    ? "These books were found in the folder. Rename one or untick it. Nothing is moved or written: " +
+      "each book keeps its files where they are."
+    : (res.message || "No books were found in this folder.");
+  const list = document.createElement("ul");
+  list.className = "ab-split-list";
+  const rows = groups.map(group => {
+    const li = document.createElement("li");
+    const tick = document.createElement("input");
+    tick.type = "checkbox";
+    tick.checked = true;
+    tick.setAttribute("aria-label", "Include " + group.name);
+    const name = document.createElement("input");
+    name.type = "text";
+    name.className = "ab-in";
+    name.value = group.name;
+    name.setAttribute("aria-label", "Title of the book");
+    const meta = document.createElement("span");
+    meta.className = "ab-split-meta";
+    meta.textContent = group.count + (group.count === 1 ? " file" : " files") +
+      (group.hours ? ", " + group.hours + " h" : "");
+    meta.title = group.files.join(", ");
+    li.append(tick, name, meta);
+    list.appendChild(li);
+    return {tick: tick, name: name, files: group.files};
+  });
+  const actions = document.createElement("div");
+  actions.className = "ab-modal-actions";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", abSplitClose);
+  const confirmBtn = document.createElement("button");
+  confirmBtn.type = "button";
+  confirmBtn.className = "btn warn";
+  confirmBtn.textContent = "Split into books";
+  confirmBtn.disabled = !groups.length;
+  confirmBtn.addEventListener("click", () => {
+    const chosen = rows.filter(r => r.tick.checked && r.name.value.trim())
+      .map(r => ({name: r.name.value.trim(), files: r.files}));
+    if (chosen.length < 2) { abToast("Pick at least two books to split this folder into."); return; }
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "working…";
+    const reload = abActionReloader();
+    abSplitSend({action: "split", path: path, groups: chosen})
+      .then(out => {
+        if (!out.ok) {
+          abToast(out.res.error || "that did not work");
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = "Split into books";
+          return;
+        }
+        abSplitClose();
+        abToast("Split into " + out.res.split + " books.");
+        reload("Split into " + out.res.split + " books - they appear after the scan.");
+      })
+      .catch(() => {
+        abToast(AB_DOWN);
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = "Split into books";
+      });
+  });
+  actions.append(cancel, confirmBtn);
+  card.append(title, note, list, actions);
+  box.append(back, card);
+  box.addEventListener("keydown", e => { if (e.key === "Escape") abSplitClose(); });
+  document.body.appendChild(box);
+  abHoldReload = true;
+  if (typeof abInertSync === "function") abInertSync();
+  (rows.length ? rows[0].name : cancel).focus();
 }
 let abDeleteTrigger = null;
 // P3-replace: Re-download deletes nothing. It is ONE request that writes the durable replacement job
@@ -12607,6 +12733,12 @@ def render_detail(state, unit) -> str:
             + '" data-replace-folder="' + _attr("" if folder in ("", ".") else folder)
             + '" data-on-click="abUnitAction(this,\'replace\')">Replace and convert</button>'
         )
+    split_button = (
+        '<button type="button" class="btn ab-bw-split" title="See the books in this folder and split it '
+        'into one book each. Nothing is moved or written." '
+        'data-on-click="abSplitBooks(this)">Split into books…</button>'
+        if split_offered(state, unit) else ""
+    )
     actions_row = (
         '<div class="ab-bw-actions">'
         '<button type="button" title="Ask Audible about this book again and convert it if it passes your '
@@ -12619,6 +12751,7 @@ def render_detail(state, unit) -> str:
         '<button type="button" title="Paste the exact Audible edition (its ASIN) for this book." '
         'data-on-click="abUseAsin(this)">Use this ASIN</button>'
         + replace_button
+        + split_button
         + redownload_button +
         '<button type="button" class="btn danger ab-bw-delete" '
         'title="Review what this delete will remove" '
@@ -12722,6 +12855,16 @@ def render_detail(state, unit) -> str:
         + rail
         + "</section>"
     )
+
+
+def split_offered(state: State, unit) -> bool:
+    """AB-MULTIBOOK-SPLIT: a Review / held row whose folder is one flat folder of 2+ audio files with no
+    stored split gets the Split into books button. One folder listing, only for such rows."""
+    if unit.status not in ("review", "held") or BUCKET_SEPARATOR in unit.path:
+        return False
+    found = ingest_mod.find_any_unit(unit.path, state)
+    return bool(found and not found.multi_part and not found.key and found.n_files >= 2
+                and state.get_split(found.rel_path, found.source) is None)
 
 
 def _page_number(raw) -> int:
@@ -15696,7 +15839,93 @@ class Handler(BaseHTTPRequestHandler):
         body = {"ok": works, "message": message}
         self._send(200 if works else 400, json.dumps(body).encode(), "application/json")
 
+    def _split_folder(self, rel: str):
+        """AB-MULTIBOOK-SPLIT: (row, folder unit) when ``rel`` is a Review / held row whose folder is one
+        flat folder of 2+ audio files with no stored split; else None after sending the refusal."""
+        row = self.state.get(rel)
+        if row is None:
+            self._send(404, b'{"error":"That book is no longer here - reload the page."}', "application/json")
+            return None
+        unit = None if BUCKET_SEPARATOR in rel else ingest_mod.find_any_unit(rel, self.state)
+        if row.status not in ("review", "held") or unit is None or unit.multi_part or unit.key \
+                or unit.n_files < 2:
+            self._send(409, b'{"error":"This book is not one folder of several files waiting in Review."}',
+                       "application/json")
+            return None
+        if self.state.get_split(unit.rel_path, unit.source) is not None:
+            self._send(409, b'{"error":"This folder is already split into books."}', "application/json")
+            return None
+        return row, unit
+
+    def _split_preview(self, rel: str) -> None:
+        """POST /api/unit {action: split_preview}: the books the detector finds in the folder (tags and
+        file names), each with its file count, length and files. Reads the source; writes nothing."""
+        found = self._split_folder(rel)
+        if found is None:
+            return
+        _row, unit = found
+        groups = split_groups(unit.files, lambda path: pipeline_mod.probe_tags(pipeline_mod.media_path(unit, path)), unit)
+        shown = []
+        for name, files in groups or []:
+            seconds = 0.0
+            for path in files:
+                seconds += pipeline_mod.probe(pipeline_mod.media_path(unit, path)).duration
+            shown.append({"name": name, "count": len(files), "hours": round(seconds / 3600, 2),
+                          "files": [os.path.basename(f) for f in files]})
+        body = {"ok": True, "groups": shown, "files": [os.path.basename(f) for f in unit.files]}
+        if not shown:
+            body["message"] = "No clean split was found: the tags and file names do not separate the books."
+        self._send(200, json.dumps(body).encode(), "application/json")
+
+    def _split_confirm(self, rel: str, payload: dict) -> None:
+        """POST /api/unit {action: split, groups: [{name, files}]}: store the owner's split and drop the
+        folder's own row; the next scan emits the books. Writes no media, moves nothing."""
+        found = self._split_folder(rel)
+        if found is None:
+            return
+        _row, unit = found
+        present = {os.path.basename(path) for path in unit.files}
+        groups, used, slugs = [], set(), set()
+        for item in payload.get("groups") if isinstance(payload.get("groups"), list) else []:
+            name = " ".join(str(item.get("name", "")).split()) if isinstance(item, dict) else ""
+            files = [str(f) for f in item.get("files", [])] if isinstance(item, dict) \
+                and isinstance(item.get("files"), list) else []
+            slug = split_slug(name)
+            if not slug or slug in slugs or not files or set(files) - present or used & set(files) \
+                    or len(set(files)) != len(files):
+                self._send(400, b'{"error":"Each book needs its own name and files from this folder."}',
+                           "application/json")
+                return
+            slugs.add(slug)
+            used |= set(files)
+            groups.append({"name": name, "files": files})
+        if len(groups) < 2:
+            self._send(400, b'{"error":"Pick at least two books to split this folder into."}',
+                       "application/json")
+            return
+        if CONTROL.current_unit == rel:
+            self._send(409, b'{"error":"this book is encoding right now - try again once it finishes"}',
+                       "application/json")
+            return
+        try:
+            with self.state.unit_writer(rel):
+                self.state.save_split(unit.rel_path, unit.source, groups, "owner")
+                self.state.delete(rel)
+        except WriterBusy as exc:
+            self._send(409, json.dumps({"error": str(exc)}).encode(), "application/json")
+            return
+        logging.getLogger("audiobind").info("split %s into %d books (owner)", rel, len(groups))
+        CONTROL.request_scan()  # the books appear as rows on this pass
+        self._send(200, json.dumps({"ok": True, "split": len(groups), "unit": rel}).encode(),
+                   "application/json")
+
     def _handle_unit_action(self, rel: str, action: str, payload: dict, output_claim=None) -> None:
+        if action == "split_preview":
+            self._split_preview(rel)
+            return
+        if action == "split":
+            self._split_confirm(rel, payload)
+            return
         if action == "describe":
             # LIBRARY-REDESIGN: the Overview tab shows what the book is about. The catalogue
             # record is already cached for any book that matched, so this is usually no request

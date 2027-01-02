@@ -29,7 +29,7 @@ class VocabularyTests(unittest.TestCase):
     def test_every_button_the_copy_names_exists_on_the_card(self):
         card = PAGE.split('redownload_button = (', 1)[1].split('ab-bw-actions-end', 1)[0]
         card = PAGE.split('actions_row = (', 1)[1].split('ab-bw-actions-end', 1)[0] + card
-        for label in ("Convert", "Check match", "Use this ASIN", "Re-download"):
+        for label in ("Convert", "Check match", "Use this ASIN", "Re-download", "Split into books"):
             self.assertIn(label, card, f"{label} is named in the copy but not on the card")
 
     def test_the_wishlist_row_is_the_one_with_retry(self):
@@ -42,8 +42,10 @@ class VocabularyTests(unittest.TestCase):
 #: scan button. "Retry now", "Convert anyway" and "Scan now" are not on a library book's screen.
 #: 2026-12-25-ux-5: "Choose the exact Audible edition" is the Match tab's ASIN-row button, the only
 #: control that applies a pasted ASIN, so copy that says to paste one names it.
+#: AB-MULTIBOOK-SPLIT: "Split into books\u2026" is the detail window's action-row button on a Review or held
+#: folder of several files; the COLLECTION advice names it as its second option.
 BOOK_BUTTONS = ("Convert", "Check match", "Scan for new books", "Use this ASIN", "Re-download",
-                "Choose the exact Audible edition")
+                "Choose the exact Audible edition", "Split into books\u2026")
 OLD_LABELS = ("Retry now", "Convert anyway", "Scan now", "scan again")
 
 

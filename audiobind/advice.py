@@ -498,7 +498,8 @@ def _explain_base(
         if confidence == "COLLECTION":
             return (
                 "This folder looks like several books bundled together, not one title.",
-                "Split it into one folder per book and press Scan for new books - or set it "
+                "Split it into one folder per book and press Scan for new books - or press Split into "
+                "books… to see the books in this folder and split it without moving anything - or set it "
                 "to one exact Audible entry: paste its ASIN and press Choose the exact Audible edition.",
             )
         if confidence == "LOW":
