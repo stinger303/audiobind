@@ -166,6 +166,14 @@ CREATE TABLE IF NOT EXISTS dismissed (
     state_key    TEXT PRIMARY KEY,
     dismissed_at REAL
 );
+CREATE TABLE IF NOT EXISTS splits (
+    folder     TEXT NOT NULL,
+    source     TEXT NOT NULL DEFAULT 'library',
+    groups     TEXT NOT NULL DEFAULT '[]',
+    origin     TEXT NOT NULL DEFAULT 'auto',
+    created_at REAL,
+    PRIMARY KEY (folder, source)
+);
 """
 
 #: a book a Discover page showed is remembered this long (its cover stays fetchable and a
@@ -287,6 +295,16 @@ class UnitState:
 
 
 _UNIT_FIELDS = frozenset(UnitState.__annotations__)
+
+
+def _split_from_row(row) -> dict:
+    try:
+        groups = json.loads(row["groups"] or "[]")
+    except ValueError:
+        groups = []
+    return {"folder": row["folder"], "source": row["source"],
+            "groups": groups if isinstance(groups, list) else [],
+            "origin": row["origin"], "created_at": row["created_at"]}
 
 
 def _unit_from_row(row: sqlite3.Row) -> UnitState:
@@ -1714,6 +1732,39 @@ class State:
             if dismiss_ingest:
                 self.dismiss(path)
             return cursor.rowcount > 0
+
+    # ------------------------------------------------- split folders (AB-MULTIBOOK-SPLIT)
+    # A flat folder whose files make up several books: each group (a name and its file base
+    # names) becomes a unit of its own on the next scan. Keyed on the folder and its source.
+    def save_split(self, folder: str, source: str, groups: list[dict], origin: str = "auto") -> None:
+        clean_groups = [
+            {"name": str(g["name"]), "files": [str(f) for f in g["files"]]}
+            for g in groups if g.get("name") and g.get("files")
+        ]
+        with self._lock:
+            self.connection.execute(
+                "INSERT INTO splits (folder, source, groups, origin, created_at) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(folder, source) DO UPDATE SET groups=excluded.groups, "
+                "origin=excluded.origin, created_at=excluded.created_at",
+                (folder, source, json.dumps(clean_groups), origin, time.time()),
+            )
+
+    def get_split(self, folder: str, source: str = SOURCE_LIBRARY) -> dict | None:
+        with self._lock:
+            row = self.connection.execute(
+                "SELECT * FROM splits WHERE folder = ? AND source = ?", (folder, source)).fetchone()
+        return _split_from_row(row) if row else None
+
+    def all_splits(self) -> list[dict]:
+        with self._lock:
+            rows = self.connection.execute("SELECT * FROM splits ORDER BY folder, source").fetchall()
+        return [_split_from_row(row) for row in rows]
+
+    def clear_split(self, folder: str, source: str = SOURCE_LIBRARY) -> bool:
+        with self._lock:
+            cursor = self.connection.execute(
+                "DELETE FROM splits WHERE folder = ? AND source = ?", (folder, source))
+        return cursor.rowcount > 0
 
     # ------------------------------------------------- dismissed ingest books
     # An ingest book removed from Audiobind while its torrent keeps seeding: the folder is still
