@@ -18,6 +18,19 @@ override this hold. Fix the share, then press **Check match**. A part set whose 
 such as `Disc 1` and `Disc 3`, or that starts above 1, is held with the same reason. If the book
 really has nothing missing, press **Convert**.
 
+## Several books in one folder
+
+A download that holds a whole series as one flat folder of files is split into its books without
+moving anything. When a folder matched no single book, Audiobind reads each file's album tag (then
+a title tag shared by several files, then the file name once its track or chapter number is taken
+off) and, if every file falls into exactly one group of two or more books, stores that split and
+drops the folder's own row. The next scan shows one book per group, each keeping its files where
+they are. Any file it cannot read, a group with no usable name, or a folder of part or disc
+subfolders keeps the folder as one book held for review, as before. When that happens, open the
+folder's Review card and press **Split into books…** to see the books found, with their file counts
+and lengths. Rename a book or untick one, then confirm. The button writes no media; it only stores
+the split.
+
 ## Settings tiles
 
 The Settings page has five tabs (**Library**, **Watcher**, **Account**, **Advanced**, **Trash**) and their
