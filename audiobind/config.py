@@ -481,6 +481,7 @@ class Config:
     max_runtime_delta: float = 0.15
 
     scan_interval_min: int = 30
+    trash_retention_days: int = 7
     dry_run: bool = False
     #: acquisition watcher only: search and decide, never download (independent of dry_run)
     watch_dry_run: bool = False
@@ -641,6 +642,7 @@ class Config:
             output_format=_env("OUTPUT_FORMAT", "M4B").strip().upper() or "M4B",
             max_runtime_delta=_runtime_delta(_env("MAX_RUNTIME_DELTA", ""), rejected),
             scan_interval_min=max(1, _env_int("SCAN_INTERVAL_MIN", 30)),
+            trash_retention_days=max(0, min(90, _env_int("TRASH_RETENTION_DAYS", 7))),
             dry_run=_env_bool("DRY_RUN", False),
             watch_dry_run=_env_bool("WATCH_DRY_RUN", False),
             web_enabled=_env_bool("WEB_ENABLED", True),
@@ -769,7 +771,8 @@ _EFFECTIVE: dict[str, object] = {}
 #: watcher's connection settings became editable. The connection keys below are deliberately not in
 #: it: resetting the conversion settings must never wipe a tracker session or a qBittorrent password
 #: typed into the page. Each of those has its own "Reset to container value".
-GENERAL_SETTING_KEYS = ("auto_convert", "audio_bitrate", "runtime_delta", "scan_interval", "nice", "region",
+GENERAL_SETTING_KEYS = ("trash_retention_days",
+                        "auto_convert", "audio_bitrate", "runtime_delta", "scan_interval", "nice", "region",
                         "expected_egress", "vip", "watch_interval", "watch_per_cycle", "output_format",
                         "wedge_reserve", "wedge_per_cycle", "wedge_per_day", "watch_max_unsatisfied",
                         "manual_workers", "manual_queue_max", "backup_enabled", "backup_keep")
@@ -821,6 +824,7 @@ SETTING_MAP: dict[str, str] = {
     "backup_enabled": "backup_enabled",
     "backup_keep": "backup_keep",
     "scan_interval": "scan_interval_min",
+    "trash_retention_days": "trash_retention_days",
     "nice": "nice",
     "region": "region",
     "expected_egress": "tracker_expected_egress_ip",
@@ -853,6 +857,7 @@ SETTING_TYPES: dict[str, type] = {
     "backup_enabled": str,
     "backup_keep": int,
     "scan_interval": int,
+    "trash_retention_days": int,
     "nice": int,
     "region": str,
     "expected_egress": str,  # free text, validated by valid_ip_or_empty (not a choice, not a number)
@@ -903,6 +908,7 @@ SETTING_BOUNDS: dict[str, tuple[int, int]] = {
     "runtime_delta": (5, 50),
     "backup_keep": (1, 30),
     "scan_interval": (1, 1440),
+    "trash_retention_days": (0, 90),
     "nice": (0, 19),
     "watch_interval": (10, 1440),  # == WATCH_INTERVAL_BOUNDS
     "watch_per_cycle": (1, 20),  # == WATCH_MAX_PER_CYCLE_BOUNDS
@@ -937,6 +943,7 @@ def setting_env_defaults() -> dict[str, object]:
         "backup_enabled": CONFIG.backup_enabled,
         "backup_keep": CONFIG.backup_keep,
         "scan_interval": int(CONFIG.scan_interval_min),
+        "trash_retention_days": int(CONFIG.trash_retention_days),
         "nice": int(CONFIG.nice),
         "region": str(CONFIG.region).lower(),
         "expected_egress": str(CONFIG.tracker_expected_egress_ip or ""),

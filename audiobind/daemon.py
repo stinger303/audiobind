@@ -9,7 +9,18 @@ import signal
 import sqlite3
 import time
 
-from . import abs_layout, backups, catalog_index, drift, encode, ingest, provenance, queue_reconcile, web
+from . import (
+    abs_layout,
+    backups,
+    catalog_index,
+    drift,
+    encode,
+    ingest,
+    provenance,
+    queue_reconcile,
+    trash,
+    web,
+)
 from . import series as series_mod
 from . import watcher as watcher_mod
 from .config import CONFIG, deprecated_env_lines, effective_val, rejected_env_lines, set_effective
@@ -377,6 +388,7 @@ def run() -> None:
     # WEBAPI-02c: a Delete interrupted between its renames and the removal is undone first, so the
     # first scan finds every book where its row says it is
     with state.layout_writer(blocking=True):
+        trash.recover_interrupted()
         web.recover_deletes(web.delete_journal(state))
         recover_publications(state)
         abs_layout._recover_locked(state)
@@ -411,6 +423,7 @@ def run() -> None:
         if CONTROL.paused:
             paused_tick(state)
             _check_backup(state)
+            trash.purge_expired()
             continue
 
         # a Re-check all click re-audits decided books; anything clicked during a scan triggers another.
@@ -432,6 +445,7 @@ def run() -> None:
         deadline = time.time() + interval_s
         while time.time() < deadline and not CONTROL.paused and not CONTROL.scan_requested():
             _check_backup(state)
+            trash.purge_expired()
             chunk = min(15, deadline - time.time())
             if chunk <= 0:
                 break

@@ -64,6 +64,7 @@ class TestEnvDefaultsAreLive(EnvCase):
                 "backup_enabled": CONFIG.backup_enabled,
                 "backup_keep": CONFIG.backup_keep,
                 "scan_interval": 2,
+                "trash_retention_days": CONFIG.trash_retention_days,
                 "nice": 5,
                 "region": CONFIG.region,
                 "expected_egress": "",
