@@ -1589,14 +1589,19 @@ class State:
     @contextmanager
     def _txn(self):
         """All-or-nothing for a multi-statement write; the caller holds self._lock, so no
-        other statement can interleave (and no transaction is ever nested)."""
+        other statement can interleave (and no transaction is ever nested).
+        2026-12-30-matching-12: COMMIT is inside the handler. A failed COMMIT (a deferred constraint,
+        SQLITE_BUSY) can leave the transaction open; released with the lock, the next write would join
+        it and the next BEGIN IMMEDIATE would fail. Roll back only while one is still open, so a body
+        error after SQLite ended the transaction itself is raised as it is."""
         self.connection.execute("BEGIN IMMEDIATE")
         try:
             yield
+            self.connection.execute("COMMIT")
         except BaseException:
-            self.connection.execute("ROLLBACK")
+            if self.connection.in_transaction:
+                self.connection.execute("ROLLBACK")
             raise
-        self.connection.execute("COMMIT")
 
     def locked_fields(self, path: str) -> set[str]:
         with self._lock:
