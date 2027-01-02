@@ -97,6 +97,7 @@ converts the books it is sure of; set Auto convert to `off` to review every matc
 
 Converted books are written to the separate output library. The web UI's **Delete**
 moves the source and published files it can remove into Trash after confirmation.
+There is no typed confirmation, so read the dialog carefully.
 Restore them from **Settings → Trash** within seven days by default. Setting retention to
 zero makes deletion permanent immediately. It only removes an output folder Audiobind itself
 converted: a book marked *already published* points at a folder that was there before, and
