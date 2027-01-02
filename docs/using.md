@@ -20,7 +20,7 @@ really has nothing missing, press **Convert**.
 
 ## Settings tiles
 
-The Settings page keeps its four tabs (**Library**, **Watcher**, **Account**, **Advanced**) and their
+The Settings page has five tabs (**Library**, **Watcher**, **Account**, **Advanced**, **Trash**) and their
 `?tab=` links. Inside a tab, settings are grouped into numbered tiles, and the numbering starts at 1 on each
 tab. Each tile shows a dot and a word: green **Ready**, amber **Needs a look** (set, but a check failed or
 something needs attention) or red **Not set**. The line under the name says what the current state means
@@ -52,6 +52,7 @@ copies stay outside daily rotation. Restoring also rolls back saved passwords an
 
 | Tab | Tiles |
 |---|---|
+| **Trash** | Set retention, restore deleted files or permanently remove an entry |
 | **Library** | **1 Output folder**: the Output path and the converted-book count. **Check** writes one hidden test file into the output folder and deletes it. It never touches books, and it refuses to run if the output folder overlaps the library, or cannot be compared with it (a folder path that cannot be resolved). **2 Publishing rules**: quality profile, output format, quality floor and the Audiobookshelf naming layout (Preview / Apply). **3 Scanning**: scan interval, CPU priority, **Books converting at once** (1-6, default 2) and **Waiting list size** (0-500, default 100) - both apply on Save, no restart; a value outside the range is pulled back in and the save says so - and the library **Dry run** switch. **Optional** (collapsed): auto-convert tier, wrong-edition tolerance, Hardcover evidence, **Enhanced matching** (a local community recording index: one *unverified* line in the Match tab for a book the match could not settle; off by default, never changes a grade) and Reset |
 | **Watcher** | A short status header first: the watcher's state, **Download wishlist**, **Pause watcher**, **Preview tracker downloads** and the setup guide (**Set up downloading** while it is not set up; its step 4 offers the same tracker preset as the preset box below). Then **1 Tracker**: the preset box, tracker URL, search path, request body, method, encoding and category, the download path and parameters, User-Agent, and **Save and test tracker**. **2 Session**: why Audiobind needs its own session, the cookie name and value, and **Test**. **3 Download client**: which client, its address, login and category (or label), and **Save and test**. Audiobind has no save-path setting: the client's category decides where downloads go. **4 Watching**: VIP / Premium, how often it looks, books per cycle and the download and freeleech limits (the cadence fields appear once the tracker and session are set). **Optional** (collapsed): the container-only `TRACKER_PROXY` / `TRACKER_HOME_IP` note, the guard and address-seen rows, the allowed IP with **Check IP**, and the allowed-IP updater. Each status row sits in the tile it is about. With `ACQUISITION_HIDDEN` set in the code, the tab shows one line instead: *Acquisition source — hidden in this review build.* |
 | **Account** | Change password and username, **API credentials** (a list of each credential's label, scope, created and last-used time with a **Revoke** button that asks first, and a form to make a new one: it is shown once), and sign out, in one card. These forms are not numbered. See [API credentials](install.md#api-credentials) |
@@ -622,6 +623,19 @@ The service can keep checking in while scanning is paused. The watch folder's av
 
 ## Deleting a book
 
+By default, **DELETE BOOK** moves the source files and converted output that Audiobind can
+remove to Trash for seven days. Open **Settings → Trash**, find the title and deletion date,
+choose **Restore** and confirm. Audiobind puts the files back in their original locations.
+If a destination is occupied, move the conflicting file or folder first. The next scan picks
+up the restored source. Restore does not start a scan or recreate the old database record.
+
+Set **Trash retention** to 1–90 days and save to change the window for new deletions.
+Existing entries keep their original expiry dates. After expiry Audiobind clears the files
+automatically. **Delete permanently** in Trash clears an entry immediately. Setting retention
+to **0** turns off Trash and brings back **DELETE PERMANENTLY** for new deletes.
+Interrupted entries cannot be restored from Settings. Check the log and the original paths
+before clearing them.
+
 The confirmation describes what happens to the book in Audiobind, its source files and its converted copy.
 Afterward, the message reports what actually happened to each. A read-only source stays in your library.
 
@@ -637,14 +651,14 @@ Restarting Audiobind puts these back once the cause (a permission, a new file at
 
 The confirmation covers the book as the window showed it. Another tab might replace or re-convert
 the book while the window is open, or its source or output files might change. In that case
-**DELETE PERMANENTLY** deletes nothing. The window shows what Delete would remove now and asks
+confirming deletes nothing. The window shows what Delete would remove now and asks
 you to confirm again.
 
 While a delete runs, the window cannot be closed, because closing it would not stop the delete.
 If Audiobind has not answered after 45 seconds, the window reads **Delete outcome unknown**: some,
 all or none of the files may be gone. **Close** works again, and the other button is **Check
 status**, never a second delete. It reports the book deleted (and reloads the page), still being
-deleted, or still here; only a book still here is offered **DELETE PERMANENTLY** again, with what a
+deleted, or still here; only a book still here is offered the confirmation again, with what a
 delete would remove now.
 
 If Audiobind cannot verify the published files of an older row, it lists the exact paths before
@@ -653,8 +667,8 @@ files**, or **Stop - delete nothing** (Escape and clicking outside the window al
 watch folder row keeps its torrent
 seeding and dismisses the row so scans skip it. Its source files in the watch folder are never
 touched, and the confirmation names that folder. If the row has a converted copy Audiobind will
-delete, the window asks **Delete the converted copy?** and the button reads **DELETE PERMANENTLY**;
-only a row with nothing to delete from disk gets **Remove from library**.
+delete, the window asks **Delete the converted copy?** and the button reads **DELETE BOOK** with Trash on and **DELETE PERMANENTLY** with it off.
+Only a row with nothing to delete from disk gets **Remove from library**.
 
 ## Dismissing a publication quarantine
 

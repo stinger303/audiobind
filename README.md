@@ -58,7 +58,7 @@ audiobook libraries and writes to
 a separate output library, and software like that can fail badly — **you may
 experience data loss**. Converting only reads your sources and writes new files to the
 output folder; the only thing that ever *deletes* source files is the explicit Delete
-button (a confirmation dialog, no undo). Keep backups, run it against a copy first, and
+button (a confirmation dialog, then seven days in Trash by default). Keep backups, run it against a copy first, and
 pin a tagged release instead of `latest` if reproducible behavior matters to you. The
 first scan starts as soon as the container does, and `AUTO_CONVERT=high` (the default)
 converts the books it is sure of; set Auto convert to `off` to review every match first.
@@ -96,9 +96,9 @@ converts the books it is sure of; set Auto convert to `off` to review every matc
 | held | runtime disagrees with the catalog by >15% - usually the wrong edition, or a shortened rip | not converted |
 
 Converted books are written to the separate output library. The web UI's **Delete**
-is the one destructive path — it permanently removes the source folder *and* the
-published output, after you confirm in a dialog (one **Delete permanently** button; there is
-no typed confirmation, so read the dialog). It only removes an output folder Audiobind itself
+moves the source and published files it can remove into Trash after confirmation.
+Restore them from **Settings → Trash** within seven days by default. Setting retention to
+zero makes deletion permanent immediately. It only removes an output folder Audiobind itself
 converted: a book marked *already published* points at a folder that was there before, and
 Delete forgets the book but leaves that folder alone. Inside a converted book's folder it
 removes only the files Audiobind can prove it wrote; anything else (your own files, or extras

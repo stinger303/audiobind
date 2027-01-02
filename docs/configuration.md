@@ -16,6 +16,8 @@ typo is never read as `false`.
 | `OUTPUT_FALLBACK_ROOTS` | *(empty)* | Comma-separated output folders this install **no longer writes to**, for books published there before. See [Older output folders](#older-output-folders) |
 | `STATE_DIR` | `/config` | SQLite manifest + `audit.csv`. The manifest (`audiobind.db` and its `-wal`/`-shm`) holds the saved tracker session, client passwords and API tokens, so it is kept owner-only (0600) whatever `UMASK` says |
 | `BACKUP_ENABLED` | `on` | Set to `off` to stop daily state snapshots. Manual snapshots remain available. |
+| `TRASH_RETENTION_DAYS` | `7` | Days to keep newly deleted files (0–90). **Settings → Trash** overrides this value. Zero makes new deletes permanent. |
+| `TRASH_DIR` | `<STATE_DIR>/trash` | Persistent, writable directory for deleted audio. Paths inside the source or output library fall back to the default. Allow enough space for both copies of each book. Moving across mounts requires a copy before removal. |
 | `BACKUP_KEEP` | `7` | Keep the newest 1–30 snapshots in `STATE_DIR/backups`. Older copies are removed only after a new copy passes verification. |
 | `LOG_FILE` | `<STATE_DIR>/audiobind.log` | Rotating log file (5 MB x 3 backups) written alongside stdout, so it survives a container recreate. Set to an empty string to turn the file log off. An unwritable path logs one warning and carries on with stdout only |
 | `AUTO_CONVERT` | `high` | `high`, `medium` or `off`, in any case. Any other value (`of`, `none`) is a startup error naming the variable, never a quiet fallback to `high` |
