@@ -10,6 +10,7 @@ All notable changes to this project are documented here. This project follows
 ## [Unreleased]
 
 - The book window asks before discarding unfinished Match edits.
+- Book saves warn when another window changed the saved values. Reload them or keep your draft and save again.
 - **Wishlist releases (0.26.19-dev7)** — Reject or unblock individual releases per book.
   Re-queue remembers rejections, including downloads held for a pinned edition runtime mismatch.
 

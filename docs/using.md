@@ -80,8 +80,6 @@ way as **Preview library conversions**.
 
 ## Controls in the web UI
 
-Closing a book with unfinished Match edits lets you **Keep editing** or **Discard changes**. Closing never applies an ASIN.
-
 The status page lists 400 books at a time (the database picks and orders those 400, so a library of
 thousands opens as fast as one of hundreds; books that tie on the chosen sort come in title order, then newest
 first, then by path, so a refresh never reshuffles them). Below the list, **Previous** and **Next** move
@@ -120,7 +118,10 @@ Clicking a book (or Enter on a focused row) opens its window: cover, status, mat
   named beside it as **Last matched edition**. After **Convert**, **Re-check** or **Retry now** the
   page reloads to show the result. The reload waits while a **Metadata** box differs from what was
   last saved, or while the ASIN box has changed since you pressed the button. It goes ahead once you
-  save, put the value back, or close the window. Closing the window discards the edit.
+  save, put the value back, or discard your edits.
+  If you close with unfinished edits, choose **Keep editing** or **Discard changes**. Closing never applies an ASIN.
+  If another window changed the book, **Reload saved values** fetches the latest edits.
+  **Keep my draft** preserves your edits for you to review and save again.
 - **Files** - your source files and what the conversion made (or will make), and the
   **Publication quarantine** section when one applies.
 - **History** - what Audiobind keeps about the book: its status and since when, the last message,

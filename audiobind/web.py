@@ -573,7 +573,8 @@ tr.urow.ab-row-flash{outline:2px solid var(--ab-accent-bright);outline-offset:-2
 .ab-bookwin{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;
   padding:24px}
 .ab-bookwin[hidden]{display:none}
-.ab-draft{max-width:min(26rem,85vw);border:1px solid var(--ab-border);border-radius:12px;
+.ab-draft{margin:auto;max-width:min(26rem,85vw);border:1px solid var(--ab-border);
+  border-radius:12px;
   color:var(--ab-text);background:var(--ab-panel,Canvas);padding:20px;overflow-wrap:anywhere}
 .ab-draft::backdrop{background:var(--ab-shade-60)}
 .ab-draft button{margin:4px;padding:8px 12px;cursor:pointer}
@@ -1925,6 +1926,7 @@ function abActionReloader() {
   const unsaved = () => {
     const win = abBookWin();
     if (!win || win.hidden || typeof win.querySelectorAll !== 'function') return false;
+    if (typeof abBookChanges === 'function' && abBookChanges(win).length) return true;
     const edits = [...win.querySelectorAll('.ab-edit input.ab-in')];
     if (edits.some(i => String(i.value).trim() !== String(i.defaultValue || '').trim())) return true;
     const asin = win.querySelector('input[data-asin]');
@@ -2046,8 +2048,9 @@ its audio.`)) return;
     note = 'asking the tracker for a fresh copy…';
   }
   const label = btn.textContent;
+  const edit = action === 'set_asin' && typeof abBookEdit === 'function' && abBookEdit(btn, body);
   const reload = abActionReloader();  // 2026-12-26-web-8: never over another book's edits
-  if (typeof abCloseActionWindows === 'function') abCloseActionWindows(btn);  // 2027-01-01-ux-2
+  if (!edit && typeof abCloseActionWindows === 'function') abCloseActionWindows(btn);
   btn.disabled = true;
   btn.textContent = 'working…';
   abToast(note);
@@ -2055,10 +2058,13 @@ its audio.`)) return;
                      body: JSON.stringify(body)})
     .then(r => abJson(r).then(res => ({ok: r.ok, res: res})))
     .then(out => {
-      if (!out.ok) {
-        abToast(out.res.error || 'that did not work');
+      if (edit || !out.ok) {
         btn.disabled = false;
         btn.textContent = label;
+      }
+      if (edit) edit(out.res);
+      if (!out.ok) {
+        if (!out.res.changes) abToast(out.res.error || 'Please try again.');
         return;
       }
       if ((action === 'redownload' || action === 'dismiss_publication_quarantine') && out.res.message) {
@@ -2467,19 +2473,24 @@ function abUseEdition(btn) {
   const asin = btn.dataset.asin;
   if (!path || !asin) return;
   const label = btn.textContent;
+  const body = {action:'set_asin', path: path, asin: asin};
+  const edit = typeof abBookEdit === 'function' && abBookEdit(btn, body);
   const reload = abActionReloader();  // 2026-12-26-web-8: never over another book's edits
-  if (typeof abCloseActionWindows === 'function') abCloseActionWindows(btn);  // 2027-01-01-ux-2
+  if (!edit && typeof abCloseActionWindows === 'function') abCloseActionWindows(btn);
   btn.disabled = true;
   btn.textContent = 'setting\\u2026';
   abToast('setting ASIN ' + asin + ' - re-checking\\u2026');
   fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
-                     body: JSON.stringify({action:'set_asin', path: path, asin: asin})})
+                     body: JSON.stringify(body)})
     .then(r => abJson(r).then(res => ({ok: r.ok, res: res})))
     .then(out => {
-      if (!out.ok) {
-        abToast(out.res.error || 'that did not work');
+      if (edit || !out.ok) {
         btn.disabled = false;
         btn.textContent = label;
+      }
+      if (edit) edit(out.res);
+      if (!out.ok) {
+        if (!out.res.changes) abToast(out.res.error || 'Please try again.');
         return;
       }
       setTimeout(() => reload('Edition ' + asin + ' chosen - re-checking this book against it.'), 700);
@@ -2690,6 +2701,53 @@ function abBookPrompt(win, message, lines, primary, secondary, cancel) {
   dialog.showModal();
   first.focus();
 }
+function abBookBaseline(section, revision) {
+  section.dataset.revision = JSON.stringify(revision);
+  section.querySelectorAll('input[data-asin], input.ab-in').forEach(input => {
+    const key = input.dataset.field || 'asin';
+    const draft = input.value !== input.defaultValue;
+    const value = input.value;
+    input.defaultValue = revision[key];
+    input.value = draft ? value : revision[key];
+    if (key === 'asin') {
+      input.dataset.savedAsin = revision.asin;
+      abAsinTyped(input);
+    }
+  });
+  abMarkLocks(section, revision.locked);
+}
+function abBookEdit(btn, body) {
+  const section = btn.closest('section.dd');
+  if (!section || !section.dataset.revision) return null;
+  const loaded = section.dataset.revision;
+  body.revision = JSON.parse(loaded);
+  const box = section.querySelector('input[data-asin]');
+  const typed = box && box.value;
+  return result => {
+    if (!section.isConnected || section.dataset.revision !== loaded || !result.revision) return;
+    if (result.changes) {
+      const lines = result.changes.map(change => {
+        const key = change.field;
+        const names = {asin: 'ASIN', locked: 'Locked fields', updated_at: 'Last saved'};
+        const label = names[key] || key[0].toUpperCase() + key.slice(1).replace('_', ' ');
+        const show = v => {
+          if (key === 'updated_at' && v) return new Date(Number(v) * 1000).toLocaleString();
+          return (Array.isArray(v) ? v.join(', ') : v) || '(empty)';
+        };
+        return label + ': ' + show(change.old) + ' → ' + show(change.new);
+      });
+      abBookPrompt(abBookWin(), 'This book changed in another window.', lines,
+        ['Reload saved values', () => abLoadBook(section, 'match')],
+        ['Keep my draft', () => abBookBaseline(section, result.revision)], () => btn.focus());
+      return;
+    }
+    if (body.action === 'set_asin' && box && box.value === typed &&
+        typed.trim().toUpperCase() === result.revision.asin) box.value = result.revision.asin;
+    abBookBaseline(section, result.revision);
+    if (body.action === 'set_asin' && !abBookChanges(section).length &&
+        !document.querySelector('.ab-draft[open]')) abCloseBook();
+  };
+}
 function abBookChanges(win) {
   const changes = [];
   win.querySelectorAll('input[data-asin], .ab-edit input.ab-in, button.ab-lock').forEach(el => {
@@ -2775,8 +2833,9 @@ document.addEventListener('keydown', abBookTrap);
 document.addEventListener('keydown', function (e) {
   // the delete confirm, when it is open on top, takes Escape for itself
   const above = document.getElementById('ab-modal');
-  const free = !e.defaultPrevented && abBookOpen() && !(above && !above.hidden);
-  if (e.key === 'Escape' && free && !document.querySelector('.ab-draft[open]')) { e.preventDefault(); abCloseBook(); }
+  const free = !e.defaultPrevented && abBookOpen() && !(above && !above.hidden) &&
+               !document.querySelector('.ab-draft[open]');
+  if (e.key === 'Escape' && free) { e.preventDefault(); abCloseBook(); }
 });
 // the window's Use this ASIN: the Overview tab, its ASIN box focused
 function abUseAsin(btn) {
@@ -2885,23 +2944,34 @@ function abSaveMeta(btn) {
   const sent = [];
   panel.querySelectorAll('input.ab-in').forEach(input => {
     fields[input.dataset.field] = input.value.trim();
-    sent.push([input, fields[input.dataset.field]]);
+    sent.push([input, fields[input.dataset.field], input.value]);
   });
   btn.disabled = true;
   feedback.className = 'ab-fb';
   feedback.textContent = 'saving...';
+  const body = {action:'set_meta', path: path, fields: fields};
+  const edit = typeof abBookEdit === 'function' && abBookEdit(btn, body);
   fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
-                     body: JSON.stringify({action:'set_meta', path: path, fields: fields})})
+                     body: JSON.stringify(body)})
     .then(r => abJson(r).then(body => ({ok: r.ok, body: body})))
     .then(res => {
       btn.disabled = false;
       if (!res.ok) {
+        if (edit && res.body.changes) {
+          feedback.textContent = '';
+          edit(res.body);
+          return;
+        }
         feedback.className = 'ab-fb ab-bad';
-        feedback.textContent = res.body.error || 'could not save';
+        feedback.textContent = res.body.error || 'Could not save. Try again.';
         return;
       }
       // 2027-01-01-ux-1: what was sent is now the saved baseline; a box typed in since stays unsaved
-      sent.forEach(([input, value]) => { input.defaultValue = value; });
+      sent.forEach(([input, value, typed]) => {
+        if (input.value === typed) input.value = value;
+        input.defaultValue = value;
+      });
+      if (edit) edit(res.body);
       feedback.className = 'ab-fb ab-good';
       feedback.textContent = res.body.custom.length
         ? 'saved and locked - applied on the next conversion'
@@ -2912,7 +2982,7 @@ function abSaveMeta(btn) {
     .catch(() => {
       btn.disabled = false;
       feedback.className = 'ab-fb ab-bad';
-      feedback.textContent = 'could not reach the daemon';
+      feedback.textContent = AB_DOWN;
     });
 }
 // the lock chips (editor fields and the ASIN row) and the row's lock badge follow the server
@@ -2952,13 +3022,19 @@ function abLockChip(chip) {
     return;
   }
   chip.disabled = true;
+  const body = {action:'unlock', path: scope.dataset.path, field: field};
+  const edit = typeof abBookEdit === 'function' && abBookEdit(chip, body);
   fetch('/api/unit', {method:'POST', headers:{'Content-Type':'application/json'},
-                     body: JSON.stringify({action:'unlock', path: scope.dataset.path, field: field})})
+                     body: JSON.stringify(body)})
     .then(r => abJson(r).then(body => ({ok: r.ok, body: body})))
     .then(res => {
       chip.disabled = false;
-      if (!res.ok) { abToast(res.body.error || 'could not unlock'); return; }
-      if (field !== 'asin') {
+      if (edit) edit(res.body);
+      if (!res.ok) {
+        if (!res.body.changes) abToast(res.body.error || 'Could not unlock. Try again.');
+        return;
+      }
+      if (!edit && field !== 'asin') {
         const input = scope.querySelector('input.ab-in[data-field="' + field + '"]');
         if (input) input.defaultValue = input.value = '';
       }
@@ -12107,6 +12183,41 @@ def queue_reconcile_control(count: int) -> str:
     )
 
 
+def book_revision(unit, overrides, locked, pin):
+    """Carry the displayed values with the row timestamp so a stale client can see the diff."""
+    return {"updated_at": State.reopen_rev(unit.updated_at), "asin": pin or (unit.asin or "").strip(),
+            **overrides_mod.describe(overrides), "locked": sorted(locked)}
+
+
+def current_book_revision(state, path):
+    unit = state.get(path)
+    if unit is None:
+        return None
+    return book_revision(unit, state.get_overrides(path), state.locked_fields(path),
+                         state.get_asin_override(path))
+
+
+class BookChanged(Exception):
+    def __init__(self, previous, current):
+        old = previous if isinstance(previous, dict) else {}
+        changes = [{"field": key, "old": old.get(key), "new": value}
+                   for key, value in current.items() if key != "updated_at" and old.get(key) != value]
+        if not changes:
+            changes.append({"field": "updated_at", "old": old.get("updated_at"),
+                            "new": current["updated_at"]})
+        self.body = {"error": "This book changed in another window. Review the changes and try again.",
+                     "changes": changes, "revision": current}
+
+
+def check_book_revision(state, path, payload):
+    if "revision" in payload:
+        current = current_book_revision(state, path)
+        if current is None:
+            raise WriterBusy("This book is no longer here. Reload the page.")
+        if payload["revision"] != current:
+            raise BookChanged(payload["revision"], current)
+
+
 def render_detail(state, unit) -> str:
     """One book's detail window (P7: built when the book is opened, by GET /api/detail - never for every
     row of a page). Header, the four tabs and the details rail, for ``unit`` as the database holds it now."""
@@ -12598,9 +12709,10 @@ def render_detail(state, unit) -> str:
         ) + files
     history = block("History", book_history(unit, data, locked, pin_source, now))
     rail = book_rail(unit, data, custom_overrides, src, out, now)
+    revision = book_revision(unit, custom_overrides, locked, asin_pin)
     return (
         f'<section class="dd" data-path="{_attr(unit.path)}" '
-        f'data-open-tab="{first}"{reopen_attr}>'
+        f'data-open-tab="{first}"{reopen_attr} data-revision="{_attr(json.dumps(revision))}">'
         + head
         + tablist
         + tabpanel("overview", overview)
@@ -13337,6 +13449,14 @@ class ManualQueue:
             self._cond.notify_all()
             return "queued", len(self._waiting)
 
+    def cancel_held(self, rel, token):
+        """Withdraw a queued choice whose conditional pin failed before ready()."""
+        with self._cond:
+            if (rel, token) in self._held:
+                self._waiting = [entry for entry in self._waiting if (entry[0], entry[3]) != (rel, token)]
+                self._held.remove((rel, token))
+                self._cond.notify_all()
+
     def ready(self, rel: str, token: int | None = None) -> None:
         """2026-12-28-web-2: the held entry for ``rel`` / ``token`` may start now."""
         with self._cond:
@@ -13471,7 +13591,7 @@ MANUAL_NO_WORKER_MESSAGE = ("The service could not start a worker to run the wai
 
 
 def _launch_manual(state, rel: str, action: str, unit, asin: str, slot, token: int | None = None,
-                   wait: bool = True):
+                   wait: bool = True, edit=None):
     """Start one admitted manual action on its own thread, holding ``slot``.
 
     Returns None once the action has started (the thread then owns the slot and the queue entry), or
@@ -13490,11 +13610,15 @@ def _launch_manual(state, rel: str, action: str, unit, asin: str, slot, token: i
     def worker():
         try:
             with state.unit_writer(rel):
+                if edit is not None:
+                    check_book_revision(state, rel, edit)
                 if state.undismiss(rel):
                     logging.getLogger("audiobind").info("%s: removal undone by a manual %s", rel, action)
                 if action == "set_asin":
                     state.set_asin_override(rel, asin)
                     state.lock_fields(rel, {"asin"})
+                    if edit is not None:
+                        edit["revision"] = current_book_revision(state, rel)
                 logging.getLogger("audiobind").info("manual %s requested for %s", started_action, rel)
                 started.set()
                 force = action in ("force", "replace")
@@ -15533,7 +15657,15 @@ class Handler(BaseHTTPRequestHandler):
         action = str(payload.get("action", "")).lower()
 
         if action != "delete":
-            self._handle_unit_action(rel, action, payload)
+            try:
+                if action in ("set_asin", "set_meta", "unlock"):
+                    # Even a busy book can explain a stale save. Check again under the writer.
+                    check_book_revision(self.state, rel, payload)
+                self._handle_unit_action(rel, action, payload)
+            except BookChanged as exc:
+                self._send(409, json.dumps(exc.body).encode(), "application/json")
+            except WriterBusy as exc:
+                self._send(409, json.dumps({"error": str(exc)}).encode(), "application/json")
             return
         if payload.get("confirm") is not True:  # 2026-12-26-web-5: "false" is truthy; only JSON true
             self._send(400, b'{"error":"confirmation required"}', "application/json")
@@ -15743,7 +15875,9 @@ class Handler(BaseHTTPRequestHandler):
             # save cannot unlock this one's new correction and a deleted book is not re-created
             try:
                 with self.state.unit_writer(rel):
+                    check_book_revision(self.state, rel, payload)
                     now_locked = self.state.save_overrides(rel, clean, overrides_mod.custom_fields(clean))
+                    revision = current_book_revision(self.state, rel) if "revision" in payload else None
             except WriterBusy as exc:
                 self._send(409, json.dumps({"error": str(exc)}).encode(), "application/json")
                 return
@@ -15764,6 +15898,7 @@ class Handler(BaseHTTPRequestHandler):
                         "ok": True,
                         "unit": rel,
                         "custom": sorted(overrides_mod.custom_fields(clean)),
+                        **({"revision": revision} if revision else {}),
                         "locked": locked,
                         "overrides": overrides_mod.describe(clean),
                     }
@@ -15782,7 +15917,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 with self.state.unit_writer(rel):
+                    check_book_revision(self.state, rel, payload)
                     unlocked = self.state.unlock_field(rel, field)
+                    revision = current_book_revision(self.state, rel) if "revision" in payload else None
                     locked = sorted(self.state.locked_fields(rel))
             except WriterBusy as exc:
                 self._send(409, json.dumps({"error": str(exc)}).encode(), "application/json")
@@ -15793,7 +15930,8 @@ class Handler(BaseHTTPRequestHandler):
             logging.getLogger("audiobind").info("unlocked %s for %s", field, rel)
             self._send(
                 200,
-                json.dumps({"ok": True, "unit": rel, "field": field, "locked": locked}).encode(),
+                json.dumps({"ok": True, "unit": rel, "field": field, "locked": locked,
+                            **({"revision": revision} if revision else {})}).encode(),
                 "application/json",
             )
             return
@@ -16406,6 +16544,8 @@ class Handler(BaseHTTPRequestHandler):
         started_action = "retry" if action == "set_asin" else action
         state = self.state
 
+        edit = payload if action == "set_asin" and "revision" in payload else None
+
         def start_later(slot) -> None:
             # QUEUE-DEPTH: the drainer starts a waiting action; nobody is left to answer, so a
             # refusal at this point is a log line and the book leaves the queue. A waiting book is
@@ -16421,7 +16561,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # QD-FIX F3: no wait for the writer - the drainer moves on and fills the next free slot;
             # a failed start is logged by the worker, which also gives back the slot and the claim
-            _launch_manual(state, rel, action, unit, asin, slot, token, wait=False)
+            # A conditional pin was already committed. Never reapply it over a later unlock.
+            queued_action = started_action if edit else action
+            _launch_manual(state, rel, queued_action, unit, asin, slot, token, wait=False)
 
         try:
             # 2026-12-28-web-2: a queued edition choice is held until its pin is saved below - else
@@ -16449,9 +16591,17 @@ class Handler(BaseHTTPRequestHandler):
                 # 2026-12-28-web-2: under the writer too, and before the held entry may start
                 try:
                     with state.unit_writer(rel):
+                        check_book_revision(state, rel, payload)
                         state.set_asin_override(rel, asin)
                         state.lock_fields(rel, {"asin"})
-                except Exception:  # noqa: BLE001 - still queued; the worker saves it when it starts
+                        if edit:
+                            edit["revision"] = current_book_revision(state, rel)
+                except Exception:
+                    if edit:
+                        MANUAL_QUEUE.cancel_held(rel, token)
+                        CONTROL.dequeue(rel, token)
+                        raise
+                    # Legacy requests still save when the worker starts.
                     logging.getLogger("audiobind").exception("could not save the chosen ASIN for %s", rel)
                 finally:
                     MANUAL_QUEUE.ready(rel, token)
@@ -16459,17 +16609,20 @@ class Handler(BaseHTTPRequestHandler):
                                                 started_action, rel, value)
             # audiobind-F09: "waiting" is the strip's own wording, so the toast and the row agree
             self._send(200, json.dumps({"ok": True, "queued": True, "position": value,
+                                        **({"revision": edit["revision"]} if edit else {}),
                                         "waiting": waiting_ahead_label(value),
                                         "action": started_action, "unit": rel}).encode(),
                        "application/json")
             return
         # a free slot and nobody waiting: start now, so a busy book is still refused in this answer
-        failure = _launch_manual(state, rel, action, unit, asin, value, token)
+        failure = _launch_manual(state, rel, action, unit, asin, value, token,
+                                 **({"edit": edit} if edit else {}))
         if failure is not None:
             self._send(409, json.dumps({"error": str(failure)}).encode(), "application/json")
             return
         self._send(
-            200, json.dumps({"ok": True, "action": started_action, "unit": rel}).encode(), "application/json"
+            200, json.dumps({"ok": True, "action": started_action, "unit": rel,
+                             **({"revision": edit["revision"]} if edit else {})}).encode(), "application/json"
         )
 
     def _prepare_manual(self, rel: str, action: str, payload: dict):
