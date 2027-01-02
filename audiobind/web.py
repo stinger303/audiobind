@@ -95,6 +95,7 @@ from .state import (
     SOURCE_LIBRARY,
     WISHLIST_REQUEUEABLE,
     State,
+    UnitState,
     WriterBusy,
     file_claim,
     key_source,
@@ -589,6 +590,7 @@ tr.urow.ab-row-flash{outline:2px solid var(--ab-accent-bright);outline-offset:-2
   border-radius:12px;box-shadow:0 24px 64px var(--ab-shade-60);overflow:hidden}
 button.ab-bookwin-close{position:absolute;top:12px;right:12px;z-index:3;width:32px;height:32px;padding:0;
   justify-content:center;font-size:20px;line-height:1}
+#ab-steps{padding:12px 52px 4px 16px}
 #ab-bookwin-body{flex:1;min-height:0;overflow:auto}
 body.ab-book-on{overflow:hidden}
 .dd{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:0 24px;padding:22px 24px 24px;
@@ -1944,7 +1946,7 @@ function abActionReloader() {
     return !!(asin && asin === asinBox && asin.value !== asinTyped);
   };
   const held = () => {
-    if (abBookOpen() && abBookSeq !== seq) return true;
+    if (abBookOpen() && (abBookSeq !== seq || (winAt && winAt.walk))) return true;
     if (unsaved()) return true;
     if (abMenuOpen() || abModalOpen() || document.querySelector('dialog[open]')) return true;
     const el = document.activeElement;
@@ -2001,7 +2003,8 @@ function abCloseActionWindows(el) {
   }
   const win = abBookWin();
   const own = el && el.closest ? el.closest('#ab-bookwin') : null;
-  if (win && !win.hidden && own) abCloseBook();
+  // A list review keeps the original neighbours available while the decision settles.
+  if (win && !win.hidden && own && !win.walk) abCloseBook();
 }
 function abUnitAction(btn, action) {
   const el = btn.closest('[data-path]');
@@ -2669,8 +2672,64 @@ function abBookNote(body, text, retry) {
   }
   body.appendChild(note);
 }
-// Resolves the book's <section> once it is in the dialog, or null (closed meanwhile, gone, or the fetch
-// failed - the dialog then says so and offers Retry).
+function abFocusOtherPage(url, path) {
+  const list = JSON.parse(document.getElementById('ab-steps').dataset.list);
+  const at = list.keys.findIndex(entry => entry[0] === path);
+  if (at < 0) return;
+  const page = Math.floor(at / list.size) + 1;
+  if (page === list.page) return;
+  url.searchParams.set('page', page);
+  url.searchParams.set('focusBook', path);
+  location.replace(url);
+}
+function abListStart(row, win) {
+  const bar = document.getElementById('ab-steps');
+  if (!bar) return;
+  bar.hidden = true;
+  win.walk = null;
+  if (row.fromLink || !row.closest || !row.closest('#ab-body')) return;
+  const filters = abFilters();
+  const list = JSON.parse(bar.dataset.list);
+  const here = [...document.querySelectorAll('#ab-body tr.urow')].filter(r => !r.hidden);
+  const rows = [];
+  const key = 'sort' + abSort.column.charAt(0).toUpperCase() + abSort.column.slice(1);
+  // Pagination precedes client sorting and grouping. Repeat that order on each other page.
+  for (let page = 1; page <= window.AB_PAGES; page++) {
+    if (page === list.page) { rows.push(...here); continue; }
+    const part = list.keys.slice((page-1)*list.size, page*list.size)
+      .map(([path, status, title, value, author]) => ({page, dataset:{
+        path, status, sortTitle:title, [key]:value, search:[title,author,path].join(' ')
+      }})).filter(r => abRowMatches(r, filters));
+    const group = r => list.groups.indexOf(r.dataset.status);
+    part.sort((a,b) => group(a)-group(b) || abCompare(a,b,abSort.column,abSort.dir));
+    rows.push(...part);
+  }
+  const at = rows.indexOf(row);
+  if (at < 0) return;
+  win.walk = {rows, at, label:list.label};
+  abStepBar(win.walk);
+}
+function abStepBar(walk) {
+  const bar = document.getElementById('ab-steps');
+  bar.hidden = false;
+  bar.firstElementChild.disabled = walk.at === 0;
+  bar.lastElementChild.disabled = walk.at === walk.rows.length - 1;
+  bar.querySelector('span').textContent = (walk.at+1) + ' of ' + walk.rows.length + ' in ' + walk.label;
+}
+function abStep(delta) {
+  const win = abBookWin(), walk = win.walk;
+  if (!walk || !walk.rows[walk.at + delta]) return;
+  const move = () => {
+    walk.delta = delta;
+    walk.at += delta;
+    abBookReturn = walk.rows[walk.at];
+    abStepBar(walk);
+    win.querySelector('.ab-bookwin-close').focus();
+    abLoadBook(abBookReturn);
+  };
+  abCloseBook(true, false, move);
+}
+// Resolve the loaded section, or null when the dialog closed or loading failed.
 function abOpenBook(row, ev, tab) {
   // a click on the kebab, a button or a link does its own job and must not also open the book
   const hit = ev && ev.target && ev.target.closest
@@ -2684,6 +2743,7 @@ function abOpenBook(row, ev, tab) {
     if (abBookOpen()) return null;
   }
   abBookReturn = row;
+  if (typeof abListStart === 'function') abListStart(row, win);
   win.hidden = false;
   if (typeof abInertSync === 'function') abInertSync();  // F12
   document.body.classList.add('ab-book-on');
@@ -2705,6 +2765,12 @@ function abLoadBook(row, tab) {
     .then(got => {
       if (!current()) return null;
       if (got.gone) {
+        const walk = abBookWin().walk;
+        if (walk && walk.delta && walk.rows[walk.at + walk.delta]) {
+          walk.rows.splice(walk.at, 1);
+          if (walk.delta > 0) walk.at--;
+          return abStep(walk.delta);
+        }
         abBookNote(body, 'That book is no longer here - it may have been deleted in another tab. Reload the page.');
         return null;
       }
@@ -2887,7 +2953,7 @@ function abBookEdit(btn, body) {
     if (body.action === 'set_asin' && box && box.value === typed &&
         typed.trim().toUpperCase() === result.revision.asin) box.value = result.revision.asin;
     abBookBaseline(section, result.revision);
-    if (body.action === 'set_asin' && !abBookChanges(section).length &&
+    if (body.action === 'set_asin' && !abBookWin().walk && !abBookChanges(section).length &&
         !document.querySelector('.ab-draft[open]')) abCloseBook();
   };
 }
@@ -2904,7 +2970,7 @@ function abBookChanges(win) {
   });
   return changes;
 }
-function abCloseBook(keepFocus, discard) {
+function abCloseBook(keepFocus, discard, move) {
   const win = abBookWin();
   if (!win || win.hidden) return;
   const changes = !discard && win.querySelectorAll ? abBookChanges(win) : [];
@@ -2915,10 +2981,13 @@ function abCloseBook(keepFocus, discard) {
       field.focus();
     };
     abBookPrompt(win, 'You have unsaved changes in this book.', changes.map(c => c[1]),
-                 ['Keep editing', keep], ['Discard changes', () => abCloseBook(keepFocus, true)], keep);
+                 ['Keep editing', keep], ['Discard changes', () => abCloseBook(keepFocus, true, move)], keep);
     return;
   }
   const body = document.getElementById('ab-bookwin-body');
+  if (move) return move();
+  if (win.walk && !keepFocus && abBookReturn) win.lastVisited = abBookReturn.dataset.path;
+  win.walk = null;
   abBookSeq += 1;  // an answer still on its way is for a window nobody is looking at
   body.textContent = '';
   win.hidden = true;
@@ -2926,7 +2995,13 @@ function abCloseBook(keepFocus, discard) {
   document.body.classList.remove('ab-book-on');
   const back = abBookReturn;
   abBookReturn = null;
-  // focus goes back to the row the window was opened from
+  if (!keepFocus && back && back.page) {
+    const url = new URL(location.href);
+    url.searchParams.set('page', back.page);
+    url.searchParams.set('focusBook', back.dataset.path);
+    location.href = url.toString();
+    return;
+  }
   if (!keepFocus && back && document.body.contains(back)) back.focus();
 }
 function abBookTab(section, name, focus) {
@@ -3037,7 +3112,8 @@ function abOpenBookFromLink(path) {
   void row.offsetWidth;
   row.classList.add('ab-row-flash');
   setTimeout(() => row.classList.remove('ab-row-flash'), 2400);
-  abOpenBook(row, null);
+  row.fromLink = true;
+  try { abOpenBook(row, null); } finally { delete row.fromLink; }
   return true;
 }
 function abEditAsin(btn) {
@@ -3664,6 +3740,11 @@ function tick() {
     return 'active';
   }, err => { clearTimeout(cut); throw err; });
 }
+window.addEventListener('pagehide', () => {
+  const win = abBookWin(), path = win && win.lastVisited;
+  if (!path) return;
+  try { sessionStorage.setItem('abLastBook', JSON.stringify([location.href, path])); } catch (e) {}
+});
 document.addEventListener('DOMContentLoaded', () => {
   // ?open=<path> (Use this ASIN for a book another view held) opens its window at the ASIN box;
   // otherwise a manual re-check that still needs a decision re-opens its book's window
@@ -3673,6 +3754,16 @@ document.addEventListener('DOMContentLoaded', () => {
     want = qs.get('open') || '';
     book = qs.get('book') || '';
   } catch (e) {}
+  const url = new URL(location.href);
+  if (url.searchParams.has('focusBook')) {
+    const path = url.searchParams.get('focusBook');
+    const target = abFindRow(path);
+    url.searchParams.delete('focusBook');
+    history.replaceState(null, '', url);
+    if (target) { abRevealRow(target); target.focus(); }
+    else abFocusOtherPage(url, path);
+    return;
+  }
   const row = want ? abFindRow(want) : null;
   if (row) { abFocusAsin(row); return; }
   // ?book= after ?open=, so Use this ASIN still wins over a stale book; dropped from the address
@@ -3686,6 +3777,15 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (e) {}
     if (abOpenBookFromLink(book)) return;
   }
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('abLastBook') || 'null');
+    sessionStorage.removeItem('abLastBook');
+    if (saved && saved[0] === location.href) {
+      const last = abFindRow(saved[1]);
+      if (last && !last.hidden) { last.focus(); return; }
+      abFocusOtherPage(url, saved[1]);
+    }
+  } catch (e) {}
   const back = document.querySelector('tr.urow[data-reopen]');
   if (back) abOpenBook(back, null);
 });
@@ -4091,6 +4191,11 @@ PAGE = """<!doctype html>
   <div class="ab-bookwin-dialog" role="dialog" aria-modal="true" aria-labelledby="ab-book-title">
     <button type="button" class="ab-bookwin-close" aria-label="Close book details" title="Close (Esc)"
             data-on-click="abCloseBook()">&times;</button>
+    <div id="ab-steps" hidden data-list="{book_list}">
+      <button class="btn" aria-label="Previous book in this list" data-on-click="abStep(-1)">Previous</button>
+      <span aria-live="polite"></span>
+      <button class="btn" aria-label="Next book in this list" data-on-click="abStep(1)">Next</button>
+    </div>
     <div id="ab-bookwin-body"></div>
   </div>
 </div>
@@ -13141,6 +13246,20 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
             options.append(status_option(name, label, max(0, visible)))
     options.append(status_option("all", "All", visible_total))
     status_options = "".join(options)
+    navigation = []
+    if pages > 1:
+        keys = state.library_order(**scope, series=series or None, sort=(sort_column, sort_dir),
+                                   status_order=STATUS_ORDER, tier_order=TIER_ORDER)
+        for path, status_key, title, author, confidence, hours, updated in keys:
+            item = UnitState(path, status_key, confidence, title=title, hours=hours, updated_at=updated)
+            navigation.append([path, status_key, sort_value(item, "title"),
+                               sort_value(item, sort_column), author or ""])
+    list_label = ("Needs your review" if attention else STATUS_CHIP_LABELS.get(view, view.capitalize()))
+    if view == "review":
+        list_label = "Review"
+    if view == "all":
+        list_label = series or query or ("Watch folder" if source == SOURCE_INGEST else
+                                        "Library" if source else "All books")
     rc = rail_counts(state, counts, queued_by_status)
     # stored series listings only; stale ones are refreshed in the background
     series_shelf = _series_shelf(state)
@@ -13528,6 +13647,8 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         columns=total_columns,
         view_heading=view_heading,
         query=_attr(query),
+        book_list=_attr(json.dumps(dict(keys=navigation, size=MAX_ROWS, page=page,
+                                        groups=list(group_order()) if attention else [], label=list_label))),
         page_data=_data_json({"AB_QUERY": query, "AB_STATUS": status, "AB_SERIES": series,
                               "AB_SOURCE": source, "AB_PAGES": pages,
                               "AB_SORT_COLUMN": sort_column, "AB_SORT_DIR": sort_dir,

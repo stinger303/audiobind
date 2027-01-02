@@ -9,6 +9,8 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+- Step through filtered Library books with Previous and Next, keeping your place after a decision.
+
 - **Several books in one folder (0.26.19-dev9)** — a flat folder whose files make up several books
   (shared album or title tags, or file-name runs) is split into one book each, with no file moved.
   A Review folder that did not split by itself gets **Split into books…**, which previews the

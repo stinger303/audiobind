@@ -964,6 +964,16 @@ class State:
             key = title
         return f" ORDER BY {key} {way}, {title} ASC, updated_at DESC, path ASC", params
 
+    def library_order(self, *, status, statuses, exclude, terms, series, source, sort,
+                      status_order, tier_order):
+        """Only the navigation keys, without loading off-page details or artwork."""
+        where, params = self._library_scope(status, statuses, exclude, terms, series, source)
+        order, args = self._library_order(sort, status_order, tier_order)
+        with self._lock:
+            return list(self.connection.execute(
+                "SELECT path,status,title,author,confidence,hours,updated_at FROM units" + where + order,
+                params + args))
+
     def library_page(self, *, status: str | None = None, statuses=None, exclude=(), terms=(),
                      sort: tuple[str, str] = ("scan", "desc"), status_order=(), tier_order=(),
                      limit: int | None = None, offset: int = 0, series: str | None = None,
