@@ -324,11 +324,22 @@ and art outside the 0.9–1.1 width-to-height range. Duplicate groups identify i
 shared by units with different known ASINs. Check the edition and the published art before
 deciding what to correct. A duplicate alone does not establish that the match is wrong.
 
+The **Rebuild audit** (`audiobind library rebuild`, or **Check library files** under Settings →
+Library) checks that each published book could rebuild itself if Audiobookshelf's database were
+lost. Each book needs its `.m4b` with a title and artist tag, a `cover.jpg` that reads as an
+image, and a `metadata.json` that parses and carries a title, an author, an ASIN, chapters and a
+duration. It counts each problem (`metadata_missing`, `metadata_unreadable`, `metadata_incomplete`,
+`cover_missing`, `cover_unreadable`, `m4b_missing`, `m4b_untagged`) and lists the books at risk,
+with `--json` or `GET /api/library/rebuild` giving the same report. It runs `ffprobe` once per
+book and changes nothing; the command exits 0 either way. Only books the manifest records are
+checked, so folders on disk that Audiobind never published are not listed.
+
 ```bash
 audiobind library drift
 audiobind library drift --json --limit 10000
 audiobind library adopt
 audiobind covers audit --json
+audiobind library rebuild --json
 ```
 
 Books recorded before Audiobind stored each book's output folder are checked once against the

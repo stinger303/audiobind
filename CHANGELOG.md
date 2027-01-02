@@ -9,9 +9,9 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+- **0.26.19-dev13** — Check that every published book could rebuild without Audiobookshelf's database: `audiobind library rebuild`, or **Check library files** in Settings → Library. It only reads.
 - **0.26.19-dev12** — Retry a missing cover from the book window without reapplying the edition.
 - Keep the active book field and its hint above the phone keyboard.
-
 - **0.26.19-dev11** — Find settings across tabs by name or familiar words such as cookie and backup.
 - When a filtered Library search finds nothing, search all books with the same words.
 
