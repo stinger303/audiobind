@@ -1664,6 +1664,7 @@ def process_unit(
     reencode: bool = False,
     claims: provenance.Claims | None = None,
     replace: bool = False,
+    audit_revision: str | None = None,
 ) -> Audit:
     """``claims``: this scan's claim map (provenance.Claims); one is made on demand when a caller
     (a manual re-check, the CLI) has none."""
@@ -1672,6 +1673,12 @@ def process_unit(
         return Audit(unit=unit, action="busy")
     try:
         with state.unit_writer(unit.state_key):
+            if audit_revision is not None:
+                current = state.get(unit.state_key)
+                if not current or State.reopen_rev(current.updated_at) != audit_revision:
+                    return Audit(unit=unit, action="changed")
+                return _audit_and_process(state, unit, log, False, False, False, claims, False,
+                                          audit_only=True)
             return _process_unit(state, unit, log, force, manual, reencode, claims, replace)
     except WriterBusy as exc:
         log(f"  {exc} - skipped")
@@ -1682,6 +1689,10 @@ def process_unit(
 
 def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, reencode: bool,
                   claims: provenance.Claims | None = None, replace: bool = False) -> Audit:
+    return _audit_and_process(state, unit, log, force, manual, reencode, claims, replace)
+
+
+def _audit_and_process(state, unit, log, force, manual, reencode, claims, replace, *, audit_only=False):
     """Audit, then convert when the confidence tier and runtime check allow it.
 
     ``force`` is the operator saying "I looked at this, convert it anyway": the tier, the runtime
@@ -1719,6 +1730,10 @@ def _process_unit(state: State, unit: BookUnit, log, force: bool, manual: bool, 
 
     def convert() -> None:
         """The conversion shared by the forced and the automatic branch."""
+        if audit_only:
+            # Re-check failed matches authorizes only an audit, even for a new HIGH match.
+            rec("review", note="Match found. Review the edition before converting.")
+            return
         if dismissed():
             log("  removed from Audiobind while being checked - not converted")
             return

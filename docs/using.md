@@ -7,6 +7,10 @@
 Open a book in the Library table or grid. **Previous** and **Next** follow the filtered order across pages.
 After a decision, press **Next** to continue where you left off. Close the window to return to the last book.
 
+After a scan, **Re-check failed matches** lists books with an error or no candidate. Confirm the list
+to check just those books. Audiobind skips books changed since the list loaded and shows why.
+Even a new HIGH match waits for your decision. This check never converts files.
+
 ## Multipart books
 
 Discovery can group siblings with matching names and distinct part numbers such as

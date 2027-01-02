@@ -964,6 +964,24 @@ class State:
             key = title
         return f" ORDER BY {key} {way}, {title} ASC, updated_at DESC, path ASC", params
 
+    def failed_checks(self, path=None):
+        """The same eligibility and revision for the confirmation and the server check."""
+        sql = """
+            SELECT path, title, updated_at FROM units
+            WHERE status NOT IN ('converted','ready','gone','dismissed')
+            AND NOT (status='held' AND COALESCE(asin_override,'') <> '')
+            AND NOT EXISTS (SELECT 1 FROM dismissed WHERE state_key=units.path)
+            AND (status IN ('failed','interrupted') OR upper(confidence)='NONE'
+                 OR (status='review' AND COALESCE(asin,'')='')
+                 OR lower(note) LIKE '%scan failed%' OR lower(note) LIKE '%scan error%'
+                 OR lower(note) LIKE '%scan failure%' OR lower(note) LIKE '%match failed%')
+        """
+        with self._lock:
+            rows = self.connection.execute(sql + (" AND path=?" if path is not None else ""),
+                                           (path,) if path is not None else ())
+            return [{"path": key, "title": title or key, "revision": self.reopen_rev(updated)}
+                    for key, title, updated in rows]
+
     def library_order(self, *, status, statuses, exclude, terms, series, source, sort,
                       status_order, tier_order):
         """Only the navigation keys, without loading off-page details or artwork."""

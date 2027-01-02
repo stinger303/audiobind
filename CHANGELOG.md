@@ -9,6 +9,9 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+- **0.26.19-dev10** — Re-check failed matches after a scan. Review the titles first, follow progress,
+  and see which books changed or still need a match. This check never converts files.
+
 - Step through filtered Library books with Previous and Next, keeping your place after a decision.
 
 - **Several books in one folder (0.26.19-dev9)** — a flat folder whose files make up several books

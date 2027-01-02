@@ -1869,6 +1869,72 @@ function abControl(payload, delay, btn) {
       abToast(AB_DOWN + ' Nothing was changed.');
     });
 }
+function abFailedProgress(btn, current, total) {
+  btn.textContent = 'Re-checking ' + current + ' of ' + total + '…';
+}
+function abFailedSummary(results) {
+  const matched = results.filter(r => r.matched).length;
+  const skipped = results.filter(r => r.reason).length;
+  return 'Re-checked ' + results.length + ': ' + matched + ' now match, ' +
+    (results.length - matched - skipped) + ' still no match, ' + skipped + ' skipped';
+}
+async function abFailed(btn) {
+  const rows = JSON.parse(btn.dataset.rows);
+  const titles = rows.slice(0,10).map(r => r.title);
+  if (rows.length > 10) titles.push('and ' + (rows.length - 10) + ' more');
+  if (!confirm(btn.textContent + '? No books will be converted.\\n\\n' + titles.join('\\n'))) return;
+  const label = btn.textContent;
+  window.abChecking = btn;
+  // Wake an idle tab's existing poller so it won't wait up to 30 seconds for progress.
+  abLibraryPoll.poll();
+  btn.disabled = true;
+  abFailedProgress(btn, 1, rows.length);
+  try {
+    const response = await fetch('/api/recheck-failed', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({rows:rows.map(({path,revision}) => ({path,revision}))})});
+    const result = await response.json();
+    if (!response.ok) { abToast(result.error); return; }
+    const page = await fetch(location.href, {cache:'no-store'});
+    const doc = new DOMParser().parseFromString(await page.text(), 'text/html');
+    const data = JSON.parse(doc.getElementById('ab-data').textContent);
+    for (const selector of ['#ab-body','#ab-f-status','#ab-f-series','#ab-failed-strip','.ab-statsline']) {
+      const old = document.querySelector(selector), fresh = doc.querySelector(selector);
+      if (old && fresh) old.replaceWith(fresh);
+    }
+    document.getElementById('ab-steps').dataset.list = doc.getElementById('ab-steps').dataset.list;
+    const pager = document.querySelector('.ab-pager'), next = doc.querySelector('.ab-pager');
+    if (pager) pager.remove();
+    if (next) document.getElementById('ab-books').after(next);
+    Object.assign(window, data);
+    lastCounts = null;
+    abApplyView();
+    for (const count of doc.querySelectorAll('[id^="ab-rail-"].ab-count')) {
+      const live = document.getElementById(count.id);
+      if (live) live.textContent = count.textContent;
+    }
+    const skipped = result.results.filter(r => r.reason);
+    if (skipped.length) {
+      const details = document.createElement('details');
+      const heading = document.createElement('summary');
+      heading.textContent = skipped.length + ' skipped';
+      details.append(heading);
+      for (const row of skipped) {
+        const line = document.createElement('p');
+        line.textContent = row.path + ' — ' + row.reason;
+        details.append(line);
+      }
+      document.getElementById('ab-failed-strip').append(details);
+    }
+    abToast(abFailedSummary(result.results));
+  } catch (e) {
+    abToast('Could not confirm the results. Refresh the Library before trying again.');
+  } finally {
+    window.abChecking = null;
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
 function act(action) {
   if (action === 'recheck' && !confirm(
       'Re-match every book against Audible?\\n\\n' +
@@ -3724,6 +3790,17 @@ function tick() {
   const cut = ctl ? setTimeout(() => ctl.abort(), 15000) : 0;  // a connection that never answers is a failure
   return fetch('/api/state', ctl ? {signal: ctl.signal} : undefined).then(abAuthed).then(d => {
     clearTimeout(cut);
+    const strip = document.getElementById('ab-failed-strip');
+    if (strip && !window.abChecking) {
+      strip.hidden = !!(d.scan && d.scan.scanning);
+      const button = strip.querySelector('button');
+      if (button) button.disabled = !!d.paused;
+    }
+    if (window.abChecking) {
+      const p = d.failed_progress;
+      if (p) abFailedProgress(window.abChecking, p.current, p.total);
+      return 'active';
+    }
     const moved = abWatchState(d);
     abScanFinishedToast(d);
     abMarkEncoding(d);
@@ -3789,7 +3866,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const back = document.querySelector('tr.urow[data-reopen]');
   if (back) abOpenBook(back, null);
 });
-abPollStart(tick, 2000);
+const abLibraryPoll = abPollStart(tick, 2000);
 let lastCounts = null;
 // 2026-12-26-web-6: what the encode strip shows - whether a book encodes, which one, the queue and the
 // waiting list - read the same way from the page's AB_CTL and from an /api/state answer
@@ -12395,6 +12472,7 @@ POST_ONLY_ROUTES = {
     "/api/account": "account changes are a POST",
     "/api/credentials": "creating a credential is a POST",
     "/api/credentials/revoke": "revoking a credential is a POST",
+    "/api/recheck-failed": "This action requires POST. Use the Re-check failed matches button.",
     "/api/unit": "unit actions are a POST",
     "/api/backup/now": "snapshots require a POST",
     "/api/backup/restore": "snapshots require a POST",
@@ -12431,6 +12509,7 @@ ROUTE_SCOPES = {
     "/api/credentials": auth_mod.OWNER,
     "/api/credentials/revoke": auth_mod.OWNER,
     # library, control and settings
+    "/api/recheck-failed": "write",
     "/api/unit": "write",  # and /api/unit/<anything>, see route_scope()
     "/api/backup/now": "write",
     "/api/backup/restore": "write",
@@ -13493,6 +13572,16 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         'editions list and the chapters. Books still follow the auto-convert rules." '
         "data-on-click=\"act('recheck')\"{di2}>Re-match all&hellip;</button>"
     ).format(di2=" disabled" if (paused or scanning) else "")
+    last = state.last_run()
+    finished = not scanning and last and last.get("finished_at") and not scan_failure(state)
+    failed = state.failed_checks() if finished else []
+    recheck_button += '<span id="ab-failed-strip" role="status">'
+    if failed:
+        noun = "match" if len(failed) == 1 else "matches"
+        recheck_button += (
+            f'<button class="btn" data-on-click="abFailed(this)" data-rows="{_attr(json.dumps(failed))}"'
+            f'{" disabled" if paused else ""}>Re-check {len(failed)} failed {noun}</button>')
+    recheck_button += '</span>'
     # 2026-12-25-ux-10: why both are disabled while paused; the status poll shows and hides it
     paused_note = (
         '<span class="ab-note" id="ab-pausednote"{h}>Paused - press Resume to scan or re-match.</span>'
@@ -13723,6 +13812,29 @@ def _scan_failure_line(failure: dict | None) -> str:
             f"Last scan failed {age}: {_html(failure['reason'])}</span>")
 
 
+_failed_lock = threading.Lock()
+_failed_progress = None
+
+
+def recheck_failed_row(state, path, revision):
+    current = state.get(path)
+    if not current or State.reopen_rev(current.updated_at) != revision:
+        return {"reason": "Revision changed. Review the updated book."}
+    if not state.failed_checks(path) or CONTROL.paused:
+        return {"reason": "No longer eligible. Check the Library."}
+    unit = ingest_mod.find_any_unit(path, state)
+    if unit is None and not ingest_mod.is_ingest(path):
+        unit = pipeline_mod.find_source_alias(path)
+    if unit is None or unit.state_key != path:
+        return {"reason": "Source changed. Scan for new books."}
+    audit = process_unit(state, unit, log=_log, audit_revision=revision)
+    if audit.action == "changed":
+        return {"reason": "Revision changed. Review the updated book."}
+    if not audit.outcome and audit.action != "split":
+        return {"reason": "Book unavailable. Check the Library and try again."}
+    return {"matched": bool(audit.match.product and audit.confidence != "NONE")}
+
+
 def snapshot(state) -> dict:
     set_effective(state)
     return {
@@ -13735,6 +13847,7 @@ def snapshot(state) -> dict:
         "rail": _rail_numbers(state),
         "stats": library_stats(state),
         "last_run": state.last_run() or {},
+        "failed_progress": _failed_progress,
         "scan_error": scan_failure(state),  # 2026-12-28-F03: null unless the last pass failed
         "heartbeat_age_seconds": state.heartbeat_age(),
         "library_root": str(CONFIG.library_root),
@@ -15127,7 +15240,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, message, "text/plain")
         return None
 
-    def _read_json(self) -> dict | None:
+    def _read_json(self, limit=MAX_BODY) -> dict | None:
         """The request body as a JSON object, or None after an error response."""
         raw_length = self.headers.get("Content-Length")
         try:
@@ -15135,7 +15248,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._send(400, b'{"error":"bad Content-Length"}', "application/json")
             return None
-        if length < 0 or length > MAX_BODY:
+        if length < 0 or length > limit:
             self.close_connection = True
             self._send(413, b'{"error":"request body too large"}', "application/json")
             return None
@@ -16039,6 +16152,39 @@ class Handler(BaseHTTPRequestHandler):
             self._send(413, b"cover too large", "text/plain")
             return
         self._send(200, body, kind, cache)
+
+    def _handle_failed_checks(self):
+        payload = self._read_json(limit=4 * 1024 * 1024)
+        if payload is None:
+            return
+        rows = payload.get("rows")
+        if (not isinstance(rows, list) or not rows or
+                any(not isinstance(r, dict) or not isinstance(r.get("path"), str)
+                    or not isinstance(r.get("revision"), str) for r in rows)
+                or len({r["path"] for r in rows}) != len(rows)):
+            self._send(400, b'{"error":"Invalid list. Refresh the Library and try again."}',
+                       "application/json")
+            return
+        if CONTROL.scanning or CONTROL.paused or not _failed_lock.acquire(blocking=False):
+            self._send(409, b'{"error":"Check the scan controls and try again when idle."}',
+                       "application/json")
+            return
+        global _failed_progress
+        results = []
+        try:
+            for index, item in enumerate(rows, 1):
+                _failed_progress = {"current": index, "total": len(rows)}
+                path = item["path"]
+                try:
+                    result = recheck_failed_row(self.state, path, item["revision"])
+                except Exception:
+                    logging.getLogger("audiobind").exception("Failed check for %s", path)
+                    result = {"reason": "Check the source and log, then try again."}
+                results.append({"path": path, **result})
+        finally:
+            _failed_progress = None
+            _failed_lock.release()
+        self._send(200, json.dumps({"results": results}).encode(), "application/json")
 
     def _handle_unit(self) -> None:
         payload = self._read_json()
@@ -17907,6 +18053,9 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_credentials(revoke=path.endswith("/revoke"))
             return
         # B10: the path segment, never a bare prefix - /api/units is another route's name
+        if path == "/api/recheck-failed":
+            self._handle_failed_checks()
+            return
         if path == "/api/unit" or path.startswith("/api/unit/"):
             self._handle_unit()
             return
