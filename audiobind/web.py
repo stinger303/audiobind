@@ -28,7 +28,7 @@ from . import abs_layout, backups, catalog, catalog_index
 from . import ingest as ingest_mod
 from . import auth as auth_mod
 from . import discover as discover_mod
-from . import drift, queue_reconcile, trash as trash_mod
+from . import drift, queue_reconcile, rebuildaudit, trash as trash_mod
 from .units import BUCKET_SEPARATOR, split_groups, split_slug, split_unit_key
 from . import hardcover as hardcover_mod
 from . import ipupdate as ipupdate_mod
@@ -10241,6 +10241,37 @@ function abTestAbs() {
     });
 }
 
+async function abRebuildAudit() {
+  const btn = document.getElementById('ab-rebuild-check');
+  const fb = document.getElementById('ab-rebuild-fb');
+  const out = document.getElementById('ab-rebuild-result');
+  btn.disabled = true;
+  out.textContent = '';
+  fb.textContent = 'Checking every published book. This can take a while on a large library...';
+  try {
+    const response = await fetch('/api/library/rebuild', {headers:{'Accept':'application/json'}});
+    if (response.status === 401) { location.href = '/login'; return; }
+    if (!response.ok) throw new Error('status ' + response.status);
+    const report = await response.json();
+    const bad = report.offenders || [];
+    if (!bad.length) {
+      fb.textContent = 'Every published book is self-describing.';
+      return;
+    }
+    fb.textContent = bad.length + ' of ' + report.published
+      + ' published books could not rebuild on their own:';
+    for (const entry of bad) {
+      const line = document.createElement('div');
+      line.textContent = entry.path + ' - ' + entry.problems.join(', ');
+      out.appendChild(line);
+    }
+  } catch {
+    fb.textContent = 'Could not run the check. Refresh Settings and try again.';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function abSnapshotNow() {
   const btn = document.getElementById('ab-snapshot');
   const fb = document.getElementById('ab-snapshot-feedback');
@@ -10775,6 +10806,14 @@ def _library_tab(state, books: int, fields: dict[str, str]) -> str:
         + '<div id="ab-restore">' + _restore_section(state, backups.list_snapshots()) + '</div>'
         + '<button type="button" class="btn" id="ab-snapshot" data-on-click="abSnapshotNow()">'
         'Snapshot now</button> <span id="ab-snapshot-feedback" role="status"></span></section>'
+        + '<section id="ab-rebuild"><h3>Rebuild audit</h3>'
+        '<p class="ab-ov-why">Audiobookshelf keeps its own copy of your library details. If that is ever '
+        'lost, each book has to describe itself from its own folder. This checks that every published '
+        'book still has its audio file with a title and author, a cover image and a readable '
+        'details file. It only looks; nothing is changed.</p>'
+        '<button type="button" class="btn" id="ab-rebuild-check" data-on-click="abRebuildAudit()">'
+        'Check library files</button> <span class="ab-fb" id="ab-rebuild-fb" role="status"></span>'
+        '<div id="ab-rebuild-result"></div></section>'
         + render_optional("library", "match threshold, edition tolerance, Hardcover evidence, reset",
                           optional)
         + "</section>"
@@ -12741,6 +12780,8 @@ ABS_TEST_ROUTE = "/api/abs/test"
 INDEX_REFRESH_ROUTE = "/api/index/refresh"
 RECHECK_ACK_ROUTE = "/api/recheck-ack"
 INDEX_STATUS_ROUTE = "/api/index/status"
+#: Settings > Library > Rebuild audit: a read-only GET (ffprobe once per published book)
+REBUILD_AUDIT_ROUTE = rebuildaudit.ROUTE
 
 #: routes do_POST serves and do_GET does not: a GET on one is 405 + "Allow: POST", never the page
 #: shell (/api/series, /api/wishlist, /api/watcher, /api/discover/recommendations take both)
@@ -16240,6 +16281,10 @@ class Handler(BaseHTTPRequestHandler):
             status = catalog_index.status()
             body = json.dumps({**status, "line": _index_status_text(status)}).encode()
             self._send(200, body, "application/json")
+            return
+        if path.rstrip("/") == REBUILD_AUDIT_ROUTE:
+            body = json.dumps(rebuildaudit.report(self.state)).encode()
+            self._send(200, body, "application/json", {"Cache-Control": "no-store"})
             return
         if path.rstrip("/") == DISCOVER_JOB_ROUTE:
             self._discover_job(params)
