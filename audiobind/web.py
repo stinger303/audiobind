@@ -576,6 +576,9 @@ tr.urow.ab-row-flash{outline:2px solid var(--ab-accent-bright);outline-offset:-2
 .ab-draft{margin:auto;max-width:min(26rem,85vw);border:1px solid var(--ab-border);
   border-radius:12px;
   color:var(--ab-text);background:var(--ab-panel,Canvas);padding:20px;overflow-wrap:anywhere}
+.ab-compare{width:min(36rem,85vw);max-width:85vw;white-space:normal;text-align:left}
+.ab-compare table{width:100%;table-layout:fixed;border-collapse:collapse}
+.ab-compare td,.ab-compare th{padding:8px;overflow-wrap:anywhere;border-bottom:1px solid var(--ab-border)}
 .ab-draft::backdrop{background:var(--ab-shade-60)}
 .ab-draft button{margin:4px;padding:8px 12px;cursor:pointer}
 .ab-bookwin-scrim{position:absolute;inset:0;background:var(--ab-shade-60)}
@@ -2593,13 +2596,25 @@ function abToast(text) {
   abToast.t = setTimeout(() => el.classList.remove('on'), String(text).length > 120 ? 15000 : 5000);
 }
 function abUseEdition(btn) {
+  const dialog = btn.nextElementSibling;
+  const fill = dialog.querySelector('input');
+  if (fill) fill.checked = true;
+  dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+  const apply = dialog.querySelector('[data-apply]');
+  if (apply) apply.onclick = () => {
+    dialog.close();
+    abApplyEdition(btn, !!fill && fill.checked);
+  };
+  dialog.showModal();
+}
+function abApplyEdition(btn, fillBlanks) {
   const panel = btn.closest('.dd');
   if (!panel) return;
   const path = panel.dataset.path;
   const asin = btn.dataset.asin;
   if (!path || !asin) return;
   const label = btn.textContent;
-  const body = {action:'set_asin', path: path, asin: asin};
+  const body = {action:'set_asin', path: path, asin: asin, fill_blanks: fillBlanks};
   const edit = typeof abBookEdit === 'function' && abBookEdit(btn, body);
   const reload = abActionReloader();  // 2026-12-26-web-8: never over another book's edits
   if (!edit && typeof abCloseActionWindows === 'function') abCloseActionWindows(btn);
@@ -5742,6 +5757,93 @@ def _over_tolerance(local_hours, catalog_hours, tolerance: float) -> bool:
     return not matching.runtime_ok(local, cat, tolerance)
 
 
+def _edition_values(record):
+    fmt = str(record.get("format_type") or "").casefold()
+    abridged = record.get("abridged")
+    return {
+        "title": record.get("title") or "",
+        "authors": "; ".join(overrides_mod.split_names(record.get("authors"))),
+        "narrator": "; ".join(overrides_mod.split_names(record.get("narrators"))),
+        "series": record.get("series") or "",
+        "series_index": str(record.get("sequence") or record.get("series_index") or ""),
+        "language": record.get("language") or "",
+        "hours": _num(record.get("hours")),
+        "abridged": ("Yes" if abridged else "No") if isinstance(abridged, bool)
+        else {"abridged": "Yes", "unabridged": "No"}.get(fmt, ""),
+    }
+
+
+def _edition_diff(match, alt, custom, locked):
+    current = _edition_values(match)
+    current.update({k: v for k, v in overrides_mod.describe(custom).items() if v})
+    proposed = _edition_values(alt)
+    protected = set(locked) | overrides_mod.custom_fields(custom)
+    blanks = {k: proposed[k] for k in overrides_mod.FIELDS
+              if k not in protected and not current[k] and proposed[k]}
+    return current, proposed, protected, blanks
+
+
+def _edition_comparison(unit, match, alt, custom, locked):
+    current, proposed, protected, blanks = _edition_diff(match, alt, custom, locked)
+    changes, kept = [], []
+    labels = {"title": "Title", "authors": "Author(s)", "narrator": "Narrator(s)",
+              "series": "Series", "series_index": "Series position", "language": "Language",
+              "hours": "Length", "abridged": "Abridged"}
+    for key, label in labels.items():
+        old, new = current[key], proposed[key]
+        if key in protected:
+            kept.append(f"{label}: {_html(str(old or '—'))}")
+            continue
+        if old == new:
+            continue
+        if key == "hours":
+            delta = ""
+            if old and new:
+                minutes = round(abs(new - old) * 60)
+                amount = f"{minutes} min" if minutes else "less than 1 min"
+                delta = f" ({amount} {'longer' if new > old else 'shorter'})"
+            old = f"{old:.2f} h" if old else ""
+            new = f"{new:.2f} h{delta}" if new else ""
+        changes.append(f'<tr><td><strong>{label}</strong><br>{_html(str(old or "—"))}</td>'
+                       f'<td>{_html(str(new or "—"))}</td></tr>')
+    rows = "".join(changes)
+    if kept:
+        rows += '<tr><td colspan="2"><strong>Kept</strong><br>' + "<br>".join(kept) + "</td></tr>"
+    asin = _attr(str(alt["asin"]))
+    apply = '<button class="ab-save" data-apply>Apply edition</button>'
+    if not changes and alt["asin"] == unit.asin:
+        rows += '<tr><td colspan="2">This edition is identical. Nothing would change.</td></tr>'
+        apply = ""
+    fill = ('<p><label><input type="checkbox" checked> Fill blanks</label> '
+            'Keep these values as metadata corrections.</p>' if blanks else "")
+    return (
+        '<button title="Compare this Audible entry with the saved match before choosing it." '
+        f'data-on-click="abUseEdition(this)" data-asin="{asin}">Use this edition</button>'
+        '<dialog class="ab-draft ab-compare" aria-label="Compare editions">'
+        f'<h3>Compare editions</h3><p>{_html(unit.asin or "—")} → {asin}</p>'
+        '<table><thead><tr><th>Current</th><th>Proposed</th></tr></thead>'
+        f'<tbody>{rows}</tbody></table>{fill}{apply}<button data-cancel>Cancel</button></dialog>'
+    )
+
+
+def _save_edition(state, rel, asin, edit):
+    """Recompute optional corrections from saved evidence under the same writer as the pin."""
+    if edit and edit.get("fill_blanks") is True:
+        unit = state.get(rel)
+        custom = state.get_overrides(rel) or {}
+        locked = state.locked_fields(rel)
+        for alt in json.loads(unit.alternates or "[]"):
+            if isinstance(alt, dict) and alt.get("asin") == asin:
+                match = _detail_dict(unit).get("match") or {}
+                blanks = _edition_diff(match, alt, custom, locked)[3]
+                if blanks:
+                    merged = overrides_mod.normalise({**custom, **blanks})
+                    state.save_overrides(rel, merged, overrides_mod.custom_fields(merged))
+                break
+    state.set_asin_override(rel, asin)
+    state.lock_fields(rel, {"asin"})
+
+
 def edition_runtime(alt: dict, local_hours, tolerance: float) -> str:
     """AB-EDITION-RESOLVE: one edition's length against the files, the deciding number for a pick.
 
@@ -5844,7 +5946,7 @@ def _sim_fill(value: float) -> str:
     return "" if value >= 0.85 else ("ab-mid" if value >= 0.6 else "ab-bad")
 
 
-def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
+def evidence_html(unit, data: dict, alternates: list[dict], custom=None, locked=()) -> str:
     """The "why this match" block: winner card, four evidence bars, rivals with reasons.
 
     Empty when the row has no match or was recorded before the evidence existed.
@@ -6004,7 +6106,7 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
     else:
         bars.append(_ev_bar("Language", lang_label, 100, "", "No language penalty applied"))
 
-    # the runners-up, each with the reason it lost and a one-click "Use this edition"
+    # the runners-up, each with the reason it lost and a comparison button
     others = [
         a for a in alternates if isinstance(a, dict) and a.get("asin") and a.get("asin") != unit.asin
     ][:4]
@@ -6031,28 +6133,27 @@ def evidence_html(unit, data: dict, alternates: list[dict]) -> str:
                 reason = edition_runtime(alt, local_hours, tolerance)
             elif not reason:
                 reason = _html("; ".join(str(a) for a in (alt.get("authors") or [])))
-            alt_asin = _attr(str(alt.get("asin")))
+            choice = _edition_comparison(unit, match, alt, custom or {}, locked)
             rows.append(
                 '<div class="ab-evrival"><div class="ab-evmeta">'
                 f'<b class="ab-evrt">{knockoff_badge(alt)}{_html(str(alt.get("title") or ""))}</b>'
                 f'<div class="ab-evwhy">{reason}</div></div>'
                 f'<span class="ab-evsc">{_num(alt.get("score")):.2f}</span>'
-                '<button title="Choose this Audible entry as the book\'s edition, then re-check against it." '
-                f'data-on-click="abUseEdition(this)" data-asin="{alt_asin}">Use this edition</button></div>'
+                f'{choice}</div>'
             )
         if pinned:
             rivals_html = (
                 '<h4 class="ab-evh2">Other editions of this book &mdash; and their length</h4>'
                 + "".join(rows)
-                + '<p class="ab-hint">Your files run the length shown above. Use this edition chooses the '
-                "one that matches as this book's edition, keeps it, and re-checks.</p>"
+                + '<p class="ab-hint">Your files run the length shown above. Use this edition opens a '
+                "comparison before you choose.</p>"
             )
         else:
             rivals_html = (
                 '<h4 class="ab-evh2">The other candidates &mdash; and why they lost</h4>'
                 + "".join(rows)
                 + '<p class="ab-hint">Think a runner-up is the right book? Use this edition '
-                "chooses it as this book's edition, keeps it, and re-checks.</p>"
+                "shows what would change.</p>"
             )
 
     note = f'<p class="ab-hint">{_html(unit.note)}</p>' if unit.note else ""
@@ -12582,7 +12683,7 @@ def render_detail(state, unit) -> str:
         '<span class="ab-fb" role="status"></span></div></div>'
     )
 
-    # other editions the catalog search also scored highly, each one click to use
+    # other editions the catalog search also scored highly, each available to compare
     editions_html = ""
     try:
         alternates = json.loads(unit.alternates) if getattr(unit, "alternates", "") else []
@@ -12595,7 +12696,7 @@ def render_detail(state, unit) -> str:
     ][:4]
     # rows recorded since 0.15.0 carry the matcher's evidence: show the "why this match"
     # block in place of the plain match list and the "Other editions seen" list
-    evidence = evidence_html(unit, data, alternates)
+    evidence = evidence_html(unit, data, alternates, custom_overrides, locked)
     if evidence:
         others = []
     if others:
@@ -12611,10 +12712,9 @@ def render_detail(state, unit) -> str:
                     '<span class="ab-edsub">{au} &middot; '
                     '<a class="ab-alink" href="https://www.audible.com/pd/{a}" '
                     'target="_blank" rel="noopener">{a}</a> &middot; {rt}</span></span>'
-                    '<button title="Choose this Audible entry as the book\'s edition, then '
-                    're-check against it." data-on-click="abUseEdition(this)" data-asin="{a}">'
-                    "Use this edition</button></div>"
+                    '{choice}</div>'
                 ).format(
+                    choice=_edition_comparison(unit, match_data, alt, custom_overrides, locked),
                     ko=knockoff_badge(alt),
                     ti=_html(str(alt.get("title") or "")),
                     au=_html("; ".join(alt.get("authors") or [])),
@@ -13758,8 +13858,7 @@ def _launch_manual(state, rel: str, action: str, unit, asin: str, slot, token: i
                 if state.undismiss(rel):
                     logging.getLogger("audiobind").info("%s: removal undone by a manual %s", rel, action)
                 if action == "set_asin":
-                    state.set_asin_override(rel, asin)
-                    state.lock_fields(rel, {"asin"})
+                    _save_edition(state, rel, asin, edit)
                     if edit is not None:
                         edit["revision"] = current_book_revision(state, rel)
                 logging.getLogger("audiobind").info("manual %s requested for %s", started_action, rel)
@@ -16826,8 +16925,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     with state.unit_writer(rel):
                         check_book_revision(state, rel, payload)
-                        state.set_asin_override(rel, asin)
-                        state.lock_fields(rel, {"asin"})
+                        _save_edition(state, rel, asin, edit)
                         if edit:
                             edit["revision"] = current_book_revision(state, rel)
                 except Exception:

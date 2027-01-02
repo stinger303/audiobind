@@ -1,4 +1,4 @@
-"""Detail panel: narrator shown as a book fact, other editions with one-click pins."""
+"""Detail panel: narrator shown as a book fact, other editions with edition previews."""
 
 import json
 import pathlib
@@ -14,6 +14,7 @@ try:
     from settingspage import full_settings
 except ImportError:
     from tests.settingspage import full_settings
+from audiobind import web
 from audiobind.state import State, UnitState
 
 try:
@@ -105,6 +106,37 @@ class TestEditions(unittest.TestCase):
         page = inline_assets(self.page())
         self.assertIn("abUseEdition(this)", page)
         self.assertIn("action:'set_asin'", page)
+
+    def test_diff_and_identical_edition(self):
+        unit = review_unit()
+        match = json.loads(unit.detail)["match"]
+        alt = dict(match, title="Another", hours=10.88, format_type="abridged")
+        html = web._edition_comparison(unit, match, alt, {}, set())
+        for expected in ("Another", "10.40 h", "10.88 h", "29 min longer", "Abridged", "Yes"):
+            self.assertIn(expected, html)
+        self.assertNotIn("Author(s)", html)
+        self.assertNotIn("Narrator(s)", html)
+        same = web._edition_comparison(unit, match, match, {}, set())
+        self.assertIn("Nothing would change", same)
+        self.assertNotIn("Apply edition", same)
+
+    def test_fill_only_unlocked_blanks(self):
+        alt = dict(asin="B000NEW002", title="New", series="Sport", sequence="2", narrators=["New"])
+        unit = review_unit(alternates=json.dumps([alt]))
+        self.state.save(unit)
+        self.state.save_overrides(unit.path, {"title": "Mine"}, {"title"})
+        self.state.lock_fields(unit.path, {"series_index"})
+        html = self.page()
+        self.assertIn("Kept</strong><br>Title: Mine", html)
+        self.assertIn("Fill blanks", html)
+        for fill in (False, True):
+            with self.state.unit_writer(unit.path):
+                web._save_edition(self.state, unit.path, alt["asin"], {"fill_blanks": fill})
+            expected = {"title": "Mine"}
+            if fill:
+                expected["series"] = "Sport"
+            self.assertEqual(self.state.get_overrides(unit.path), expected)
+            self.assertEqual(self.state.get_asin_override(unit.path), alt["asin"])
 
     def test_no_alternates_no_block(self):
         self.state.save(review_unit(alternates=""))

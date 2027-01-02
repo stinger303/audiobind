@@ -59,7 +59,9 @@ async function flush(rounds) {
   }
 }
 let UNITS = [{path: 'A/Book', status: 'converting', note: ''}];
-globalThis.fetch = url => {
+const posts = [];
+globalThis.fetch = (url, init) => {
+  if (init && init.body) posts.push(JSON.parse(init.body));
   if (url === '/api/unit') {
     return Promise.resolve({ok: true, status: 200, headers: {get: () => 'application/json'},
                             json: () => Promise.resolve({ok: true})});
@@ -105,7 +107,19 @@ const OUT = {};
 
   // Use this edition in the window's other candidates list closes it too
   STATE.bookHidden = false; STATE.reloads = 0; TOASTS.length = 0;
-  abUseEdition(editionButton('A/Book', true));
+  const edition = editionButton('A/Book', true);
+  const controls = {'input': {}, '[data-apply]': {}, '[data-cancel]': {}};
+  edition.nextElementSibling = {querySelector: key => controls[key],
+    showModal() {this.open = true;}, close() {this.open = false;}};
+  posts.length = 0;
+  abUseEdition(edition);
+  OUT.preview = edition.nextElementSibling.open && controls.input.checked && !STATE.bookHidden;
+  controls['[data-cancel]'].onclick();
+  OUT.cancel = !edition.nextElementSibling.open && !STATE.bookHidden && posts.length === 0;
+  abUseEdition(edition);
+  controls.input.checked = false;
+  controls['[data-apply]'].onclick();
+  OUT.applied = posts.slice();
   OUT.editionClosed = STATE.bookHidden;
   await flush(8);
 
@@ -123,6 +137,7 @@ const OUT = {};
 
 NAMES = ("abCloseActionWindows", "abModalConfirm", "abModalOpen", "abUnitAction", "abUnitOutcome", "abSettleUnit",
          "abActionReloader", "abJson", "abBookWin", "abBookOpen", "abCloseBook", "abUseEdition",
+         "abApplyEdition",
          "abAsinPending", "abBookTitle")
 
 
@@ -145,6 +160,12 @@ class PanelClosesOnActionTests(unittest.TestCase):
         if proc.returncode != 0:
             raise AssertionError(proc.stderr)
         cls.out = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def test_compare_cancel_and_apply(self):
+        self.assertTrue(self.out["preview"])
+        self.assertTrue(self.out["cancel"])
+        self.assertEqual(self.out["applied"], [{"action": "set_asin", "path": "A/Book",
+                                                "asin": "B005EHN61O", "fill_blanks": False}])
 
     def test_convert_closes_the_window_at_once(self):
         self.assertTrue(self.out["convertClosed"], "the book window stayed open after Convert")

@@ -506,6 +506,11 @@ fit are marked, and each has **Use this edition**. A runtime that fits is never 
 with another title or author is never chosen. A pin you set yourself is never moved, but it lists the editions
 the same way when your files disagree with it.
 
+**Use this edition** opens a comparison of the saved match and the proposed edition. Only differences
+are listed, with locked values grouped under **Kept**. **Fill blanks** saves and locks missing editable
+fields from the proposed edition. Clear it to leave those fields under catalog control. **Apply edition**
+keeps the selected ASIN and re-checks the book. **Cancel** leaves everything unchanged.
+
 When two or more wishlist downloads land in the same folder, nothing is pinned. The book is held with
 the reason **Downloads share a folder**, and its panel names each competing title and ASIN. The open
 question is which book the folder holds, not its runtime. Check which book the files are, paste its

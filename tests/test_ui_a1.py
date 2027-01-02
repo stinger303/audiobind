@@ -64,7 +64,7 @@ class TestControlFeedback(unittest.TestCase):
             self.assertNotIn("location.reload()", body_of(src, name))
 
     def test_use_this_edition_reports_a_refusal(self):
-        fn = body_of(js("SCRIPT"), "abUseEdition")
+        fn = body_of(js("SCRIPT"), "abApplyEdition")
         self.assertIn("out.ok", fn)
         self.assertIn("abToast(", fn)
 

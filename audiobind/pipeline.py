@@ -1511,6 +1511,8 @@ def _record_row(
                 # AB-NARRATOR-MATCH: the files' narrator and the pick's, when they disagree and the unit
                 # was held for it (absent otherwise, so every other stored detail is unchanged)
                 **({"narrator_conflict": audit.narrator_conflict} if audit.narrator_conflict else {}),
+                **({"format_type": audit.match.product.format_type}
+                   if audit.match.product and audit.match.product.format_type else {}),
                 "language": audit.match.product.language if audit.match.product else "",
                 "language_penalized": audit.match.language_penalized,
                 "runtime_delta_pct": audit.match.runtime_delta_pct,

@@ -878,6 +878,10 @@ def _alternate(s: dict, hours: float | None = None, local_hours: float = 0.0) ->
         "asin": s["product"].asin,
         "title": s["product"].title,
         "authors": list(s["product"].authors or []),
+        "narrators": list(s["product"].narrators or []),
+        "series": s["product"].series,
+        "sequence": s["product"].sequence,
+        "format_type": s["product"].format_type,
         "score": s["score"],
         # the evidence behind the score, so the panel can say why each one lost
         "hours": shown,

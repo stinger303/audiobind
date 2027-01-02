@@ -163,7 +163,7 @@ async function step(name, open, act) {
   // Choose this edition from the window: the owner closes it and opens the delete confirmation
   reset();
   abBookSeq = 3; STATE.bookHidden = false;
-  abUseEdition(editionButton('A/Book'));
+  abApplyEdition(editionButton('A/Book'));
   STATE.bookHidden = true; STATE.modalHidden = false;
   await flush();
   OUT.edition = {heldReloads: reloads, flash: STORE.abFlash || null};
@@ -219,7 +219,7 @@ async function step(name, open, act) {
 """
 
 NAMES = ("abModalConfirm", "abBookWin", "abBookOpen", "abMenuOpen", "abJson", "abUnitOutcome", "abSettleUnit",
-         "abActionReloader", "abAsinPending", "abUnitAction", "abUseEdition")
+         "abActionReloader", "abAsinPending", "abUnitAction", "abApplyEdition")
 
 
 class ActionReloadTests(unittest.TestCase):
@@ -315,7 +315,7 @@ class ActionReloadTests(unittest.TestCase):
 
 class WiringTests(unittest.TestCase):
     def test_manual_actions_no_longer_reload_bare(self):
-        for name in ("abUnitAction", "abUseEdition"):
+        for name in ("abUnitAction", "abApplyEdition"):
             source = function_source(web.SCRIPT, name)
             self.assertNotIn("location.reload", source, name)
             self.assertIn("abActionReloader()", source, name)

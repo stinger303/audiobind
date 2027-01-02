@@ -658,7 +658,7 @@ class TestVocabulary(unittest.TestCase):
             text = text.replace(phrase, "")
         self.assertNotRegex(text, lock_or_pin)
         self.assertIn("Choosing it keeps the match", text)
-        self.assertIn("Choose this Audible entry as the book's edition", text)
+        self.assertIn("Compare this Audible entry with the saved match before choosing it.", text)
 
         # the book window's History tab, for an ASIN you chose and one the wishlist chose
         unit = UnitState(path="A/1", status="review", title="T")
