@@ -17,6 +17,8 @@ from pathlib import Path, PurePosixPath
 from .config import CONFIG
 from .util import loads_dict
 
+SCHEMA_GENERATION = 1
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS units (
     path        TEXT PRIMARY KEY,
@@ -379,6 +381,9 @@ def file_claim(path: Path, *, shared: bool = False, blocking: bool = False):
 class State:
     def __init__(self, directory: Path):
         directory.mkdir(parents=True, exist_ok=True)
+        # Hold a shared claim for this connection, including CLI health probes.
+        self._restore_claim = (directory / ".restore.lock").open("a")
+        fcntl.flock(self._restore_claim, fcntl.LOCK_SH)
         self.path = directory / "audiobind.db"
         # autocommit + a lock: several threads share this connection, and SQLite cannot nest
         # transactions on one of them ("cannot start a transaction within a transaction")
@@ -408,6 +413,8 @@ class State:
         with self._lock, self._txn():
             self._migrate()
             self._migrate_locks()
+        if self.get_meta("schema_generation") != SCHEMA_GENERATION:
+            self.set_meta("schema_generation", SCHEMA_GENERATION)
         # after _migrate: asin_override may only just have been added. The cover cache and the
         # wishlist ask "is this ASIN in the library?" per ASIN; without these that is a full scan
         columns = {row[1] for row in self.connection.execute("PRAGMA table_info(units)")}
@@ -2512,3 +2519,5 @@ class State:
 
     def close(self) -> None:
         self.connection.close()
+        if hasattr(self, "_restore_claim"):
+            self._restore_claim.close()
