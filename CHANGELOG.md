@@ -10,6 +10,7 @@ All notable changes to this project are documented here. This project follows
 ## [Unreleased]
 
 - **0.26.19-dev11** — Find settings across tabs by name or familiar words such as cookie and backup.
+- When a filtered Library search finds nothing, search all books with the same words.
 
 - **0.26.19-dev10** — Re-check failed matches after a scan. Review the titles first, follow progress,
   and see which books changed or still need a match. This check never converts files.

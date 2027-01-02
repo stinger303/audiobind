@@ -146,6 +146,16 @@ class TestRenderedSearchAndSort(unittest.TestCase):
         self.assertIn('data-sort-runtime="12.0"', page)
         self.assertIn('data-sort-tier="0"', page)  # HIGH
 
+    def test_widen_only_scoped_searches(self):
+        for scope in (dict(status="ready"), dict(source="library"), dict(series="A & B")):
+            page = web.render(self.state, query="Lost & Found", **scope)
+            self.assertIn('Search all books for “Lost &amp; Found”', page)
+            self.assertIn('id="ab-widen"', page)
+        for status in ("", "all"):
+            page = web.render(self.state, status=status, query="absent")
+            self.assertNotIn('id="ab-widen"', page)
+            self.assertIn("no books match this filter", page)
+
     def test_server_side_query_narrows_the_table(self):
         page = render_with_details(self.state, "", "connelly")
         self.assertIn("The Burning Room", page)

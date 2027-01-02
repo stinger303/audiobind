@@ -54,3 +54,30 @@ assert.equal(url,'/settings?tab=watcher#ab-find-tracker_cookie_name');
 box.value='nothing_here'; box.input();
 assert.equal(list.textContent,'No setting matches “nothing_here”. Try: cookie, backup, egress, bitrate.');
 """)
+
+
+class WidenSearch(unittest.TestCase):
+    def test_history_and_live_query(self):
+        script = web.SCRIPT
+        run_js(script[script.index("function abWidenSearch"):script.index("function abSearchChanged")] + """
+const assert = require('assert');
+const original = 'http://localhost/?status=review&series=A%20B&source=library&q=old&page=3&sort=title';
+const location = {href:original,replace(url){this.href=url.href; this.loaded=true}};
+const history = {
+  replaceState(state,_,url){this.previous={state,url}},
+  pushState(state,_,url){assert.equal(url,original); location.href=url},
+  back(){location.href=this.previous.url; this.state=this.previous.state}
+};
+function abSearchBox(){return {value:'new & more'}}
+const button = {}, label = {}, wider = {querySelector:k=>k==='button'?button:label};
+const document = {getElementById:id=>id==='ab-widen'?wider:{dataset:{view:'list'}}};
+abUpdateWiden();
+assert.equal(button.textContent,'Search all books for “new & more”');
+abWidenSearch();
+assert(location.loaded);
+assert.deepEqual(Object.fromEntries(new URL(location.href).searchParams),
+                 {q:'new & more',view:'list',sort:'title'});
+history.back();
+assert.equal(location.href,original);
+assert.equal(history.state.localQuery,'new & more');
+""")

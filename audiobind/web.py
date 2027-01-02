@@ -3491,6 +3491,7 @@ function abCompare(a, b, column, dir) {
 function abApplyView() {
   const body = document.getElementById('ab-body');
   if (!body) return;
+  abUpdateWiden();
   const f = abFilters();
   const rows = [...body.querySelectorAll('tr.urow')];
   let shown = 0;
@@ -3578,6 +3579,29 @@ function abStatusPick(sel) {
   try { sessionStorage.removeItem(SEARCH_KEY); } catch (e) {}
   if (sel.form) sel.form.submit();
 }
+function abWidenSearch() {
+  const query = abSearchBox().value.trim();
+  if (!query) return;
+  const url = new URL(location.href);
+  // Keep the original URL byte for byte, even when the search was only typed on this page.
+  history.replaceState({...history.state, localQuery:abSearchBox().value}, '', location.href);
+  for (const key of ['status','source','series','page']) url.searchParams.delete(key);
+  url.searchParams.set('q', query);
+  url.searchParams.set('view', document.getElementById('ab-books').dataset.view);
+  // Replace a duplicate entry with a document navigation. Reloading after pushing the
+  // wider URL leaves Back on the wider document in Chromium, with only its address changed.
+  history.pushState(null, '', location.href);
+  location.replace(url);
+}
+function abUpdateWiden() {
+  const wider = document.getElementById('ab-widen');
+  if (!wider) return;
+  const query = abSearchBox().value.trim();
+  document.getElementById('ab-scope-default').hidden = !!query;
+  wider.hidden = !query;
+  wider.querySelector('span').textContent = query;
+  wider.querySelector('button').textContent = 'Search all books for “' + query + '”';
+}
 function abSearchChanged() {
   const box = abSearchBox();
   try { sessionStorage.setItem(SEARCH_KEY, (box && box.value) || ''); } catch (e) {}
@@ -3601,6 +3625,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!box.value) {
       try { box.value = sessionStorage.getItem(SEARCH_KEY) || ''; } catch (e) {}
     }
+    if (history.state && history.state.localQuery) box.value = history.state.localQuery;
+    document.getElementById('ab-books').addEventListener('click', ev => {
+      if (ev.target.closest('#ab-widen button')) abWidenSearch();
+    });
     box.addEventListener('input', abSearchChanged);
   }
   // each sortable header holds a real <button>: mouse, Enter and Space all land here
@@ -4352,7 +4380,7 @@ PAGE = """<!doctype html>
     <thead><tr>{headers}<th class="ab-actcol"></th></tr></thead>
     <tbody id="ab-body">{rows}
     <tr id="ab-empty" class="ab-empty" hidden>
-      <td colspan="{columns}">no books match these filters{empty_more}</td></tr>
+      <td colspan="{columns}">{empty_message}{empty_more}</td></tr>
     </tbody></table>
   </div>
 {pager}
@@ -13531,6 +13559,26 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
         shown, page, pages,
         lambda n: _library_href(status=status, q=query, series=series, source=source, view=shown_view,
                                 page=n))
+    scope_name = " · ".join(part for part in (
+        view_heading if view != "all" else "",
+        "Watch folder" if source == SOURCE_INGEST else "Library" if source else "",
+        _html(series),
+    ) if part)
+
+    def empty_message(default):
+        if not scope_name or too_many_words:
+            return default
+        words = _html(query.strip())
+        return (
+            f'<span id="ab-scope-default"{ " hidden" if words else ""}>{default}</span>'
+            f'<span id="ab-widen"{"" if words else " hidden"}>'
+            f'No match for “<span>{words}</span>” in {scope_name}. '
+            f'<button type="button" class="btn">Search all books for “{words}”</button></span>'
+        )
+
+    page_empty = "no books match these filters"
+    if units:
+        page_empty = empty_message(page_empty)
     empty_more = (
         f'<br>No match on this page - press Enter to search all {shown:,} '
         '<button class="btn" type="submit" form="ab-searchform">Search all</button>'
@@ -13686,6 +13734,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
                      "Shorten it and search again.")
         else:
             empty = "no books match this filter"
+        empty = empty_message(empty)
         rows = f'<tr class="ab-empty"><td colspan="{total_columns}">{empty}</td></tr>'
 
     def header(key: str, label: str, klass: str) -> str:
@@ -13904,6 +13953,7 @@ def render(state, status: str = "", query: str = "", view_mode: str = "", book: 
                               "AB_CTL": {"running": ctl["running"], "current_unit": ctl["current_unit"],
                                          "queue": {"units": ctl["queue"]["units"]},
                                          "waiting": [{"unit": w["unit"]} for w in ctl["waiting"]]}}),
+        empty_message=page_empty,
         empty_more=empty_more,
     )
 

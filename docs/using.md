@@ -170,6 +170,8 @@ watcher the button is off, and the window links to **Settings > Watcher**. Audio
 request instead of queuing a job that nothing would fetch.
 
 **Needs your review** shows every book in each status group. Use the search box to narrow the list.
+When a status, source or series filter leaves no matches, choose **Search all books for…** to keep
+your words, view and sort while removing those filters. Back returns to the filtered page.
 After Convert or Delete, the page returns to your scroll position.
 
 **Needs your review** checks saved source paths at startup and on every scan, including
