@@ -107,6 +107,23 @@ class TestEditions(unittest.TestCase):
         self.assertIn("abUseEdition(this)", page)
         self.assertIn("action:'set_asin'", page)
 
+    def test_author_advisory(self):
+        for left, right in [("J. O’Neil et al.", "Alice Baker; Jane ONeil"),
+                            ("Jane Doe; André Smith", "A. Smith; Paul Doe"),
+                            ("Doe, Jane", "J. Doe"), ("", "Jane Doe"), ("Jane Doe", "et al.")]:
+            self.assertEqual(web._edition_warning(left, right), "")
+        alt = dict(asin="B000NEW002", authors=["Jane Lewis", "A & B"], score=0.81)
+        unit = review_unit(alternates=json.dumps([alt]))
+        self.state.save(unit)
+        page = self.page()
+        warning = "Author changes: Michael Lewis → Jane Lewis; A &amp; B"
+        self.assertEqual(page.count(warning), 2)
+        self.assertIn('<tbody><tr><td colspan="2"><span class="ab-author-change">' + warning, page)
+        self.assertIn("Apply edition", page)
+        saved = self.state.get(unit.path)
+        self.assertEqual(saved.confidence, "MEDIUM")
+        self.assertEqual(json.loads(saved.alternates)[0]["score"], 0.81)
+
     def test_diff_and_identical_edition(self):
         unit = review_unit()
         match = json.loads(unit.detail)["match"]

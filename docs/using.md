@@ -510,6 +510,8 @@ the same way when your files disagree with it.
 are listed, with locked values grouped under **Kept**. **Fill blanks** saves and locks missing editable
 fields from the proposed edition. Clear it to leave those fields under catalog control. **Apply edition**
 keeps the selected ASIN and re-checks the book. **Cancel** leaves everything unchanged.
+A red **Author changes** line appears when both editions list authors and none overlap. You can still
+apply the edition. The warning does not affect the match score or grade.
 
 When two or more wishlist downloads land in the same folder, nothing is pinned. The book is held with
 the reason **Downloads share a folder**, and its panel names each competing title and ASIN. The open

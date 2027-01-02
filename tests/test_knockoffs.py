@@ -401,7 +401,7 @@ class TestPanelBadges(unittest.TestCase):
         return page[start : page.index(end_at, start)]
 
     def rival_rows(self, panel):
-        return re.findall(r'<div class="ab-evrival">.*?</button></div>', panel)
+        return re.findall(r'<div class="ab-evrival">.*?</dialog></div></div>', panel)
 
     def test_knockoff_rival_is_badged_with_its_reason(self):
         knock = alt(asin="B0KO", title="Summary of The Power of Habit", score=0.91, knockoff=True)
@@ -411,7 +411,7 @@ class TestPanelBadges(unittest.TestCase):
         self.assertIn('class="ab-ko"', rows[0])
         self.assertIn("Knockoff", text(rows[0]))
         self.assertIn("never counts against the pick", text(rows[0]))
-        self.assertIn('data-asin="B0KO"', rows[0])  # still one click to use
+        self.assertIn('data-asin="B0KO"', rows[0])  # available for comparison
         self.assertNotIn('class="ab-ko"', rows[1])
 
     def test_rows_without_the_flag_are_not_badged(self):

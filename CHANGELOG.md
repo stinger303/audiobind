@@ -14,6 +14,7 @@ All notable changes to this project are documented here. This project follows
   A Review folder that did not split by itself gets **Split into books…**, which previews the
   books and stores the split when confirmed.
 - Compare editions before switching. See locked values and optionally fill missing metadata.
+- Flag a complete change of authors beside the edition button and in the comparison.
 - The book window asks before discarding unfinished Match edits.
 - Book saves warn when another window changed the saved values. Reload them or keep your draft and save again.
 - **Wishlist releases (0.26.19-dev7)** — Reject or unblock individual releases per book.

@@ -334,6 +334,10 @@ class TestEvidencePanel(unittest.TestCase):
         start = page.index('<div class="ab-ev">')
         return page[start : page.index('<div class="ab-edit"', start)]
 
+    def test_author_advisory_in_rival_and_comparison(self):
+        self.save(alternates=[dict(RIVALS[0], authors=["Another Writer"])])
+        self.assertEqual(self.panel().count("Author changes:"), 2)
+
     def test_an_author_unknown_row_says_title_only_score(self):
         self.save(detail=evidence_detail(author_known=False))
         self.assertIn("title-only score", text(self.panel()))

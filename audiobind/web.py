@@ -100,7 +100,7 @@ from .state import (
     key_source,
     output_folder_key,
 )
-from .util import loads_dict, redact_url
+from .util import loads_dict, norm_letters, redact_url
 
 _log = logging.getLogger("audiobind").info
 ICON_PATH = Path(__file__).resolve().parent.parent / "icon.svg"
@@ -576,6 +576,8 @@ tr.urow.ab-row-flash{outline:2px solid var(--ab-accent-bright);outline-offset:-2
 .ab-draft{margin:auto;max-width:min(26rem,85vw);border:1px solid var(--ab-border);
   border-radius:12px;
   color:var(--ab-text);background:var(--ab-panel,Canvas);padding:20px;overflow-wrap:anywhere}
+.ab-ed-choice{max-width:48%;min-width:0}
+.ab-author-change{display:block;color:var(--ab-red);overflow-wrap:anywhere;font-size:14px;margin:4px 0}
 .ab-compare{width:min(36rem,85vw);max-width:85vw;white-space:normal;text-align:left}
 .ab-compare table{width:100%;table-layout:fixed;border-collapse:collapse}
 .ab-compare td,.ab-compare th{padding:8px;overflow-wrap:anywhere;border-bottom:1px solid var(--ab-border)}
@@ -5783,6 +5785,30 @@ def _edition_diff(match, alt, custom, locked):
     return current, proposed, protected, blanks
 
 
+def _edition_author_keys(names):
+    keys = set()
+    for name in overrides_mod.split_names(names):
+        name = matching._author_name(name).casefold()
+        name = re.sub(r"\bet\.?\s+al\b.*$", "", name).strip(" ,.")
+        if name.count(",") == 1:
+            surname, given = name.split(",")
+            name = given + " " + surname
+        words = norm_letters(re.sub(r"['’‐‑-]", "", name)).split()
+        if words and words[-1] in {"jr", "sr", "ii", "iii", "iv"}:
+            words.pop()
+        if words:
+            keys.add((words[-1], words[0][0]))
+    return keys
+
+
+def _edition_warning(current, proposed):
+    # Advisory only. Unknown or overlapping lists stay quiet. Never gate Apply or affect tier or score.
+    before, after = _edition_author_keys(current), _edition_author_keys(proposed)
+    if before and after and before.isdisjoint(after):
+        return f'<span class="ab-author-change">Author changes: {_html(current)} → {_html(proposed)}</span>'
+    return ""
+
+
 def _edition_comparison(unit, match, alt, custom, locked):
     current, proposed, protected, blanks = _edition_diff(match, alt, custom, locked)
     changes, kept = [], []
@@ -5806,7 +5832,9 @@ def _edition_comparison(unit, match, alt, custom, locked):
             new = f"{new:.2f} h{delta}" if new else ""
         changes.append(f'<tr><td><strong>{label}</strong><br>{_html(str(old or "—"))}</td>'
                        f'<td>{_html(str(new or "—"))}</td></tr>')
-    rows = "".join(changes)
+    warning = _edition_warning(current["authors"], proposed["authors"])
+    rows = f'<tr><td colspan="2">{warning}</td></tr>' if warning else ""
+    rows += "".join(changes)
     if kept:
         rows += '<tr><td colspan="2"><strong>Kept</strong><br>' + "<br>".join(kept) + "</td></tr>"
     asin = _attr(str(alt["asin"]))
@@ -5817,12 +5845,13 @@ def _edition_comparison(unit, match, alt, custom, locked):
     fill = ('<p><label><input type="checkbox" checked> Fill blanks</label> '
             'Keep these values as metadata corrections.</p>' if blanks else "")
     return (
+        f'<div class="ab-ed-choice">{warning}'
         '<button title="Compare this Audible entry with the saved match before choosing it." '
         f'data-on-click="abUseEdition(this)" data-asin="{asin}">Use this edition</button>'
         '<dialog class="ab-draft ab-compare" aria-label="Compare editions">'
         f'<h3>Compare editions</h3><p>{_html(unit.asin or "—")} → {asin}</p>'
         '<table><thead><tr><th>Current</th><th>Proposed</th></tr></thead>'
-        f'<tbody>{rows}</tbody></table>{fill}{apply}<button data-cancel>Cancel</button></dialog>'
+        f'<tbody>{rows}</tbody></table>{fill}{apply}<button data-cancel>Cancel</button></dialog></div>'
     )
 
 
