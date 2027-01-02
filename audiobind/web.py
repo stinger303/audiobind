@@ -573,6 +573,10 @@ tr.urow.ab-row-flash{outline:2px solid var(--ab-accent-bright);outline-offset:-2
 .ab-bookwin{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;
   padding:24px}
 .ab-bookwin[hidden]{display:none}
+.ab-draft{max-width:min(26rem,85vw);border:1px solid var(--ab-border);border-radius:12px;
+  color:var(--ab-text);background:var(--ab-panel,Canvas);padding:20px;overflow-wrap:anywhere}
+.ab-draft::backdrop{background:var(--ab-shade-60)}
+.ab-draft button{margin:4px;padding:8px 12px;cursor:pointer}
 .ab-bookwin-scrim{position:absolute;inset:0;background:var(--ab-shade-60)}
 .ab-bookwin-dialog{position:relative;display:flex;flex-direction:column;width:min(1080px,100%);
   max-height:calc(100vh - 48px);background:var(--ab-panel);border:1px solid var(--ab-border);
@@ -2521,7 +2525,10 @@ function abOpenBook(row, ev, tab) {
   const win = abBookWin();
   const body = document.getElementById('ab-bookwin-body');
   if (!win || !body) return null;
-  if (abBookOpen()) abCloseBook(true);
+  if (abBookOpen()) {
+    abCloseBook(true);
+    if (abBookOpen()) return null;
+  }
   abBookReturn = row;
   win.hidden = false;
   if (typeof abInertSync === 'function') abInertSync();  // F12
@@ -2651,9 +2658,65 @@ function abSynMore(btn) {
   btn.textContent = open ? 'Show less' : 'Show more';
   if (open) abSynMoreState(box);
 }
-function abCloseBook(keepFocus) {
+function abBookPrompt(win, message, lines, primary, secondary, cancel) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'ab-draft';
+  dialog.setAttribute('aria-label', message);
+  const add = (tag, text) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    dialog.append(node);
+    return node;
+  };
+  add('strong', message);
+  lines.forEach(line => add('p', line));
+  const finish = action => {
+    dialog.close();
+    dialog.remove();
+    action();
+  };
+  const first = add('button', primary[0]);
+  first.className = 'ab-save';
+  first.onclick = () => finish(primary[1]);
+  add('button', secondary[0]).onclick = () => finish(secondary[1]);
+  dialog.oncancel = e => { e.preventDefault(); finish(cancel); };
+  dialog.onclick = e => {
+    if (e.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+      finish(cancel);
+  };
+  win.append(dialog);
+  dialog.showModal();
+  first.focus();
+}
+function abBookChanges(win) {
+  const changes = [];
+  win.querySelectorAll('input[data-asin], .ab-edit input.ab-in, button.ab-lock').forEach(el => {
+    const key = el.dataset.field;
+    const name = key === 'asin' ? 'ASIN' : key && (key[0].toUpperCase() + key.slice(1).replace('_', ' '));
+    if (el.tagName === 'BUTTON') {
+      if (el.disabled) changes.push([el, name + ' unlock pending']);
+    } else if (el.value !== el.defaultValue) {
+      changes.push([el, key ? name + ' changed' : 'ASIN box: ' + (el.value || 'empty') + ' not applied']);
+    }
+  });
+  return changes;
+}
+function abCloseBook(keepFocus, discard) {
   const win = abBookWin();
   if (!win || win.hidden) return;
+  const changes = !discard && win.querySelectorAll ? abBookChanges(win) : [];
+  if (changes.length) {
+    const field = changes[0][0];
+    const keep = () => {
+      abBookTab(field.closest('section.dd'), 'match', false);
+      field.focus();
+    };
+    abBookPrompt(win, 'You have unsaved changes in this book.', changes.map(c => c[1]),
+                 ['Keep editing', keep], ['Discard changes', () => abCloseBook(keepFocus, true)], keep);
+    return;
+  }
   const body = document.getElementById('ab-bookwin-body');
   abBookSeq += 1;  // an answer still on its way is for a window nobody is looking at
   body.textContent = '';
@@ -2695,7 +2758,7 @@ function abTabKey(ev, tab) {
 }
 // Tab and Shift+Tab stay inside the open book window (the delete confirm above it keeps its own trap)
 function abBookTrap(e) {
-  if (e.key !== 'Tab' || !abBookOpen()) return;
+  if (e.key !== 'Tab' || !abBookOpen() || document.querySelector('.ab-draft[open]')) return;
   const modal = document.getElementById('ab-modal');
   if (modal && !modal.hidden) return;
   const dialog = document.querySelector('.ab-bookwin-dialog');
@@ -2713,7 +2776,7 @@ document.addEventListener('keydown', function (e) {
   // the delete confirm, when it is open on top, takes Escape for itself
   const above = document.getElementById('ab-modal');
   const free = !e.defaultPrevented && abBookOpen() && !(above && !above.hidden);
-  if (e.key === 'Escape' && free) { e.preventDefault(); abCloseBook(); }
+  if (e.key === 'Escape' && free && !document.querySelector('.ab-draft[open]')) { e.preventDefault(); abCloseBook(); }
 });
 // the window's Use this ASIN: the Overview tab, its ASIN box focused
 function abUseAsin(btn) {
@@ -2897,7 +2960,7 @@ function abLockChip(chip) {
       if (!res.ok) { abToast(res.body.error || 'could not unlock'); return; }
       if (field !== 'asin') {
         const input = scope.querySelector('input.ab-in[data-field="' + field + '"]');
-        if (input) input.value = '';
+        if (input) input.defaultValue = input.value = '';
       }
       abMarkLocks(scope, res.body.locked || []);
       abToast(field === 'asin'

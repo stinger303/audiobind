@@ -9,6 +9,7 @@ All notable changes to this project are documented here. This project follows
 
 ## [Unreleased]
 
+- The book window asks before discarding unfinished Match edits.
 - **Wishlist releases (0.26.19-dev7)** — Reject or unblock individual releases per book.
   Re-queue remembers rejections, including downloads held for a pinned edition runtime mismatch.
 

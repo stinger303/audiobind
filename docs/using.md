@@ -80,6 +80,8 @@ way as **Preview library conversions**.
 
 ## Controls in the web UI
 
+Closing a book with unfinished Match edits lets you **Keep editing** or **Discard changes**. Closing never applies an ASIN.
+
 The status page lists 400 books at a time (the database picks and orders those 400, so a library of
 thousands opens as fast as one of hundreds; books that tie on the chosen sort come in title order, then newest
 first, then by path, so a refresh never reshuffles them). Below the list, **Previous** and **Next** move
