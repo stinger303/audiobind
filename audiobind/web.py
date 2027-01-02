@@ -369,6 +369,9 @@ button.dry.on .ab-switch::after{left:12px}
   padding:0 10px;background:var(--ab-veil-02);
   border:1px solid var(--ab-veil-08);border-radius:6px;
   color:var(--ab-text);transition:border-color .12s,background .12s;}
+#ab-find{width:min(100%,32rem);margin-bottom:8px}
+#ab-find-results a{display:block;padding:6px 10px;color:inherit;overflow-wrap:anywhere}
+#ab-find-results a.on{background:var(--ab-veil-08);outline:1px solid var(--ab-accent-bright)}
 .ab-search::placeholder{color:var(--ab-text4)}
 .ab-search:focus{outline:2px solid var(--ab-accent-bright);outline-offset:0;border-color:var(--ab-accent-bright);background:var(--ab-veil-04)}
 .ab-clear{font-size:13px;padding:0 10px;height:28px;}
@@ -4127,10 +4130,103 @@ window.addEventListener('popstate', () => {
   const name = (new URLSearchParams(location.search).get('tab') || '').toLowerCase();
   if (!abShowTab(name, false)) abShowTab('library', false);
 });
+function abFindMatches(index, terms) {
+  function score(row) {
+    const label = row.path.split(' › ').pop().toLowerCase();
+    return terms.reduce((sum, t) => sum + (label.includes(t) ? 2 : 0)
+      + (row.aliases.split(' ').includes(t) ? 3 : 0), 0);
+  }
+  return index.filter(row => {
+    const text = (row.path + ' ' + row.words + ' ' + row.aliases).toLowerCase();
+    return terms.every(word => text.includes(word));
+  }).sort((a,b) => score(b) - score(a)).slice(0, 8);
+}
+function abFindSettings() {
+  const box = document.getElementById('ab-find');
+  if (!box) return;
+  const index = AB_SETTINGS_INDEX.filter(row => row.tab !== 'watcher' || box.dataset.watcher === '1');
+  const list = document.getElementById('ab-find-results');
+  let selected = 0;
+  function clear() { box.value = ''; list.replaceChildren(); }
+  box.addEventListener('input', () => {
+    list.replaceChildren();
+    selected = 0;
+    const query = box.value.trim();
+    if (!query) return;
+    const terms = query.toLowerCase().split(/\\s+/);
+    const matches = abFindMatches(index, terms);
+    if (!matches.length) {
+      list.textContent = 'No setting matches “' + query + '”. Try: cookie, backup, egress, bitrate.';
+    }
+    matches.forEach((row, i) => {
+      const link = document.createElement('a');
+      link.href = '/settings?tab=' + row.tab + '#ab-find-' + row.key;
+      if (!i) link.className = 'on';
+      const text = row.path.toLowerCase();
+      for (let pos = 0; pos < text.length;) {
+        const word = terms.find(t => text.startsWith(t, pos));
+        const part = document.createElement(word ? 'strong' : 'span');
+        let end = pos + (word ? word.length : 1);
+        while (!word && end < text.length && !terms.some(t => text.startsWith(t, end))) end++;
+        part.textContent = row.path.slice(pos, end);
+        link.appendChild(part);
+        pos = end;
+      }
+      link.addEventListener('click', ev => {
+        if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+        ev.preventDefault();
+        history.pushState({tab: row.tab}, '', link.href);
+        clear();
+        abShowTab(row.tab, false);
+        abOpenHash();
+      });
+      list.appendChild(link);
+    });
+  });
+  box.addEventListener('keydown', ev => {
+    const links = list.children;
+    if (ev.isComposing) return;
+    if (ev.key === 'Escape') clear();
+    else if (!links.length) return;
+    else if (ev.key === 'Enter') links[selected].click();
+    else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      links[selected].className = '';
+      selected = (selected + (ev.key === 'ArrowDown' ? 1 : -1) + links.length) % links.length;
+      links[selected].className = 'on';
+      links[selected].scrollIntoView({block:'nearest'});
+    } else return;
+    ev.preventDefault();
+  });
+}
+document.addEventListener('DOMContentLoaded', abFindSettings);
+function abFindTarget(key) {
+  const tab = new URLSearchParams(location.search).get('tab') || 'library';
+  const panel = document.getElementById('ab-tab-' + tab);
+  if (!panel) return;
+  const hash = location.hash;
+  abMountPanel(panel).then(ok => {
+    if (!ok || panel.hidden || hash !== location.hash) return;
+    const target = panel.querySelector('[data-setting="' + key + '"], [data-acct="' + key + '"]')
+      || (key === 'output_path' && panel.querySelector('#ab-ov-check-library'))
+      || panel.querySelector(key === 'profile' ? '#ab-profile' : key === 'dry_run' ? '#ab-scan-dry'
+        : '#ab-watch-later, [data-acct="create"]');
+    if (!target) return;
+    for (let parent = target; parent; parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS') parent.open = true;
+    }
+    const control = target.querySelector(key === 'password' ? 'input[type=password]'
+      : 'input:not([type=hidden]),select,textarea,button') || target;
+    if (control === target && target.tagName === 'P') target.tabIndex = -1;
+    control.focus({preventScroll:true});
+    target.scrollIntoView({block:'center'});
+  });
+}
 // An anchor (#ab-tile-output, #library, ...) that lands inside a closed tile or the Optional group opens it.
 // An anchor into a panel that has not been fetched yet fetches the panels first, once, then looks again.
 function abOpenHash(retried) {
   if (!location.hash) return;
+  const found = /^#ab-find-([a-z_]+)$/.exec(location.hash);
+  if (found) return abFindTarget(found[1]);
   let el = null;
   try { el = document.querySelector(location.hash); } catch (e) { return; }
   if (!el) {
@@ -4339,6 +4435,10 @@ SETTINGS_PAGE = """<!doctype html>
   </header>
   <section class="ab-settings ab-settings-page">
     {ingest_warning}
+    <input class="ab-search" id="ab-find" type="search" autocomplete="off"
+           placeholder="Find a setting…" aria-label="Find a setting" aria-controls="ab-find-results"
+           data-watcher="{find_watcher}">
+    <div id="ab-find-results" aria-live="polite"></div>
     {settings_tabs}
     <form id="ab-settings-form" class="ab-settings-form" data-on-submit="abSaveSettings()"
           data-prevent-submit novalidate>
@@ -12037,6 +12137,7 @@ def render_settings(state, tab: str = "") -> str:
         output_attr=_attr(CONFIG.host_output or str(CONFIG.output_root)),
         ingest_line=_ingest_line(),
         ingest_warning=_ingest_warning(),
+        find_watcher="0" if ACQUISITION_HIDDEN else "1",
         settings_tabs=settings_tab_bar(tab),
         library_panel=panel("library"),
         watcher_panel=panel("watcher"),
@@ -12168,6 +12269,63 @@ SETTING_LABELS = {
     "manual_queue_max": "Waiting list size",
     "index_max_age_days": "Check for a newer index every",
 }
+
+# Only static copy belongs here. Live tile subtitles can contain hosts, paths or account data.
+_FIND_GROUPS = (
+    ("library", "Output folder", "check write permissions published files", "output_path"),
+    ("library", "Publishing rules", "conversion format quality floor minimum bitrate",
+     "profile output_format audio_bitrate"),
+    ("library", "Scanning", "schedule dry run CPU queue limits",
+     "scan_interval nice manual_workers manual_queue_max dry_run"),
+    ("library", "Audiobookshelf", "notify player after publishing", "abs_url abs_token"),
+    ("library", "Backups", "save app data daily restore", "backup_enabled backup_keep"),
+    ("library", "Optional", "automatic conversion matching edition length", "auto_convert runtime_delta"),
+    ("library", "Optional", "Hardcover evidence", "hardcover_evidence hardcover_token"),
+    ("library", "Optional", "enhanced matching index updates", "index_enabled index_url index_max_age_days"),
+    ("watcher", "Session", "connection authentication", "tracker_cookie_name tracker_session"),
+    ("watcher", "Tracker", "search and download requests",
+     "tracker_url tracker_search_path tracker_search_body tracker_search_method tracker_search_encoding "
+     "tracker_search_category tracker_download_path tracker_download_param tracker_freeleech_param "
+     "tracker_user_agent abt_enabled"),
+    ("watcher", "Download client", "torrent server connection qBittorrent Deluge Transmission rTorrent",
+     "download_client qbit_category"),
+    ("watcher", "Watching", "wishlist schedule spending limits",
+     "vip watch_interval watch_per_cycle wedge_reserve wedge_per_day wedge_per_cycle "
+     "watch_max_unsatisfied watch_max_incomplete"),
+    ("watcher", "Optional", "VPN address guard", "expected_egress ip_updater"),
+    ("account", "Account", "login credentials", "password username"),
+    ("advanced", "Optional", "region country marketplace", "region"),
+    ("trash", "Trash", "deleted books retention days", "trash_retention_days"),
+)
+_FIND_LABELS = {
+    "profile": "Quality profile", "auto_convert": "Auto-convert tier", "audio_bitrate": "Bitrate",
+    "abs_url": "Audiobookshelf address", "abs_token": "API token", "hardcover_token": "Hardcover API token",
+    "index_enabled": "Enhanced matching", "index_url": "Index address", "tracker_url": "Tracker URL",
+    "tracker_cookie_name": "Tracker cookie", "tracker_session": "Tracker session",
+    "abt_enabled": "Second source", "vip": "VIP / Premium member", "ip_updater": "Allowed-IP updater",
+    "region": "Audible store", "password": "Change password", "username": "Change username",
+    "qbit_category": "Download category or label",
+}
+_FIND_ALIASES = {
+    "tracker_cookie_name": "cookie name", "tracker_session": "session cookie value",
+    "expected_egress": "ip only reach the tracker from one", "audio_bitrate": "output quality floor",
+    "backup_enabled": "backup", "backup_keep": "trash", "wedge_reserve": "wedge reserve credit",
+    "wedge_per_day": "wedge per day credit", "wedge_per_cycle": "wedge per cycle credit",
+}
+
+
+def settings_index():
+    tabs = dict(SETTINGS_TABS)
+    entries = []
+    for tab, tile, description, keys in _FIND_GROUPS:
+        if tab == "watcher" and ACQUISITION_HIDDEN:
+            continue
+        for key in keys.split():
+            label = SETTING_LABELS.get(key) or _FIND_LABELS.get(key) or key.replace("_", " ").capitalize()
+            entries.append(dict(path=f"{tabs[tab]} › {tile} › {label}", tab=tab, key=key,
+                                words=description, aliases=_FIND_ALIASES.get(key, "")))
+    return entries
+
 
 #: QUEUE-DEPTH: the two manual-action limits on Settings > Library > Scanning
 MANUAL_WORKERS_HINT = ("How many books you asked to convert run at the same time. Encoding is heavy on the "
@@ -14953,6 +15111,8 @@ SETUP_STYLES_HREF = _register_asset("setup", SETUP_STYLES, "css")
 NAV_SRC = _register_asset("nav", NAV_SCRIPT, "js")
 #: the page's own code
 LIBRARY_PAGE_SRC = _register_asset("library", SCRIPT, "js")
+# Cache the static vocabulary with the Settings script. Only visibility varies by page.
+SETTINGS_SCRIPT += "\nconst AB_SETTINGS_INDEX = " + json.dumps(settings_index(), ensure_ascii=False) + ";\n"
 SETTINGS_PAGE_SRC = _register_asset(
     "settings", "\n".join((SETTINGS_SCRIPT, ACCOUNT_SCRIPT, WATCHER_SCRIPT, LIBRARY_SCRIPT)), "js"
 )

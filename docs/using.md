@@ -42,6 +42,9 @@ the split.
 
 ## Settings tiles
 
+Use **Find a setting…** to search every tab. Try cookie, backup, egress or bitrate. Use the arrow keys
+to select a result and Enter to open it, or click the result. Escape clears the search.
+
 The Settings page has five tabs (**Library**, **Watcher**, **Account**, **Advanced**, **Trash**) and their
 `?tab=` links. Inside a tab, settings are grouped into numbered tiles, and the numbering starts at 1 on each
 tab. Each tile shows a dot and a word: green **Ready**, amber **Needs a look** (set, but a check failed or
